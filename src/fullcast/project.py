@@ -1,0 +1,427 @@
+"""A work's folder: ``project.toml`` loading, validation and creation (``fullcast new``)."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import difflib
+import json
+import os
+import re
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.languages.registry import LANGUAGES, describe_languages
+from fullcast.spoilers import FullcastError
+
+CONFIG_NAME = "project.toml"
+_VOLUME_NAME_RE = re.compile(r"vol\d+")
+
+
+class ConfigError(FullcastError):
+    """A problem in project.toml or in the arguments that create one. Never about story text."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text.replace("{", "{{").replace("}", "}}"))
+
+
+@dataclass(frozen=True)
+class EngineSettings:
+    steps: int = 10
+    narrator_steps: int = 16
+    tense_steps: int = 25
+    cfg: float = 2.0
+    seeds: tuple[int, ...] = (42, 7, 3)
+    fallback_seeds: tuple[int, ...] = (11, 23, 57)
+    max_sequences: int = 6
+
+
+@dataclass(frozen=True)
+class GpuSettings:
+    lock_file: Path | None = None
+    pause_for_games: bool = False
+    games: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Project:
+    """A loaded work. Paths are absolute here and relative in the files on disk."""
+
+    root: Path
+    title: str
+    language: str
+    author: str = ""
+    read_up_to: str | None = None
+    output_dir: Path | None = None
+    engine: EngineSettings = field(default_factory=EngineSettings)
+    gpu: GpuSettings = field(default_factory=GpuSettings)
+    volume_overrides: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+    # -- loading ---------------------------------------------------------------------------
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str]) -> Project:
+        """Load the project in folder ``path`` (or from its ``project.toml``)."""
+        target = Path(path).resolve()
+        config = target if target.is_file() else target / CONFIG_NAME
+        return _parse(config.parent, config)
+
+    @classmethod
+    def find(cls, start: str | os.PathLike[str] | None = None) -> Project:
+        """Load the project containing ``start`` (default: the current folder), walking up."""
+        here = Path(start if start is not None else Path.cwd()).resolve()
+        for folder in (here, *here.parents):
+            if (folder / CONFIG_NAME).is_file():
+                return cls.load(folder)
+        raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent folder")
+
+    # -- derived paths ---------------------------------------------------------------------
+
+    @property
+    def config_path(self) -> Path:
+        return self.root / CONFIG_NAME
+
+    @property
+    def build_dir(self) -> Path:
+        return self.root / "build"
+
+    @property
+    def private_dir(self) -> Path:
+        return self.build_dir / "private"
+
+    @property
+    def events_path(self) -> Path:
+        return self.build_dir / "events.jsonl"
+
+    @property
+    def status_path(self) -> Path:
+        return self.build_dir / "status.json"
+
+    @property
+    def control_path(self) -> Path:
+        return self.build_dir / "control.json"
+
+    @property
+    def text_dir(self) -> Path:
+        return self.root / "text"
+
+    @property
+    def annotations_dir(self) -> Path:
+        return self.root / "annotations"
+
+    # -- queries ---------------------------------------------------------------------------
+
+    def volume_settings(self, volume: str) -> EngineSettings:
+        """Common engine settings, then the exceptions declared for ``volume``."""
+        if not _VOLUME_NAME_RE.fullmatch(volume):
+            raise ConfigError(f"invalid volume name {volume!r}: expected 'vol' and a number")
+        return dataclasses.replace(self.engine, **self.volume_overrides.get(volume, {}))
+
+    def is_restricted(self, volume: str) -> bool:
+        return spoilers.is_restricted(self.read_up_to, volume)
+
+    def volumes(self) -> list[str]:
+        """Volumes that have a text or annotations folder, in numeric order."""
+        names: set[str] = set()
+        for base in (self.text_dir, self.annotations_dir):
+            if base.is_dir():
+                names.update(
+                    p.name
+                    for p in base.iterdir()
+                    if p.is_dir() and _VOLUME_NAME_RE.fullmatch(p.name)
+                )
+        return sorted(names, key=lambda n: spoilers.volume_number(n) or 0)
+
+
+# -- validation ----------------------------------------------------------------------------
+
+
+def _short(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+class _Reader:
+    """Validation helpers that all report ``file: field: expected X, got Y``."""
+
+    def __init__(self, config: Path) -> None:
+        self.config = config
+
+    def fail(self, where: str, problem: str) -> ConfigError:
+        return ConfigError(f"{self.config}: {where}: {problem}")
+
+    def table(self, value: object, where: str) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise self.fail(where, f"expected a table, got {_short(value)}")
+        return value
+
+    def check_keys(self, table: Mapping[str, Any], allowed: tuple[str, ...], where: str) -> None:
+        for key in table:
+            if key not in allowed:
+                close = difflib.get_close_matches(key, allowed, n=1, cutoff=0.6)
+                hint = f" (did you mean '{close[0]}'?)" if close else ""
+                raise self.fail(where, f"unknown key '{key}'{hint}; allowed: {', '.join(allowed)}")
+
+    def string(
+        self,
+        table: Mapping[str, Any],
+        key: str,
+        where: str,
+        *,
+        required: bool = False,
+        allow_empty: bool = False,
+    ) -> str | None:
+        if key not in table:
+            if required:
+                raise self.fail(where, f"missing required key '{key}'")
+            return None
+        value = table[key]
+        if not isinstance(value, str) or not (allow_empty or value.strip()):
+            raise self.fail(f"{where} {key}", f"expected a non-empty string, got {_short(value)}")
+        return value
+
+    def integer(self, value: object, where: str, minimum: int) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise self.fail(where, f"expected an integer >= {minimum}, got {_short(value)}")
+        return value
+
+    def number(self, value: object, where: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            raise self.fail(where, f"expected a number > 0, got {_short(value)}")
+        return float(value)
+
+    def seeds(self, value: object, where: str) -> tuple[int, ...]:
+        if not isinstance(value, list) or not value:
+            raise self.fail(where, f"expected a non-empty list of integers, got {_short(value)}")
+        return tuple(self.integer(item, where, 0) for item in value)
+
+    def engine_values(self, table: Mapping[str, Any], where: str) -> dict[str, Any]:
+        """Validate the engine keys present in ``table`` (common block or one volume's)."""
+        out: dict[str, Any] = {}
+        for key, value in table.items():
+            if key == "volumes":
+                continue
+            spot = f"{where} {key}"
+            if key in ("steps", "narrator_steps", "tense_steps", "max_sequences"):
+                out[key] = self.integer(value, spot, 1)
+            elif key == "cfg":
+                out[key] = self.number(value, spot)
+            else:
+                out[key] = self.seeds(value, spot)
+        return out
+
+    def path(self, root: Path, table: Mapping[str, Any], key: str, where: str) -> Path | None:
+        text = self.string(table, key, where)
+        if text is None:
+            return None
+        if PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute():
+            return Path(text)
+        return Path(os.path.normpath(root / text))
+
+
+_ENGINE_KEYS = tuple(f.name for f in dataclasses.fields(EngineSettings))
+
+
+def _parse(root: Path, config: Path) -> Project:
+    reader = _Reader(config)
+    try:
+        raw = tomllib.loads(config.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(
+            f"{config}: file not found (expected {CONFIG_NAME} in the project folder)"
+        ) from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{config}: not valid TOML: {exc}") from None
+    reader.check_keys(raw, ("project", "engine", "gpu"), "top level")
+    if "project" not in raw:
+        raise reader.fail("top level", "missing required table [project]")
+
+    meta = reader.table(raw["project"], "[project]")
+    reader.check_keys(
+        meta, ("title", "author", "language", "read_up_to", "output_dir"), "[project]"
+    )
+    title = reader.string(meta, "title", "[project]", required=True)
+    language = reader.string(meta, "language", "[project]", required=True)
+    if language not in LANGUAGES:
+        raise reader.fail(
+            "[project] language",
+            f"expected one of: {describe_languages()}; got {_short(language)}",
+        )
+    author = reader.string(meta, "author", "[project]", allow_empty=True) or ""
+    read_up_to = reader.string(meta, "read_up_to", "[project]")
+    if read_up_to is not None and not _VOLUME_NAME_RE.fullmatch(read_up_to):
+        raise reader.fail(
+            "[project] read_up_to",
+            f"expected a volume name like 'vol03', got {_short(read_up_to)}",
+        )
+    output_dir = reader.path(root, meta, "output_dir", "[project]")
+
+    engine_table = reader.table(raw.get("engine", {}), "[engine]")
+    reader.check_keys(engine_table, (*_ENGINE_KEYS, "volumes"), "[engine]")
+    engine = EngineSettings(**reader.engine_values(engine_table, "[engine]"))
+
+    overrides: dict[str, dict[str, Any]] = {}
+    volumes = reader.table(engine_table.get("volumes", {}), "[engine.volumes]")
+    for name, block in volumes.items():
+        where = f'[engine.volumes."{name}"]'
+        if not _VOLUME_NAME_RE.fullmatch(name):
+            raise reader.fail(where, "expected a volume name like 'vol03'")
+        table = reader.table(block, where)
+        reader.check_keys(table, _ENGINE_KEYS, where)
+        overrides[name] = reader.engine_values(table, where)
+
+    gpu_table = reader.table(raw.get("gpu", {}), "[gpu]")
+    reader.check_keys(gpu_table, ("lock_file", "pause_for_games", "games"), "[gpu]")
+    pause = gpu_table.get("pause_for_games", False)
+    if not isinstance(pause, bool):
+        raise reader.fail("[gpu] pause_for_games", f"expected true or false, got {_short(pause)}")
+    games = gpu_table.get("games", [])
+    if not isinstance(games, list) or not all(isinstance(g, str) and g for g in games):
+        raise reader.fail("[gpu] games", f"expected a list of program names, got {_short(games)}")
+    gpu = GpuSettings(
+        lock_file=reader.path(root, gpu_table, "lock_file", "[gpu]"),
+        pause_for_games=pause,
+        games=tuple(games),
+    )
+    return Project(
+        root=root,
+        title=title,
+        language=language,
+        author=author,
+        read_up_to=read_up_to,
+        output_dir=output_dir,
+        engine=engine,
+        gpu=gpu,
+        volume_overrides=overrides,
+    )
+
+
+# -- creation ------------------------------------------------------------------------------
+
+_TEMPLATE = """\
+# fullcast project file. Paths are relative to this folder unless absolute.
+# Unknown keys are an error, so a typo cannot silently cost a night of GPU time.
+
+[project]
+title = {title}
+author = {author}
+# One language per work. Run `fullcast new --help` or see the docs for the supported codes.
+language = {language}
+# Last volume you have read. Everything after it shows only numbers and file paths on
+# screen and in logs; details go to build/private/. Without it, nothing is restricted.
+# read_up_to = "vol03"
+# Copy each finished volume here (an existing file is archived, never overwritten).
+# output_dir = "../library"
+
+[engine]
+# Diffusion steps: plain text, narrator, and tense or intense passages.
+# steps = 10
+# narrator_steps = 16
+# tense_steps = 25
+# Guidance strength.
+# cfg = 2.0
+# Seeds tried for each line, then the fallback seeds if all of them fall under the threshold.
+# seeds = [42, 7, 3]
+# fallback_seeds = [11, 23, 57]
+# Lines synthesised at once. Lower it if the engine stalls.
+# max_sequences = 6
+
+# Exceptions for one volume; any [engine] key may be repeated here.
+#   [engine.volumes."vol02"]
+#   steps = 16
+
+[gpu]
+# File shared by every tool that uses the GPU, so that only one job runs at a time.
+# lock_file = "gpu.lock"
+# Pause generation while one of these programs runs (off by default).
+# pause_for_games = false
+# games = ["game.exe"]
+"""
+
+_GITIGNORE = """\
+# Everything under build/ can be recomputed.
+build/
+# Voice references and source books are yours; keep them out of any public repository.
+voices/
+source/
+"""
+
+_DECISIONS = """\
+# Decisions
+
+Choices that are settled. Agents read this file and never ask these questions again.
+Add one line per decision, with the date.
+"""
+
+_LISTENING = """\
+# Listening notes
+
+Rules learned from listening, one per line. A rule for this work goes here; a rule that
+holds for a whole language or for the engine should become a change to the repository.
+"""
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def write_new_project(
+    root: str | os.PathLike[str], *, title: str, language: str, author: str = ""
+) -> Path:
+    """Create the folder layout of a new work. Refuses a non-empty existing folder."""
+    folder = Path(root)
+    if language not in LANGUAGES:
+        raise ConfigError(
+            f"language {_short(language)} is not supported; expected one of: {describe_languages()}"
+        )
+    if not title.strip():
+        raise ConfigError("title must not be empty")
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise ConfigError(f"{folder} exists and is not empty; choose a new or empty folder")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / CONFIG_NAME).write_text(
+        _TEMPLATE.format(
+            title=_toml_string(title.strip()),
+            author=_toml_string(author.strip()),
+            language=_toml_string(language),
+        ),
+        encoding="utf-8",
+    )
+    (folder / ".gitignore").write_text(_GITIGNORE, encoding="utf-8")
+    (folder / "decisions.md").write_text(_DECISIONS, encoding="utf-8")
+    (folder / "listening.md").write_text(_LISTENING, encoding="utf-8")
+    for name in ("text", "annotations", "voices", "source"):
+        (folder / name).mkdir()
+    for name in ("text", "annotations"):
+        (folder / name / ".gitkeep").write_text("", encoding="utf-8")
+    return folder
+
+
+# -- command -------------------------------------------------------------------------------
+
+
+def _run_new(args: argparse.Namespace) -> int:
+    folder = write_new_project(
+        args.folder, title=args.title, language=args.language, author=args.author
+    )
+    print(f"Created {folder / CONFIG_NAME}")
+    print("Next: put the source book in source/, then edit project.toml if needed.")
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast new``."""
+    parser = subparsers.add_parser("new", help="create the folder of a new work")
+    parser.add_argument("folder", help="folder to create (must not exist or be empty)")
+    parser.add_argument("--title", required=True)
+    parser.add_argument(
+        "--language",
+        required=True,
+        help="language code, one of: " + ", ".join(sorted(LANGUAGES)),
+    )
+    parser.add_argument("--author", default="")
+    parser.set_defaults(handler=_run_new)
