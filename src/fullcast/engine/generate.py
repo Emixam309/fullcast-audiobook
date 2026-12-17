@@ -1,0 +1,263 @@
+"""``fullcast generate <vol> [chapters] [--voices A,B] [--rehash]``: make the missing takes.
+
+1. The plan of the chapters (every need of the volume checked first, ``engine.commands``).
+2. What is missing: one take per key, not stored whole (``engine.cache``). Nothing missing:
+   nothing starts, not even a container.
+3. One worker session for the whole volume (``session.WorkerSession``): every line, all its
+   seeds, judged in the worker; the best take of each line stored under its key before its
+   result comes back. A line's verdicts go to the event log (``quality.report``) and feed
+   the safety stop, over every step group.
+4. A summary: lines kept under the threshold, refusals by reason, seconds of audio, time,
+   speed.
+
+An interrupted run (Ctrl+C, ``fullcast stop``, a crash) loses only the lines in progress:
+the next run makes what is still missing. ``fullcast pause`` frees the GPU and waits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.annotation.model import NARRATOR
+from fullcast.casting.cast import Cast
+from fullcast.engine import cache
+from fullcast.engine.commands import plan_volume, volume_chapters
+from fullcast.engine.settings import PlanSettings
+from fullcast.engine.take import Take
+from fullcast.events import EventLog
+from fullcast.languages import get_language
+from fullcast.project import Project
+from fullcast.quality.report import record_take
+from fullcast.quality.verdict import SafetyStop
+from fullcast.spoilers import FullcastError
+from fullcast.worker import protocol
+
+SessionFactory = Callable[..., AbstractContextManager[Any]]
+
+
+class GenerateError(FullcastError):
+    pass
+
+
+@dataclass
+class Summary:
+    """What one run made. Numbers and reason codes only: safe for any volume."""
+
+    planned: int = 0  # distinct takes of the chapters asked
+    missing: int = 0  # of those, not made before this run
+    made: int = 0
+    below_threshold: int = 0
+    tags_alone: int = 0
+    tries: int = 0
+    audio_s: float = 0.0
+    wall_s: float = 0.0
+    refusals: Counter = field(default_factory=Counter)
+    errors: Counter = field(default_factory=Counter)
+
+    def lines(self) -> list[str]:
+        out = [
+            f"{self.made} of {self.missing} missing takes made ({self.planned} in the plan); "
+            f"{self.below_threshold} kept under the threshold"
+        ]
+        if self.made:
+            minutes = self.wall_s / 60
+            out.append(
+                f"{self.audio_s:.0f} s of audio in {self.wall_s:.0f} s "
+                f"({self.audio_s / max(self.wall_s, 1e-9):.2f} s of audio per second, "
+                f"{self.made / max(minutes, 1e-9):.1f} takes per minute, "
+                f"{self.tries / self.made:.2f} tries per take)"
+            )
+        if self.tags_alone:
+            out.append(f"{self.tags_alone} speech tags spoken alone (their carrier never cut)")
+        if self.refusals:
+            shown = ", ".join(f"{code} {n}" for code, n in self.refusals.most_common())
+            out.append(f"refused tries: {shown}")
+        if self.errors:
+            shown = ", ".join(f"{code} {n}" for code, n in self.errors.most_common())
+            out.append(f"failed takes: {shown}")
+        return out
+
+
+def chapter_names(project: Project, volume: str, asked: Iterable[str]) -> list[str] | None:
+    """The annotated chapters matching ``asked`` (``3`` finds ``03``); None: all."""
+    asked = list(asked)
+    if not asked:
+        return None
+    known = volume_chapters(project, volume)
+    out = []
+    for value in asked:
+        found = [c for c in known if c == value or (value.isdigit() and int(c) == int(value))]
+        if not found:
+            raise GenerateError(
+                "{where}: no annotated chapter {chapter}", where=Path(volume), volume=volume,
+                chapter=int(value) if value.isdigit() else -1, project=project,
+            )  # fmt: skip
+        out += [c for c in found if c not in out]
+    return out
+
+
+def worker_take(take: Take, settings: PlanSettings) -> protocol.Take:
+    return protocol.Take(
+        id=take.key,
+        text=take.text,
+        output=(cache.TAKES_DIR / f"{take.key}.wav").as_posix(),
+        reference=take.ref,
+        reference_text=take.ref_text,
+        seeds=tuple(settings.seeds),
+        steps=take.steps,
+        cfg=take.cfg,
+        lora=take.lora,
+        fallback_seeds=tuple(settings.fallback_seeds),
+        retake=take.retake,
+        original=take.original,
+        carrier=take.carrier,
+        tag_text=take.tag_text,
+        is_shout=take.is_shout,
+        voice=take.voice,
+        voice_peaks=take.voice != NARRATOR,
+        ref_sha=take.ref_sha,
+        lora_sha=take.lora_sha,
+    )
+
+
+def _volume_files(project: Project, volume: str, takes: list[Take]) -> tuple[dict, list, list]:
+    """Each voice's references (drift check), the volume's LoRA folders, outside paths."""
+    cast = Cast.load(project, volume)
+    root = Path(project.root)
+    voices: dict[str, list[Path]] = {}
+    for name in sorted({t.voice for t in takes}):
+        voice = cast.voices.get(name)
+        files = [cast.ref_path(r) for r in voice.refs.values()] if voice else []
+        voices[name] = sorted(set(files))
+    loras = sorted({t.lora for t in takes if t.lora})
+    paths = [root / p for p in loras] + [root / t.ref for t in takes]
+    outside = sorted({p.resolve() for p in paths if not p.resolve().is_relative_to(root.resolve())})
+    return voices, loras, outside
+
+
+def generate(
+    project: Project,
+    volume: str,
+    chapters: Iterable[str] = (),
+    voices: Iterable[str] = (),
+    *,
+    rehash: bool = False,
+    session: SessionFactory | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    summary: Summary | None = None,
+) -> Summary:
+    """Make the missing takes of ``volume`` (module docstring). ``session(project, volume,
+    outside=...)`` opens the worker session (``WorkerSession`` by default). ``summary`` is
+    filled as takes come, so that it holds what was made when the run stops on an error."""
+    plans = plan_volume(project, volume, chapter_names(project, volume, chapters), rehash=rehash)
+    takes = [t for plan in plans for t in plan]
+    wanted = set(voices)
+    if wanted:
+        unknown = wanted - {t.voice for t in takes}
+        if unknown:
+            raise GenerateError(
+                "{where}: {count} voice(s) asked have no take in these chapters",
+                {"voices": sorted(unknown)}, where=Path(volume), volume=volume,
+                project=project, count=len(unknown),
+            )  # fmt: skip
+        takes = [t for t in takes if t.voice in wanted]
+    summary = summary if summary is not None else Summary()
+    summary.planned = len({t.key for t in takes})
+    todo = cache.missing_takes(project.root, takes)
+    summary.missing = len(todo)
+    if not todo:
+        return summary
+    settings = PlanSettings.for_volume(project, volume)
+    language = get_language(project.language)
+    every = [t for plan in plans for t in plan]
+    voice_files, _, outside = _volume_files(project, volume, todo)
+    _, loras, outside_all = _volume_files(project, volume, every)
+    sources = {t.key: t for t in todo}
+    events = EventLog(project)
+    safety = SafetyStop()
+    events.emit("generate_start", volume=volume, takes=len(todo))
+    if session is None:
+        from fullcast.session import WorkerSession
+
+        session = WorkerSession
+    started = clock()
+    try:
+        with session(project, volume, outside=outside_all) as worker:
+            results = worker.synthesize(
+                [worker_take(t, settings) for t in todo],
+                language=language.code, voices=voice_files, loras=loras,
+            )  # fmt: skip
+            for result in results:
+                take = sources[result.item]
+                if not result.ok:
+                    summary.errors[result.error_code or "failed"] += 1
+                    events.emit("take_failed", volume=volume, code=spoilers.Label(
+                        result.error_code or "failed"), details=result.error)  # fmt: skip
+                    continue
+                _count(summary, result.data)
+                record_take(events, volume, result.data.tries, result.data.verdict)
+                words = len(language.tokens(take.original))
+                if safety.add_line(result.data.verdict, words, take.voice, bool(take.carrier)):
+                    raise safety.error(volume, project)
+    finally:
+        summary.wall_s = round(clock() - started, 1)
+        events.emit(
+            "generate_end", volume=volume, made=summary.made, errors=sum(summary.errors.values()),
+            seconds=summary.wall_s, audio_seconds=round(summary.audio_s, 1),
+        )  # fmt: skip
+    return summary
+
+
+def _count(summary: Summary, output: protocol.TakeOutput) -> None:
+    summary.made += 1
+    summary.tries += output.attempts
+    summary.audio_s += output.duration_s
+    summary.tags_alone += output.tag_alone
+    if output.verdict is not None and not output.verdict.accepted:
+        summary.below_threshold += 1
+    for verdict in output.tries:
+        for reason in verdict.refusals:
+            summary.refusals[reason.code] += 1
+
+
+def _run(args: argparse.Namespace) -> int:
+    project = Project.load(args.project) if args.project else Project.find()
+    voices = [v.strip() for v in (args.voices or "").split(",") if v.strip()]
+    summary = Summary()
+    try:
+        generate(project, args.volume, args.chapters, voices, rehash=args.rehash, summary=summary)
+    except KeyboardInterrupt:
+        print("interrupted: the takes already made are kept; run the same command to go on")
+        raise
+    finally:
+        if summary.missing:
+            for line in summary.lines():
+                print(line)
+    if not summary.missing:
+        print(f"{args.volume}: nothing to make ({summary.planned} takes, all made)")
+    if summary.errors:
+        print(
+            f"error: {sum(summary.errors.values())} takes failed; their messages are in the "
+            "event log (fullcast status); fix the cause and run the same command again"
+        )
+        return 1
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast generate``."""
+    parser = subparsers.add_parser("generate", help="make the missing takes of a volume")
+    parser.add_argument("volume", help="volume name, e.g. vol03")
+    parser.add_argument("chapters", nargs="*", help="chapter numbers (default: all)")
+    parser.add_argument("--voices", help="only these voices, comma-separated")
+    parser.add_argument("--project", help="project folder (default: found from here)")
+    parser.add_argument("--rehash", action="store_true", help="read every reference and LoRA again")
+    parser.set_defaults(handler=_run)
