@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from fullcast import spoilers
 from fullcast.project import Project
+from fullcast.quality.report import format_takes, summarize_takes
 from fullcast.spoilers import Label, atomic_write_text, check_label, is_label, public_path
 
 Control = Literal["run", "pause", "stop"]
@@ -215,8 +216,11 @@ def _shown(value: object, valid: Any) -> str:
     return str(value) if valid(value) else UNKNOWN
 
 
-def _event_summary(project: Project, volume: str | None) -> dict[str, Any]:
-    events = [e for e in read_events(project) if volume is None or e.get("volume") == volume]
+def _volume_events(project: Project, volume: str | None) -> list[dict[str, Any]]:
+    return [e for e in read_events(project) if volume is None or e.get("volume") == volume]
+
+
+def _event_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "count": len(events),
         "errors": sum(1 for e in events if e.get("kind") == "error"),
@@ -230,6 +234,7 @@ def collect_status(project: Project, volume: str | None = None) -> dict[str, Any
     if volume is not None and status is not None and status.volume != volume:
         status = None
     names = project.volumes() if volume is None else [volume]
+    events = _volume_events(project, volume)
     return {
         "project": {
             "title": project.title,
@@ -240,7 +245,8 @@ def collect_status(project: Project, volume: str | None = None) -> dict[str, Any
         "control": read_control(project),
         "volumes": [{"name": n, "restricted": project.is_restricted(n)} for n in names],
         "status": asdict(status) if status else None,
-        "events": _event_summary(project, volume),
+        "events": _event_summary(events),
+        "takes": summarize_takes(events),
     }
 
 
@@ -269,6 +275,8 @@ def format_status(data: Mapping[str, Any]) -> str:
         )
     events = data["events"]
     noun = "error" if events["errors"] == 1 else "errors"
+    if data.get("takes"):
+        lines.append(format_takes(data["takes"]))
     lines.append(f"Log: {events['count']} events, {events['errors']} {noun}")
     if events["last_kind"]:
         lines.append(f"Last event: {events['last_kind']} at {events['last_at']}")

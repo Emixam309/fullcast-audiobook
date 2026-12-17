@@ -1,0 +1,176 @@
+"""Judging a take in order, with scripted Whisper and ECAPA stand-ins."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from sounds import NumpyPitch, fade_out, noise, silence, sound, tone
+
+from fullcast.languages import get_language
+from fullcast.quality.judge import judge
+from fullcast.quality.signal import Pitch, Sound
+from fullcast.quality.take_check import VoiceProfile, check_take, seconds_per_letter
+from fullcast.quality.transcript import LanguageProbability, Transcript, Word
+
+EN = get_language("en")
+PITCH = NumpyPitch()
+
+
+@dataclass
+class Line:
+    text: str = "The old lighthouse kept blinking."
+    original: str = "The old lighthouse kept blinking."
+    carrier: str = ""
+    tag_text: str = ""
+    is_shout: bool = False
+    key: str = "k1"
+
+
+class Models:
+    """Answers transcriptions in order, the last one again and again; records each call."""
+
+    def __init__(self, *answers: Transcript, embedding=None) -> None:
+        self.answers = list(answers)
+        self.heard: list[tuple[Sound, bool]] = []
+        self.embedding = embedding
+
+    def transcribe(self, sound, language, *, word_timestamps=True, detect_language=False):
+        self.heard.append((sound, detect_language))
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def embed(self, clips, rate):
+        return [self.embedding for _ in clips]
+
+
+def said(text: str, *times: tuple[float, float], **probs: float) -> Transcript:
+    words = text.split()
+    timed = tuple(Word(w, *t, 0.9) for w, t in zip(words, times, strict=False)) if times else ()
+    probs_ = tuple(LanguageProbability(k, v) for k, v in probs.items())
+    return Transcript(" " + text, "en", timed, probs_)
+
+
+CLEAN = sound(silence(0.4), fade_out(tone(1.6), 0.3), silence(0.5))
+
+
+def test_a_take_is_trimmed_then_transcribed_once():
+    heard = said("The old lighthouse kept blinking.", en=0.95)
+    models = Models(heard)
+    judged = judge(CLEAN, Line(), EN, models, tracker=PITCH)
+    assert len(models.heard) == 1
+    trimmed, detect = models.heard[0]
+    assert trimmed.seconds < CLEAN.seconds - 0.5 and detect
+    assert judged.audio is trimmed and judged.transcript is heard
+    assert judged.verdict.score == 1.0 and judged.verdict.reasons == ()
+
+
+def test_an_end_cut_mid_syllable_is_judged_on_the_raw_take():
+    # the fade of the edge trim would hide it
+    cut_short = sound(silence(0.4), tone(1.6))
+    judged = judge(cut_short, Line(), EN, Models(said("The old lighthouse kept blinking.")),
+                   tracker=PITCH)  # fmt: skip
+    assert "cut_end" in judged.verdict.codes
+    assert abs(judged.audio.samples[-1]) < 1e-3  # the kept take is faded
+
+
+def test_language_is_detected_only_for_lines_of_three_words():
+    models = Models(said("Ha ha!"))
+    judge(CLEAN, Line(text="Ha ha!", original="Ha ha!"), EN, models, tracker=PITCH)
+    assert models.heard[0][1] is False
+
+
+def test_noise_before_the_speech_is_reported_with_its_length():
+    noisy = sound(silence(0.1), noise(0.4), silence(0.6), fade_out(tone(1.5), 0.3), silence(0.2))
+    judged = judge(noisy, Line(), EN, Models(said("The old lighthouse kept blinking.")),
+                   tracker=PITCH)  # fmt: skip
+    assert judged.verdict.score == 0.6 and "noise_onset" in judged.verdict.codes
+
+
+def test_pitch_is_checked_against_the_voice_reference():
+    high = sound(silence(0.3), fade_out(tone(1.5, hz=300), 0.3), silence(0.3))
+    voice = VoiceProfile(pitch=Pitch(200.0, 200.0, 220.0, 50))
+    judged = judge(high, Line(), EN, Models(said("The old lighthouse kept blinking.")),
+                   voice=voice, tracker=PITCH)  # fmt: skip
+    assert "pitch_high" in judged.verdict.codes
+    shout = judge(high, Line(is_shout=True), EN, Models(said("The old lighthouse kept blinking.")),
+                  voice=voice, tracker=PITCH)  # fmt: skip
+    assert "pitch_high" not in shout.verdict.codes
+
+
+def test_a_voice_far_from_its_references_is_refused():
+    voice = VoiceProfile(centre=np.array([1.0, 0.0]))
+    models = Models(said("The old lighthouse kept blinking."), embedding=np.array([0.2, 1.0]))
+    judged = judge(CLEAN, Line(), EN, models, voice=voice, tracker=PITCH)
+    assert {"voice_drift", "voice_drift_window"} <= set(judged.verdict.codes)
+    near = Models(said("The old lighthouse kept blinking."), embedding=np.array([1.0, 0.1]))
+    assert judge(CLEAN, Line(), EN, near, voice=voice, tracker=PITCH).verdict.accepted
+
+
+def test_runaway_interjection_goes_below_everything():
+    runaway = sound(silence(0.1), fade_out(tone(4.8), 0.3), silence(0.1))
+    judged = judge(runaway, Line(text="Hmm.", original="Hmm."), EN, Models(said("")),
+                   tracker=PITCH)  # fmt: skip
+    assert judged.verdict.score == -0.5
+
+
+def test_slow_scripts_get_more_time_per_letter():
+    assert seconds_per_letter(get_language("fr")) == 0.2
+    assert seconds_per_letter(get_language("zh")) > 0.7
+
+
+# -- speech tags --------------------------------------------------------------------------------
+
+TAG = Line(
+    text="the gate was open, said Anna.",
+    original="the gate was open, said Anna.",
+    carrier="the gate was open",
+    tag_text="said Anna.",
+)
+TAG_TAKE = sound(silence(0.1), tone(0.8, hz=180), silence(0.25), fade_out(tone(0.6, hz=220), 0.2),
+                 silence(0.3))  # fmt: skip
+WHOLE = said("the gate was open, said Anna.", (0.1, 0.25), (0.25, 0.45), (0.45, 0.6), (0.6, 0.9),
+             (1.15, 1.4), (1.4, 1.75), en=0.9)  # fmt: skip
+
+
+def test_a_tag_is_judged_with_its_line_then_cut_and_transcribed_alone():
+    alone = said("said Anna.", (0.04, 0.3), (0.3, 0.6))
+    models = Models(WHOLE, alone)
+    judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
+    assert [s.seconds for s, _ in models.heard][0] == TAG_TAKE.seconds  # whole, line included
+    assert models.heard[0][1] is True and models.heard[1][1] is False
+    assert judged.audio.seconds < 0.8 and judged.transcript is alone
+    assert judged.verdict.accepted and judged.verdict.reasons == ()
+
+
+def test_end_of_the_line_left_in_front_is_cut_off_and_checked_again():
+    residue = said("open, said Anna.", (0.0, 0.1), (0.25, 0.4), (0.4, 0.7))
+    models = Models(WHOLE, residue, said("said Anna.", (0.0, 0.25), (0.25, 0.5)))
+    # make the first cut start inside the line's last word: Whisper ended "open" too early
+    early = said("the gate was open, said Anna.", (0.1, 0.25), (0.25, 0.45), (0.45, 0.6),
+                 (0.6, 0.75), (1.15, 1.4), (1.4, 1.75), en=0.9)  # fmt: skip
+    models.answers[0] = early
+    judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
+    assert len(models.heard) == 3
+    assert judged.verdict.accepted, judged.verdict
+
+
+def test_a_tag_still_holding_its_line_is_refused():
+    still = said("the gate was open, said Anna.")
+    models = Models(WHOLE, still)
+    judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
+    assert "tag_carrier" in judged.verdict.codes and judged.verdict.score <= 0.5
+    assert len(models.heard) == 4  # every anchor was tried
+    assert judged.transcript is still and judged.audio.seconds < 0.8  # the first cut is kept
+
+
+def test_no_cut_keeps_the_take_whole_and_flags_it():
+    flat = sound(silence(0.1), fade_out(tone(1.8), 0.3), silence(0.2))
+    models = Models(said("mm", (0.1, 1.9)), said("the gate was open said anna"))
+    judged = judge(flat, TAG, EN, models, tracker=PITCH)
+    assert "tag_not_found" in judged.verdict.codes and judged.verdict.score <= 0.5
+    assert judged.audio.seconds > 1.7
+
+
+def test_check_take_alone_gives_the_verdict_without_cutting():
+    verdict = check_take(
+        CLEAN, said("The old lighthouse kept blinking."), Line(), EN, tracker=PITCH
+    )
+    assert verdict.accepted

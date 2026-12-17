@@ -66,6 +66,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+# Defined with the checks (host-safe, standard library only) and sent as they are.
+from fullcast.quality.transcript import Transcript, Word
+
 PROTOCOL_VERSION = 1
 
 HOST_TYPES = ("heartbeat", "request", "cancel", "release", "shutdown")
@@ -227,21 +230,7 @@ class TranscribeParams:
     files: tuple[str, ...]
     language: str | None = None
     word_timestamps: bool = True
-
-
-@dataclass(frozen=True)
-class Word:
-    text: str
-    start: float
-    end: float
-    probability: float
-
-
-@dataclass(frozen=True)
-class Transcript:
-    text: str
-    language: str
-    words: tuple[Word, ...] = ()
+    detect_language: bool = False  # also fill Transcript.language_probs
 
 
 @dataclass(frozen=True)
