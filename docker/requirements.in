@@ -1,0 +1,16 @@
+# Direct requirements of the engine image, on top of the base image (see base-image.txt).
+# Regenerate requirements.lock with: uv run python tools/lock_engine_requirements.py
+nano-vllm-voxcpm==2.0.4
+flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu12torch2.8cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
+faster-whisper==1.2.1
+# 18.1.0 (picked by faster-whisper) is yanked: double free when decoding some audio.
+av==18.1.1
+ctranslate2==4.8.2
+speechbrain==1.1.1
+librosa==0.11.0
+soundfile==0.14.0
+pyloudnorm==0.2.0
+transformers==5.17.0
+huggingface-hub==1.33.0
+# Declared by nano-vllm-voxcpm but unused on the VoxCPM2 path; 0.7 is the release built for torch 2.8.
+torchcodec==0.7.0
