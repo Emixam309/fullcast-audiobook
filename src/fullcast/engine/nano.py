@@ -1,0 +1,366 @@
+"""VoxCPM2 served by nano-vllm-voxcpm: the only module that imports the engine.
+
+Runs in the worker, in the engine image. The engine runs in its own process (spawned by
+nano-vllm); this module drives it from one asyncio loop on a thread of its own, and hands
+out each take as a ``concurrent.futures.Future``, so that the worker judges takes while the
+engine keeps generating.
+
+Every setting below comes from the tool this one replaces, where each avoided a measured
+crash, stall or leak; the comment on each names it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from collections.abc import Sequence
+from concurrent.futures import Future
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fullcast.engine.settings import (
+    ENGINE_IDENTITY,
+    ENGINE_MODEL_REVISION,
+    ENGINE_PACKAGE,
+    ENGINE_PACKAGE_VERSION,
+    ENGINE_PATCHES,
+)
+
+# Process-wide settings, set in the worker before the engine starts (the engine's process
+# inherits them). Never read from the user's environment: assigned, not defaulted.
+RUNTIME_ENV = {
+    # One inductor compile worker: the default (one per core) saturated a 24-thread desktop.
+    "TORCHINDUCTOR_COMPILE_THREADS": "1",
+    # No torch.compile: with references of many lengths the audio decoder recompiled for
+    # each new shape (9 takes in 4 minutes, host memory nearly exhausted; 17 a minute
+    # without).
+    "TORCH_COMPILE_DISABLE": "1",
+    # Takes of very different lengths fragmented the CUDA cache, which kept growing (15.1 GB
+    # instead of 14.4 GB over 64 varied sentences).
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+}
+
+IMAGE_DIR = Path("/opt/fullcast")
+# The engine reads this while sizing its KV cache: set for the reference encoder only.
+KV_BLOCKS_VARIABLE = "NANOVLLM_SERVERPOOL_NUM_KVCACHE_BLOCKS"
+
+
+@dataclass(frozen=True)
+class GenerationSettings:
+    """The synthesis engine, for a 16 GB card shared with a desktop and Whisper."""
+
+    # 0.75 overflowed into "shared GPU memory" (host RAM) once Whisper and the desktop were
+    # counted, and generation crawled; 0.6 leaves room for them.
+    gpu_memory_utilization: float = 0.6
+    # With the defaults (16384 / 4096) the warmup peak at 0.6 left nothing for the KV cache.
+    # Our sequences (reference up to 60 s + a few hundred characters) fit in these.
+    max_num_batched_tokens: int = 8192
+    max_model_len: int = 3072
+    # Sequences at a time come from the request (``[engine] max_sequences``, 6): 16 then 8
+    # ran out of KV cache with long references (endless evictions, GPU at 100 % and no
+    # output for 20 minutes); 4 is about 25 % slower.
+
+
+@dataclass(frozen=True)
+class EncoderSettings:
+    """A separate, tiny engine that only encodes references into latents.
+
+    Encoding a 30-60 s reference needs several GB of working memory. Inside the synthesis
+    engine (KV cache already reserved) three or four references spilled into host RAM, so
+    references are encoded first by this engine, which is stopped before synthesis starts.
+    """
+
+    kv_cache_blocks: int = 64
+    max_num_seqs: int = 1
+    max_num_batched_tokens: int = 4096
+    max_model_len: int = 4096
+    # 0.9 overflowed when the desktop already held part of the card.
+    gpu_memory_utilization: float = 0.6
+
+
+START_TIMEOUT = 900.0  # seconds for an engine to load (weights, warmup, graph capture)
+STOP_TIMEOUT = 30.0
+
+
+class IdentityError(RuntimeError):
+    """The image does not hold the engine the cache keys were made for."""
+
+
+def apply_runtime_env() -> None:
+    os.environ.update(RUNTIME_ENV)
+
+
+def _pins() -> Any:
+    import sys
+
+    if str(IMAGE_DIR) not in sys.path:
+        sys.path.append(str(IMAGE_DIR))
+    import pinned_models
+
+    return pinned_models
+
+
+def added_lines(patch: str) -> dict[str, list[str]]:
+    """The lines a unified diff adds, by target file (``b/`` stripped), blank ones left out."""
+    out: dict[str, list[str]] = {}
+    target = None
+    for line in patch.splitlines():
+        if line.startswith("+++ "):
+            name = line[4:].split("\t")[0].strip()
+            target = name[2:] if name.startswith("b/") else name
+            out.setdefault(target, [])
+        elif line.startswith("+") and target is not None and line[1:].strip():
+            out[target].append(line[1:].rstrip())
+    return out
+
+
+def identity_problems(revision: str, version: str, patches_dir: Path, site: Path) -> list[str]:
+    """What differs between the image and ``ENGINE_IDENTITY`` (empty: the same engine)."""
+    problems = []
+    if not revision.startswith(ENGINE_MODEL_REVISION):
+        problems.append(f"model revision {revision[:12]}, expected {ENGINE_MODEL_REVISION}")
+    if version != ENGINE_PACKAGE_VERSION:
+        problems.append(f"{ENGINE_PACKAGE} {version}, expected {ENGINE_PACKAGE_VERSION}")
+    for name in ENGINE_PATCHES:
+        path = patches_dir / f"{name}.patch"
+        if not path.is_file():
+            problems.append(f"patch {name} is not in the image")
+            continue
+        for target, lines in added_lines(path.read_text(encoding="utf-8")).items():
+            try:
+                text = {
+                    x.rstrip() for x in (site / target).read_text(encoding="utf-8").splitlines()
+                }
+            except OSError:
+                problems.append(f"patch {name}: {target} is missing")
+                continue
+            if not all(line in text for line in lines):
+                problems.append(f"patch {name} is not applied to {target}")
+    return problems
+
+
+def check_identity() -> None:
+    """Refuse to synthesize with another engine than the keys name (``ENGINE_IDENTITY``)."""
+    from importlib import metadata, util
+
+    pins = _pins()
+    spec = util.find_spec("nanovllm_voxcpm")
+    if spec is None or not spec.submodule_search_locations:
+        raise IdentityError(f"{ENGINE_PACKAGE} is not installed in this image")
+    site = Path(next(iter(spec.submodule_search_locations))).parent
+    problems = identity_problems(
+        pins.MODELS["voxcpm2"].revision,
+        metadata.version(ENGINE_PACKAGE),
+        IMAGE_DIR / "patches",
+        site,
+    )
+    if problems:
+        raise IdentityError(
+            f"the engine image is not the one the cache keys name ({ENGINE_IDENTITY}): "
+            + "; ".join(problems)
+            + ". Rebuild the image from this version's docker/ folder."
+        )
+
+
+def model_folder(cache: Path) -> str:
+    """The pinned VoxCPM2 snapshot in the model cache (downloaded once if missing)."""
+    from fullcast.worker.models import find_snapshot
+
+    pins = _pins()
+    model = pins.MODELS["voxcpm2"]
+    found = find_snapshot(cache, model.repo_id, model.revision)
+    return str(found) if found else pins.resolve("voxcpm2", cache)
+
+
+def lora_config(folders: Sequence[Path]) -> Any:
+    """One LoRA setting for every voice of the volume: slots for each, the largest rank,
+    every part and module any of them adapts."""
+    from nanovllm_voxcpm.models.voxcpm2.config import LoRAConfig
+
+    blocks = []
+    for folder in folders:
+        data = json.loads((folder / "lora_config.json").read_text(encoding="utf-8-sig"))
+        blocks.append(data.get("lora_config", data))
+
+    def union(name: str) -> list[str]:
+        out: list[str] = []
+        for block in blocks:
+            out += [m for m in block.get(name) or [] if m not in out]
+        return out
+
+    return LoRAConfig(
+        enable_lm=any(b.get("enable_lm") for b in blocks),
+        enable_dit=any(b.get("enable_dit") for b in blocks),
+        enable_proj=any(b.get("enable_proj") for b in blocks),
+        max_loras=len(blocks),
+        max_lora_rank=max(int(b["r"]) for b in blocks),
+        target_modules_lm=union("target_modules_lm"),
+        target_modules_dit=union("target_modules_dit"),
+        target_proj_modules=union("target_proj_modules"),
+    )
+
+
+@dataclass(frozen=True)
+class SpeechRequest:
+    """One take for the engine. ``reference_text`` None: timbre only (the reference's
+    sound without its words)."""
+
+    text: str
+    latents: bytes
+    reference_text: str | None
+    lora: str | None
+    seed: int
+    cfg: float
+
+
+class _Loop:
+    """An asyncio loop on a daemon thread of its own."""
+
+    def __init__(self, name: str) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, name=name, daemon=True)
+        self.thread.start()
+
+    def run(self, coroutine: Any, timeout: float | None = None) -> Any:
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout)
+
+    def submit(self, coroutine: Any) -> Future:
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+
+    def close(self) -> None:
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(5)
+
+
+class NanoEngine:
+    """A synthesis engine for one step count, sequence count and set of LoRA folders."""
+
+    def __init__(self, model_dir: str, steps: int, max_sequences: int,
+                 loras: Sequence[Path] = (),
+                 settings: GenerationSettings | None = None) -> None:  # fmt: skip
+        self.steps = steps
+        self.max_sequences = max_sequences
+        self.loras = {str(folder): f"lora{n}" for n, folder in enumerate(loras)}
+        self.sample_rate = 0
+        self._settings = settings or GenerationSettings()
+        self._model_dir = model_dir
+        self._server: Any = None
+        self._stopped = False
+        self._loop = _Loop("synthesis-engine")
+        try:
+            self._loop.run(self._start(list(loras)), START_TIMEOUT)
+        except BaseException:
+            self.stop()
+            raise
+
+    async def _start(self, loras: list[Path]) -> None:
+        from nanovllm_voxcpm import VoxCPM
+
+        s = self._settings
+        extra = {"lora_config": lora_config(loras)} if loras else {}
+        self._server = VoxCPM.from_pretrained(
+            model=self._model_dir,
+            inference_timesteps=self.steps,
+            max_num_seqs=self.max_sequences,
+            gpu_memory_utilization=s.gpu_memory_utilization,
+            max_num_batched_tokens=s.max_num_batched_tokens,
+            max_model_len=s.max_model_len,
+            devices=[0],
+            **extra,
+        )
+        await self._server.wait_for_ready()
+        info = await self._server.get_model_info()
+        self.sample_rate = int(info["output_sample_rate"] if isinstance(info, dict)
+                               else info.output_sample_rate)  # fmt: skip
+        for folder, name in self.loras.items():
+            await self._server.register_lora(name, folder)
+
+    def fits(self, steps: int, max_sequences: int, loras: Sequence[str]) -> bool:
+        """Whether this running engine serves a request with these settings."""
+        return (
+            self.alive
+            and steps == self.steps
+            and max_sequences == self.max_sequences
+            and set(loras) <= set(self.loras)
+        )
+
+    @property
+    def alive(self) -> bool:
+        if self._stopped or self._server is None:
+            return False
+        return all(server.process.is_alive() for server in self._server.servers)
+
+    def generate(self, request: SpeechRequest) -> Future:
+        """The take's samples (float32, ``sample_rate``), as a future; cancel it to drop it."""
+        return self._loop.submit(self._generate(request))
+
+    async def _generate(self, r: SpeechRequest) -> Any:
+        import numpy as np
+
+        if r.reference_text is None:
+            prompt: dict[str, Any] = {"ref_audio_latents": r.latents}
+        else:
+            prompt = {"prompt_latents": r.latents, "prompt_text": r.reference_text}
+        chunks = [
+            chunk
+            async for chunk in self._server.generate(
+                target_text=r.text,
+                cfg_value=r.cfg,
+                lora_name=self.loras[r.lora] if r.lora else None,
+                seed=r.seed,
+                **prompt,
+            )
+        ]
+        return np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
+
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        try:
+            if self._server is not None:
+                self._loop.run(self._server.stop(), STOP_TIMEOUT)
+        finally:
+            self._loop.close()
+
+
+def encode_references(model_dir: str, wavs: Sequence[Path], targets: Sequence[Path],
+                      settings: EncoderSettings | None = None) -> None:  # fmt: skip
+    """Encode each prepared reference into its latents file (atomic), with a small engine of
+    its own, stopped before returning."""
+    s = settings or EncoderSettings()
+
+    async def run() -> None:
+        from nanovllm_voxcpm import VoxCPM
+
+        os.environ[KV_BLOCKS_VARIABLE] = str(s.kv_cache_blocks)
+        try:
+            encoder = VoxCPM.from_pretrained(
+                model=model_dir,
+                max_num_seqs=s.max_num_seqs,
+                max_num_batched_tokens=s.max_num_batched_tokens,
+                max_model_len=s.max_model_len,
+                gpu_memory_utilization=s.gpu_memory_utilization,
+                devices=[0],  # no LoRA: the audio encoder has none
+            )
+        finally:
+            del os.environ[KV_BLOCKS_VARIABLE]
+        try:
+            await encoder.wait_for_ready()
+            for wav, target in zip(wavs, targets, strict=True):
+                latents = await encoder.encode_latents(wav.read_bytes(), "wav")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                temporary = target.with_name(target.name + ".part")
+                temporary.write_bytes(latents)
+                os.replace(temporary, target)
+        finally:
+            await encoder.stop()
+
+    loop = _Loop("reference-encoder")
+    try:
+        loop.run(run(), START_TIMEOUT)
+    finally:
+        loop.close()

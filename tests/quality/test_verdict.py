@@ -5,9 +5,7 @@ import random
 import pytest
 
 from fullcast.quality.verdict import (
-    BACKUP_SEEDS,
     REASONS,
-    SEEDS,
     THRESHOLD,
     Reason,
     SafetyStop,
@@ -15,6 +13,7 @@ from fullcast.quality.verdict import (
     Verdict,
     max_attempts,
     seed_for,
+    seed_order,
 )
 from fullcast.spoilers import is_label
 
@@ -63,14 +62,29 @@ def test_threshold_and_round_trip():
     assert Verdict.from_dict(verdict.to_dict()) == verdict
 
 
+SEEDS = (42, 7, 3)
+FALLBACK = (11, 23, 57)
+
+
 def test_backup_seeds_only_when_the_best_take_is_poor_but_not_silent():
     # three seeds, then three more when the best is between 0 and 0.5: an end cut or a
     # missed word on every take; not for an interjection Whisper scores 0
-    assert SEEDS == (42, 7, 3) and BACKUP_SEEDS == (11, 23, 57)
-    assert max_attempts(0.3) == 6 and max_attempts(0.5) == 6
-    assert max_attempts(0.0) == 3 and max_attempts(0.6) == 3 and max_attempts(-0.5) == 3
-    assert [seed_for(i, retake=0) for i in range(6)] == [42, 7, 3, 11, 23, 57]
-    assert seed_for(1, retake=2) == 2007
+    assert max_attempts(0.3, SEEDS, FALLBACK) == 6 and max_attempts(0.5, SEEDS, FALLBACK) == 6
+    assert max_attempts(0.0, SEEDS, FALLBACK) == 3 and max_attempts(0.6, SEEDS, FALLBACK) == 3
+    assert max_attempts(-0.5, SEEDS, FALLBACK) == 3
+    assert [seed_for(i, 0, SEEDS, FALLBACK) for i in range(6)] == [42, 7, 3, 11, 23, 57]
+    assert seed_for(1, 2, SEEDS, FALLBACK) == 2007
+
+
+def test_the_project_seeds_are_used_not_fixed_ones():
+    assert [seed_for(i, 0, (5, 6), (8,)) for i in range(3)] == [5, 6, 8]
+    assert max_attempts(0.2, (5, 6), (8,)) == 3 and max_attempts(0.9, (5, 6), (8,)) == 2
+
+
+def test_a_fallback_seed_already_tried_is_not_tried_twice():
+    # the old engine dropped fallback seeds already among the seeds, and capped the tries
+    assert seed_order((42, 11), (11, 23)) == (42, 11, 23)
+    assert max_attempts(0.3, (42, 11), (11, 23)) == 3
 
 
 def refused(code="cut_end"):

@@ -135,7 +135,7 @@ def takes(n: int, steps=(10,)) -> list[Take]:
             output=f"build/takes/t{i}.wav",
             reference="voices/ref.wav",
             reference_text="Reference words.",
-            seed=42,
+            seeds=(42,),
             steps=steps[i % len(steps)],
             cfg=2.0,
         )
@@ -169,6 +169,25 @@ def test_synthesize_groups_by_steps_in_one_container(harness, project):
     )
 
 
+def test_the_largest_group_goes_first_then_the_running_step_count(harness):
+    # a problem shows on the bulk first; the next request reuses the engine still running
+    with harness.session() as session:
+        list(session.synthesize(takes(5, steps=(10, 16, 16, 10, 16))))
+        list(session.synthesize(takes(4, steps=(16, 10, 16, 16))))  # 10 runs: it goes first
+    assert [r["params"]["engine"]["steps"] for r in harness.requests()] == [16, 10, 10, 16]
+
+
+def test_voices_and_the_volume_loras_reach_the_worker_as_worker_paths(harness, project):
+    (project.root / "loras" / "a").mkdir(parents=True)
+    with harness.session() as session:
+        list(session.synthesize(takes(1), language="fr", voices={"Ilse": ["voices/ref.wav"]},
+                                loras=[project.root / "loras" / "a"]))  # fmt: skip
+    (request,) = harness.requests()
+    assert request["params"]["language"] == "fr"
+    assert request["params"]["voices"] == [{"name": "Ilse", "references": ["voices/ref.wav"]}]
+    assert request["params"]["engine"]["loras"] == ["loras/a"]
+
+
 def test_one_worker_serves_every_op(harness):
     with harness.session() as session:
         assert len(list(session.synthesize(takes(2)))) == 2
@@ -197,9 +216,9 @@ def test_real_worker_loop_says_not_implemented(project, harness):
     launcher = ProcessLauncher([sys.executable, "-m", "fullcast.worker.main"], project.root)
     session = WorkerSession(project, "vol01", launcher=launcher, lock=harness.lock(), timings=FAST)
     with session:
-        with pytest.raises(WorkerRequestError) as caught:
+        with pytest.raises(WorkerRequestError) as caught:  # not the engine image
             list(session.synthesize(takes(1)))
-        assert caught.value.code == "not_implemented"
+        assert caught.value.code == "failed"
         (missing,) = session.transcribe(["a.wav"])  # the real op, on a file not there
         assert missing.error_code == "missing_file"
         assert session.probe(megabytes=1, use_gpu=False).device == "cpu"
@@ -430,10 +449,10 @@ def test_outside_folders_are_mounted_and_outputs_stay_inside(harness, project, t
     (outside / "ref.wav").write_bytes(b"x")
     with harness.session() as session:
         assert len(list(session.synthesize(takes(1)))) == 1
-        take = Take("x", "Hi.", "build/x.wav", str(outside / "ref.wav"), None, 1, 10, 2.0)
+        take = Take("x", "Hi.", "build/x.wav", str(outside / "ref.wav"), None, (1,), 10, 2.0)
         assert len(list(session.synthesize([take]))) == 1
         with pytest.raises(SessionMisuse):
-            bad = Take("y", "Hi.", str(tmp_path / "y.wav"), "voices/ref.wav", None, 1, 10, 2.0)
+            bad = Take("y", "Hi.", str(tmp_path / "y.wav"), "voices/ref.wav", None, (1,), 10, 2.0)
             list(session.synthesize([bad]))
     second = harness.requests()[1]["params"]["takes"][0]
     assert second["reference"] == (outside / "ref.wav").as_posix()
@@ -470,7 +489,7 @@ timings = Timings(heartbeat_interval=0.2, worker_heartbeat_timeout=3, tick=0.02)
 lock = GpuLock(lock / "gpu.lock", lock / "queue", poll=0.02)
 with WorkerSession(Project.load(root), "vol01", launcher=launcher, lock=lock, timings=timings) as s:
     for r in s.synthesize(
-        [Take(f"t{i}", "x", f"build/t{i}.wav", "r.wav", None, 1, 10, 2.0) for i in range(100)]
+        [Take(f"t{i}", "x", f"build/t{i}.wav", "r.wav", None, (1,), 10, 2.0) for i in range(100)]
     ):
         print(r.item, flush=True)
 """
@@ -729,12 +748,12 @@ def test_outside_files_are_mounted_one_by_one(harness, project, tmp_path):
     voices.mkdir()
     (voices / "ref.wav").write_bytes(b"x")
     (voices / "lora").mkdir()
-    take = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, 1, 10, 2.0,
+    take = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, (1,), 10, 2.0,
                 lora=str(voices / "lora"))  # fmt: skip
     with harness.session() as session:
         assert len(list(session.synthesize([take]))) == 1
         assert session._external == [voices / "ref.wav", voices / "lora"]
-        missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, 1, 10, 2.0)
+        missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, (1,), 10, 2.0)
         assert [r.error_code for r in session.synthesize([missing])] == ["missing_file"]
         assert session._external == [voices / "ref.wav", voices / "lora"]
 
@@ -788,9 +807,9 @@ def test_a_missing_outside_file_fails_its_item_only(harness, project, tmp_path):
     voices = tmp_path / "voices-elsewhere"
     voices.mkdir()
     (voices / "ref.wav").write_bytes(b"x")
-    good = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, 1, 10, 2.0)
-    missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, 1, 10, 2.0)
-    no_lora = Take("z", "Hi.", "build/z.wav", "voices/ref.wav", None, 1, 10, 2.0,
+    good = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, (1,), 10, 2.0)
+    missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, (1,), 10, 2.0)
+    no_lora = Take("z", "Hi.", "build/z.wav", "voices/ref.wav", None, (1,), 10, 2.0,
                    lora=str(voices / "no-lora"))  # fmt: skip
     with harness.session() as session:
         results = {r.item: r for r in session.synthesize([good, missing, no_lora])}
@@ -810,9 +829,9 @@ def test_outside_files_given_at_start_never_restart_the_worker(harness, project,
         (voices / name).write_bytes(b"x")
     outside = [voices / "a.wav", voices / "b.wav", voices / "lora", voices / "later.wav"]
     with harness.session(outside=outside) as session:
-        first = Take("x", "Hi.", "build/x.wav", str(voices / "a.wav"), None, 1, 10, 2.0)
+        first = Take("x", "Hi.", "build/x.wav", str(voices / "a.wav"), None, (1,), 10, 2.0)
         assert [r.ok for r in session.synthesize([first])] == [True]
-        second = Take("y", "Hi.", "build/y.wav", str(voices / "b.wav"), None, 1, 10, 2.0,
+        second = Take("y", "Hi.", "build/y.wav", str(voices / "b.wav"), None, (1,), 10, 2.0,
                       lora=str(voices / "lora"))  # fmt: skip
         assert [r.ok for r in session.synthesize([second])] == [True]
         assert [r.ok for r in session.transcribe([voices / "a.wav"])] == [True]

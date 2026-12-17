@@ -85,16 +85,23 @@ def test_check_ops_fail_a_missing_file_alone_and_the_worker_goes_on(worker, op):
     worker.until("bye")
 
 
-@pytest.mark.parametrize("op", ["synthesize", "align_text"])
-def test_gpu_ops_answer_not_implemented_and_the_worker_goes_on(worker, op):
+def test_gpu_ops_answer_not_implemented_and_the_worker_goes_on(worker):
     worker.until("ready")
-    params = {
-        "synthesize": {"engine": {"steps": 10, "max_sequences": 6}, "takes": []},
-        "align_text": {"items": []},
-    }[op]
-    worker.send("request", id="r1", op=op, params=params)
+    worker.send("request", id="r1", op="align_text", params={"items": []})
     error, _ = worker.until("error")
     assert (error["id"], error["code"]) == ("r1", "not_implemented")
+    worker.send("shutdown")
+    worker.until("bye")
+    assert worker.proc.wait(10) == 0
+
+
+def test_synthesis_outside_the_engine_image_is_refused_and_the_worker_goes_on(worker):
+    # the engine identity is checked before anything is made: never a take of another engine
+    worker.until("ready")
+    params = {"engine": {"steps": 10, "max_sequences": 6}, "takes": []}
+    worker.send("request", id="r1", op="synthesize", params=params)
+    error, _ = worker.until("error")
+    assert (error["id"], error["code"]) == ("r1", "failed")
     worker.send("shutdown")
     worker.until("bye")
     assert worker.proc.wait(10) == 0

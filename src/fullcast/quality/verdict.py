@@ -108,7 +108,8 @@ REASONS: dict[str, ReasonInfo] = {
     "tag_not_found": ReasonInfo(
         0.5,
         "count",
-        "no cut between the line and its speech tag was found; the take is kept whole",
+        "no cut between the line and its speech tag was found; when no take of the line "
+        "cuts, the tag is spoken alone, without its carrier",
     ),
     "tag_carrier": ReasonInfo(
         0.5,
@@ -224,21 +225,31 @@ class Scorer:
 
 # -- seeds and the best take ---------------------------------------------------------------
 
-SEEDS = (42, 7, 3)
-# When the three takes all have their end cut or a word missed (best score above 0, at most
-# 0.5: a sentence missing its last word was kept as the least bad), three more. Not for an
-# interjection, which Whisper scores 0 whatever the take.
-BACKUP_SEEDS = (11, 23, 57)
+# The seeds come from the project (``[engine] seeds`` and ``fallback_seeds``, read into the
+# plan's settings), never from constants here: the cache key holds them.
 
 
-def max_attempts(best_score: float) -> int:
-    """How many takes a line gets, given the best score so far."""
-    return len(SEEDS) + (len(BACKUP_SEEDS) if 0 < best_score <= 0.5 else 0)
+def seed_order(seeds: Sequence[int], fallback_seeds: Sequence[int]) -> tuple[int, ...]:
+    """Every seed a line may try, in order: the seeds, then the fallback seeds not already
+    among them."""
+    return tuple(seeds) + tuple(s for s in fallback_seeds if s not in seeds)
 
 
-def seed_for(attempt: int, retake: int = 0) -> int:
-    """Seed of attempt ``attempt`` (0-based); a retake asked after listening shifts them all."""
-    return (SEEDS + BACKUP_SEEDS)[attempt] + 1000 * retake
+def max_attempts(best_score: float, seeds: Sequence[int], fallback_seeds: Sequence[int]) -> int:
+    """How many takes a line gets, given the best score so far.
+
+    When every take so far has its end cut or a word missed (best score above 0, at most
+    0.5: a sentence missing its last word was kept as the least bad), the fallback seeds
+    too. Not for an interjection, which Whisper scores 0 whatever the take.
+    """
+    extra = len(fallback_seeds) if 0 < best_score <= 0.5 else 0
+    return min(len(seed_order(seeds, fallback_seeds)), len(seeds) + extra)
+
+
+def seed_for(attempt: int, retake: int, seeds: Sequence[int], fallback_seeds: Sequence[int]) -> int:
+    """Seed of attempt ``attempt`` (0-based); a retake asked after listening shifts them all
+    by 1000."""
+    return seed_order(seeds, fallback_seeds)[attempt] + 1000 * retake
 
 
 def carrier_unusable(verdicts: Sequence[Verdict]) -> bool:

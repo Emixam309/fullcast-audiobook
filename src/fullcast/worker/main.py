@@ -3,7 +3,7 @@
 Messages are described in ``fullcast.worker.protocol``. This module only needs the standard
 library at import time; each op imports its GPU libraries when it first runs.
 
-Rules every engine follows (Tasks 11 and 12 add the real ones):
+Rules every engine follows:
 
 - The worker's own process never initialises CUDA. Every model lives in a child process (an
   "engine") registered with ``Worker.add_engine``; ``release`` stops them all, so the GPU
@@ -166,9 +166,23 @@ def embed(ctx: RequestContext, params: Any) -> None:
     checks.embed(ctx, params)
 
 
+_BACKENDS: list[Any] = []  # the engine image, set up once per worker
+
+
+def synthesize(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import synthesis
+
+    if not _BACKENDS:
+        _BACKENDS.append(synthesis.NanoBackend())
+    try:
+        synthesis.synthesize(ctx, params, _BACKENDS[0])
+    except synthesis.OpFailed as exc:
+        raise OpError("failed", str(exc)) from None
+
+
 def default_handlers() -> dict[str, Handler]:
     return {
-        "synthesize": not_implemented,
+        "synthesize": synthesize,
         "transcribe": transcribe,
         "align_text": not_implemented,
         "embed": embed,
@@ -216,13 +230,20 @@ class Worker:
         with self._engines_lock:
             self._engines.append(engine)
 
-    def engine(self, name: str, start: Callable[[], Engine]) -> Any:
-        """The running engine called ``name``, started with ``start`` if there is none or if
-        it died (an engine with ``alive`` False is stopped and replaced). One start at a time."""
+    def engine(
+        self, name: str, start: Callable[[], Engine], reuse: Callable[[Any], bool] | None = None
+    ) -> Any:
+        """The running engine called ``name``, started with ``start`` if there is none, if it
+        died (an engine with ``alive`` False), or if ``reuse`` says it does not fit: the old
+        one is stopped first. One start at a time."""
         with self._start_lock:
             with self._engines_lock:
                 found = self._named.get(name)
-            if found is not None and getattr(found, "alive", True):
+            if (
+                found is not None
+                and getattr(found, "alive", True)
+                and (reuse is None or reuse(found))
+            ):
                 return found
             if found is not None:
                 with self._engines_lock:
@@ -238,6 +259,19 @@ class Worker:
                 self._engines.append(engine)
                 self._named[name] = engine
             return engine
+
+    def stop_engine(self, name: str) -> None:
+        """Stop the engine called ``name``, if any (its GPU memory goes back)."""
+        with self._start_lock:
+            with self._engines_lock:
+                found = self._named.pop(name, None)
+                if found is not None and found in self._engines:
+                    self._engines.remove(found)
+            if found is not None:
+                try:
+                    found.stop()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
 
     def stop_engines(self) -> None:
         with self._engines_lock:
