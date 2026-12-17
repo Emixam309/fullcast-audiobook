@@ -1,0 +1,322 @@
+"""Messages between the host and the GPU worker (protocol version 1).
+
+Shared by both sides; standard library only, so the host can import it without torch.
+
+Transport
+---------
+One JSON object per line, UTF-8, on the worker's stdin (host to worker) and stdout (worker to
+host). Every message has ``"v"`` (the protocol version) and ``"type"``. Anything the worker's
+libraries print goes to its stderr, never to stdout. A line that is not a valid message is
+ignored by the reader and noted in the worker log.
+
+Paths in messages are relative to the project folder, with forward slashes. Folders outside
+the project are mounted read-only and given as absolute paths in the worker's file system.
+
+Host to worker
+--------------
+``heartbeat``  ``{}``. Sent every few seconds. Without any message from the host for its
+               heartbeat timeout, or when its stdin closes, the worker stops its engines and
+               exits.
+``request``    ``{"id", "op", "params"}``. One request runs at a time; ``params`` is the
+               ``to_dict`` of the op's params class (``OPS``).
+``cancel``     ``{"id"}``. Finish the item in progress, start no other, then send ``done``
+               with ``cancelled: true``.
+``release``    ``{}``. Stop every engine and free the GPU memory; answered by ``released``.
+               The next request starts its engine again.
+``shutdown``   ``{}``. Stop the engines, send ``bye`` and exit.
+
+Worker to host
+--------------
+``ready``      ``{"protocol", "version", "pid"}``. First message, once the worker listens.
+``progress``   ``{"id", "phase", "done", "total"}``. ``phase`` is ``loading`` while an engine
+               starts (the host allows it a longer silence), ``working`` otherwise. Sent at
+               least once per item; the host takes a long silence as a stalled engine.
+``result``     ``{"id", "item", "data"}``. One item finished; ``data`` is the ``to_dict`` of
+               the op's result class. Sent as soon as the item is done, so a crash loses
+               only the items in progress.
+``item_error`` ``{"id", "item", "code", "message"}``. One item failed; the others go on.
+``done``       ``{"id", "count", "cancelled"}``. The request is over.
+``error``      ``{"id", "code", "message"}``. The whole request failed (``id`` is null for a
+               message the worker could not read). ``message`` may hold story text.
+``released``   ``{"cuda_initialized"}``. Engines stopped. ``cuda_initialized`` is true if the
+               worker's own process holds a CUDA context, which would keep GPU memory.
+``bye``        ``{}``. Last message before a clean exit.
+
+Ops and the step count
+----------------------
+``synthesize`` (``SynthesizeParams`` -> ``TakeOutput``), ``transcribe`` (``TranscribeParams``
+-> ``Transcript``), ``align_text`` (``AlignParams`` -> ``Alignment``), ``embed``
+(``EmbedParams`` -> ``Embedding``), and ``probe`` (``ProbeParams`` -> ``ProbeOutput``), a
+diagnostic that holds a small buffer on the GPU until ``release``.
+
+A synthesis engine is built for one diffusion step count. Each ``synthesize`` request carries
+one ``EngineConfig``; the worker restarts its engine when the config differs from the running
+one, inside the same container. The host groups takes by step count to keep restarts few.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import types
+import typing
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+PROTOCOL_VERSION = 1
+
+HOST_TYPES = ("heartbeat", "request", "cancel", "release", "shutdown")
+WORKER_TYPES = (
+    "ready",
+    "progress",
+    "result",
+    "item_error",
+    "done",
+    "error",
+    "released",
+    "bye",
+)
+PHASES = ("loading", "working")
+# Error codes. Anything else received from a worker is read as "failed".
+ERROR_CODES = ("not_implemented", "unknown_op", "bad_request", "failed", "protocol")
+
+
+class ProtocolError(ValueError):
+    """A line that is not a valid message."""
+
+
+# -- messages ------------------------------------------------------------------------------
+
+
+def encode(kind: str, **fields: Any) -> bytes:
+    """One message as a UTF-8 JSON line."""
+    if kind not in HOST_TYPES and kind not in WORKER_TYPES:
+        raise ValueError(f"unknown message type {kind!r}")
+    record = {"v": PROTOCOL_VERSION, "type": kind, **fields}
+    text = json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return text.encode("utf-8") + b"\n"
+
+
+def decode(line: bytes | str, allowed: Sequence[str] = HOST_TYPES + WORKER_TYPES) -> dict:
+    """Parse one line. Raises ProtocolError unless it is a message of an ``allowed`` type."""
+    try:
+        record = json.loads(line)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ProtocolError("not JSON") from exc
+    if not isinstance(record, dict):
+        raise ProtocolError("not a JSON object")
+    if record.get("v") != PROTOCOL_VERSION:
+        raise ProtocolError(f"protocol version {record.get('v')!r}, expected {PROTOCOL_VERSION}")
+    if record.get("type") not in allowed:
+        raise ProtocolError(f"unexpected message type {record.get('type')!r}")
+    return record
+
+
+# -- typed payloads ------------------------------------------------------------------------
+
+
+def to_dict(value: Any) -> Any:
+    """A payload dataclass as plain JSON values."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: to_dict(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, list | tuple):
+        return [to_dict(v) for v in value]
+    return value
+
+
+def _convert(hint: Any, value: Any, where: str) -> Any:
+    origin = typing.get_origin(hint)
+    if origin in (typing.Union, types.UnionType):
+        options = typing.get_args(hint)
+        if value is None and type(None) in options:
+            return None
+        for option in options:
+            if option is type(None):
+                continue
+            try:
+                return _convert(option, value, where)
+            except ProtocolError:
+                continue
+        raise ProtocolError(f"{where}: unexpected value {value!r:.60}")
+    if origin is tuple:
+        if not isinstance(value, list | tuple):
+            raise ProtocolError(f"{where}: expected a list")
+        (item,) = (a for a in typing.get_args(hint) if a is not Ellipsis)
+        return tuple(_convert(item, v, f"{where}[{i}]") for i, v in enumerate(value))
+    if dataclasses.is_dataclass(hint):
+        return from_dict(hint, value, where)
+    if hint is float:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ProtocolError(f"{where}: expected a number")
+        return float(value)
+    if hint in (int, str, bool):
+        if not isinstance(value, hint) or (hint is int and isinstance(value, bool)):
+            raise ProtocolError(f"{where}: expected {hint.__name__}")
+        return value
+    if hint is Any:
+        return value
+    raise TypeError(f"unsupported field type {hint!r}")
+
+
+def from_dict(cls: type, data: Any, where: str = "") -> Any:
+    """Build payload dataclass ``cls`` from JSON values, checking every field."""
+    where = where or cls.__name__
+    if not isinstance(data, Mapping):
+        raise ProtocolError(f"{where}: expected an object")
+    hints = typing.get_type_hints(cls)
+    known = {f.name: f for f in dataclasses.fields(cls)}
+    unknown = set(data) - set(known)
+    if unknown:
+        raise ProtocolError(f"{where}: unknown fields {sorted(unknown)}")
+    values = {}
+    for name, f in known.items():
+        if name in data:
+            values[name] = _convert(hints[name], data[name], f"{where}.{name}")
+        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+            raise ProtocolError(f"{where}: missing field {name!r}")
+    return cls(**values)
+
+
+@dataclass(frozen=True)
+class EngineConfig:
+    """What a synthesis engine is built for; a different config restarts the engine."""
+
+    steps: int
+    max_sequences: int
+
+
+@dataclass(frozen=True)
+class Take:
+    """One line to synthesize with one seed.
+
+    On the host, path fields may be absolute or project-relative host paths; the session
+    rewrites them into worker paths before sending.
+    """
+
+    id: str
+    text: str
+    output: str  # WAV to write, inside the project
+    reference: str  # reference audio
+    reference_text: str | None  # its transcript; None: timbre only
+    seed: int
+    steps: int
+    cfg: float
+    lora: str | None = None  # LoRA folder, None: base model
+
+
+@dataclass(frozen=True)
+class SynthesizeParams:
+    engine: EngineConfig
+    takes: tuple[Take, ...]
+
+
+@dataclass(frozen=True)
+class TakeOutput:
+    output: str
+    duration_s: float
+    sample_rate: int
+
+
+@dataclass(frozen=True)
+class TranscribeParams:
+    files: tuple[str, ...]
+    language: str | None = None
+    word_timestamps: bool = True
+
+
+@dataclass(frozen=True)
+class Word:
+    text: str
+    start: float
+    end: float
+    probability: float
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    language: str
+    words: tuple[Word, ...] = ()
+
+
+@dataclass(frozen=True)
+class AlignItem:
+    id: str
+    audio: str
+    text: str
+
+
+@dataclass(frozen=True)
+class AlignParams:
+    items: tuple[AlignItem, ...]
+    language: str | None = None
+
+
+@dataclass(frozen=True)
+class Alignment:
+    words: tuple[Word, ...]
+
+
+@dataclass(frozen=True)
+class EmbedParams:
+    files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Embedding:
+    vector: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ProbeParams:
+    megabytes: int = 256
+    gpu: bool = True
+    seconds: float = 0.0  # time spent "working" before the result, for checks
+
+
+@dataclass(frozen=True)
+class ProbeOutput:
+    device: str
+    allocated_mb: float
+
+
+@dataclass(frozen=True)
+class OpSpec:
+    """How one op is carried: its params and result classes and where its items are."""
+
+    name: str
+    params: type
+    result: type
+    items_field: str | None  # None: the request is a single item
+    key: Callable[[Any], str]
+
+    def items(self, params: Any) -> tuple:
+        if self.items_field is None:
+            return (params,)
+        return getattr(params, self.items_field)
+
+    def with_items(self, params: Any, items: Sequence[Any]) -> Any:
+        if self.items_field is None:
+            return params
+        return dataclasses.replace(params, **{self.items_field: tuple(items)})
+
+
+def _by_id(item: Any) -> str:
+    return item.id
+
+
+def _self(item: Any) -> str:
+    return item
+
+
+OPS = {
+    spec.name: spec
+    for spec in (
+        OpSpec("synthesize", SynthesizeParams, TakeOutput, "takes", _by_id),
+        OpSpec("transcribe", TranscribeParams, Transcript, "files", _self),
+        OpSpec("align_text", AlignParams, Alignment, "items", _by_id),
+        OpSpec("embed", EmbedParams, Embedding, "files", _self),
+        OpSpec("probe", ProbeParams, ProbeOutput, None, lambda _: "probe"),
+    )
+}
