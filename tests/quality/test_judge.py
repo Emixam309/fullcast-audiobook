@@ -6,7 +6,7 @@ import numpy as np
 from sounds import NumpyPitch, fade_out, noise, silence, sound, tone
 
 from fullcast.languages import get_language
-from fullcast.quality.judge import judge
+from fullcast.quality.judge import judge, voice_profile
 from fullcast.quality.signal import Pitch, Sound
 from fullcast.quality.take_check import VoiceProfile, check_take, seconds_per_letter
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
@@ -174,3 +174,15 @@ def test_check_take_alone_gives_the_verdict_without_cutting():
         CLEAN, said("The old lighthouse kept blinking."), Line(), EN, tracker=PITCH
     )
     assert verdict.accepted
+
+
+def test_voice_profile_takes_the_reference_pitch_and_the_centre_of_all_references():
+    class Embed(Models):
+        def embed(self, clips, rate):
+            return [np.array([1.0, 0.0]) if len(clips[0]) > 20000 else np.array([0.0, 1.0])]
+
+    low, high = sound(tone(1.0, hz=180)), sound(tone(1.5, hz=250))
+    profile = voice_profile(low, [low, high], Embed(), tracker=PITCH, peaks=False)
+    assert abs(profile.pitch.median - 180) < 5
+    assert np.allclose(profile.centre, [2**-0.5, 2**-0.5])
+    assert profile.peaks is False
