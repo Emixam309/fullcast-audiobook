@@ -22,10 +22,20 @@ from fullcast.annotation import check_command
 from fullcast.annotation import commands as annotate
 from fullcast.casting import commands as casting
 from fullcast.engine import commands as planning
+from fullcast.engine import generate as generation
 from fullcast.spoilers import FullcastError
 from fullcast.text import chapters
 
-COMMAND_MODULES = (project, events, chapters, annotate, casting, check_command, planning)
+COMMAND_MODULES = (
+    project,
+    events,
+    chapters,
+    annotate,
+    casting,
+    check_command,
+    planning,
+    generation,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
