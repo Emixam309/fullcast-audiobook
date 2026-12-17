@@ -30,6 +30,8 @@ IMAGE_DIR = Path("/opt/fullcast")
 # (faster-whisper's default), the language given.
 WHISPER_DEVICE = "cuda"
 WHISPER_COMPUTE_TYPE = "float16"
+# Clips longer than this (references) give their GPU working memory back after embedding.
+LONG_CLIP_SECONDS = 10.0
 # Language probabilities kept per transcript: the most likely ones, plus the expected language.
 LANGUAGES_KEPT = 5
 
@@ -182,6 +184,10 @@ class LocalModels:
             for clip in clips:
                 x = torch.tensor(self._to_16k(clip, rate))[None].cuda()
                 vectors.append(self._ecapa.encode_batch(x).squeeze().float().cpu().numpy())
+        if max((len(c) for c in clips), default=0) > LONG_CLIP_SECONDS * rate:
+            # torch keeps the working memory of a long clip: 1.1 GB after a 60 s reference,
+            # next to the synthesis engine, which then stalled with the card full
+            torch.cuda.empty_cache()
         return vectors
 
 

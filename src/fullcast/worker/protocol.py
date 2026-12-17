@@ -255,11 +255,23 @@ class Voice:
 
 
 @dataclass(frozen=True)
+class Reference:
+    """A reference file and the hash it was planned with."""
+
+    path: str
+    sha: str
+
+
+@dataclass(frozen=True)
 class SynthesizeParams:
+    """``references``: every reference of the whole call (all its step groups), encoded
+    at the first request: the reference encoder then never starts between two groups."""
+
     engine: EngineConfig
     takes: tuple[Take, ...]
     language: str = "en"
     voices: tuple[Voice, ...] = ()
+    references: tuple[Reference, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -73,6 +73,7 @@ from fullcast.worker.protocol import (
     ProbeOutput,
     ProbeParams,
     ProtocolError,
+    Reference,
     SynthesizeParams,
     Take,
     TranscribeParams,
@@ -221,11 +222,17 @@ class WorkerSession:
         self._closed = False
         self._last_status = -1e9
         self._old_signals: dict[int, Any] = {}
+        found = []
         for value in outside:  # mounted from the first start; a missing one fails its items later
             path = self._absolute(value)
             inside = path.is_relative_to(project.root)
-            if path.exists() and not inside and path not in self._external:
-                self._external.append(path)
+            if path.exists() and not inside and path not in found:
+                found.append(path)
+        # a path inside a folder already given goes through that folder's mount: one mount
+        # per folder, not one per file (a long command line, slow starts)
+        self._external = [
+            p for p in found if not any(p != f and p.is_relative_to(f) for f in found)
+        ]
 
     # -- context ---------------------------------------------------------------------------
 
@@ -303,11 +310,15 @@ class WorkerSession:
                 folders.append(self._path_for_worker(folder))
             except _MissingFile:
                 continue  # a take using it fails on its own
+        references = tuple(
+            sorted({Reference(t.reference, t.ref_sha) for g in groups.values() for t in g},
+                   key=lambda r: r.path)
+        )  # fmt: skip
         order = sorted(groups, key=lambda steps: (steps != self._engine_steps, -len(groups[steps])))
         for steps in order:
             group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
             engine = EngineConfig(steps, self.max_sequences, tuple(folders))
-            params = SynthesizeParams(engine, tuple(group), language, shared)
+            params = SynthesizeParams(engine, tuple(group), language, shared, references)
             self._engine_steps = steps
             yield from self._run("synthesize", params, sources)
 
