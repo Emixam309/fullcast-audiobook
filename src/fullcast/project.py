@@ -40,11 +40,19 @@ class EngineSettings:
     max_sequences: int = 6
 
 
+DEFAULT_IMAGE = "fullcast-engine:dev"
+DEFAULT_MODEL_VOLUME = "fullcast-models"
+
+
 @dataclass(frozen=True)
 class GpuSettings:
     lock_file: Path | None = None
+    queue_dir: Path | None = None
     pause_for_games: bool = False
     games: tuple[str, ...] = ()
+    image: str = DEFAULT_IMAGE
+    # A host folder for the model cache; None: the named Docker volume DEFAULT_MODEL_VOLUME.
+    model_cache: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -275,7 +283,11 @@ def _parse(root: Path, config: Path) -> Project:
         overrides[name] = reader.engine_values(table, where)
 
     gpu_table = reader.table(raw.get("gpu", {}), "[gpu]")
-    reader.check_keys(gpu_table, ("lock_file", "pause_for_games", "games"), "[gpu]")
+    reader.check_keys(
+        gpu_table,
+        ("lock_file", "queue_dir", "pause_for_games", "games", "image", "model_cache"),
+        "[gpu]",
+    )
     pause = gpu_table.get("pause_for_games", False)
     if not isinstance(pause, bool):
         raise reader.fail("[gpu] pause_for_games", f"expected true or false, got {_short(pause)}")
@@ -284,8 +296,11 @@ def _parse(root: Path, config: Path) -> Project:
         raise reader.fail("[gpu] games", f"expected a list of program names, got {_short(games)}")
     gpu = GpuSettings(
         lock_file=reader.path(root, gpu_table, "lock_file", "[gpu]"),
+        queue_dir=reader.path(root, gpu_table, "queue_dir", "[gpu]"),
         pause_for_games=pause,
         games=tuple(games),
+        image=reader.string(gpu_table, "image", "[gpu]") or DEFAULT_IMAGE,
+        model_cache=reader.path(root, gpu_table, "model_cache", "[gpu]"),
     )
     return Project(
         root=root,
@@ -335,11 +350,18 @@ language = {language}
 #   steps = 16
 
 [gpu]
-# File shared by every tool that uses the GPU, so that only one job runs at a time.
+# Only one GPU job runs at a time on the machine. By default the lock file and its queue of
+# waiting jobs are per user and shared by all projects; point these at the files of another
+# tool that must not use the GPU at the same time.
 # lock_file = "gpu.lock"
-# Pause generation while one of these programs runs (off by default).
+# queue_dir = "gpu.lock.queue"
+# Pause generation while a game runs (off by default). Games in the usual game folders are
+# found on their own; list here the process names of games that hide from nvidia-smi.
 # pause_for_games = false
 # games = ["game.exe"]
+# Engine image, and a host folder for downloaded models (default: a Docker volume).
+# image = "fullcast-engine:dev"
+# model_cache = "../models"
 """
 
 _GITIGNORE = """\

@@ -278,3 +278,19 @@ def test_new_command_refuses_a_non_empty_folder(tmp_path, capsys):
     code = cli.main(["new", str(tmp_path / "x"), "--title", "T", "--language", "en"])
     assert code == 1
     assert "not empty" in capsys.readouterr().err
+
+
+def test_gpu_queue_image_and_model_cache_settings(tmp_path):
+    root = make(
+        tmp_path,
+        '[gpu]\nlock_file = "l/gpu"\nqueue_dir = "l/queue"\n'
+        'image = "my-engine:1"\nmodel_cache = "models"\n',
+    )
+    gpu = Project.load(root).gpu
+    assert gpu.queue_dir == root.resolve() / "l" / "queue"
+    assert gpu.image == "my-engine:1"
+    assert gpu.model_cache == root.resolve() / "models"
+    (tmp_path / "other").mkdir()
+    defaults = Project.load(make(tmp_path / "other")).gpu
+    assert (defaults.queue_dir, defaults.model_cache) == (None, None)
+    assert defaults.image == "fullcast-engine:dev"
