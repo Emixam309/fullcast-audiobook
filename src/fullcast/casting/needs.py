@@ -1,0 +1,222 @@
+"""What a volume still needs before generation: voices, references, transcripts, approvals.
+
+Each ``Need`` carries story information (voice names, example lines): show it only through
+``spoilers.redact`` so that it is hidden past ``read_up_to``.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fullcast.annotation.model import Annotation, Segment, strip_marks
+from fullcast.casting.cast import Cast
+from fullcast.casting.errors import CastingError
+from fullcast.casting.resolve import Resolution, resolve
+
+# Order of the report: what blocks the most first.
+KINDS = ("voice", "ref", "family", "ref_file", "transcript", "lora", "approval", "decision")
+EXAMPLE_IDS = 5
+EXAMPLE_TEXTS = 3
+EXAMPLE_LENGTH = 120
+
+
+@dataclass(frozen=True)
+class Need:
+    """``kind``: ``voice`` (no voice for the line), ``ref`` (forced ref missing), ``family``
+    (no reference for the emotion and no written fallback), ``ref_file`` (reference audio
+    missing), ``transcript`` (``.txt`` missing or empty), ``approval`` (voice of the narrator,
+    a main or the narrating character not approved), ``decision`` (no voice or family).
+    ``voice`` is the annotated name for ``voice`` and ``decision``, else the cast.json voice;
+    ``key`` the reference key concerned; ``path`` the file missing (``ref_file``,
+    ``transcript``, ``lora``), relative to the project; ``lora`` (LoRA folder missing).
+    ``hint`` joins every distinct hint of the lines grouped."""
+
+    kind: str
+    voice: str | None
+    key: str | None
+    count: int
+    segment_ids: tuple[str, ...]
+    examples: tuple[str, ...] = ()
+    hint: str = ""
+    path: str | None = None
+
+
+@dataclass
+class _Tally:
+    count: int = 0
+    ids: list[str] = field(default_factory=list)
+    examples: list[str] = field(default_factory=list)
+    hints: list[str] = field(default_factory=list)
+    path: str | None = None
+
+    def add(self, ident: str, text: str, hint: str) -> None:
+        self.count += 1
+        if len(self.ids) < EXAMPLE_IDS:
+            self.ids.append(ident)
+        words = strip_marks(text, "\"“«‘'「『", "\"”»’'」』")[:EXAMPLE_LENGTH]
+        if len(self.examples) < EXAMPLE_TEXTS and words:
+            self.examples.append(words)
+        if hint and hint not in self.hints:  # every distinct hint: each true for some lines
+            self.hints.append(hint)
+
+
+class _Disk:
+    """Existence checks with exact letter case, from cached folder listings."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.listings: dict[Path, set[str] | None] = {}
+
+    def _listing(self, folder: Path) -> set[str] | None:
+        if folder not in self.listings:
+            try:
+                self.listings[folder] = {p.name for p in folder.iterdir()}
+            except OSError:
+                self.listings[folder] = None
+        return self.listings[folder]
+
+    def find(self, path: Path) -> str:
+        """``ok``, ``missing`` or ``case`` (exists only with another letter case). An exact
+        name wins over a name that differs only by case (case-sensitive disks)."""
+        try:
+            parts = path.relative_to(self.root).parts
+            folder = self.root
+        except ValueError:
+            parts, folder = path.parts[1:], Path(path.anchor)
+        verdict = "ok"
+        for part in parts:
+            names = self._listing(folder)
+            if names is None:
+                return "missing"
+            if part not in names:
+                other = next((n for n in sorted(names) if n.casefold() == part.casefold()), None)
+                if other is None:
+                    return "missing"
+                verdict, part = "case", other
+            folder = folder / part
+        return verdict
+
+
+LORA_CONFIG = "lora_config.json"
+
+
+def _lora_problem(path: Path) -> str | None:
+    """The engine loads a LoRA folder holding ``lora_config.json`` and the weights."""
+    if path.is_file():
+        return "a LoRA is a folder holding lora_config.json and the weights, not a single file"
+    if not path.is_dir():
+        return "the LoRA folder does not exist"
+    if not (path / LORA_CONFIG).is_file():
+        return "the LoRA folder holds no lora_config.json"
+    return None
+
+
+APPROVAL_HINT = "this volume's block in cast.json changed the recordings: approve it there"
+
+
+CASE_HINT = "the letter case differs from the file on disk"
+
+
+def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] | None:
+    found = disk.find(resolution.ref)
+    if found != "ok" or not resolution.ref.is_file():
+        return "ref_file", resolution.ref, CASE_HINT if found == "case" else ""
+    if resolution.timbre_only:
+        return None
+    path = resolution.transcript
+    found = disk.find(path)
+    try:
+        empty = found != "ok" or not path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        empty = True
+    return ("transcript", path, CASE_HINT if found == "case" else "") if empty else None
+
+
+def _is_read(segment: Segment) -> bool:
+    return segment.kind not in ("break", "silent") and not segment.ignore
+
+
+def _shown(cast: Cast, path: Path) -> str:
+    try:
+        return path.relative_to(cast.project.root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
+    """Every need of the lines of ``annotations`` (one volume), grouped by kind, voice and
+    key, most lines first within a kind. Empty when the volume can be generated."""
+    tallies: dict[tuple[str, str | None, str | None], _Tally] = {}
+    files: dict[tuple[Path, bool], tuple[str, Path, str] | None] = {}
+    loras: dict[Path, str | None] = {}
+    disk = _Disk(Path(cast.project.root))
+
+    def note(kind, voice, key, ident, text, hint: str = "", path: Path | None = None) -> None:
+        shown = _shown(cast, path) if path else None
+        tally = tallies.setdefault((kind, voice, key), _Tally(path=shown))
+        tally.add(ident, text, hint)
+
+    for annotation in annotations:
+        for segment in annotation.segments:
+            if not _is_read(segment):
+                continue
+            ident = f"{annotation.chapter}/{segment.id}"
+            # approval first: listed even when the line also fails for another reason
+            requested = cast.voice_name(segment.voice) if segment.voice else None
+            if (
+                requested in cast.voices
+                and cast.requires_approval(requested)
+                and not cast.voices[requested].approved
+            ):
+                hint = APPROVAL_HINT if cast.voices[requested].block_changed else ""
+                note("approval", requested, None, ident, segment.text, hint)
+            try:
+                resolution = resolve(segment, cast)
+            except CastingError as error:
+                details = error.details if isinstance(error.details, dict) else {}
+                kind = error.need or "decision"
+                if kind == "voice" or kind == "decision":
+                    voice, key = segment.voice, None
+                else:
+                    voice = requested
+                    key = details.get("ref") if kind == "ref" else details.get("family")
+                note(kind, voice, key, ident, segment.text, details.get("hint", ""))
+                continue
+            check = (resolution.ref, resolution.timbre_only)
+            if check not in files:
+                files[check] = _file_problem(disk, resolution)
+            if files[check]:
+                kind, path, hint = files[check]
+                note(kind, resolution.voice, resolution.key, ident, segment.text, hint, path)
+            if resolution.lora is not None:
+                if resolution.lora not in loras:
+                    loras[resolution.lora] = _lora_problem(resolution.lora)
+                if loras[resolution.lora]:
+                    hint = loras[resolution.lora]
+                    note("lora", resolution.voice, None, ident, segment.text, hint, resolution.lora)
+    needs = [
+        Need(
+            kind, voice, key, t.count, tuple(t.ids), tuple(t.examples), " | ".join(t.hints), t.path
+        )
+        for (kind, voice, key), t in tallies.items()
+    ]
+    return sorted(needs, key=lambda n: (KINDS.index(n.kind), -n.count, str(n.voice), str(n.key)))
+
+
+def fallback_lines(annotations: Iterable[Annotation], cast: Cast) -> Counter[str]:
+    """Lines that use a fallback written in cast.json, by the voice that carries them."""
+    counts: Counter[str] = Counter()
+    for annotation in annotations:
+        for segment in annotation.segments:
+            if not _is_read(segment):
+                continue
+            try:
+                resolution = resolve(segment, cast)
+            except CastingError:
+                continue
+            if resolution.fallback:
+                counts[resolution.voice] += 1
+    return counts

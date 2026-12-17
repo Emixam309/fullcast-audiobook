@@ -95,6 +95,53 @@ _VIRAMAS = set(
 
 
 @dataclass(frozen=True)
+class SpeechTag:
+    """A dialogue tag read after a quote (``said Ilse``, ``she asked``), as the checks see it.
+
+    ``words``: the tag as matched; ``first_person``: the speaker is the one telling the story
+    (``said I``); ``gender``: ``m`` or ``f`` when a pronoun gives it; ``subject``: the words
+    after the verb that may name the speaker (``Ilse``, ``the Grey Queen``), else None.
+    """
+
+    words: str
+    first_person: bool = False
+    gender: str | None = None
+    subject: str | None = None
+
+
+class SpeechTagRules:
+    """How a language writes dialogue tags and gendered agreement, for the attribution checks
+    of ``fullcast check``. A language without such rules (``Language.speech_tags`` is None)
+    skips those checks and says so."""
+
+    def parse(self, narration: str) -> SpeechTag | None:
+        """The tag that opens ``narration`` (the narration right after a quote), if any."""
+        raise NotImplementedError
+
+    def agreements(self, line: str) -> list[tuple[str, str]]:
+        """Words of a spoken line that agree with the speaker's gender: (word, m or f)."""
+        return []
+
+    def strip_article(self, name: str) -> str:
+        """A name without its leading article (``the Grey Queen`` -> ``Grey Queen``)."""
+        return name
+
+    def is_relative(self, name: str) -> bool:
+        """Whether a name means someone different for each speaker (``Mum``, ``my brother``):
+        such aliases never identify a character in a tag."""
+        return False
+
+
+class ElisionRules:
+    """Elision of the language, to judge a lexicon replacement in its context."""
+
+    def fault(self, before: str, original: str, replacement: str) -> str | None:
+        """The wrong elision that ``replacement`` of ``original`` makes with the few
+        characters ``before`` it, as it would be read (``l'faculty``), or None."""
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
 class Language:
     """Text rules of one language. Get one with ``fullcast.languages.get_language(code)``.
 
@@ -117,6 +164,22 @@ class Language:
     space_ends_sentence: bool = False
     extra_sentence_ends: str = ""
     skip_sections: tuple[re.Pattern[str], ...] = field(default=())
+
+    def quote_tags(self, inner: str) -> list[tuple[int, int]] | None:
+        """Dialogue tags set inside a quote (``inner``), as (start, end) slices, for the
+        draft; None when the language has no rule of its own (the draft then uses the
+        generic dash rules)."""
+        return None
+
+    @property
+    def speech_tags(self) -> SpeechTagRules | None:
+        """Dialogue tag rules for the attribution checks; None: the checks are skipped."""
+        return None
+
+    @property
+    def elision_rules(self) -> ElisionRules | None:
+        """Elision rules for the lexicon checks; None: that check is skipped."""
+        return None
 
     @property
     def whisper_code(self) -> str:
