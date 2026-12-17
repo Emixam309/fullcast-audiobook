@@ -1,0 +1,108 @@
+"""Text checks against hand-written transcripts, one test per defect the old tool was tuned on."""
+
+from fullcast.languages import get_language
+from fullcast.quality.text_check import text_verdict
+from fullcast.quality.transcript import LanguageProbability, Transcript
+
+FR = get_language("fr")
+EN = get_language("en")
+
+
+def heard(text: str, language: str = "fr", **probs: float) -> Transcript:
+    return Transcript(
+        text=text,
+        language=language,
+        language_probs=tuple(LanguageProbability(k, v) for k, v in probs.items()),
+    )
+
+
+def test_a_faithful_take_scores_its_similarity():
+    verdict = text_verdict(
+        ["Le vieux phare clignotait doucement."], heard(" Le vieux phare clignotait doucement."), FR
+    )
+    assert verdict.score == 1.0 and verdict.reasons == ()
+
+
+def test_sentence_stopped_before_its_last_word_is_capped():
+    # the model sometimes stops before the end: the last words must be heard at the end
+    text = "Les plaines du nord sont immenses et désertes."
+    verdict = text_verdict([text], heard(" Les plaines du nord sont immenses et"), FR)
+    assert verdict.score == 0.5
+    assert verdict.codes[:1] == ("end_missing",)
+
+
+def test_swallowed_start_of_the_first_word_is_capped():
+    # "arcel avait fait..." for "Marcel avait fait...": the overall ratio does not see it
+    text = "Marcel avait fait le tour du jardin avant le dîner."
+    verdict = text_verdict([text], heard(" arcel avait fait le tour du jardin avant le dîner."), FR)
+    assert verdict.score == 0.6
+    assert "start_missing" in verdict.codes
+
+
+def test_a_close_first_word_is_not_a_swallowed_start():
+    text = "Marcelle avait fait le tour du jardin."
+    verdict = text_verdict([text], heard(" Marcel avait fait le tour du jardin."), FR)
+    assert "start_missing" not in verdict.codes
+
+
+def test_one_mangled_word_is_forgiven_two_are_not():
+    # lenient on purpose: Whisper makes mistakes too, a needless retake costs time
+    text = "La caravane traversait lentement la grande forêt sombre du royaume."
+    one = text_verdict(
+        [text], heard(" La caravane traversait lentement la grande zorbu sombre du royaume."), FR
+    )
+    assert "words_missed" not in one.codes and one.score >= 0.9
+    two = text_verdict(
+        [text], heard(" La caravane traversait plutôt la grande zorbu sombre du royaume."), FR
+    )
+    assert two.score == 0.75 and "words_missed" in two.codes
+
+
+def test_two_words_swallowed_at_once_count_two():
+    text = "Elle rangea soigneusement toutes ses affaires dans le coffre."
+    verdict = text_verdict([text], heard(" Elle rangea ses affaires dans le coffre."), FR)
+    assert "words_missed" in verdict.codes
+
+
+def test_numbers_heard_as_digits_are_not_missed_words():
+    text = "Il compta quarante-deux pièces et vingt-trois bagues dans la bourse."
+    verdict = text_verdict([text], heard(" Il compta 42 pièces et 23 bagues dans la bourse."), FR)
+    assert "words_missed" not in verdict.codes
+
+
+def test_the_best_of_engine_text_and_book_text_counts():
+    # a name respelled for the engine is written the book's way by Whisper
+    engine, book = "Jeffrè salua la foule.", "Geoffrey salua la foule."
+    verdict = text_verdict([engine, book], heard(" Geoffrey salua la foule."), FR)
+    assert verdict.score == 1.0
+
+
+def test_a_take_read_with_an_english_accent_is_capped():
+    text = "Bonne chance à vous tous."
+    verdict = text_verdict([text], heard(" Bonne chance à vous tous.", en=0.6, fr=0.3), FR)
+    assert verdict.score == 0.5 and "wrong_language" in verdict.codes
+
+
+def test_language_is_not_judged_on_an_interjection():
+    # fewer than three words: no language to hear
+    verdict = text_verdict(["Ha ha !"], heard(" Ha ha!", en=0.9, fr=0.05), FR)
+    assert "wrong_language" not in verdict.codes
+
+
+def test_any_other_language_counts_not_only_english():
+    text = "The old lighthouse kept blinking."
+    verdict = text_verdict(
+        [text], heard(" The old lighthouse kept blinking.", "en", de=0.7, en=0.2), EN
+    )
+    assert "wrong_language" in verdict.codes
+
+
+def test_a_language_whisper_transcribes_poorly_is_not_judged_on_words():
+    lao = get_language("lo")
+    verdict = text_verdict(["ສະບາຍດີ ທຸກຄົນ"], heard("", "lo"), lao)
+    assert verdict.accepted and verdict.codes == ("cannot_judge",)
+
+
+def test_low_similarity_is_given_as_its_reason():
+    verdict = text_verdict(["Le vent soufflait sur la plaine."], heard(" Le chat dormait."), FR)
+    assert not verdict.accepted and "text_mismatch" in verdict.codes
