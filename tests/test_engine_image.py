@@ -91,3 +91,54 @@ def test_dockerfile_fails_when_the_patch_no_longer_applies():
     assert "sha256sum --check --strict" in text and SHRINK_FILE in text
     assert "--fuzz=0" in text and "--forward" in text
     assert "|| true" not in text
+
+
+PREFIX_PATCH = DOCKER / "patches" / "nanovllm-prefix-cache-adapter.patch"
+BLOCK_MANAGER = "nanovllm_voxcpm/engine/block_manager.py"
+
+
+def test_prefix_cache_patch_touches_only_the_block_manager():
+    text = PREFIX_PATCH.read_text(encoding="utf-8")
+    assert re.findall(r"^\+\+\+ (\S+)", text, re.M) == [f"b/{BLOCK_MANAGER}"]
+    assert re.findall(r"^--- (\S+)", text, re.M) == [f"a/{BLOCK_MANAGER}"]
+    assert b"\r\n" not in PREFIX_PATCH.read_bytes()
+
+
+def test_prefix_cache_keyed_by_adapter_so_lora_never_reuses_base_kv():
+    text = PREFIX_PATCH.read_text(encoding="utf-8")
+    removed = [line[1:].strip() for line in text.splitlines() if line.startswith("-")][1:]
+    added = [line[1:].strip() for line in text.splitlines() if line.startswith("+")][1:]
+    # Both places that start a block hash chain now start from the adapter's key.
+    assert removed == [
+        "h = -1",
+        "prefix = self.blocks[block_table[-2]].hash if len(block_table) > 1 else -1",
+    ]
+    assert "h = self.chain_root(seq)" in added
+    assert any(line.endswith("else self.chain_root(seq)") for line in added)
+    assert 'adapter_id = getattr(seq, "adapter_id", None)' in added
+    assert "return -1" in added  # base sequences keep the unpatched key
+
+
+def test_dockerfile_checks_and_applies_both_patches():
+    text = (DOCKER / "Dockerfile").read_text(encoding="utf-8")
+    assert BLOCK_MANAGER in text
+    assert text.count("patch -p1 --forward --fuzz=0") == 2
+    assert "nanovllm-prefix-cache-adapter.patch" in text
+
+
+def test_engine_licence_ships_next_to_the_patches():
+    text = (DOCKER / "patches" / "LICENSE.nanovllm-voxcpm").read_text(encoding="utf-8")
+    assert "MIT License" in text and "Permission is hereby granted" in text
+
+
+def test_benchmarks_stay_out_of_the_runtime_image():
+    text = (DOCKER / "Dockerfile").read_text(encoding="utf-8")
+    copies = re.findall(r"^COPY (.+)$", text, re.M)
+    assert not any("bench" in c for c in copies)
+    ignore = (DOCKER / ".dockerignore").read_text(encoding="utf-8")
+    assert "bench" not in ignore
+
+
+def test_dockerfile_records_ffmpeg_version():
+    text = (DOCKER / "Dockerfile").read_text(encoding="utf-8")
+    assert "ffmpeg-version.txt" in text and "ffmpeg version 4.4.2" in text

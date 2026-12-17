@@ -4,5 +4,3 @@
 !patches/
 !pinned_models.py
 !smoke_test.py
-!steps_bench.py
-!compare_takes.py

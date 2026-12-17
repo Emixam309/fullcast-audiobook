@@ -11,6 +11,7 @@ the diffusion decoder is unrolled into them). This script measures the ways to c
 Each strategy generates the same sentences (with and without a LoRA, fixed seed, one request at a
 time) after each switch and writes one wav per take plus ``report.json`` (switch time, engine
 memory, generation time). Compare the takes of two runs with ``compare_takes.py``.
+Not part of the engine image: mount ``docker/`` into the container to run it.
 
 The engine runs in a spawned child process. The hooks below are installed at import time, so
 they also run in that child, which re-imports this module: they add timing to the start-up
@@ -27,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # docker/
 import pinned_models  # noqa: E402
 import smoke_test  # noqa: E402  (also sets the runtime environment before torch is imported)
 
@@ -87,7 +88,14 @@ def _install_hooks() -> None:
             "memory": memory(),
         }
 
-    def bench_set_steps(self, steps: int, keep_graphs: bool) -> dict:
+    def forget_prefix_cache(block_manager) -> None:
+        assert not block_manager.used_block_ids, "engine must be idle"
+        block_manager.hash_to_block_id.clear()
+        for block in block_manager.blocks:
+            block.hash = -1
+            block.token_ids = []
+
+    def bench_set_steps(self, steps: int, keep_graphs: bool, clear_prefix_cache: bool) -> dict:
         if not self.llm.is_finished():
             raise RuntimeError("cannot change steps while requests are running")
         runner = self.llm.model_runner
@@ -120,6 +128,12 @@ def _install_hooks() -> None:
                     torch.set_default_device("cpu")
                     torch.set_default_dtype(dtype)
                 captured = True
+        if clear_prefix_cache:
+            # A capture runs the model on dummy inputs whose KV writes land in block 0 of the
+            # live cache: a cached prompt prefix there would be reused corrupted. Clearing on
+            # every switch also gives each step count the same cache state as a fresh engine
+            # (the prefix cache is shared across LoRA adapters, so its history matters).
+            forget_prefix_cache(self.llm.scheduler.block_manager)
         decoder.inference_timesteps = steps
         torch.cuda.synchronize()
         return {
@@ -152,6 +166,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output-dir", required=True, type=Path)
     p.add_argument("--model-cache", type=Path, default=pinned_models.DEFAULT_CACHE)
     p.add_argument("--voxcpm-dir")
+    p.add_argument(
+        "--keep-prefix-cache",
+        action="store_true",
+        help="do not clear the prompt prefix cache after a capture (shows the corruption)",
+    )
     return p
 
 
@@ -199,7 +218,7 @@ async def generate_all(args, pool, latents: bytes, prompt: str, sr: int, out_dir
                     seed=args.seed,
                 )
             ]
-            wav = np.concatenate(chunks).astype(np.float32)
+            wav = np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
             name = f"take{i + 1:02d}_{'lora' if lora else 'base'}.wav"
             sf.write(str(out_dir / name), wav, sr)
             takes.append(
@@ -253,7 +272,12 @@ async def run(args) -> dict:
         for k, steps in enumerate(steps_list):
             switch = None
             if k > 0:
-                switch = await server.submit("bench_set_steps", steps, args.strategy == "cached")
+                switch = await server.submit(
+                    "bench_set_steps",
+                    steps,
+                    args.strategy == "cached",
+                    not args.keep_prefix_cache,
+                )
             out = args.output_dir / f"round{k + 1}_steps{steps}"
             takes = await generate_all(args, pool, latents, prompt, sr, out)
             after = await server.submit("bench_info")
