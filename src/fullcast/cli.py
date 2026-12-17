@@ -18,9 +18,14 @@ from types import TracebackType
 
 import fullcast
 from fullcast import __version__, events, project, spoilers
+from fullcast.annotation import check_command
+from fullcast.annotation import commands as annotate
+from fullcast.casting import commands as casting
+from fullcast.engine import commands as planning
 from fullcast.spoilers import FullcastError
+from fullcast.text import chapters
 
-COMMAND_MODULES = (project, events)
+COMMAND_MODULES = (project, events, chapters, annotate, casting, check_command, planning)
 
 
 def build_parser() -> argparse.ArgumentParser:

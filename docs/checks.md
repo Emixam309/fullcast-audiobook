@@ -1,0 +1,144 @@
+# Checks before generation: `fullcast check`
+
+Generating a volume takes hours of GPU time. `fullcast check <vol>` finds, in one run and all
+at once, what would make it fail or sound wrong. Every example below is invented.
+
+```
+fullcast check vol03          # one volume
+fullcast check --all          # every volume, and unused `*` lines of checks_accepted.tsv
+```
+
+The exit code is 1 if there is any **error** (generation would fail or read the wrong
+thing), 0 if there are only **warnings** (a person decides). One broken file never hides the
+findings of the others: an unreadable chapter, a faulty `lexicon.tsv` or a malformed
+`cast.json` becomes an error and every other check still runs.
+
+## What is checked
+
+| Part | Codes | Severity |
+|---|---|---|
+| Chapters | `not_annotated` (a kept chapter with no `CC.json`), `no_text`, `unreadable`, `no_chapter`, `chapters_file`, `characters_file` | error |
+| Annotation | the codes of `fullcast annotate validate` ([formats](formats.md), section 7) | error or warning |
+| Attributions | `name`, `first_person`, `gender`, `agreement` | warning |
+| Lexicon | `variant`, `elision`, `capitals`, `lexicon_slow`; `lexicon_file` | warning; error |
+| Voices | `cast_voice`, `cast_ref`, `cast_family`, `cast_ref_file`, `cast_transcript`, `cast_lora`, `cast_approval`, `cast_decision` (the needs of `fullcast cast check`, [casting](casting.md)), `cast_file`; `cast_stray_block` | error; warning |
+| Settled warnings | `accepted_file` (a faulty line); `accepted_unused` | error; warning |
+
+`fullcast cast check` stays: it is the voice part alone, with the same code.
+
+## Attributions
+
+For each quote read by a character, followed in the same paragraph by narration that opens
+with a dialogue tag (`said Brann`, `she asked`):
+
+- `name`: the tag names another character than the line's voice. Names and `aliases` of
+  `characters.json` count, without their article; only proper names (an alias in lower case,
+  such as `the girl`, can mean anyone), and never kinship words (`Mum`, `my brother`). An
+  alias shared by several characters (a family name) is a warning only when none of them
+  is the line's voice.
+- `first_person`: `said I` on a voice that does not tell the passage. The teller is the
+  `narrator` character of `characters.json`, or the `pov` of the passage. With neither,
+  `said I` is not judged, and the report says so.
+- `gender`: the tag's pronoun (`he`, `she`) disagrees with the voice's gender.
+- `agreement`: the line itself agrees with the other gender (in French, *je suis désolée*
+  said by a man).
+
+A character's gender is `gender` in `characters.json` (`m`, `f`) if given; `any` keeps a
+character in disguise out of these checks. Otherwise it is learned from the pronoun tags after
+the character's lines, in every volume of the project: at least 3 tags, 80 % of them one way.
+
+A verb of perception set like a tag (*entendis-je*, "I heard") is not a tag: the words
+are someone else's; nor is an inverted verb that is not speech (*sembla-t-il*, *paraît-il*,
+*fallait-il*, "it seemed"). These checks need the dialogue tag rules of the language. French has them; for any other
+language they are skipped and the report says so (`note: attribution checks: language en
+has no speech tag rules`).
+
+Examples, French (the only language with tag rules so far), with the characters of the
+[casting example](casting.md) plus `{"name": "Odile", "gender": "f", "voices": "Odile"}`:
+
+| Check | Voice | Line | Narration after it |
+|---|---|---|---|
+| `name` | Ilse | « Rentrez ! » | s’écria Brann. |
+| `first_person` | Brann | « J’arrive. » | répondis-je. |
+| `gender` | Odile | « Me voici. » | dit-il. |
+| `agreement` | Odile | « Je suis désolé. » | |
+| none | Brann | « Bien. » | dit-il en riant. |
+
+## Lexicon
+
+`lexicon.tsv`, at the root of the project, respells words for the voice: one rule per line,
+`<regular expression><TAB><replacement>[<TAB><note>]` (Python `re` syntax; `\1` and
+`\g<name>` refer to groups), applied in file order, each rule to the text left by the rules
+above it, on each line just before the language rules and synthesis. `#` lines and blank
+lines are skipped. The book and the annotations keep the words as written. Every line is
+checked when the file is read (no tab, an empty or broken expression, an expression that can
+match nothing at all, a reference to a group that does not exist, a fourth column), and all
+faults are reported together with their line numbers. `fullcast new` writes a commented
+starting file.
+
+The lexicon checks read each chapter's lines (ignored ones left out):
+
+- `variant`: a form a rule catches when case and accents are ignored, but not as written.
+  Widen the rule, or settle the warning. Not reported: a span another rule already catches,
+  a form the rule would leave unchanged, a lower-case common word against a rule for a
+  capitalised name, and a drop cap (below).
+- `elision`: a replacement that makes a wrong elision with the word before it, judged on the
+  text as the earlier rules left it. A replacement that starts with its own article is
+  trusted. French rules; skipped for languages without elision rules, which the report says.
+- `capitals`: narration that opens in capitals (a drop cap converted as capitals), which
+  rules sensitive to case miss. The chapter heading, a `NAME: ...` sheet, numbers in letters (`XIV`) and
+  quotes (a shout is meant) are not reported.
+- `lexicon_slow`: a rule whose expression took more than about a second in total on the
+  volume, named by its line. Rules run on every line of every volume: start the expression
+  with plain words or `\b` (`\bSiobhan\b`, not `.*Siobhan`), and avoid a repetition inside a
+  repetition (`(a+)+`). Nothing stops an expression that never ends (catastrophic
+  backtracking): `fullcast check`, like generation, would hang on it.
+
+Examples:
+
+| Check | Rule | Narration |
+|---|---|---|
+| `variant` | `\bEloise\b` → `É-lo-ize` | Éloïse ouvrit la porte. |
+| `elision` | `\buniversité\b` → `faculté` | Il entra dans l’université. |
+| `capitals` | `\bOdile\b` → `O-dile` | ODILE SUIVIT le sentier. |
+| none | `\bRose\b` → `Roze` | Une rose fanée. |
+
+## Settling a warning: `checks_accepted.tsv`
+
+Each warning of the seven checks above prints a key (`[key 3fa9c01b2e44]`). When you have
+looked at it and it is right as it is, add a line to `checks_accepted.tsv` at the root of the
+project, fields separated by tabs:
+
+```
+# check	where	key	note
+gender	vol03/07	3fa9c01b2e44	the character imitates her brother here
+variant	*	9a1b0c2d3e4f	the common word, not the name
+```
+
+- `where`: one chapter (`vol03/07`), or `*` for every volume.
+- `key`: twelve hex digits computed from the check and the words that caused the warning (the
+  voice, the line and the tag; or the rule and the form), never from segment numbers. Adding
+  or removing segments keeps it, and so does fixing punctuation or spacing (only letters
+  and digits count); changing the words, or giving the line to another voice, makes a new
+  key and the warning comes back. Identical lines of one chapter share a key.
+  With `*`, take care with short lines: the key of `« Yes. » she said` on one voice is the
+  same in every volume, so a `*` line settles every such line of that voice. Prefer a
+  chapter unless the cause is the same everywhere (a rule and a form, a disguised voice).
+- `note`: why it is accepted (required).
+
+Accepted warnings are counted in the summary (`2 accepted`), not listed. A line for a chapter
+of the volume checked that settles nothing any more is reported by its line number
+(`accepted_unused`); a `*` line, by `fullcast check --all`. A line is called unused only
+where its check really ran: not while `lexicon.tsv` is faulty, a chapter does not load, or
+the language lacks the rules of that check.
+
+## Spoilers
+
+Past `read_up_to`, the screen shows the counts per check only; lines, names, forms and keys go
+to `build/private/`. Genders are learned from every volume, and names from all of
+`characters.json`. A warning of a volume you have read that holds only because of what later
+volumes tell is never shown: a gender learned from tags past `read_up_to`, or a `name` whose
+alias belongs only to characters who do not speak before it. It is counted
+(`1 warning(s) rely on volumes past read_up_to`) and its details go to `build/private/`. A
+`name` warning shows the line, the tag and the line's voice, never the character an alias
+belongs to.

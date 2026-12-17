@@ -1,0 +1,359 @@
+# File formats: chapter texts and annotations
+
+This page is complete on its own: an annotator who reads it can turn a draft into valid
+decisions. Every example is invented.
+
+Files of one volume (`vol03`, chapter `07`):
+
+| File | Written by | What it holds |
+|---|---|---|
+| `text/vol03/chapters.toml` | `fullcast import`, then you | every section of the book, kept or not, and why |
+| `text/vol03/07.txt` | `fullcast import` | the chapter text |
+| `build/annotate/vol03/07_draft.tsv` | `fullcast annotate draft` | the chapter cut into numbered segments: what the annotator reads |
+| `annotations/vol03/07_decisions.tsv` | the annotator | who speaks each segment and how |
+| `annotations/vol03/07.json` | `fullcast annotate apply` (never by hand) | the final annotation |
+| `annotations/vol03/07_review.tsv` | reviewers | proposed changes, accepted or not |
+| `characters.json`, `cast.json`, `nuances.tsv` | you | who speaks, which recordings carry each voice: see [casting](casting.md) |
+| `lexicon.tsv` | you | respellings for the voice, applied just before synthesis: see [checks](checks.md) |
+| `checks_accepted.tsv` | you | warnings of `fullcast check` you have settled: see [checks](checks.md) |
+
+## 1. Chapter text (`text/<vol>/CC.txt`)
+
+UTF-8, one paragraph per line, one blank line between paragraphs, one final newline. No tab,
+no space at either end of a line. A scene break is a line `***`. The first paragraph is the
+chapter heading, read aloud like the rest.
+
+The text is the book as written. Import only removes what is never read: ruby readings (their
+base text stays), footnote markers and notes, images, soft hyphens and zero-width spaces; it
+turns no-break and other special spaces into plain spaces and decoration lines into `***`.
+Respellings for the voice come later (lexicon, language rules), never in this file.
+
+You may correct a chapter text by hand before annotating it. Once a chapter is annotated, a
+text change goes through a review row instead (section 6), so that the change is recorded.
+
+## 2. Sections (`text/<vol>/chapters.toml`)
+
+```toml
+source = "source/book03.epub"
+book_title = "The Glass Orchard"
+book_author = "A. Writer"
+book_language = "en"
+
+[[section]]
+number = "04"
+title = "Chapter One: Frost"
+kept = true
+reason = "chapter"
+file = "04.txt"
+characters = 18234
+```
+
+Every section of the book is listed in reading order. `kept = false` sections are neither
+annotated nor read. Reasons: `chapter` (a chapter in the table of contents), `skipped_title`
+(front or back matter, from its title), `no_text`, `not_in_toc` (before the first entry of
+the table of contents: cover, title page), `toc_page`, `not_linear` (outside the reading
+order). Every entry of the table of contents is listed: as the section it starts, or with the reason
+it starts none: `same_place_as` (the next entry starts at the same place and holds the text),
+`anchor_not_found` (its text stayed in the section before), `file_not_in_spine`, and
+`not_linear` / `toc_page` for an entry inside a file read whole. Edit `kept` freely. `fullcast import` never overwrites this file or a chapter text
+that differs from what it would write, unless you pass `--force`; an identical re-import
+writes nothing.
+
+## 3. The draft (`build/annotate/<vol>/CC_draft.tsv`)
+
+`fullcast annotate draft vol03 07` cuts the chapter into segments and writes:
+
+```
+# fullcast draft vol03/07, language en, 9 segments
+# Copy the next line, as is, at the top of the decisions file.
+draft	3a11c9022653
+# id	kind	text  (kinds: narr, tag = dialogue tag, quote, silent = nothing to say, break = scene break)
+0001	narr	Chapter One: Frost
+
+0002	narr	The orchard was white when Pell came back.
+
+0003	quote	"You're late,"
+0004	tag	said Ilse.
+0005	quote	"The gate froze again."
+
+0006	narr	Pell shrugged. Typical, he muttered, and hung his coat by a book called
+0007	quote	"Frost".
+
+0008	break	***
+
+0009	narr	By noon the frost had gone.
+```
+
+One line per segment: `id`, a tab, the kind, a tab, the text. A blank line separates
+paragraphs. Kinds:
+
+- `narr`: narration.
+- `quote`: words between quotation marks (« », “ ”, " ", 「 」, 『 』 and the marks of the
+  language), or a paragraph that opens with a dialogue dash. A quote that runs over several
+  paragraphs gives one quote segment per paragraph.
+- `tag`: a short dialogue tag right after a quote or inside one (`said Ilse.`). It is
+  narration; the mark only says that the tool recognised it.
+- `silent`: a quote with nothing to say (`« … »`, `"..."`). It takes no decision and is not
+  read; `tag <id> quote` it if it must be voiced.
+- `break`: a scene break. It takes no decision.
+
+The draft only cuts at punctuation. It never guesses who speaks, and it can be wrong: above,
+the quoted title `"Frost"` is cut as a quote, and Pell's word *Typical*, spoken without
+quotation marks, stays inside the narration of `0006`. You fix the cutting with three
+operations (section 4.4).
+
+Ids are four digits (more for very long chapters). A segment's id never changes meaning:
+corrections, retakes and reports refer to it. The `draft` line identifies the cutting: if the
+chapter text or the cutting rules change, the digest changes and decisions written for the
+old draft are refused.
+
+Segments are exact slices of the text: joined, they give the chapter back, to the character.
+Spaces at a cut belong to the segment before it. The listing shows each text without the
+spaces at its ends.
+
+## 4. Decisions (`annotations/<vol>/CC_decisions.tsv`)
+
+Plain text, one line per decision, fields separated by **tabs** (not spaces). Blank lines and
+lines starting with `#` are ignored. The `draft` line copied from the listing must appear
+exactly once; put it at the top (the tool accepts it anywhere).
+
+### 4.1 Decision lines
+
+```
+id  voice  family  nuance  intensity  flag  flag ...
+```
+
+- `id`: a segment id from the listing (or one made by an operation, section 4.4).
+- `voice`: `narrator`, or the name of a character exactly as in `characters.json`.
+- `family`: one of `calm`, `joy`, `tenderness`, `sadness`, `worry`, `fear`, `anger`,
+  `surprise`, `solemn`, `tension`.
+- `nuance`: short free text (`dry teasing`, `forced cheer`). May be empty.
+- `intensity`: `1` (light), `2`, `3` (strong). Empty means `1`.
+- flags: zero or more, one per field (section 4.3).
+
+Trailing empty fields may be left out: `0005	Ilse` is a complete line. A field in the middle
+that you leave empty still needs its tab: `0003	Ilse	anger		2` (no nuance, intensity 2).
+A full line with flags: `0012	Ilse	fear	sudden alarm	3	shout	uncertain`. Values may hold
+spaces (`ref=pensive reading`, `pov=Old Marta`); fields are split on tabs only.
+
+### 4.2 What needs a line
+
+**Narration runs.** A decision on a `narr` or `tag` segment is a *narration line*: it sets
+the voice and emotion of all narration from that segment on, until the next narration line.
+Write one at the first segment of the chapter, then one wherever the reading of the narration
+should change (a new scene, a change of mood, a passage told by another character). Narration
+segments without a line follow the last narration line; dialogue tags too.
+
+**Scenes start from nothing.** After a `***` break, the narration needs its own narration line
+(the first narration segment after `***` without one is `missing_decision`), and the repeat
+rule for quotes starts again (see Quotes). A `scene` flag on a line also restarts the repeat
+rule.
+
+**Who narrates.** The book's main narrator is always the voice `narrator`, whether the story
+is told in the first or the third person, and also when a heading with their name announces
+that the story comes back to them. `pov=<name>` is only for a passage told by **someone
+else**: a narration line with that character as voice and `pov=<name>`; inside that passage,
+further narration lines with the same voice keep the pov without repeating it. When the
+passage ends, write a narration line back to `narrator`. Headings are read by `narrator`.
+Example: the narrator is Pell; a chapter section headed `Ilse` is told by Ilse, then a section
+headed `Pell` returns to him:
+
+```
+0040	narrator	calm	heading
+0041	Ilse	worry	restless night			pov=Ilse
+0055	Ilse	fear	the storm
+0070	narrator	calm	heading
+0071	narrator	calm	back home
+```
+
+(`0040` and `0070` are the headings; `0055` keeps `pov=Ilse`; from `0071` on, Pell narrates
+again, as `narrator`, never `pov=Pell`.) Any other character voice on narration is refused
+(`narration_voice`): words spoken without quotation marks are made a quote first
+(`tag <id> quote`).
+
+**Check the tags.** A `tag` segment is read by the narrator. If the draft marked spoken words
+as a tag, `merge` it back into its quote or `tag <id> quote` it.
+
+**Quotes.** Every `quote` segment needs its own line, and the voice is always required on it.
+A quote interrupted by a tag (`"You're late," said Ilse. "The gate froze."`) is two quote
+segments: each piece needs its own line. If you leave the family empty, the quote repeats the
+family, nuance and intensity of the previous quote of the same voice **in the same scene**; the
+first quote of each voice in a scene must give a family. Imagined or hypothetical words in
+quotation marks (what someone might say, a rumour) are read by `narrator` (`tag <id> narr`),
+unless a character actually says them. A title, a sign or a word quoted inside a sentence is
+narration too: `tag <id> narr` (the error for a forgotten one suggests it).
+
+**Flags only.** To flag one narration segment without changing the run, leave voice, family,
+nuance and intensity empty: `0006					uncertain`.
+
+Lines may come in any order; they apply in the order of the segments. One line per id.
+
+### 4.3 Flags
+
+| Flag | On a quote | On a narration line |
+|---|---|---|
+| `shout`, `whisper`, `thought`, `incantation`, `reading` | how the quote is delivered (default `dialogue`) | delivery of the whole run (default `narration`); `reading` = a letter or a sign read out |
+| `ref=<name>` | a voice reference to use (from the cast) | the same, for the whole run |
+| `pov=<name>` | rarely useful | the run is a passage told by this character; give that character as the voice |
+| `scene` | a new scene starts here | same (automatic after `***` and at the chapter start) |
+| `pause=<seconds>` | extra silence before this segment (0 to 10) | same, this segment only |
+| `ignore` | do not read this segment (a translator's note left in the book, a sound that adds nothing) | same, this segment only |
+| `uncertain` | you are not sure of this decision | same, this segment only |
+| `pronounce=<written>><spoken>` | say a word differently in this segment only (`pronounce=blah>uh`) | same, this segment only |
+
+Register flags, `ref` and `pov` describe a run: on a flags-only line they are refused (give a
+full narration line instead). All other flags concern their own segment only.
+
+### 4.4 Operations: fixing the cutting
+
+Operations run first, in file order; decision lines then use the ids they create.
+
+```
+split	<id>	<words starting the new part>	[<words starting another part> ...]
+merge	<id>	<id>	[<id> ...]
+tag	<id>	quote|narr|tag
+```
+
+- **split** cuts a segment before each quoted group of words. Quote a few words, enough to
+  occur only once in the segment. Parts get letters: `split	0006	Typical` turns `0006`
+  into `0006a` (`Pell shrugged.`) and `0006b` (`Typical, he muttered, ...`). `0006` no longer
+  exists.
+  A later split of `0006b` gives `0006ba`, `0006bb`. Parts keep the kind of the segment; only
+  the first part keeps a `tag` mark. Use `tag` to change a part's kind.
+- **merge** joins segments that follow each other in one paragraph. The result keeps the
+  first id and the kind of the first piece that is not `silent` (words are never silent); the
+  other ids no longer exist.
+- **tag** sets what a segment is: `quote` (spoken: needs its own decision line), `narr`
+  (narration: part of the run, e.g. a quoted title or a sign), `tag` (a dialogue tag).
+
+Quoted words are matched inside the named segment, case and accents included, with these
+equivalences only: any run of spaces is one space (no-break spaces included); ’ ‘ ` ´ are
+`'`; “ ” „ are `"`; `…` is `...`; — – ― are `-`. Words that are absent, or present more than
+once, are refused: quote more words. Never use character positions.
+
+### 4.5 Errors
+
+`fullcast annotate apply` refuses the whole file if anything is wrong, and lists every
+problem at once with its line number (or the segment id for a missing decision) and a code.
+Words you quoted are shown after the list (or kept in `build/private/` past `read_up_to`). Codes:
+`syntax` (not tab-separated, unknown first field), `no_draft`, `draft_changed`, `unknown_id`,
+`retired_id` (split or merged away; the message names the new ids), `duplicate`, `bad_family`,
+`bad_intensity`, `no_family`, `no_voice`, `bad_flag`, `run_flag`, `narration_voice`,
+`missing_decision` (a quote without a line, or narration with no narration line before it in
+its scene; the message names the kind and, for a quote inside a sentence, suggests
+`tag <id> narr`), `no_decision` (a line on a `silent` or `break` segment), `text_absent`,
+`text_ambiguous`, `empty_part`, `not_word_boundary` (a split inside a word), `not_adjacent`,
+`break`. Nothing is guessed. Fix the lines and
+run it again.
+
+### 4.6 Example
+
+For the draft of section 3:
+
+```
+draft	3a11c9022653
+split	0006	Typical	he muttered	and hung
+tag	0006b	quote
+tag	0006c	tag
+tag	0007	narr
+0001	narrator	calm	quiet homecoming
+0003	Ilse	anger	dry reproach	2
+0005	Ilse
+0006b	Pell	calm	resigned		whisper
+0009	narrator	tenderness	warm morning
+```
+
+The split makes `0006a` (`Pell shrugged.`), `0006b` (`Typical,`), `0006c` (`he muttered,`)
+and `0006d` (`and hung his coat by a book called`). `0006b` becomes a quote and gets Pell's
+line; `0006c` is marked as a dialogue tag; the title `0007` becomes narration. `0002`, `0004`,
+`0006a`, `0006c`, `0006d` and `0007` are read in the first narration run (calm, quiet
+homecoming). `0005` repeats Ilse's anger. `0009` starts a new scene, since it follows `***`:
+it must have its own narration line.
+
+## 5. Final annotation (`annotations/<vol>/CC.json`)
+
+Written by `fullcast annotate apply` only, one segment per line:
+
+```json
+{
+  "format": 1,
+  "volume": "vol03",
+  "chapter": "07",
+  "language": "en",
+  "draft": "3a11c9022653",
+  "segments": [
+    {"id": "0003", "para": 2, "kind": "quote", "text": "\"You're late,\" ", "voice": "Ilse", "family": "anger", "nuance": "dry reproach", "intensity": 2, "register": "dialogue"},
+    {"id": "0004", "para": 2, "kind": "narr", "text": "said Ilse. ", "dialogue_tag": true, "voice": "narrator", "family": "calm", "nuance": "quiet homecoming", "register": "narration"}
+  ],
+  "edits": []
+}
+```
+
+Segment fields: `id`, `para` (paragraph index, 0 = heading), `kind` (`narr`, `quote`,
+`silent`, `break`), `text` (exact slice, quotation marks and spaces included), `dialogue_tag`, `voice`,
+`family`, `nuance`, `intensity`, `register`, `scene`, `pause_before`, `ref`, `pronounce`
+(list of `[written, spoken]`), `ignore`, `pov`, `uncertain`. Fields at their default
+(false, empty, none, intensity 1) are left out, except the first four. A program that needs
+the words alone strips the outer quotation marks and a leading dialogue dash
+(`fullcast.annotation.model.strip_marks`). Generation never writes into this file.
+
+`edits` records every accepted review change (section 6), so that `validate` can tell an
+intended text change from an accidental one.
+
+## 6. Review (`annotations/<vol>/CC_review.tsv`)
+
+Tab-separated, header line first:
+
+```
+id	field	before	after	reason	status
+0005	text	froze again	is frozen again	smoother when spoken	accepted
+0003	voice	Ilse	Marta	Marta speaks first in the source	proposed
+0008	family	tenderness	sadness	the scene is a farewell	rejected
+```
+
+- `field`: `text`, `voice`, `family`, `nuance`, `intensity`, `register`, `ref`, `pov`,
+  `ignore` (`true` or `false`).
+- `before`: for `text`, words of the segment to replace (matched like quoted words in
+  section 4.4, exactly once); for other fields, the current value.
+- `status`: `proposed`, `accepted` or `rejected`. Only `accepted` rows are applied, by
+  `fullcast annotate review`.
+- A row whose `before` no longer matches refuses the whole file (nothing is applied). A row
+  already applied is skipped: applying the file twice changes nothing. Rejecting a row after
+  it was applied does not undo it: write the reverse change as a new row.
+- `fullcast annotate apply` rebuilds `CC.json` from the decisions and so drops applied review
+  changes; it refuses unless `--force`, after which you run `review` again.
+
+## 7. Validation (`fullcast annotate validate <vol> <chapter>`)
+
+Prints one line per issue: id, severity, code, message. Story text (the differing words,
+unknown voice names) is shown after them for volumes you have read, and written to
+`build/private/` past `read_up_to`. The exit code is 1 if there is any error.
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `text_mismatch` | error | the segments, with review changes undone, differ from the chapter text |
+| `edit_mismatch` | error | a recorded review change no longer fits its segment |
+| `missing_decision` | error | a segment without a voice or a family |
+| `invalid_field` | error | unknown family, register or kind; intensity outside 1 to 3 |
+| `unknown_voice` | error | a voice that is neither `narrator` nor a character `name` in `characters.json` (checked only when that file exists; see [casting](casting.md)) |
+| `duplicate_id` | error | two segments with one id |
+| `silent_text` | error | a `silent` segment holds words, which would never be read |
+| `narrator_quote` | warning | a quote read by the narrator (often a quoted title: `tag <id> narr`) |
+| `long_segment` | warning | over 2,000 characters: often a missing closing quotation mark |
+| `orphan_tag` | warning | a dialogue tag with no quote just before it |
+| `uncertain` | warning | a decision flagged `uncertain` |
+| `text_edited` | info | text changed by an accepted review row |
+
+## 8. Annotating well
+
+- Read the whole draft before writing. Decide who speaks from the story, not from the
+  position of the quote.
+- The main narrator of a first-person story speaks aloud with their own character voice;
+  their narration and inner thoughts are `narrator`, never `pov=` (section 4.2).
+- Emotion is per quote for characters, per scene for the narration: a narration line at each
+  real change of tone, not at each sentence.
+- A passage told in the first person by another character: a narration line with that
+  character as voice and `pov=<name>`, then a narration line back to `narrator` when the
+  main narrator takes over again, even if a heading names them.
+- Never change the text in decisions; propose text changes as review rows.
+- When unsure, give your best decision and add `uncertain`.

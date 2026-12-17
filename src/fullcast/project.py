@@ -17,6 +17,8 @@ from typing import Any
 from fullcast import spoilers
 from fullcast.languages.registry import LANGUAGES, describe_languages
 from fullcast.spoilers import FullcastError
+from fullcast.text.lexicon import LEXICON_FILE
+from fullcast.text.lexicon import STARTER as LEXICON_STARTER
 
 CONFIG_NAME = "project.toml"
 _VOLUME_NAME_RE = re.compile(r"vol\d+")
@@ -34,10 +36,13 @@ class EngineSettings:
     steps: int = 10
     narrator_steps: int = 16
     tense_steps: int = 25
+    narrator_tense_steps: int = 25
     cfg: float = 2.0
     seeds: tuple[int, ...] = (42, 7, 3)
     fallback_seeds: tuple[int, ...] = (11, 23, 57)
     max_sequences: int = 6
+    # Chapters read line by line, one take per segment (an opening, credits): never merged.
+    unmerged_chapters: tuple[str, ...] = ()
 
 
 DEFAULT_IMAGE = "fullcast-engine:dev"
@@ -207,6 +212,13 @@ class _Reader:
             raise self.fail(where, f"expected a non-empty list of integers, got {_short(value)}")
         return tuple(self.integer(item, where, 0) for item in value)
 
+    def chapters(self, value: object, where: str) -> tuple[str, ...]:
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) and item.isdigit() for item in value
+        ):
+            raise self.fail(where, f"expected a list of chapter numbers, got {_short(value)}")
+        return tuple(value)
+
     def engine_values(self, table: Mapping[str, Any], where: str) -> dict[str, Any]:
         """Validate the engine keys present in ``table`` (common block or one volume's)."""
         out: dict[str, Any] = {}
@@ -214,10 +226,18 @@ class _Reader:
             if key == "volumes":
                 continue
             spot = f"{where} {key}"
-            if key in ("steps", "narrator_steps", "tense_steps", "max_sequences"):
+            if key in (
+                "steps",
+                "narrator_steps",
+                "tense_steps",
+                "narrator_tense_steps",
+                "max_sequences",
+            ):
                 out[key] = self.integer(value, spot, 1)
             elif key == "cfg":
                 out[key] = self.number(value, spot)
+            elif key == "unmerged_chapters":
+                out[key] = self.chapters(value, spot)
             else:
                 out[key] = self.seeds(value, spot)
         return out
@@ -333,10 +353,12 @@ language = {language}
 # output_dir = "../library"
 
 [engine]
-# Diffusion steps: plain text, narrator, and tense or intense passages.
+# Diffusion steps: plain text, narrator, and tense or intense passages (characters' anger,
+# tension and fear, and short exclamations; the narrator's tension reference).
 # steps = 10
 # narrator_steps = 16
 # tense_steps = 25
+# narrator_tense_steps = 25
 # Guidance strength.
 # cfg = 2.0
 # Seeds tried for each line, then the fallback seeds if all of them fall under the threshold.
@@ -344,6 +366,9 @@ language = {language}
 # fallback_seeds = [11, 23, 57]
 # Lines synthesised at once. Lower it if the engine stalls.
 # max_sequences = 6
+# Chapters read line by line, never merging neighbours of one voice: an opening or credits,
+# for example ["00", "99"].
+# unmerged_chapters = []
 
 # Exceptions for one volume; any [engine] key may be repeated here.
 #   [engine.volumes."vol02"]
@@ -365,7 +390,7 @@ language = {language}
 """
 
 _GITIGNORE = """\
-# Everything under build/ can be recomputed.
+# Everything under build/ can be recomputed. Keep retakes/ (retakes asked after listening).
 build/
 # Voice references and source books are yours; keep them out of any public repository.
 voices/
@@ -384,6 +409,20 @@ _LISTENING = """\
 
 Rules learned from listening, one per line. A rule for this work goes here; a rule that
 holds for a whole language or for the engine should become a change to the repository.
+"""
+
+# JSON has no comments: cast.json starts empty, and docs/casting.md explains it.
+_CAST = """\
+{
+  "voices": {},
+  "volumes": {}
+}
+"""
+
+_NUANCES = """\
+# Annotated nuance -> reference key to try before the family (docs/casting.md).
+# One line per nuance: the nuance, a tab, the key. For example:
+# quiet grief\tgrave
 """
 
 
@@ -416,6 +455,9 @@ def write_new_project(
     (folder / ".gitignore").write_text(_GITIGNORE, encoding="utf-8")
     (folder / "decisions.md").write_text(_DECISIONS, encoding="utf-8")
     (folder / "listening.md").write_text(_LISTENING, encoding="utf-8")
+    (folder / "cast.json").write_text(_CAST, encoding="utf-8")
+    (folder / "nuances.tsv").write_text(_NUANCES, encoding="utf-8")
+    (folder / LEXICON_FILE).write_text(LEXICON_STARTER, encoding="utf-8")
     for name in ("text", "annotations", "voices", "source"):
         (folder / name).mkdir()
     for name in ("text", "annotations"):

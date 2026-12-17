@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fullcast.languages.base import Language
+from fullcast.languages.base import ElisionRules, Language, SpeechTag, SpeechTagRules
 
 # Onomatopoeia the model cannot say (it turned them into unrelated words): a sayable spelling
 # chosen by ear, otherwise removed, which is only the last resort because a sound still adds to
@@ -94,8 +94,150 @@ def stutters(text: str) -> str:
     return text
 
 
+# --- Dialogue tags: one definition for the draft (where to cut) and the checks (who speaks) ---
+
+# An inverted verb and its subject pronoun: "dit-elle", "demanda-t-il", "répondis-je".
+TAG_INVERTED_VERB = r"\w+(?:-t)?-"
+TAG_PRONOUNS = "je|il|elle|on|ils|elles"
+# A verb in the simple past (or "dit", "lut") followed by its subject: ", murmura Odile."
+TAG_PAST_VERB = r"(?:[a-zàâçéèêëîïôûùœ]{2,}(?:a|it|int|ut|ât|ît)|dit|lut)"
+TAG_NAME_WORD = r"[A-ZÀ-Ý][\w’'-]*"
+
+# Tags inside a quote, for the draft (where to cut). Changing them can move a cut: bump
+# fullcast.annotation.draft.DRAFT_RULES.
+_INVERSION_IN_QUOTE = re.compile(
+    # tu, vous and nous are left out: inside a quote they ask someone ("pourrais-tu",
+    # "voulez-vous"); on validated chapters they were 49 questions for 1 tag
+    rf"(?<=,)\s+({TAG_INVERTED_VERB}(?:{TAG_PRONOUNS}))\b"
+    r"[^,.;:!?…»”]*(?:[,.;:!?…]+\s*|(?=\s*[»”]\s*$)|$)"
+)
+# A verb in the simple past and a name: ", murmura Odile." Measured on validated chapters:
+# 68 of 70 matches inside quotes were tags.
+_PAST_TAG_IN_QUOTE = re.compile(
+    rf"(?<=,)\s+({TAG_PAST_VERB}\s+{TAG_NAME_WORD}"
+    rf"(?:\s+{TAG_NAME_WORD})*)\s*(?:[,.;:]+\s*|(?=\s*[»”]\s*$)|$)"
+)
+
+
+def quote_tags(inner: str) -> list[tuple[int, int]]:
+    found: list[tuple[int, int]] = []
+    for match in _INVERSION_IN_QUOTE.finditer(inner):
+        if match.group(0).rstrip()[-1:] in ("?", "!"):
+            continue  # a question in the speech ("Alors, viens-tu ?"), not a tag
+        found.append((match.start(1), match.end()))
+    for match in _PAST_TAG_IN_QUOTE.finditer(inner):
+        found.append((match.start(1), match.end()))
+    kept: list[tuple[int, int]] = []
+    for tag in sorted(found):
+        if not kept or tag[0] >= kept[-1][1]:
+            kept.append(tag)
+    return kept
+
+
+_ELIDED_PREFIX = r"(?:[a-zç]{1,2}[’'])?"  # s'écria, m'exclamai
+_TAG_LEAD = re.compile(r"^[\s,—–-]*")
+_TAG_PRONOUN = re.compile(rf"{_ELIDED_PREFIX}{TAG_INVERTED_VERB}({TAG_PRONOUNS})\b")
+_TAG_SUBJECT = re.compile(
+    rf"{_ELIDED_PREFIX}{TAG_PAST_VERB}\s+(.{{2,60}}?)"
+    r"(?:[,.;:!?…]|$| en | d['’]une? | avec | sans | à | tout | qui )"
+)
+# Verbs of perception set like a tag ("entendis-je Odile murmurer"): the words are someone
+# else's, heard or seen by the teller; on real chapters they were the false first-person tags.
+_PERCEPTION = re.compile(r"(?:[a-zç]{1,2}[’'])?(?:entend|vi[st]?-|vire|aperç|écout|regard)")
+# Inverted verbs that are not speech: "sembla-t-il", "paraît-il", "fallait-il", "était-il",
+# "a-t-il", "peut-être" (an aside or a question in the narration, never who speaks).
+_NOT_SPEECH = re.compile(
+    r"(?:sembl|para[iî]|fa(?:ll|u)|est-|étai|fut-|a-t-|avai|aurai|serai|pouvai|peu[tx]-|devai|"
+    r"doi[st]-|dirai)"
+)
+_ARTICLE = re.compile(r"^(?:le |la |les |l['’])", re.I)
+# Kinship words name someone different for each speaker ("Maman" of one is not of another)
+_RELATIVE = ("mon ", "ma ", "mes ", "sa ", "son ", "ses ", "papa", "maman")
+# "je suis désolée": an adjective or participle agreeing with the speaker
+_SPEAKER_AGREEMENT = re.compile(
+    r"\bje (?:suis|serai|serais|étais|me sens|me sentais|fus)\s+(?:(?:si|tellement|vraiment|"
+    r"très|bien|déjà|toute?|pas|plus|encore|enfin|trop)\s+){0,2}([a-zàâçéèêëîïôûùüÿœ]+)\b",
+    re.I,
+)
+# words after "je suis" that look like an agreement and are not one, or agree with nothing
+# reliable ("né", "allé": often a set phrase)
+_NOT_AGREEMENT = frozenset(
+    "là ici en un une le la à au sûr sûre de du des ton ta son sa mon ma votre notre celui celle "
+    "né née allé allée entré entrée".split()
+)
+
+
+class FrenchSpeechTags(SpeechTagRules):
+    def parse(self, narration: str) -> SpeechTag | None:
+        text = narration[_TAG_LEAD.match(narration).end() :]
+        # a tag follows its quote in lower case ("» demanda-t-il"); a capital starts a sentence
+        if not text[:1].islower() or _PERCEPTION.match(text) or _NOT_SPEECH.match(text):
+            return None
+        match = _TAG_PRONOUN.match(text)
+        if match:
+            pronoun = match.group(1).lower()
+            gender = {"il": "m", "elle": "f"}.get(pronoun)
+            return SpeechTag(match.group(0), first_person=pronoun == "je", gender=gender)
+        match = _TAG_SUBJECT.match(text)
+        if match:
+            return SpeechTag(match.group(0).rstrip(" ,.;:!?…"), subject=match.group(1).strip())
+        return None
+
+    def agreements(self, line: str) -> list[tuple[str, str]]:
+        found = []
+        for match in _SPEAKER_AGREEMENT.finditer(line):
+            word = match.group(1)
+            if word.lower() in _NOT_AGREEMENT:
+                continue
+            if word.lower().endswith("ée"):
+                found.append((word, "f"))
+            elif word.lower().endswith("é"):
+                found.append((word, "m"))
+        return found
+
+    def strip_article(self, name: str) -> str:
+        return _ARTICLE.sub("", name.strip())
+
+    def is_relative(self, name: str) -> bool:
+        return name.strip().lower().startswith(_RELATIVE)
+
+
+_CONSONANTS = set("bcdfgjklmnpqrstvwxzç")
+_VOWELS = set("aeiouyàâéèêëîïôûœ")
+_OWN_ARTICLE = re.compile(r"(?:[Dd]e|[Dd]u|[Ll]es?|[Ll]a) |[LlDd]['’]")
+
+
+class FrenchElision(ElisionRules):
+    def fault(self, before: str, original: str, replacement: str) -> str | None:
+        if _OWN_ARTICLE.match(replacement):
+            return None  # the rule writes its own article
+        new, old = replacement[:1].lower(), original[:1].lower()
+        elided = re.search(r"\b[lLdD]['’]$", before)  # l'université -> l'faculté
+        if elided and new in _CONSONANTS and old not in _CONSONANTS:
+            return elided.group() + replacement
+        full = re.search(r"\b(?:[Ll]e|[Ll]a|[Dd]e) $", before)  # la Lune -> la Ombre
+        if full and new in _VOWELS and old not in _VOWELS:
+            return full.group() + replacement
+        return None
+
+
+FRENCH_TAGS = FrenchSpeechTags()
+FRENCH_ELISION = FrenchElision()
+
+
 @dataclass(frozen=True)
 class French(Language):
+    def quote_tags(self, inner: str) -> list[tuple[int, int]] | None:
+        return quote_tags(inner)
+
+    @property
+    def speech_tags(self) -> SpeechTagRules | None:
+        return FRENCH_TAGS
+
+    @property
+    def elision_rules(self) -> ElisionRules | None:
+        return FRENCH_ELISION
+
     def _before_quotes(self, text: str) -> str:
         text = stutters(onomatopoeia(text))
         # A cut "Qu…" came out as a hiss: a cut sound needs a vowel ("Que…"). Applied after the
