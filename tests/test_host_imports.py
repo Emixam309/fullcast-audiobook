@@ -9,6 +9,8 @@ import fullcast
 
 FORBIDDEN = ("torch", "faster_whisper", "nanovllm_voxcpm", "voxcpm")
 WORKER_PREFIX = "fullcast.worker"
+# The only worker modules the host imports: the package marker and the shared protocol.
+HOST_WORKER_MODULES = ("fullcast.worker", "fullcast.worker.protocol")
 
 
 def _raise_import_error(name: str) -> None:
@@ -21,13 +23,19 @@ def host_modules() -> list[str]:
         for info in pkgutil.walk_packages(
             fullcast.__path__, prefix="fullcast.", onerror=_raise_import_error
         )
-        if info.name != WORKER_PREFIX and not info.name.startswith(WORKER_PREFIX + ".")
+        if info.name in HOST_WORKER_MODULES or not info.name.startswith(WORKER_PREFIX + ".")
     ]
     return ["fullcast", *sorted(names)]
 
 
 def test_host_modules_include_cli():
     assert "fullcast.cli" in host_modules()
+
+
+def test_host_modules_include_the_worker_protocol_only():
+    names = host_modules()
+    assert "fullcast.worker.protocol" in names
+    assert "fullcast.worker.main" not in names
 
 
 def test_host_never_imports_gpu_libraries():
