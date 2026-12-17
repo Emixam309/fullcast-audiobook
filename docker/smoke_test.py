@@ -38,8 +38,8 @@ RUNTIME_ENV = {
     # (15.1 GB instead of 14.4 GB over 64 varied sentences).
     "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
-for _key, _value in RUNTIME_ENV.items():
-    os.environ.setdefault(_key, _value)
+# Assigned, not defaulted: settings come from options, never from the caller's environment.
+os.environ.update(RUNTIME_ENV)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pinned_models  # noqa: E402
@@ -100,6 +100,22 @@ def text_similarity(expected: str, heard: str) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+ORDERS = ("interleaved", "lora-first", "lora-only")
+
+
+def take_plan(texts: list[str], with_lora: bool, order: str) -> list[tuple[int, str, str | None]]:
+    """(sentence index, text, LoRA name or None) for each take, in generation order."""
+    base = [(i, t, None) for i, t in enumerate(texts)]
+    if not with_lora:
+        return base
+    lora = [(i, t, "voice") for i, t in enumerate(texts)]
+    if order == "lora-only":
+        return lora
+    if order == "lora-first":
+        return lora + base
+    return [take for pair in zip(base, lora, strict=True) for take in pair]
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Engine image smoke test.")
     p.add_argument("--reference", required=True, type=Path, help="reference voice (wav)")
@@ -114,7 +130,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cfg", type=float, default=2.0, help="classifier-free guidance value")
     p.add_argument("--output-dir", required=True, type=Path)
     p.add_argument("--latents", type=Path, help="reference latents file (reused if present)")
-    p.add_argument("--min-similarity", type=float, default=0.8)
+    p.add_argument("--min-similarity", type=float, default=0.9)
+    p.add_argument(
+        "--order",
+        choices=ORDERS,
+        default="interleaved",
+        help="take order when a LoRA is given: per sentence base then LoRA, all LoRA takes "
+        "first, or LoRA takes only",
+    )
     p.add_argument("--model-cache", type=Path, default=pinned_models.DEFAULT_CACHE)
     p.add_argument("--voxcpm-dir", help="local VoxCPM2 directory instead of the cache")
     p.add_argument("--whisper-dir", help="local faster-whisper directory instead of the cache")
@@ -272,32 +295,29 @@ async def synthesize(args, voxcpm_dir: str, latents: bytes, prompt_text: str, ti
         sr = int(info["output_sample_rate"])
         if args.lora:
             await server.register_lora("voice", str(args.lora))
-        for i, text in enumerate(args.text):
-            for lora in [None, "voice"] if args.lora else [None]:
-                t1 = time.perf_counter()
-                chunks = [
-                    c
-                    async for c in server.generate(
-                        target_text=text,
-                        prompt_latents=latents,
-                        prompt_text=prompt_text,
-                        cfg_value=args.cfg,
-                        lora_name=lora,
-                        seed=args.seed,
-                    )
-                ]
-                wav = (
-                    np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
+        for i, text, lora in take_plan(args.text, bool(args.lora), args.order):
+            t1 = time.perf_counter()
+            chunks = [
+                c
+                async for c in server.generate(
+                    target_text=text,
+                    prompt_latents=latents,
+                    prompt_text=prompt_text,
+                    cfg_value=args.cfg,
+                    lora_name=lora,
+                    seed=args.seed,
                 )
-                takes.append(
-                    {
-                        "index": i,
-                        "lora": lora is not None,
-                        "text": text,
-                        "wav": wav,
-                        "generate_s": round(time.perf_counter() - t1, 2),
-                    }
-                )
+            ]
+            wav = np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
+            takes.append(
+                {
+                    "index": i,
+                    "lora": lora is not None,
+                    "text": text,
+                    "wav": wav,
+                    "generate_s": round(time.perf_counter() - t1, 2),
+                }
+            )
     finally:
         await server.stop()
     return takes, sr
@@ -387,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "ok": not failed,
         "steps": args.steps,
+        "order": args.order,
         "seed": args.seed,
         "cfg": args.cfg,
         "sample_rate": sr,

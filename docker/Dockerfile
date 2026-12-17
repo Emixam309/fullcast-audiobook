@@ -23,24 +23,36 @@ COPY requirements.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.lock \
     && rm /tmp/requirements.lock
 
-# nano-vllm-voxcpm (MIT) patch: Triton 3.4 rejects tl.dot with M == 1 in the LoRA shrink
-# kernel. The build fails if the file is not the expected 2.0.4 original or the patch no
-# longer applies exactly.
-COPY patches/nanovllm-lora-triton.patch /opt/fullcast/patches/
+# nano-vllm-voxcpm 2.0.4 (MIT, licence in patches/LICENSE.nanovllm-voxcpm) patches. The
+# build fails if a target file is not the expected original or a patch no longer applies
+# exactly.
+# - nanovllm-lora-triton: Triton 3.4 rejects tl.dot with M == 1 in the LoRA shrink kernel.
+# - nanovllm-prefix-cache-adapter: the prompt prefix cache ignored the LoRA adapter, so a
+#   LoRA request reused KV computed without that LoRA.
+COPY patches/ /opt/fullcast/patches/
 RUN cd "$SITE_PACKAGES" \
-    && echo "f9be03a57cda21484df286fdc6b9c24240b37fbfd5d6b3794aa7a8e8eeae9f38  nanovllm_voxcpm/lora_ops/triton_ops/lora_shrink_op.py" \
+    && printf '%s  %s\n' \
+       f9be03a57cda21484df286fdc6b9c24240b37fbfd5d6b3794aa7a8e8eeae9f38 \
+       nanovllm_voxcpm/lora_ops/triton_ops/lora_shrink_op.py \
+       49ed926df5a6b68f75cdc32c345aa0489c0ce6603282a3d059814d4450c9d672 \
+       nanovllm_voxcpm/engine/block_manager.py \
        | sha256sum --check --strict \
     && patch -p1 --forward --fuzz=0 --no-backup-if-mismatch \
-       < /opt/fullcast/patches/nanovllm-lora-triton.patch
+       < /opt/fullcast/patches/nanovllm-lora-triton.patch \
+    && patch -p1 --forward --fuzz=0 --no-backup-if-mismatch \
+       < /opt/fullcast/patches/nanovllm-prefix-cache-adapter.patch
 
-# Guard: the base torch is untouched and every installed package has its dependencies.
+# Guard: the base torch is untouched, every installed package has its dependencies, and the
+# ffmpeg from the base image's apt sources is the recorded one.
 RUN python -c "import torch, triton; \
 assert torch.__version__ == '2.8.0+cu128', torch.__version__; \
 assert triton.__version__ == '3.4.0', triton.__version__; \
 import nanovllm_voxcpm, flash_attn, faster_whisper, speechbrain, librosa, soundfile, pyloudnorm" \
     && pip check \
-    && ffmpeg -hide_banner -version | head -n 1
+    && ffmpeg -hide_banner -version | head -n 1 | tee /opt/fullcast/ffmpeg-version.txt \
+    && grep -q "^ffmpeg version 4.4.2-0ubuntu0.22.04.1 " /opt/fullcast/ffmpeg-version.txt
 
-COPY pinned_models.py smoke_test.py steps_bench.py compare_takes.py /opt/fullcast/
+# Runtime scripts only; the benchmarks in bench/ are run with docker/ mounted.
+COPY pinned_models.py smoke_test.py /opt/fullcast/
 WORKDIR /opt/fullcast
 CMD ["python", "/opt/fullcast/smoke_test.py", "--help"]

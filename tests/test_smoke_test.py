@@ -103,3 +103,39 @@ def test_models_are_pinned_to_full_revisions(smoke):
     assert set(models) == {"voxcpm2", "whisper", "ecapa"}
     for model in models.values():
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision)
+
+
+def test_runtime_settings_ignore_the_callers_environment():
+    code = (
+        "import importlib.util, os, sys\n"
+        "os.environ['TORCH_COMPILE_DISABLE'] = '0'\n"
+        f"spec = importlib.util.spec_from_file_location('s', {str(DOCKER / 'smoke_test.py')!r})\n"
+        "m = sys.modules['s'] = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(m)\n"
+        "print(os.environ['TORCH_COMPILE_DISABLE'])\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "1"
+
+
+def test_default_transcript_threshold_is_strict(smoke):
+    p = smoke.build_parser()
+    args = p.parse_args(["--reference", "r.wav", "--transcript", "hi", "--output-dir", "out"])
+    assert args.min_similarity == 0.9 and args.order == "interleaved"
+
+
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [
+        ("interleaved", [(0, None), (0, "voice"), (1, None), (1, "voice")]),
+        ("lora-first", [(0, "voice"), (1, "voice"), (0, None), (1, None)]),
+        ("lora-only", [(0, "voice"), (1, "voice")]),
+    ],
+)
+def test_take_order(smoke, order, expected):
+    plan = smoke.take_plan(["a", "b"], True, order)
+    assert [(i, lora) for i, _, lora in plan] == expected
+
+
+def test_take_order_without_lora_is_base_only(smoke):
+    assert smoke.take_plan(["a"], False, "lora-only") == [(0, "a", None)]

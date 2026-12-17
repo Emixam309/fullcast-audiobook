@@ -25,12 +25,21 @@ def compare_pair(a_path: Path, b_path: Path) -> dict:
     if sr_a != sr_b:
         raise ValueError(f"sample rates differ: {a_path} {sr_a} vs {b_path} {sr_b}")
     n = min(len(a), len(b))
+    if n == 0:  # an empty take: nothing to compare sample by sample
+        return {
+            "file": a_path.name,
+            "duration_a_s": round(len(a) / sr_a, 3),
+            "duration_b_s": round(len(b) / sr_b, 3),
+            "identical": len(a) == len(b),
+            "max_abs_diff": None,
+            "logmel_mean_abs_db": None,
+        }
     result = {
         "file": a_path.name,
         "duration_a_s": round(len(a) / sr_a, 3),
         "duration_b_s": round(len(b) / sr_b, 3),
         "identical": len(a) == len(b) and bool(np.array_equal(a, b)),
-        "max_abs_diff": round(float(np.max(np.abs(a[:n] - b[:n]))) if n else 0.0, 6),
+        "max_abs_diff": round(float(np.max(np.abs(a[:n] - b[:n]))), 6),
     }
 
     def logmel(x):

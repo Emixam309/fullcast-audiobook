@@ -1,0 +1,39 @@
+--- a/nanovllm_voxcpm/engine/block_manager.py
++++ b/nanovllm_voxcpm/engine/block_manager.py
+@@ -108,6 +108,18 @@
+                 h.update(it)
+         return h.intdigest()
+ 
++    def chain_root(self, seq: Sequence) -> int:
++        """Prefix-cache key the block hash chain of ``seq`` starts from.
++
++        KV values depend on the LoRA adapter, so blocks computed under different adapters (or
++        none) must never match. Adapter ids are never reused within an engine, so a re-loaded
++        adapter also starts from a new key.
++        """
++        adapter_id = getattr(seq, "adapter_id", None)
++        if adapter_id is None:
++            return -1
++        return self.compute_hash([b"lora-adapter", int(adapter_id)])
++
+     def _allocate_block(self, block_id: int) -> Block:
+         block = self.blocks[block_id]
+         assert block.ref_count == 0
+@@ -126,7 +138,7 @@
+ 
+     def allocate(self, seq: Sequence):
+         assert not seq.block_table
+-        h = -1
++        h = self.chain_root(seq)
+         cache_miss = False
+         for i in range(seq.num_blocks):
+             token_ids = seq.block(i)
+@@ -172,7 +184,7 @@
+         elif len(seq) % self.block_size == 0:
+             if last_block.hash == -1:
+                 token_ids = seq.block(seq.num_blocks - 1)
+-                prefix = self.blocks[block_table[-2]].hash if len(block_table) > 1 else -1
++                prefix = self.blocks[block_table[-2]].hash if len(block_table) > 1 else self.chain_root(seq)
+                 h = self.compute_hash(token_ids, prefix)
+                 last_block.update(h, token_ids)
+                 self.hash_to_block_id[h] = last_block.block_id

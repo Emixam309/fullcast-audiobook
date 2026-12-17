@@ -2,3 +2,19 @@ fullcast-audiobook
 Copyright 2026 The fullcast-audiobook authors
 
 This product is licensed under the Apache License, Version 2.0.
+
+Engine image (docker/)
+----------------------
+docker/patches/nanovllm-lora-triton.patch and docker/patches/nanovllm-prefix-cache-adapter.patch
+modify nano-vllm-voxcpm 2.0.4 (https://pypi.org/project/nano-vllm-voxcpm/), Copyright (c) 2025
+Guoyang Zeng, based on Nano-vLLM, Copyright (c) 2025 Xingkai Yu, both licensed under the MIT
+License (full text in docker/patches/LICENSE.nanovllm-voxcpm). The patches are distributed
+under the same MIT License.
+
+The image installs third-party packages listed in docker/requirements.lock, each under its
+own license, on top of the pytorch/pytorch base image. Models are not distributed with this
+project; they are downloaded at run time from Hugging Face at pinned revisions
+(docker/pinned_models.py):
+- openbmb/VoxCPM2: Apache License 2.0
+- dropbox-dash/faster-whisper-large-v3-turbo: MIT License
+- speechbrain/spkrec-ecapa-voxceleb: Apache License 2.0
