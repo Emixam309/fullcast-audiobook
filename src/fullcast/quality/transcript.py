@@ -1,7 +1,8 @@
 """What Whisper heard in a take, stored next to it and read by every later check.
 
 Standard library only: the host reads transcripts too (audit, status). These classes are also
-the ``transcribe`` result of the worker protocol.
+the ``transcribe`` result of the worker protocol. The verdict of a kept take is stored with its
+transcript, in the same file (``write_take_record``).
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from fullcast.quality.verdict import Verdict
 
 TRANSCRIPT_SUFFIX = ".transcript.json"
 
@@ -98,19 +101,48 @@ def transcript_from_dict(data: dict) -> Transcript:
     )
 
 
-def write_transcript(take: Path, transcript: Transcript) -> Path:
-    """Store the transcript of ``take`` next to it, atomically."""
+@dataclass(frozen=True)
+class TakeRecord:
+    """What is stored next to a kept take: its transcript, the verdict of the kept take and
+    the number of tries of its line (0 and None when only the transcript was stored)."""
+
+    transcript: Transcript
+    verdict: Verdict | None = None
+    attempts: int = 0
+
+
+def write_take_record(
+    take: Path, transcript: Transcript, verdict: Verdict | None = None, attempts: int = 0
+) -> Path:
+    """Store transcript, verdict and tries next to ``take``, in one atomic write."""
     path = transcript_path(take)
+    data = transcript_to_dict(transcript)
+    if verdict is not None:
+        data["verdict"] = verdict.to_dict()
+        data["attempts"] = attempts
     temporary = path.with_name(path.name + ".part")
-    text = json.dumps(transcript_to_dict(transcript), ensure_ascii=False, separators=(",", ":"))
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     temporary.write_text(text + "\n", encoding="utf-8")
     os.replace(temporary, path)
     return path
 
 
-def read_transcript(take: Path) -> Transcript | None:
-    """The stored transcript of ``take``; None when absent or unreadable."""
+def write_transcript(take: Path, transcript: Transcript) -> Path:
+    """Store the transcript of ``take`` next to it, atomically."""
+    return write_take_record(take, transcript)
+
+
+def read_take_record(take: Path) -> TakeRecord | None:
+    """The stored record of ``take``; None when absent or unreadable."""
     try:
-        return transcript_from_dict(json.loads(transcript_path(take).read_text(encoding="utf-8")))
+        data = json.loads(transcript_path(take).read_text(encoding="utf-8"))
+        verdict = Verdict.from_dict(data["verdict"]) if "verdict" in data else None
+        return TakeRecord(transcript_from_dict(data), verdict, int(data.get("attempts", 0)))
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def read_transcript(take: Path) -> Transcript | None:
+    """The stored transcript of ``take``; None when absent or unreadable."""
+    record = read_take_record(take)
+    return None if record is None else record.transcript

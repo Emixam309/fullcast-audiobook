@@ -152,3 +152,10 @@ def test_rate_assumption_is_per_sample_rate():
     cut = cut_tag(take48, heard(*LINE, *TAG), Tag(), EN)
     assert abs(cut.start - (1.15 - 0.03)) < 0.015
     assert RATE == 16000
+
+
+def test_a_clean_tag_heard_as_more_words_is_not_taken_for_the_line():
+    # "said Anna" heard "was said in a": word by word it looks closer to line + tag and the
+    # take was re-cut for nothing; letter by letter it is not
+    mangled = heard(("was", 0, 0.1), ("said", 0.1, 0.3), ("in", 0.3, 0.4), ("a", 0.4, 0.5))
+    assert carrier_gain(mangled, Tag(), EN) is None

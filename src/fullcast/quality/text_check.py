@@ -24,6 +24,29 @@ from fullcast.quality.verdict import THRESHOLD, Scorer, Verdict
 POORLY_TRANSCRIBED = frozenset({"lo", "my", "km"})
 # Fewer words than this: no language to hear in it (interjections).
 LANGUAGE_MIN_WORDS = 3
+# Another language must lead the expected one by this much (two languages near 0.45 each is
+# Whisper hesitating, not an accent).
+LANGUAGE_MARGIN = 0.05
+# Languages Whisper's detection confuses with each other: close written and spoken forms
+# (Malay and Indonesian; the Scandinavian languages; Serbo-Croatian; Czech and Slovak; the
+# Ibero-Romance languages; the East Slavic languages; Hindi and Urdu, spoken alike; Dutch and
+# Afrikaans; Chinese and Cantonese). A neighbour heard more never caps a take.
+_CLOSE_GROUPS = (
+    {"ms", "id"},
+    {"no", "nn", "da", "sv"},
+    {"hr", "sr", "bs"},
+    {"cs", "sk"},
+    {"es", "pt", "gl", "ca"},
+    {"ru", "uk", "be"},
+    {"hi", "ur"},
+    {"nl", "af"},
+    {"zh", "yue"},
+)
+CLOSE_LANGUAGES = {
+    code: frozenset().union(*(g for g in _CLOSE_GROUPS if code in g)) - {code}
+    for group in _CLOSE_GROUPS
+    for code in group
+}
 
 _DIGIT = re.compile(r"\d")
 
@@ -54,13 +77,18 @@ def text_verdict(expected: Sequence[str], transcript: Transcript, language: Lang
     assert best is not None, "expected at least one text"
     if len(language.tokens(expected[-1])) >= LANGUAGE_MIN_WORDS and transcript.language_probs:
         own = transcript.probability_of(language.code)
+        close = CLOSE_LANGUAGES.get(language.code, frozenset())
         other = max(
-            (p.probability for p in transcript.language_probs if p.code != language.code),
+            (
+                p.probability
+                for p in transcript.language_probs
+                if p.code != language.code and p.code not in close
+            ),
             default=0.0,
         )
         # read the English way ("Bonne chance !" said as English words): refused when another
-        # language is heard more than the expected one
-        if other > own:
+        # language, not a close neighbour, is heard clearly more than the expected one
+        if other > own + LANGUAGE_MARGIN:
             best.cap("wrong_language", other)
     return best.verdict()
 

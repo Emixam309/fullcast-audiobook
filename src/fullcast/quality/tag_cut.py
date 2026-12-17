@@ -140,6 +140,13 @@ def carrier_gain(transcript: Transcript, take: TagTake, language: Language) -> f
     return gain if gain > 0.05 else None
 
 
+def tag_similarity(transcript: Transcript, take: TagTake, language: Language) -> float:
+    """Letter similarity of what is heard to the tag (0: nothing heard)."""
+    expected = " ".join(language.tokens(take.tag_text))
+    heard = " ".join(language.tokens(transcript.text))
+    return difflib.SequenceMatcher(None, expected, heard, autojunk=False).ratio()
+
+
 def truncated(sound: Sound, take: TagTake, language: Language) -> float | None:
     """Too little speech for the tag's syllables (cut too far: only "-je" left of a two-word
     tag). Judged on the sound alone: Whisper judges an isolated sound under a second badly.

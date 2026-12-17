@@ -68,6 +68,7 @@ from typing import Any
 
 # Defined with the checks (host-safe, standard library only) and sent as they are.
 from fullcast.quality.transcript import Transcript, Word
+from fullcast.quality.verdict import Verdict
 
 PROTOCOL_VERSION = 1
 
@@ -223,6 +224,8 @@ class TakeOutput:
     output: str
     duration_s: float
     sample_rate: int
+    verdict: Verdict | None = None  # of the kept take, also stored next to it
+    attempts: int = 0  # tries of the line
 
 
 @dataclass(frozen=True)

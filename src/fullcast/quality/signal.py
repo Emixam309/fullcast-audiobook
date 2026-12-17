@@ -192,15 +192,18 @@ class Pitch:
     wide_frames: int
 
 
-def pitch(sound: Sound, tracker: PitchTracker) -> Pitch:
+def pitch(sound: Sound, tracker: PitchTracker, wide: bool = True) -> Pitch:
+    """``wide=False`` skips the 60-700 Hz pass (only the treble-break check reads it)."""
     rate = sound.rate
     y = tracker.to_16k(sound.samples[: rate * 30], rate)
     # 32 ms hops and a 0.2 semitone grid: 5.5 times faster, 1.1 % median gap with the default
     # settings, no effect on a 30 % threshold
     f0, _ = tracker.pyin(y, fmin=60, fmax=500, frame_length=1024, hop_length=512, resolution=0.2)
     median = float(np.nanmedian(f0)) if np.isfinite(f0).any() else 0.0
-    wide = y if len(sound.samples) <= rate * 30 else tracker.to_16k(sound.samples, rate)
-    f0, _ = tracker.pyin(wide, fmin=60, fmax=700, frame_length=1024, hop_length=512,
+    if not wide:
+        return Pitch(median, 0.0, 0.0, 0)
+    whole = y if len(sound.samples) <= rate * 30 else tracker.to_16k(sound.samples, rate)
+    f0, _ = tracker.pyin(whole, fmin=60, fmax=700, frame_length=1024, hop_length=512,
                          resolution=0.2)  # fmt: skip
     voiced = f0[np.isfinite(f0)]
     if len(voiced) == 0:
@@ -234,6 +237,29 @@ def pitch_peak(take: Pitch, reference: Pitch, seconds: float) -> float | None:
         take.wide_p90 / reference.wide_median / 1.7,
     )
     return score if score > 1.5 else None
+
+
+# -- hiss ----------------------------------------------------------------------------------
+
+HISS_FLATNESS = 0.1  # spectral flatness of a breath or a hiss (the old glitch scan's bound)
+
+
+def hiss_share(sound: Sound, tracker: PitchTracker) -> float:
+    """Share of the loud frames (RMS above a tenth of the loudest) that are spectrally flat:
+    breath, hiss or crackle instead of voice. The old glitch scan's "bruit" (STFT of 1024
+    points, hop 256, at 16 kHz)."""
+    y = np.asarray(tracker.to_16k(sound.samples, sound.rate), dtype=np.float64)
+    n_fft, hop = 1024, 256
+    y = np.pad(y, n_fft // 2, mode="reflect") if len(y) > n_fft // 2 else np.pad(y, n_fft // 2)
+    count = 1 + (len(y) - n_fft) // hop
+    if count <= 0:
+        return 0.0
+    frames = np.lib.stride_tricks.sliding_window_view(y, n_fft)[::hop][:count]
+    power = np.abs(np.fft.rfft(frames * np.hanning(n_fft), axis=1)) ** 2 + 1e-10
+    rms = np.sqrt(power.mean(axis=1))
+    flatness = np.exp(np.log(power).mean(axis=1)) / power.mean(axis=1)
+    loud = rms > 0.1 * rms.max()
+    return float(np.mean(flatness[loud] > HISS_FLATNESS)) if loud.any() else 0.0
 
 
 # -- length ---------------------------------------------------------------------------------

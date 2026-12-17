@@ -106,3 +106,27 @@ def test_a_language_whisper_transcribes_poorly_is_not_judged_on_words():
 def test_low_similarity_is_given_as_its_reason():
     verdict = text_verdict(["Le vent soufflait sur la plaine."], heard(" Le chat dormait."), FR)
     assert not verdict.accepted and "text_mismatch" in verdict.codes
+
+
+def test_a_close_neighbour_language_does_not_cap():
+    # detection confuses close languages (Malay and Indonesian, the Scandinavian languages...)
+    malay = get_language("ms")
+    verdict = text_verdict(
+        ["Saya pergi ke pasar pagi ini."],
+        heard(" Saya pergi ke pasar pagi ini.", "ms", id=0.7, ms=0.25),
+        malay,
+    )
+    assert "wrong_language" not in verdict.codes
+    norwegian = get_language("no")
+    verdict = text_verdict(
+        ["Jeg gikk til butikken i dag."],
+        heard(" Jeg gikk til butikken i dag.", "no", da=0.6, no=0.3),
+        norwegian,
+    )
+    assert "wrong_language" not in verdict.codes
+
+
+def test_another_language_must_lead_by_a_margin():
+    text = "Bonne chance à vous tous."
+    verdict = text_verdict([text], heard(" Bonne chance à vous tous.", en=0.47, fr=0.45), FR)
+    assert "wrong_language" not in verdict.codes

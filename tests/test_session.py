@@ -752,6 +752,8 @@ def test_the_lock_is_freed_even_if_removing_the_worker_is_interrupted(harness, m
         with pytest.raises(KeyboardInterrupt):
             session.close()
     assert harness.lock_is_free()
+    monkeypatch.undo()
+    session._kill_worker()  # the test kept it alive on purpose: remove it now
 
 
 def test_an_interrupt_right_after_the_worker_process_starts_kills_it(harness, monkeypatch):

@@ -52,14 +52,17 @@ class Language(Protocol):
 class VoiceProfile:
     """What the checks know of the voice of a take.
 
-    ``pitch``: of the take's reference (None: no pitch check). ``centre``: unit ECAPA centre of
-    the voice's references (None: no drift check). ``peaks``: the treble-break check (the old
-    tool left the narrator out of it).
+    ``pitch``: of the take's reference (None, for a voice without a reference: no pitch
+    check). ``centre``: unit ECAPA centre of the voice's references (None: no drift check).
+    ``peaks``: the treble-break check (the old tool left the narrator out of it: False for the
+    narrator). ``pace``: median seconds per letter of the voice's takes so far (None: no
+    pace note).
     """
 
     pitch: Pitch | None = None
     centre: np.ndarray | None = None
     peaks: bool = True
+    pace: float | None = None
 
 
 def seconds_per_letter(language: Language) -> float:
@@ -95,7 +98,7 @@ def check_take(
     if burst is not None:
         scorer.cap("noise_onset", burst)
     if voice is not None and voice.pitch is not None:
-        measured = signal.pitch(audio, tracker)
+        measured = signal.pitch(audio, tracker, wide=voice.peaks)
         ratio = signal.pitch_high(measured, voice.pitch, take.is_shout)
         if ratio is not None:
             scorer.cap("pitch_high", ratio)

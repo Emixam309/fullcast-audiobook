@@ -10,8 +10,11 @@ that was measured, so that ``fullcast status`` can count them.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from fullcast.spoilers import FullcastError
 
 THRESHOLD = 0.9
 
@@ -90,12 +93,16 @@ REASONS: dict[str, ReasonInfo] = {
     "voice_drift": ReasonInfo(
         0.6,
         "distance",
-        "the voice is far from the centre of its references (cosine distance of ECAPA embeddings)",
+        "the voice is far from the centre of its references (cosine distance of ECAPA "
+        "embeddings); takes of 1.5 s or more",
+    ),
+    "voice_drift_short": ReasonInfo(
+        None, "distance", "as voice_drift on a take under 1.5 s, too short to judge (noted only)"
     ),
     "voice_drift_window": ReasonInfo(
-        0.6,
+        None,
         "distance",
-        "one stretch of 1.2 s is far from the centre of the voice's references",
+        "one stretch of 1.2 s is far from the centre of the voice's references (noted only)",
     ),
     # speech tags, generated behind the last words of their line then cut
     "tag_not_found": ReasonInfo(
@@ -117,6 +124,26 @@ REASONS: dict[str, ReasonInfo] = {
         0.5,
         "s",
         "the cut tag is too short for its syllables (cut too far); its speech length",
+    ),
+    "tag_unheard": ReasonInfo(
+        0.5,
+        "ratio",
+        "the cut tag is heard as nothing or as other words (letter similarity under 0.2)",
+    ),
+    # audio that cannot be judged: below every real take, never sent to Whisper
+    "empty_audio": ReasonInfo(-1.0, "samples", "no audio, or less than one 20 ms frame"),
+    "silent_audio": ReasonInfo(-1.0, "dB", "nothing above -80 dB full scale; its peak"),
+    "nonfinite_audio": ReasonInfo(-1.0, "samples", "NaN or infinite samples; their count"),
+    # notes from the old glitch scan
+    "slow_pace": ReasonInfo(
+        None,
+        "ratio",
+        "seconds per letter over the voice's median, above 1.6 (drags, stammers; noted only)",
+    ),
+    "hiss": ReasonInfo(
+        None,
+        "share",
+        "share of loud frames that are spectrally flat (breath, hiss, crackle; noted only)",
     ),
     # notes
     "cannot_judge": ReasonInfo(
@@ -214,36 +241,101 @@ def seed_for(attempt: int, retake: int = 0) -> int:
     return (SEEDS + BACKUP_SEEDS)[attempt] + 1000 * retake
 
 
+def carrier_unusable(verdicts: Sequence[Verdict]) -> bool:
+    """Whether a speech tag must be spoken alone, without its carrier: every take of the line
+    was given (``verdicts`` of all its seeds) and none could be cut out of the carrier.
+
+    Then the plan generates the tag by itself, with no carrier, and judges it as a plain take.
+    It happens mostly in languages Whisper transcribes poorly, where only the sound places the
+    cut; the end of the line would otherwise be heard twice in the book.
+    """
+    return bool(verdicts) and all("tag_not_found" in v.codes for v in verdicts)
+
+
 # -- safety stop ---------------------------------------------------------------------------
+
+# Measured on the old tool's control logs of volumes 7 to 14 (final score of each line, lines of
+# 3 words or more, speech tags left out): 12 to 16 % of lines are kept below the threshold, the
+# worst run of 50 consecutive lines holds 20 failures (40 %), and no voice failed more than 6
+# of its first 10 lines. A systemic failure (broken engine, wrong language) fails nearly all.
+WINDOW_LINES = 50
+MAX_FAILED_SHARE = 0.60  # more than 30 failed lines in any 50: 20 points above the worst seen
+VOICE_FIRST_LINES = 10
+VOICE_MAX_FAILED = 8  # 8 failed among a voice's first 10 lines: a bad reference (worst seen: 6)
 
 
 class SafetyStop:
-    """Stops a run whose first takes are mostly refused (a voice, a language or a setting that
-    cannot work), instead of burning seeds on a whole volume.
+    """Stops a run that cannot work, instead of burning seeds on a whole volume.
 
-    Fed with every take's verdict. Lines under ``min_words`` words (interjections, where
-    Whisper hears little) and takes it cannot judge are not counted. Trips when more than
-    ``max_share`` of the first ``first`` counted takes are refused, as soon as that is certain.
+    Fed once per LINE with the verdict of its kept take (after all its seeds): a line fails
+    when that take is still refused. Lines under ``min_words`` words (interjections, which
+    Whisper hears poorly), speech tags (scored with their carrier, low by nature) and takes it
+    cannot judge are not counted. Trips when more than ``max_share`` of the last ``window``
+    counted lines failed, at any point of the run, or when one voice fails ``voice_max`` of
+    its first ``voice_first`` lines (a bad reference is the most common cause).
     """
 
-    def __init__(self, first: int = 50, max_share: float = 0.30, min_words: int = 3) -> None:
-        self.first = first
-        self.max_share = max_share
+    def __init__(
+        self,
+        window: int = WINDOW_LINES,
+        max_share: float = MAX_FAILED_SHARE,
+        min_words: int = 3,
+        voice_first: int = VOICE_FIRST_LINES,
+        voice_max: int = VOICE_MAX_FAILED,
+    ) -> None:
+        self.window = window
+        self.limit = int(max_share * window)
         self.min_words = min_words
+        self.voice_first = voice_first
+        self.voice_max = voice_max
         self.counted = 0
-        self.refused = 0
-        self.reasons: Counter[str] = Counter()
+        self.failed = 0
         self.tripped = False
+        self.reason: str | None = None  # "lines" or "voice"
+        self.voice: str | None = None
+        self.reasons: Counter[str] = Counter()  # refusal codes of the failures behind the stop
+        self._recent: deque[tuple[bool, tuple[str, ...]]] = deque(maxlen=window)
+        self._voices: dict[str, list[tuple[bool, tuple[str, ...]]]] = {}
 
-    def add(self, verdict: Verdict, words: int) -> bool:
-        """Count one take; returns whether the run must stop."""
-        if self.tripped or self.counted >= self.first:
-            return self.tripped
-        if words < self.min_words or not verdict.judged:
+    def add_line(self, kept: Verdict, words: int, voice: str, is_tag: bool = False) -> bool:
+        """Count one line by its kept take; returns whether the run must stop."""
+        if self.tripped:
+            return True
+        if words < self.min_words or is_tag or not kept.judged:
             return False
         self.counted += 1
-        if not verdict.accepted:
-            self.refused += 1
-            self.reasons.update(r.code for r in verdict.refusals)
-        self.tripped = self.refused > self.max_share * self.first
+        entry = (not kept.accepted, tuple(r.code for r in kept.refusals))
+        self.failed += entry[0]
+        self._recent.append(entry)
+        if sum(bad for bad, _ in self._recent) > self.limit:
+            self._trip("lines", list(self._recent), None)
+        first = self._voices.setdefault(voice, [])
+        if len(first) < self.voice_first:
+            first.append(entry)
+            if not self.tripped and sum(bad for bad, _ in first) >= self.voice_max:
+                self._trip("voice", first, voice)
         return self.tripped
+
+    def _trip(self, reason: str, entries: list, voice: str | None) -> None:
+        self.tripped, self.reason, self.voice = True, reason, voice
+        self.reasons = Counter(code for bad, codes in entries if bad for code in codes)
+
+    def error(self, volume: str | None = None, project: object = None) -> FullcastError:
+        """The error to raise: reason codes in the message, the voice only in ``details``."""
+        codes = ", ".join(f"{code} {n}" for code, n in self.reasons.most_common()) or "none"
+        if self.reason == "voice":
+            text = (
+                f"stopped: one voice failed {self.voice_max} of its first "
+                f"{self.voice_first} lines (refusals: {codes}); check its reference"
+            )
+        else:
+            text = (
+                f"stopped: more than {self.limit} of the last {self.window} lines failed "
+                f"(refusals: {codes}); check the engine, the language and the references"
+            )
+        details = {"voice": self.voice} if self.voice is not None else None
+        return SafetyStopped(text, details, volume=volume, project=project)
+
+
+class SafetyStopped(FullcastError):
+    """A run stopped by ``SafetyStop``."""

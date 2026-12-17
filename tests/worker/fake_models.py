@@ -24,3 +24,14 @@ def make() -> FakeModels:
 
 def broken() -> FakeModels:
     raise RuntimeError("no GPU in this test")
+
+
+class DyingModels(FakeModels):
+    def transcribe(self, sound, language, **kwargs):
+        import os
+
+        os._exit(3)
+
+
+def dying() -> DyingModels:
+    return DyingModels()

@@ -112,3 +112,64 @@ def test_a_cached_snapshot_is_found_at_the_pinned_revision_under_any_owner(tmp_p
     (tmp_path / "models--someone--whisper-turbo" / "snapshots" / "other").mkdir(parents=True)
     assert find_snapshot(tmp_path, "new-owner/whisper-turbo", "abc123") == moved
     assert find_snapshot(tmp_path, "new-owner/whisper-turbo", "zzz") is None
+
+
+def test_a_model_error_on_one_file_is_an_item_error(worker, tmp_path):
+    write_wav(tmp_path / "a.wav", 0.5)
+    write_wav(tmp_path / "empty.wav", 0.0)  # the stand-in model fails on empty audio
+    messages = run(checks.transcribe, worker, TranscribeParams(("empty.wav", "a.wav")))
+    by_item = {m["item"]: m for m in messages if "item" in m}
+    assert (
+        by_item["empty.wav"]["type"] == "item_error"
+        and "empty audio" in by_item["empty.wav"]["message"]
+    )
+    assert by_item["a.wav"]["type"] == "result"
+
+
+def test_a_dead_model_engine_is_replaced(worker, tmp_path):
+    write_wav(tmp_path / "a.wav", 0.5)
+    run(checks.transcribe, worker, TranscribeParams(("a.wav",)))
+    first = worker[0]._named[checks.ENGINE_NAME]
+    first._process.kill()
+    first._process.join(10)
+    messages = run(checks.transcribe, worker, TranscribeParams(("a.wav",)))
+    assert [m["type"] for m in messages if "item" in m][-1] == "result"
+    second = worker[0]._named[checks.ENGINE_NAME]
+    assert second is not first and first not in worker[0]._engines
+
+
+def test_engines_started_at_once_are_started_once(tmp_path):
+    import threading
+    import time
+
+    w = Worker(Channel(io.BytesIO(), Sink()), {}, root=tmp_path)
+    starts = []
+
+    class Slow:
+        alive = True
+
+        def stop(self):
+            pass
+
+    def start():
+        starts.append(1)
+        time.sleep(0.2)
+        return Slow()
+
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(w.engine("x", start))) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(starts) == 1 and len({id(g) for g in got}) == 1
+
+
+def test_an_engine_that_died_in_a_call_is_dead_at_once():
+    engine = ModelEngine(fake_models.dying)
+    try:
+        with pytest.raises(ModelError):
+            engine.transcribe(Sound(np.zeros(10, np.float32), 16000), "en")
+        assert engine.alive is False  # even before the process is reaped
+    finally:
+        engine.stop()

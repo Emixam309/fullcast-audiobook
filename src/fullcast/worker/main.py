@@ -199,6 +199,7 @@ class Worker:
         self._engines: list[Engine] = []
         self._named: dict[str, Engine] = {}
         self._engines_lock = threading.Lock()
+        self._start_lock = threading.Lock()  # engines start one at a time
         # Cancel flags of requests queued or running, by id. The reader registers a request's
         # flag before queuing it, so a cancel that follows its request at once is kept. A
         # cancel sets the flags registered at that moment only, and each flag is removed when
@@ -216,16 +217,27 @@ class Worker:
             self._engines.append(engine)
 
     def engine(self, name: str, start: Callable[[], Engine]) -> Any:
-        """The running engine called ``name``, started with ``start`` if there is none."""
-        with self._engines_lock:
-            found = self._named.get(name)
-        if found is not None:
-            return found
-        engine = start()
-        with self._engines_lock:
-            self._engines.append(engine)
-            self._named[name] = engine
-        return engine
+        """The running engine called ``name``, started with ``start`` if there is none or if
+        it died (an engine with ``alive`` False is stopped and replaced). One start at a time."""
+        with self._start_lock:
+            with self._engines_lock:
+                found = self._named.get(name)
+            if found is not None and getattr(found, "alive", True):
+                return found
+            if found is not None:
+                with self._engines_lock:
+                    self._named.pop(name, None)
+                    if found in self._engines:
+                        self._engines.remove(found)
+                try:
+                    found.stop()
+                except Exception:  # noqa: BLE001 - it is dead already
+                    traceback.print_exc()
+            engine = start()
+            with self._engines_lock:
+                self._engines.append(engine)
+                self._named[name] = engine
+            return engine
 
     def stop_engines(self) -> None:
         with self._engines_lock:

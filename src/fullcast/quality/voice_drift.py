@@ -3,8 +3,15 @@
 Whisper may still recognise every word of a take whose voice glitches (the voice "completely
 glitches on some lines"), and it scores interjections poorly anyway. The voice is compared with
 the centre of the ECAPA embeddings of the voice's references: the whole take, and its worst
-stretch of 1.2 s. Thresholds are those of the old after-the-fact scan (similarity 0.55 for the
-whole take, 0.4 for the worst stretch), as cosine distances.
+stretch of 1.2 s.
+
+The old after-the-fact scan only ranked takes for listening, by similarity to a centre built
+from many clips of the voice (0.55 for the whole take, 0.4 for the worst stretch). Against a
+centre of the voice's few references those bounds refused 38 % of 300 real takes the old
+control accepted. The bounds below were CHOSEN on those 300 takes of one volume (validation of
+Task 12), not inherited: a take is refused when the whole of it is beyond distance 0.60 and it
+lasts at least 1.5 s; the worst stretch, and shorter takes, are noted only. Check them on more
+volumes before trusting them further.
 """
 
 from __future__ import annotations
@@ -16,8 +23,9 @@ import numpy as np
 
 from fullcast.quality.signal import Sound
 
-DRIFT_MAX = 0.45  # 1 - 0.55
-WINDOW_DRIFT_MAX = 0.60  # 1 - 0.40
+DRIFT_MAX = 0.60  # chosen on 300 takes of one volume (see above)
+WINDOW_DRIFT_MAX = 0.60  # noted only
+JUDGED_SECONDS = 1.5  # chosen likewise; shorter takes are noted only
 WINDOW = 1.2  # seconds
 WINDOW_HOP = 0.6
 MIN_SECONDS = 0.25  # shorter: too little voice to judge
@@ -36,6 +44,7 @@ def centre(embeddings: Sequence[np.ndarray]) -> np.ndarray:
 class Drift:
     distance: float  # whole take
     worst_window: float  # worst stretch of WINDOW seconds (the whole take when shorter)
+    seconds: float
 
 
 def measure_drift(sound: Sound, voice_centre: np.ndarray, embed: Embed) -> Drift | None:
@@ -49,15 +58,20 @@ def measure_drift(sound: Sound, voice_centre: np.ndarray, embed: Embed) -> Drift
     vectors = embed(clips, sound.rate)
     unit = voice_centre / np.linalg.norm(voice_centre)
     distances = [1.0 - float(np.dot(v, unit) / np.linalg.norm(v)) for v in vectors]
-    return Drift(distances[0], max(distances))
+    return Drift(distances[0], max(distances), sound.seconds)
 
 
-def drift_problems(drift: Drift | None) -> list[tuple[str, float]]:
+def drift_problems(drift: Drift | None) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+    """(refusals, notes) as (code, distance)."""
+    refusals: list[tuple[str, float]] = []
+    notes: list[tuple[str, float]] = []
     if drift is None:
-        return []
-    problems = []
+        return refusals, notes
     if drift.distance > DRIFT_MAX:
-        problems.append(("voice_drift", drift.distance))
+        if drift.seconds >= JUDGED_SECONDS:
+            refusals.append(("voice_drift", drift.distance))
+        else:
+            notes.append(("voice_drift_short", drift.distance))
     if drift.worst_window > WINDOW_DRIFT_MAX:
-        problems.append(("voice_drift_window", drift.worst_window))
-    return problems
+        notes.append(("voice_drift_window", drift.worst_window))
+    return refusals, notes

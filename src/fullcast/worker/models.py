@@ -178,6 +178,7 @@ class ModelEngine:
         self._process.start()
         child.close()
         self._lock = threading.Lock()
+        self._dead = False
         self.calls = 0
         if not self._conn.poll(start_timeout):
             self.stop()
@@ -191,12 +192,18 @@ class ModelEngine:
             self.stop()
             raise ModelError(f"the model engine failed to start: {detail}")
 
+    @property
+    def alive(self) -> bool:
+        # a call that lost the engine marks it dead at once: the process may not be reaped yet
+        return not self._dead and self._process.is_alive()
+
     def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
         with self._lock:
             try:
                 self._conn.send((method, args, kwargs))
                 kind, value = self._conn.recv()
             except (EOFError, OSError):
+                self._dead = True
                 raise ModelError("the model engine stopped") from None
             self.calls += 1
         if kind != "ok":
