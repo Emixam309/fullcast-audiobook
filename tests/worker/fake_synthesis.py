@@ -52,8 +52,10 @@ class FakeEngine:
         self.generated += 1
         with self.backend.lock:
             self.backend.requests.append(request)
-        if self.backend.die_after is not None and self.generated > self.backend.die_after:
-            return future  # never answers: the engine is gone
+        if self.backend.hang or (
+            self.backend.die_after is not None and self.generated > self.backend.die_after
+        ):
+            return future  # never answers: the engine is stalled or gone
         future.set_result(np.full(RATE // 2, request.seed / 10000, dtype=np.float32))
         return future
 
@@ -63,9 +65,10 @@ class FakeEngine:
 
 
 class FakeBackend:
-    def __init__(self, scores=None, *, die_after=None, identity_error=None):
+    def __init__(self, scores=None, *, die_after=None, identity_error=None, hang=False):
         self.scores = scores or {}
         self.die_after = die_after
+        self.hang = hang
         self.identity_error = identity_error
         self.requests = []
         self.starts = []

@@ -845,6 +845,19 @@ def test_outside_files_given_at_start_never_restart_the_worker(harness, project,
     assert sent["lora"] == (voices / "lora").as_posix()
 
 
+def test_files_inside_an_outside_folder_given_at_start_share_its_mount(harness, tmp_path):
+    voices = tmp_path / "voices-elsewhere"
+    (voices / "calm").mkdir(parents=True)
+    (voices / "calm" / "a.wav").write_bytes(b"x")
+    (voices / "b.wav").write_bytes(b"x")
+    outside = [voices / "calm" / "a.wav", voices / "b.wav", voices]
+    with harness.session(outside=outside) as session:
+        assert session._external == [voices]
+        take = Take("x", "Hi.", "build/x.wav", str(voices / "calm" / "a.wav"), None, (1,), 10, 2.0)
+        assert [r.ok for r in session.synthesize([take])] == [True]
+    assert harness.requests()[0]["params"]["takes"][0]["reference"].endswith("/calm/a.wav")
+
+
 def test_transcribe_passes_its_options_to_the_worker(harness, project):
     (project.root / "a.wav").write_bytes(b"x")
     with harness.session() as session:

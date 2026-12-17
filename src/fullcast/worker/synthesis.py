@@ -42,7 +42,10 @@ from fullcast.worker.protocol import SynthesizeParams, Take, TakeOutput
 
 ENGINE_NAME = "synthesis"
 TICK = 0.2  # seconds between looks at cancel and the engine's health
-PROGRESS_EVERY = 1.0  # seconds between progress messages while work goes on
+# At most one progress message a second, and only when a take was generated or judged: the
+# host takes a long silence for a stalled engine (GPU busy, nothing coming out) and restarts
+# it with fewer sequences.
+PROGRESS_EVERY = 1.0
 
 
 class SpeechEngine(Protocol):
@@ -131,12 +134,18 @@ class Line:
             "pace": pace,
         }
 
+    def _rank(self, verdict: Verdict) -> tuple[bool, float]:
+        """A take whose tag was cut out ranks above any uncut one (the end of its line would
+        be heard twice in the book), then by score."""
+        cut = not (self.take.carrier and not self.alone and "tag_not_found" in verdict.codes)
+        return cut, verdict.score
+
     def judged(self, result: JudgeResult) -> bool:
         """Count one judged try; True when the line is done."""
         verdict = result[3]
         self.tries.append(verdict)
         self.phase.append(verdict)
-        if self.best is None or verdict.score > self.best[3].score:
+        if self.best is None or self._rank(verdict) > self._rank(self.best[3]):
             self.best = result
         t = self.take
         if not verdict.accepted and len(self.phase) < max_attempts(
@@ -216,6 +225,10 @@ class Scheduler:
                     self.stats.idle_s += spent
                 if judging and len(generating) < engine.max_sequences:
                     self.stats.starved_s += spent
+                if finished and self.clock() - self._last_progress >= PROGRESS_EVERY:
+                    # only on real progress: a stalled engine must look stalled to the host
+                    ctx.progress(done, total)
+                    self._last_progress = self.clock()
                 for future in finished:
                     if future in generating:
                         line = generating.pop(future)
@@ -246,9 +259,6 @@ class Scheduler:
                     self._keep(line)
                     if self.stats.first_result_s is None:
                         self.stats.first_result_s = round(self.clock() - started, 2)
-                    ctx.progress(done, total)
-                    self._last_progress = self.clock()
-                if self.clock() - self._last_progress >= PROGRESS_EVERY:
                     ctx.progress(done, total)
                     self._last_progress = self.clock()
         finally:
@@ -321,6 +331,10 @@ def _inputs(ctx: Any, params: SynthesizeParams, total: int) -> list[Line]:
     return lines
 
 
+def cache_missing(root: Path, sha: str) -> bool:
+    return not cache.reference_latents(root, sha).is_file()
+
+
 class _Stale(Exception):
     def __init__(self, path: Path, planned: str | None, found: str) -> None:
         super().__init__(
@@ -329,12 +343,22 @@ class _Stale(Exception):
         )
 
 
-def _latents(ctx: Any, lines: list[Line], backend: Backend, stop_engine: Callable[[], None]
-             ) -> tuple[list[Line], dict[Path, bytes]]:  # fmt: skip
+def _latents(ctx: Any, lines: list[Line], backend: Backend, stop_engine: Callable[[], None],
+             others: Sequence[Any] = ()) -> tuple[list[Line], dict[Path, bytes]]:  # fmt: skip
     """Latents of every reference of ``lines``, encoded once; lines whose reference cannot be
-    prepared fail."""
+    prepared fail. ``others``: references of the call's later groups, encoded now too when
+    they are as planned (the reference encoder then never starts between two groups)."""
     root = ctx.worker.root
     by_reference: dict[Path, str] = {line.reference: line.take.ref_sha for line in lines}
+    hashes = FileHashes(None)
+    for other in others:
+        path = ctx.resolve(other.path)
+        if path not in by_reference and cache_missing(root, other.sha):
+            try:
+                if path.is_file() and hashes.file(path) == other.sha:
+                    by_reference[path] = other.sha
+            except OSError:
+                continue  # its own lines will say why
     broken: dict[Path, str] = {}
     to_encode: list[tuple[Path, Path]] = []
     for reference, sha in by_reference.items():
@@ -373,7 +397,9 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
     lines = _inputs(ctx, params, total)
     worker = ctx.worker
     if lines and not ctx.cancelled:
-        lines, latents = _latents(ctx, lines, backend, lambda: worker.stop_engine(ENGINE_NAME))
+        lines, latents = _latents(
+            ctx, lines, backend, lambda: worker.stop_engine(ENGINE_NAME), params.references
+        )
     if not lines or ctx.cancelled:
         return
     config = params.engine
@@ -386,6 +412,8 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
         reuse=lambda found: found.fits(config.steps, config.max_sequences, loras),
     )
     judge = backend.judge(worker)
+    # loaded: from now on the host's shorter stall watch applies, not the loading one
+    ctx.progress(total - len(lines), total)
     scheduler = Scheduler(ctx, engine, judge, backend, params.language, latents)
     stats = scheduler.run(lines, total, done_before=total - len(lines))
     print("synthesis stats " + json.dumps(stats.__dict__), file=sys.stderr, flush=True)

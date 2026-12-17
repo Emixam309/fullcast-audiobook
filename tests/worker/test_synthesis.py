@@ -303,3 +303,44 @@ def test_the_judge_gets_the_voice_references_and_the_narrator_has_no_peak_check(
     _, _, info = backend.judged[0]
     assert info["peaks"] is False
     assert info["references"] == [str(run.root / "voices/a.wav"), str(run.root / "voices/b.wav")]
+
+
+def test_references_of_later_groups_are_encoded_with_the_first(run):
+    from fullcast.worker.protocol import Reference
+
+    backend = FakeBackend()
+    b = run.root / "voices" / "b.wav"
+    later = [Reference("voices/b.wav", sha(b)), Reference("voices/a.wav", "0" * 64)]
+    params = SynthesizeParams(
+        EngineConfig(10, 6), (line(run, "k1", "One."),), "en", (), tuple(later)
+    )
+    ctx = RequestContext(run.worker, "r1", threading.Event())
+    synthesis.synthesize(ctx, params, backend)
+    assert sorted(p.name for p in backend.encoded) == sorted(
+        [cache.prepared_reference(run.root, sha(run.root / "voices" / "a.wav")).name,
+         cache.prepared_reference(run.root, sha(b)).name]
+    )  # fmt: skip
+    run.request(backend, [line(run, "k2", "Two.", ref="b")])
+    assert len(backend.encoded) == 2 and backend.stops == 0  # no encoder between groups
+
+
+def test_a_stalled_engine_sends_no_progress_so_the_host_sees_the_stall(run):
+    # progress sent on a timer hid a stall (GPU busy, nothing out) from the host's watch
+    cancel = threading.Event()
+    threading.Timer(2.0, cancel.set).start()
+    messages = run.request(FakeBackend(hang=True), [line(run, "k1", "One.")], cancel=cancel)
+    working = [m for m in messages if m["type"] == "progress" and m["phase"] == "working"]
+    # one when the engine is up (the host then watches for a stall, not for a slow load)
+    assert [m["done"] for m in working] == [0]
+
+
+def test_a_cut_tag_is_kept_over_a_better_scored_uncut_one(run):
+    # an uncut take (its line heard twice in the book) must never win on score alone
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: (0.5, ("tag_not_found",)), (whole, 7): (0.4, ("tag_residue",))})
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    out = results(run.request(backend, [take]))["k1"]
+    assert not out["tag_alone"] and out["attempts"] == 6
+    assert [r["code"] for r in out["verdict"]["reasons"]] == ["tag_residue"]
+    samples, _ = synthesis_audio(run, "k1")
+    assert round(float(samples[0]) * 10000) == 7
