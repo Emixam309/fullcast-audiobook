@@ -10,6 +10,7 @@ from fullcast.quality.judge import judge, voice_profile
 from fullcast.quality.signal import Pitch, Sound
 from fullcast.quality.take_check import VoiceProfile, check_take, seconds_per_letter
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
+from fullcast.quality.verdict import Reason, Verdict
 
 EN = get_language("en")
 PITCH = NumpyPitch()
@@ -186,3 +187,152 @@ def test_voice_profile_takes_the_reference_pitch_and_the_centre_of_all_reference
     assert abs(profile.pitch.median - 180) < 5
     assert np.allclose(profile.centre, [2**-0.5, 2**-0.5])
     assert profile.peaks is False
+
+
+def test_voice_drift_does_not_refuse_short_takes_nor_one_far_stretch():
+    # measured on real takes: ECAPA against a centre of references is unreliable under 1.5 s,
+    # and the worst 1.2 s stretch is far for most good takes; both are noted, not refused
+    voice = VoiceProfile(centre=np.array([1.0, 0.0]))
+    short = sound(silence(0.2), fade_out(tone(1.0), 0.2), silence(0.2))
+    far = Models(said("The old lighthouse kept blinking."), embedding=np.array([0.2, 1.0]))
+    judged = judge(short, Line(), EN, far, voice=voice, tracker=PITCH)
+    assert judged.verdict.accepted and "voice_drift_short" in judged.verdict.codes
+
+
+def test_one_far_stretch_alone_is_only_a_note():
+    class Windows(Models):
+        def embed(self, clips, rate):
+            return [np.array([1.0, 0.1])] + [np.array([0.0, 1.0])] * (len(clips) - 1)
+
+    voice = VoiceProfile(centre=np.array([1.0, 0.0]))
+    judged = judge(CLEAN, Line(), EN, Windows(said("The old lighthouse kept blinking.")),
+                   voice=voice, tracker=PITCH)  # fmt: skip
+    assert judged.verdict.accepted and judged.verdict.codes == ("voice_drift_window",)
+
+
+# -- audio that cannot be judged (fix round 1) ---------------------------------------------------
+
+
+class NoModels(Models):
+    def transcribe(self, *args, **kwargs):
+        raise AssertionError("bad audio must not reach Whisper")
+
+
+def bad_codes(audio):
+    judged = judge(audio, Line(), EN, NoModels(), tracker=PITCH)
+    assert judged.verdict.score == -1.0 and len(judged.audio.samples) == 0
+    assert judged.transcript.text == ""
+    return judged.verdict.codes
+
+
+def test_nan_after_a_tag_anchor_is_refused_without_reaching_whisper():
+    samples = TAG_TAKE.samples.copy()
+    samples[int(1.3 * 16000) :] = np.nan
+    judged = judge(Sound(samples, 16000), TAG, EN, NoModels(), tracker=PITCH)
+    assert judged.verdict.codes == ("nonfinite_audio",) and judged.verdict.score == -1.0
+
+
+def test_infinite_samples_are_refused():
+    samples = CLEAN.samples.copy()
+    samples[100] = np.inf
+    assert bad_codes(Sound(samples, 16000)) == ("nonfinite_audio",)
+
+
+def test_empty_and_one_sample_takes_are_refused():
+    assert bad_codes(Sound(np.zeros(0, np.float32), 16000)) == ("empty_audio",)
+    assert bad_codes(Sound(np.ones(1, np.float32), 16000)) == ("empty_audio",)
+
+
+def test_a_silent_take_is_refused():
+    assert bad_codes(Sound(np.zeros(16000, np.float32), 16000)) == ("silent_audio",)
+
+
+def test_stereo_and_integer_audio_are_judged_as_mono_float():
+    stereo = Sound(np.stack([CLEAN.samples, CLEAN.samples], axis=1), 16000)
+    models = Models(said("The old lighthouse kept blinking."))
+    judged = judge(stereo, Line(), EN, models, tracker=PITCH)
+    assert judged.verdict.accepted and judged.audio.samples.ndim == 1
+    assert judged.audio.samples.dtype == np.float32
+    pcm = Sound((CLEAN.samples * 32767).astype(np.int16), 16000)
+    judged = judge(
+        pcm, Line(), EN, Models(said("The old lighthouse kept blinking.")), tracker=PITCH
+    )
+    assert judged.verdict.accepted and np.abs(judged.audio.samples).max() <= 1.0
+
+
+# -- tags in languages Whisper hears poorly, tags heard as nothing ------------------------------
+
+
+def test_a_tag_in_a_poorly_transcribed_language_keeps_only_what_the_sound_tells():
+    lao = get_language("lo")
+    # the cut transcript "hears" the line in front: in a well-heard language that is tag_carrier
+    whole = said("aa bb cc dd ee", (0.1, 0.3), (0.3, 0.6), (0.6, 0.9), (1.15, 1.4), (1.4, 1.75))
+    models = Models(whole, said("aa bb cc dd ee"))
+    tag = Line(
+        text="aa bb cc, dd ee.", original="aa bb cc, dd ee.", carrier="aa bb cc", tag_text="dd ee."
+    )
+    assert "tag_carrier" in judge(TAG_TAKE, tag, EN, Models(whole, said("aa bb cc dd ee")),
+                                  tracker=PITCH).verdict.codes  # fmt: skip
+    judged = judge(TAG_TAKE, tag, lao, models, tracker=PITCH)
+    assert not {c for c in judged.verdict.codes if c.startswith("tag_")}
+    assert judged.verdict.accepted
+
+
+def test_a_cut_tag_heard_as_nothing_is_refused():
+    models = Models(WHOLE, said(""))
+    judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
+    assert "tag_unheard" in judged.verdict.codes and judged.verdict.score <= 0.5
+
+
+# -- notes from the old glitch scan --------------------------------------------------------------
+
+
+def test_a_take_far_slower_than_its_voice_is_noted_not_refused():
+    voice = VoiceProfile(pace=0.02)  # seconds per letter, median of the voice
+    judged = judge(CLEAN, Line(), EN, Models(said("The old lighthouse kept blinking.")),
+                   voice=voice, tracker=PITCH)  # fmt: skip
+    assert judged.verdict.accepted and "slow_pace" in judged.verdict.codes
+
+
+def test_a_hissing_take_is_noted_not_refused():
+    hiss = sound(silence(0.3), noise(1.6, level_db=-6), silence(0.3))
+    judged = judge(hiss, Line(), EN, Models(said("The old lighthouse kept blinking.")),
+                   tracker=PITCH)  # fmt: skip
+    assert "hiss" in judged.verdict.codes
+    clean = judge(
+        CLEAN, Line(), EN, Models(said("The old lighthouse kept blinking.")), tracker=PITCH
+    )
+    assert "hiss" not in clean.verdict.codes
+
+
+def test_no_wide_pitch_pass_without_the_treble_check():
+    class Counting(NumpyPitch):
+        wide = 0
+
+        def pyin(self, samples, **options):
+            Counting.wide += options["fmax"] == 700
+            return super().pyin(samples, **options)
+
+    voice = VoiceProfile(pitch=Pitch(200.0, 200.0, 220.0, 50), peaks=False)
+    judge(CLEAN, Line(), EN, Models(said("The old lighthouse kept blinking.")), voice=voice,
+          tracker=Counting())  # fmt: skip
+    assert Counting.wide == 0
+
+
+def test_a_tag_that_cannot_be_cut_in_a_poorly_heard_language_is_refused():
+    # kept whole, the end of the line would be heard twice
+    lao = get_language("lo")
+    tag = Line(text="aa bb, cc.", original="aa bb, cc.", carrier="aa bb", tag_text="cc.")
+    flat = sound(silence(0.1), fade_out(tone(1.8), 0.3), silence(0.2))
+    judged = judge(flat, tag, lao, Models(said("mm", (0.1, 1.9))), tracker=PITCH)
+    assert "tag_not_found" in judged.verdict.codes and judged.verdict.score <= 0.5
+
+
+def test_a_line_whose_carrier_never_cuts_asks_for_its_tag_alone():
+    from fullcast.quality.verdict import carrier_unusable
+
+    lost = Verdict(0.5, (Reason("tag_not_found", 0.0),))
+    other = Verdict(0.5, (Reason("tag_residue", 1.0),))
+    assert carrier_unusable([lost, lost, lost])
+    assert not carrier_unusable([lost, other, lost])
+    assert not carrier_unusable([])

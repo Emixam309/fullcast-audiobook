@@ -195,6 +195,57 @@ class ProcessLauncher:
         pass
 
 
+KILL_WAIT = 5.0  # seconds kill() waits for the process to be gone
+
+
+class _WindowsJob:
+    """A Windows job object holding a started process and every process it starts.
+
+    The process is assigned right after it is created, before its own runtime is loaded,
+    so its children (started later) are in the job too.
+    """
+
+    def __init__(self, handle: int) -> None:
+        self._handle = handle
+
+    @classmethod
+    def holding(cls, proc: subprocess.Popen[bytes]) -> _WindowsJob | None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+        kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        handle = kernel.CreateJobObjectW(None, None)
+        if not handle:
+            return None
+        job = cls(handle)
+        if not kernel.AssignProcessToJobObject(handle, int(proc._handle)):  # type: ignore[attr-defined]
+            job.close()
+            return None
+        return job
+
+    def terminate(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        if self._handle:
+            kernel.TerminateJobObject(self._handle, 1)
+
+    def close(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        if self._handle:
+            kernel.CloseHandle(self._handle)
+            self._handle = 0
+
+
 class WorkerProcess:
     """One running worker: messages in and out, stderr to ``log_path``."""
 
@@ -207,6 +258,7 @@ class WorkerProcess:
         self._write_lock = threading.Lock()
         self._stop = threading.Event()
         self._proc: subprocess.Popen[bytes] | None = None
+        self._job: _WindowsJob | None = None
         self._threads: list[threading.Thread] = []
         self._log_lock = threading.Lock()
 
@@ -224,6 +276,8 @@ class WorkerProcess:
             stderr=subprocess.PIPE,
             **options,
         )
+        if sys.platform == "win32":
+            self._job = _WindowsJob.holding(self._proc)
         for target, name in (
             (self._read, "worker-stdout"),
             (self._copy_stderr, "worker-stderr"),
@@ -301,11 +355,19 @@ class WorkerProcess:
         self._stop.set()
         proc = self._proc
         if proc is not None and proc.poll() is None:
+            # the whole tree: a venv launcher's child interpreter outlives its parent. On
+            # Windows through the job the process was put in when started, never by parent
+            # ids, which Windows reuses (taskkill /T could kill an unrelated process)
+            if self._job is not None:
+                self._job.terminate()
             proc.kill()
             try:
-                proc.wait(30)
+                proc.wait(KILL_WAIT)
             except subprocess.TimeoutExpired:
                 pass
+        if self._job is not None:
+            self._job.close()
+            self._job = None
 
     # -- threads ---------------------------------------------------------------------------
 

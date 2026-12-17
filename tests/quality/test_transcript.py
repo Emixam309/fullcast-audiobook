@@ -51,3 +51,25 @@ def test_heard_tokens_keep_the_word_they_come_from():
     heard = heard_tokens(HEARD, get_language("en"))
     assert heard.tokens == ["the", "lighthouse", "s", "lamp", "blinked"]
     assert heard.word_of == [0, 1, 1, 2, 3]
+
+
+def test_the_kept_take_record_holds_transcript_verdict_and_tries(tmp_path: Path):
+    from fullcast.quality.transcript import read_take_record, write_take_record
+    from fullcast.quality.verdict import Reason, Verdict
+
+    take = tmp_path / "k.wav"
+    verdict = Verdict(0.75, (Reason("words_missed", 2.0), Reason("voice_drift_window", 0.7)))
+    write_take_record(take, HEARD, verdict, attempts=3)
+    record = read_take_record(take)
+    assert record.transcript == HEARD and record.verdict == verdict and record.attempts == 3
+    assert read_transcript(take) == HEARD
+    assert [p.name for p in tmp_path.iterdir()] == ["k.transcript.json"]  # one file, no .part
+
+
+def test_a_transcript_alone_reads_as_a_record_without_verdict(tmp_path: Path):
+    from fullcast.quality.transcript import read_take_record
+
+    take = tmp_path / "t.wav"
+    write_transcript(take, HEARD)
+    record = read_take_record(take)
+    assert record.transcript == HEARD and record.verdict is None and record.attempts == 0

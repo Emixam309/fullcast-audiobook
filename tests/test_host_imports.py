@@ -77,10 +77,21 @@ def test_host_modules_include_the_host_safe_checks_only():
     assert not set(AUDIO_MODULES) & set(names)
 
 
-def test_every_quality_module_is_sorted_host_safe_or_audio():
-    import fullcast.quality
+def loads_numpy(name: str) -> bool:
+    """Whether importing ``name`` alone, in a fresh interpreter, loads numpy."""
+    code = (
+        f"import importlib, sys\nimportlib.import_module({name!r})\nprint('numpy' in sys.modules)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip() == "True"
 
-    found = {
-        f"fullcast.quality.{info.name}" for info in pkgutil.iter_modules(fullcast.quality.__path__)
-    }
-    assert found - set(AUDIO_MODULES) <= set(host_modules())
+
+def test_every_audio_module_really_needs_numpy():
+    # a module listed as audio-only escapes the host check above: each must earn its place
+    for name in AUDIO_MODULES:
+        assert loads_numpy(name), name
+
+
+def test_the_numpy_check_would_catch_a_host_module_listed_as_audio():
+    assert not loads_numpy("fullcast.quality.verdict")

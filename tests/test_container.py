@@ -174,3 +174,55 @@ def test_a_comma_or_a_quote_in_an_outside_path_keeps_the_mount_whole(project, tm
         "target=/mnt/external/0/a,b.wav",
         "readonly",
     ]
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows process trees")
+def test_killing_a_worker_kills_its_children_too(tmp_path):
+    import sys
+    import time
+
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    pid_file = tmp_path / "pid.txt"
+    proc = container.WorkerProcess([sys.executable, "-c", code], tmp_path / "log.txt", 30.0)
+    proc._read = lambda: pid_file.write_bytes(proc._proc.stdout.readline())  # first line only
+    proc.start()
+    deadline = time.monotonic() + 10
+    while not pid_file.exists() or not pid_file.read_bytes().strip():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    child = int(pid_file.read_text())
+    proc.kill()
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        handle = kernel.OpenProcess(0x1000, False, child)
+        code_ = ctypes.c_ulong()
+        if not handle or (
+            kernel.GetExitCodeProcess(handle, ctypes.byref(code_)) and code_.value != 259
+        ):
+            break
+        kernel.CloseHandle(handle)
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the child survived")
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows job objects")
+def test_a_worker_tree_is_killed_by_its_job_never_by_parent_ids(tmp_path, monkeypatch):
+    # taskkill /T follows parent ids, which Windows reuses: an unrelated process could die
+    import time
+
+    def no_taskkill(*args, **kwargs):
+        raise AssertionError("taskkill must not be used")
+
+    monkeypatch.setattr(container.subprocess, "run", no_taskkill)
+    began = time.monotonic()
+    test_killing_a_worker_kills_its_children_too(tmp_path)
+    assert time.monotonic() - began < 15

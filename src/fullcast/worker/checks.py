@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fullcast.worker.models import LocalModels, ModelEngine
+from fullcast.worker.models import LocalModels, ModelEngine, ModelError
 from fullcast.worker.protocol import Embedding
 
 ENGINE_NAME = "check-models"
@@ -46,7 +46,7 @@ def _each_file(ctx: Any, files: tuple[str, ...], reader: Reader, factory: Callab
         if not path.is_file():
             ctx.item_error(name, "missing_file", f"{name} does not exist")
             continue
-        if engine is None:
+        if engine is None or not engine.alive:
             ctx.progress(done, total, "loading")
             engine = shared_models(ctx.worker, factory)
         ctx.progress(done, total, "loading" if engine.calls == 0 else "working")
@@ -55,7 +55,13 @@ def _each_file(ctx: Any, files: tuple[str, ...], reader: Reader, factory: Callab
         except Exception as exc:  # noqa: BLE001 - one unreadable file
             ctx.item_error(name, "failed", f"cannot read {name}: {type(exc).__name__}: {exc}")
             continue
-        ctx.result(name, work(engine, sound))
+        try:
+            data = work(engine, sound)
+        except ModelError as exc:  # this file only; a dead engine is replaced for the next
+            ctx.item_error(name, "failed", f"{name}: {exc}")
+            engine = None
+            continue
+        ctx.result(name, data)
     ctx.progress(total, total)
 
 

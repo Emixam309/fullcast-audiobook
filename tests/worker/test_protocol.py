@@ -98,3 +98,15 @@ def test_every_op_has_items_and_keys():
     assert [spec.key(i) for i in spec.items(params)] == ["a", "b"]
     assert spec.with_items(params, spec.items(params)[1:]).items == (params.items[1],)
     assert set(OPS) == {"synthesize", "transcribe", "align_text", "embed", "probe"}
+
+
+def test_a_take_output_carries_the_verdict_of_the_kept_take():
+    from fullcast.quality.verdict import Reason, Verdict
+    from fullcast.worker.protocol import TakeOutput, from_dict, to_dict
+
+    out = TakeOutput("build/a.wav", 1.5, 48000, Verdict(0.6, (Reason("cut_end", -4.0),)), 3)
+    assert from_dict(TakeOutput, to_dict(out)) == out
+    assert (
+        from_dict(TakeOutput, {"output": "a.wav", "duration_s": 1.0, "sample_rate": 8000}).verdict
+        is None
+    )
