@@ -20,7 +20,9 @@ Host to worker
 ``request``    ``{"id", "op", "params"}``. One request runs at a time; ``params`` is the
                ``to_dict`` of the op's params class (``OPS``).
 ``cancel``     ``{"id"}``. Finish the item in progress, start no other, then send ``done``
-               with ``cancelled: true``.
+               with ``cancelled: true``. Also kept for a request sent but not started yet
+               (it then ends at once with ``count: 0``); a cancel for an id with no request
+               sent is ignored and never applies to a later request.
 ``release``    ``{}``. Stop every engine and free the GPU memory; answered by ``released``.
                The next request starts its engine again.
 ``shutdown``   ``{}``. Stop the engines, send ``bye`` and exit.
@@ -78,8 +80,10 @@ WORKER_TYPES = (
     "bye",
 )
 PHASES = ("loading", "working")
-# Error codes. Anything else received from a worker is read as "failed".
-ERROR_CODES = ("not_implemented", "unknown_op", "bad_request", "failed", "protocol")
+# Error codes. Anything else received from a worker is read as "failed". ``missing_file``: an
+# input file of one item does not exist (reported by the host for outside files, by the
+# worker for files inside the project).
+ERROR_CODES = ("not_implemented", "unknown_op", "bad_request", "failed", "protocol", "missing_file")
 
 
 class ProtocolError(ValueError):

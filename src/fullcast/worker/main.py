@@ -61,6 +61,10 @@ class OpError(Exception):
         self.message = message
 
 
+class _Cancelled(Exception):
+    """A request cancelled before it started."""
+
+
 class Channel:
     """The protocol stream. Writes are atomic per message, from any thread."""
 
@@ -100,10 +104,12 @@ class Channel:
 class RequestContext:
     """What an op handler uses to report progress and results."""
 
-    def __init__(self, worker: Worker, request_id: str) -> None:
+    def __init__(
+        self, worker: Worker, request_id: str, cancel: threading.Event | None = None
+    ) -> None:
         self.worker = worker
         self.id = request_id
-        self.cancel = threading.Event()
+        self.cancel = cancel if cancel is not None else threading.Event()
         self.count = 0
 
     @property
@@ -168,17 +174,24 @@ class Worker:
         *,
         root: Path,
         heartbeat_timeout: float = 60.0,
+        stop_grace: float = 15.0,
         exit_process: Callable[[int], None] = os._exit,
     ) -> None:
         self.channel = channel
         self.handlers = handlers
         self.root = root
         self.heartbeat_timeout = heartbeat_timeout
+        self.stop_grace = stop_grace
         self._exit_process = exit_process
         self._inbox: queue.Queue[Any] = queue.Queue()
         self._engines: list[Engine] = []
         self._engines_lock = threading.Lock()
-        self._current: RequestContext | None = None
+        # Cancel flags of requests queued or running, by id. The reader registers a request's
+        # flag before queuing it, so a cancel that follows its request at once is kept. A
+        # cancel sets the flags registered at that moment only, and each flag is removed when
+        # its request ends: nothing reaches a later request, nothing accumulates.
+        self._cancels: dict[str, list[threading.Event]] = {}
+        self._cancels_lock = threading.Lock()
         self._last_host = time.monotonic()
         self._shutdown_seen = False
         self._stopping = threading.Event()
@@ -231,9 +244,11 @@ class Worker:
         if not isinstance(request_id, str):
             self.channel.send("error", id=None, code="bad_request", message="request without id")
             return
-        ctx = RequestContext(self, request_id)
-        self._current = ctx
+        cancel = message.get("_cancel") or threading.Event()
+        ctx = RequestContext(self, request_id, cancel)
         try:
+            if ctx.cancelled:  # cancelled while queued: never started
+                raise _Cancelled
             op = message.get("op")
             spec = OPS.get(op) if isinstance(op, str) else None
             handler = self.handlers.get(op) if spec else None
@@ -244,6 +259,8 @@ class Worker:
             except ProtocolError as exc:
                 raise OpError("bad_request", str(exc)) from None
             handler(ctx, params)
+        except _Cancelled:
+            pass
         except OpError as exc:
             self.channel.send("error", id=request_id, code=exc.code, message=exc.message)
             return
@@ -254,7 +271,12 @@ class Worker:
             )
             return
         finally:
-            self._current = None
+            with self._cancels_lock:
+                flags = self._cancels.get(request_id, [])
+                if cancel in flags:
+                    flags.remove(cancel)
+                if not flags:
+                    self._cancels.pop(request_id, None)
         self.channel.send("done", id=request_id, count=ctx.count, cancelled=ctx.cancelled)
 
     def _read_loop(self) -> None:
@@ -271,10 +293,19 @@ class Worker:
             if kind == "heartbeat":
                 continue
             if kind == "cancel":
-                current = self._current
-                if current is not None and current.id == message.get("id"):
-                    current.cancel.set()
+                cancel_id = message.get("id")
+                if not isinstance(cancel_id, str):  # a list or object id cannot name a request
+                    print("worker: ignored a cancel without a text id", file=sys.stderr, flush=True)
+                    continue
+                with self._cancels_lock:
+                    for flag in self._cancels.get(cancel_id, []):  # unknown: ignored
+                        flag.set()
                 continue
+            if kind == "request" and isinstance(message.get("id"), str):
+                flag = threading.Event()
+                message["_cancel"] = flag
+                with self._cancels_lock:
+                    self._cancels.setdefault(message["id"], []).append(flag)
             if kind == "shutdown":
                 self._shutdown_seen = True
             self._inbox.put(message)
@@ -295,6 +326,11 @@ class Worker:
             return
         self._stopping.set()
         print(f"worker: exiting ({reason})", file=sys.stderr, flush=True)
+        # A stalled engine may never stop: exit anyway after a grace period (the container's
+        # end then takes every process, and its GPU memory, with it).
+        deadline = threading.Timer(self.stop_grace, self._exit_process, args=(code,))
+        deadline.daemon = True
+        deadline.start()
         self.stop_engines()
         self._exit_process(code)
 
