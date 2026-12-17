@@ -17,14 +17,28 @@ from typing import Any
 # preparation of the references...): every take is then made again.
 KEY_VERSION = 1
 # The voice model and the engine that runs it, as pinned by the engine image: another model
-# revision or engine version gives other audio for the same inputs.
-ENGINE_IDENTITY = "VoxCPM2@32279effe8c1 nano-vllm-voxcpm 2.0.4 prefix-cache-adapter-patch"
+# revision or engine version gives other audio for the same inputs. The worker checks these
+# against the image before its engine starts (``engine.nano.check_identity``): the model
+# revision pinned in ``pinned_models.py``, the installed package version, and every patch
+# applied to it.
+ENGINE_MODEL = "VoxCPM2"
+ENGINE_MODEL_REVISION = "32279effe8c1"  # the start of the pinned revision
+ENGINE_PACKAGE = "nano-vllm-voxcpm"
+ENGINE_PACKAGE_VERSION = "2.0.4"
+ENGINE_PATCHES = ("nanovllm-lora-triton", "nanovllm-prefix-cache-adapter")
+ENGINE_IDENTITY = (
+    f"{ENGINE_MODEL}@{ENGINE_MODEL_REVISION} {ENGINE_PACKAGE} {ENGINE_PACKAGE_VERSION} "
+    "prefix-cache-adapter-patch"
+)
 # How a reference is prepared before the engine hears it (``engine.refs``): mono, loudness
 # evened out, and silence added at the end. A reference that stops on a sound is continued by
 # the model: each take then starts with the end of the reference.
 REFERENCE_CHANNELS = 1
 REFERENCE_LOUDNESS_LUFS = -22.0
 REFERENCE_SILENCE_SECONDS = 0.4
+# Peaks above this level after the loudness change are rounded by a soft limiter instead of
+# lowering the whole reference (which brought the level differences back).
+REFERENCE_LIMITER = 0.8
 # How seeds are drawn for the tries of one take (``quality.verdict.seed_for``): the seeds in
 # order, the fallback seeds when the best try is poor, all shifted by 1000 per retake.
 SEED_RULE_VERSION = 1

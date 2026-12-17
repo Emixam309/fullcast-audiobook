@@ -17,7 +17,8 @@ What the session takes care of:
 - **Results one by one.** Each method is a generator of ``ItemResult``; a crash loses only
   the items in progress. Items left unanswered are sent again after a restart.
 - **Step counts.** Takes are grouped by diffusion step count; the worker restarts its
-  engine between groups, in the same container.
+  engine between groups, in the same container, and keeps it between two requests of the
+  same count (a generation, then its retakes).
 - **A stalled engine.** No progress for ``hang_timeout`` (10 min) while work is pending (a
   longer ``load_timeout`` while an engine loads): the container is removed and a new one
   carries on with fewer sequences at a time (at most ``Timings.reduced_sequences``, 4, and
@@ -48,7 +49,7 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -75,6 +76,7 @@ from fullcast.worker.protocol import (
     SynthesizeParams,
     Take,
     TranscribeParams,
+    Voice,
     from_dict,
     to_dict,
 )
@@ -212,6 +214,7 @@ class WorkerSession:
         self._mounts_changed = False
         self._released_depth = 0
         self._hang_restarts = 0
+        self._engine_steps: int | None = None  # step count of the last synthesis request
         self._in_request = False
         self._draining: str | None = None  # an abandoned request still running in the worker
         self._ids = itertools.count(1)
@@ -257,11 +260,27 @@ class WorkerSession:
 
     # -- GPU work --------------------------------------------------------------------------
 
-    def synthesize(self, takes: Iterable[Take]) -> Iterator[ItemResult]:
-        """Synthesize ``takes``, grouped by step count. Yields one result per take.
+    def synthesize(
+        self,
+        takes: Iterable[Take],
+        *,
+        language: str = "en",
+        voices: Mapping[str, Sequence[PathLike]] | None = None,
+        loras: Iterable[PathLike] = (),
+    ) -> Iterator[ItemResult]:
+        """Synthesize ``takes`` (one line each, all its seeds), grouped by step count. Yields
+        one result per take, in completion order.
 
-        Path fields of a take may be host paths (absolute or project-relative); outputs must
-        be inside the project. Results come in completion order.
+        Groups run largest first, so that a problem shows early, except that the step count
+        of the engine already running goes first: the engine restarts only between step
+        counts, at most once per count over a volume's generation and its retakes. Inside a
+        group, takes of one LoRA and one reference follow each other (the engine's prefix
+        cache keeps the reference's blocks).
+
+        ``voices`` maps a voice to its reference files (the drift check); ``loras`` lists
+        every LoRA folder of the volume, so that the engine has a slot for each from its
+        start. Path fields may be host paths (absolute or project-relative); outputs must be
+        inside the project.
         """
         groups: dict[int, list[Take]] = {}
         sources: dict[str, Any] = {}
@@ -277,9 +296,20 @@ class WorkerSession:
                 continue
             groups.setdefault(take.steps, []).append(converted)
         yield from missing
-        for steps, group in groups.items():
-            engine = EngineConfig(steps=steps, max_sequences=self.max_sequences)
-            yield from self._run("synthesize", SynthesizeParams(engine, tuple(group)), sources)
+        shared = self._voices_for_worker(voices or {})
+        folders = []
+        for folder in loras:
+            try:
+                folders.append(self._path_for_worker(folder))
+            except _MissingFile:
+                continue  # a take using it fails on its own
+        order = sorted(groups, key=lambda steps: (steps != self._engine_steps, -len(groups[steps])))
+        for steps in order:
+            group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
+            engine = EngineConfig(steps, self.max_sequences, tuple(folders))
+            params = SynthesizeParams(engine, tuple(group), language, shared)
+            self._engine_steps = steps
+            yield from self._run("synthesize", params, sources)
 
     def transcribe(
         self,
@@ -817,6 +847,20 @@ class WorkerSession:
             reference=self._path_for_worker(take.reference),
             lora=None if take.lora is None else self._path_for_worker(take.lora),
         )
+
+    def _voices_for_worker(self, voices: Mapping[str, Sequence[PathLike]]) -> tuple[Voice, ...]:
+        """Each voice's references that exist, as worker paths (a missing one is left out of
+        the drift centre; the lines using it fail on their own)."""
+        out = []
+        for name, files in voices.items():
+            found = []
+            for value in files:
+                try:
+                    found.append(self._path_for_worker(value))
+                except _MissingFile:
+                    continue
+            out.append(Voice(name, tuple(found)))
+        return tuple(out)
 
     # -- status and signals ----------------------------------------------------------------
 

@@ -210,40 +210,57 @@ class _WindowsJob:
 
     @classmethod
     def holding(cls, proc: subprocess.Popen[bytes]) -> _WindowsJob | None:
-        import ctypes
-        from ctypes import wintypes
+        """The job now holding ``proc``; None when it cannot be made (the process is then
+        killed alone, as before jobs): a failure here must never lose the started worker."""
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateJobObjectW.restype = wintypes.HANDLE
-        kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-        kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-        handle = kernel.CreateJobObjectW(None, None)
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+            kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+            handle = kernel.CreateJobObjectW(None, None)
+        except Exception:  # noqa: BLE001 - ctypes raises many kinds
+            return None
         if not handle:
             return None
         job = cls(handle)
-        if not kernel.AssignProcessToJobObject(handle, int(proc._handle)):  # type: ignore[attr-defined]
+        try:
+            assigned = kernel.AssignProcessToJobObject(handle, int(proc._handle))  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            assigned = False
+        if not assigned:
             job.close()
             return None
         return job
 
     def terminate(self) -> None:
-        import ctypes
-        from ctypes import wintypes
+        if not self._handle:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-        if self._handle:
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
             kernel.TerminateJobObject(self._handle, 1)
+        except Exception:  # noqa: BLE001 - the process itself is still killed
+            pass
 
     def close(self) -> None:
-        import ctypes
-        from ctypes import wintypes
+        handle, self._handle = self._handle, 0
+        if not handle:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-        if self._handle:
-            kernel.CloseHandle(self._handle)
-            self._handle = 0
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            kernel.CloseHandle(handle)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 class WorkerProcess:
@@ -350,16 +367,22 @@ class WorkerProcess:
                 pass
         if self.wait(grace) is None:
             self.kill()
+        elif self._job is not None:
+            # exited cleanly: its children go with the job, and the handle is not leaked
+            self._job.terminate()
+            self._job.close()
+            self._job = None
 
     def kill(self) -> None:
         self._stop.set()
         proc = self._proc
+        # the whole tree: a venv launcher's child interpreter outlives its parent, even once
+        # the launcher itself has exited. On Windows through the job the process was put in
+        # when started, never by parent ids, which Windows reuses (taskkill /T could kill an
+        # unrelated process)
+        if self._job is not None:
+            self._job.terminate()
         if proc is not None and proc.poll() is None:
-            # the whole tree: a venv launcher's child interpreter outlives its parent. On
-            # Windows through the job the process was put in when started, never by parent
-            # ids, which Windows reuses (taskkill /T could kill an unrelated process)
-            if self._job is not None:
-                self._job.terminate()
             proc.kill()
             try:
                 proc.wait(KILL_WAIT)

@@ -87,7 +87,16 @@ PHASES = ("loading", "working")
 # Error codes. Anything else received from a worker is read as "failed". ``missing_file``: an
 # input file of one item does not exist (reported by the host for outside files, by the
 # worker for files inside the project).
-ERROR_CODES = ("not_implemented", "unknown_op", "bad_request", "failed", "protocol", "missing_file")
+# ``stale_input``: an input file's content differs from the hash its item was planned with.
+ERROR_CODES = (
+    "not_implemented",
+    "unknown_op",
+    "bad_request",
+    "failed",
+    "protocol",
+    "missing_file",
+    "stale_input",
+)
 
 
 class ProtocolError(ValueError):
@@ -188,15 +197,29 @@ def from_dict(cls: type, data: Any, where: str = "") -> Any:
 
 @dataclass(frozen=True)
 class EngineConfig:
-    """What a synthesis engine is built for; a different config restarts the engine."""
+    """What a synthesis engine is built for; a different config restarts the engine.
+
+    ``loras``: every LoRA folder the volume may ask for. Their slots and rank are fixed when
+    the engine starts, so they are given once for the whole volume: a later request with the
+    same step count and LoRAs among these reuses the running engine.
+    """
 
     steps: int
     max_sequences: int
+    loras: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Take:
-    """One line to synthesize with one seed.
+    """One line to synthesize: its first seed, then the next ones while its takes are refused.
+
+    ``id`` is the cache key; ``output`` the WAV to write. ``seeds`` and ``fallback_seeds``
+    are the project's (``quality.verdict.seed_order``), shifted by 1000 per ``retake``. The
+    worker judges each take (``quality.judge``) with ``original``, ``carrier``, ``tag_text``
+    and ``is_shout``; ``voice`` names the voice in ``SynthesizeParams.voices`` (its
+    references, for the drift check), ``voice_peaks`` the treble-break check (off for the
+    narrator). ``ref_sha`` and ``lora_sha`` are the hashes the key was made from: the worker
+    refuses a file whose content differs (``stale_input``).
 
     On the host, path fields may be absolute or project-relative host paths; the session
     rewrites them into worker paths before sending.
@@ -207,16 +230,36 @@ class Take:
     output: str  # WAV to write, inside the project
     reference: str  # reference audio
     reference_text: str | None  # its transcript; None: timbre only
-    seed: int
+    seeds: tuple[int, ...]
     steps: int
     cfg: float
     lora: str | None = None  # LoRA folder, None: base model
+    fallback_seeds: tuple[int, ...] = ()
+    retake: int = 0
+    original: str = ""  # "": the same as text
+    carrier: str = ""
+    tag_text: str = ""
+    is_shout: bool = False
+    voice: str = ""
+    voice_peaks: bool = True
+    ref_sha: str = ""
+    lora_sha: str | None = None
+
+
+@dataclass(frozen=True)
+class Voice:
+    """A voice's reference files, for the drift check (the centre of their embeddings)."""
+
+    name: str
+    references: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class SynthesizeParams:
     engine: EngineConfig
     takes: tuple[Take, ...]
+    language: str = "en"
+    voices: tuple[Voice, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,6 +269,8 @@ class TakeOutput:
     sample_rate: int
     verdict: Verdict | None = None  # of the kept take, also stored next to it
     attempts: int = 0  # tries of the line
+    tries: tuple[Verdict, ...] = ()  # the verdict of every try, in order
+    tag_alone: bool = False  # a speech tag whose carrier never cut: spoken alone
 
 
 @dataclass(frozen=True)

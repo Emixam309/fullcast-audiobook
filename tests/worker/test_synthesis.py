@@ -1,0 +1,305 @@
+"""The synthesis op with a fake engine image: seeds, best take, store, inputs, engine reuse."""
+
+import hashlib
+import io
+import json
+import threading
+
+import pytest
+from fake_synthesis import RATE, FakeBackend
+
+from fullcast.engine import cache
+from fullcast.engine.keys import FileHashes
+from fullcast.quality.transcript import read_take_record
+from fullcast.worker import synthesis
+from fullcast.worker.main import Channel, RequestContext, Worker
+from fullcast.worker.protocol import EngineConfig, SynthesizeParams, Take, Voice
+
+SEEDS = (42, 7, 3)
+FALLBACK = (11, 23, 57)
+
+
+class Run:
+    """One worker (no process) and the messages its requests sent."""
+
+    def __init__(self, root):
+        self.root = root
+        self.out = io.BytesIO()
+        self.worker = Worker(Channel(io.BytesIO(), self.out), {}, root=root)
+        self.count = 0
+
+    def request(self, backend, takes, steps=10, loras=(), voices=(), cancel=None):
+        self.count += 1
+        params = SynthesizeParams(EngineConfig(steps, 6, tuple(loras)), tuple(takes), "en",
+                                  tuple(voices))  # fmt: skip
+        ctx = RequestContext(self.worker, f"r{self.count}", cancel or threading.Event())
+        synthesis.synthesize(ctx, params, backend)
+        return self.messages(f"r{self.count}")
+
+    def messages(self, request_id):
+        lines = self.out.getvalue().decode().splitlines()
+        return [m for m in map(json.loads, lines) if m.get("id") == request_id]
+
+
+def results(messages):
+    return {m["item"]: m["data"] for m in messages if m["type"] == "result"}
+
+
+def errors(messages):
+    return {m["item"]: (m["code"], m["message"]) for m in messages if m["type"] == "item_error"}
+
+
+@pytest.fixture
+def run(tmp_path):
+    (tmp_path / "voices").mkdir()
+    for name in ("a", "b"):
+        (tmp_path / "voices" / f"{name}.wav").write_bytes(f"reference {name}".encode())
+    return Run(tmp_path)
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def line(run, key, text, *, ref="a", retake=0, carrier="", tag_text="", lora=None,
+         lora_sha=None, voice="narrator"):  # fmt: skip
+    reference = run.root / "voices" / f"{ref}.wav"
+    return Take(
+        id=key, text=text, output=f"build/takes/{key}.wav", reference=f"voices/{ref}.wav",
+        reference_text="Reference words.", seeds=SEEDS, steps=10, cfg=2.0, lora=lora,
+        fallback_seeds=FALLBACK, retake=retake, carrier=carrier, tag_text=tag_text,
+        voice=voice, ref_sha=sha(reference), lora_sha=lora_sha,
+    )  # fmt: skip
+
+
+def seeds_of(backend, text):
+    return [r.seed for r in backend.requests if r.text == text]
+
+
+# -- seeds and the kept take --------------------------------------------------------------
+
+
+def test_seeds_go_in_the_project_order_until_one_take_is_accepted(run):
+    backend = FakeBackend({("Line one.", 42): 0.7, ("Line one.", 7): 0.75})
+    out = results(run.request(backend, [line(run, "k1", "Line one.")]))
+    assert seeds_of(backend, "Line one.") == [42, 7, 3]
+    assert out["k1"]["attempts"] == 3 and out["k1"]["verdict"]["score"] == 0.95
+    assert [v["score"] for v in out["k1"]["tries"]] == [0.7, 0.75, 0.95]
+
+
+def test_the_best_of_three_refused_takes_is_kept(run):
+    backend = FakeBackend({("Line.", 42): 0.6, ("Line.", 7): 0.8, ("Line.", 3): 0.7})
+    out = results(run.request(backend, [line(run, "k1", "Line.")]))
+    assert seeds_of(backend, "Line.") == [42, 7, 3]
+    assert out["k1"]["verdict"]["score"] == 0.8
+    samples, rate = synthesis_audio(run, "k1")
+    assert rate == RATE and round(float(samples[0]) * 10000) == 7  # the take of seed 7
+
+
+def synthesis_audio(run, key):
+    from fullcast.engine.wav import read_wav
+
+    return read_wav(cache.take_audio(run.root, key))
+
+
+def test_fallback_seeds_when_every_take_misses_its_end_shifted_per_retake(run):
+    backend = FakeBackend({"Line.": 0.4})
+    out = results(run.request(backend, [line(run, "k1", "Line.", retake=1)]))
+    assert seeds_of(backend, "Line.") == [1042, 1007, 1003, 1011, 1023, 1057]
+    assert out["k1"]["attempts"] == 6
+
+
+def test_no_fallback_seeds_for_an_interjection_whisper_hears_as_nothing(run):
+    backend = FakeBackend({"Hm.": 0.0})
+    run.request(backend, [line(run, "k1", "Hm.")])
+    assert seeds_of(backend, "Hm.") == [42, 7, 3]
+
+
+def test_every_line_goes_to_the_engine_before_any_verdict(run):
+    backend = FakeBackend()
+    takes = [line(run, f"k{n}", f"Line {n}.") for n in range(5)]
+    run.request(backend, takes)
+    assert [r.text for r in backend.requests[:5]] == [f"Line {n}." for n in range(5)]
+
+
+# -- the store ------------------------------------------------------------------------------
+
+
+def test_the_kept_take_is_stored_with_its_record_before_its_result(run):
+    backend = FakeBackend({("Line.", 42): 0.5})
+    messages = run.request(backend, [line(run, "k1", "Line.")])
+    assert cache.is_made(run.root, "k1")
+    record = read_take_record(cache.take_audio(run.root, "k1"))
+    assert record.verdict.score == 0.95 and record.attempts == 2
+    assert record.transcript.text == "Line."
+    assert results(messages)["k1"]["output"] == "build/takes/k1.wav"
+    samples, rate = synthesis_audio(run, "k1")
+    assert samples.dtype.name == "float32" and len(samples) == RATE // 2  # as the engine gave
+
+
+def test_a_crash_between_audio_and_record_leaves_the_take_missing(tmp_path, monkeypatch):
+    import numpy as np
+
+    from fullcast.quality.transcript import Transcript
+    from fullcast.quality.verdict import Verdict
+
+    audio = cache.take_audio(tmp_path, "k1")
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cache, "write_take_record", crash)
+    with pytest.raises(KeyboardInterrupt):
+        cache.store_take(audio, np.zeros(10, np.float32), RATE, Transcript("x", "en"),
+                         Verdict(1.0), 1)  # fmt: skip
+    assert audio.is_file() and not cache.is_made(tmp_path, "k1")
+
+
+def test_a_record_without_a_verdict_is_not_a_made_take(tmp_path):
+    from fullcast.quality.transcript import Transcript, write_transcript
+
+    audio = cache.take_audio(tmp_path, "k1")
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"RIFF")
+    write_transcript(audio, Transcript("x", "en"))
+    assert not cache.is_made(tmp_path, "k1")
+
+
+# -- inputs ---------------------------------------------------------------------------------
+
+
+def test_a_reference_changed_since_the_plan_is_refused_naming_the_file(run):
+    take = line(run, "k1", "Line.")
+    (run.root / "voices" / "a.wav").write_bytes(b"another recording")
+    backend = FakeBackend()
+    messages = run.request(backend, [take, line(run, "k2", "Other.", ref="b")])
+    code, message = errors(messages)["k1"]
+    assert code == "stale_input" and "a.wav" in message
+    assert not cache.is_made(run.root, "k1") and cache.is_made(run.root, "k2")
+    assert [r.text for r in backend.requests] == ["Other."]
+
+
+def test_a_lora_changed_since_the_plan_is_refused(run):
+    folder = run.root / "loras" / "v"
+    folder.mkdir(parents=True)
+    (folder / "lora_config.json").write_text('{"lora_config": {"r": 8}}')
+    (folder / "lora_weights.safetensors").write_bytes(b"weights")
+    planned = FileHashes(None).lora(folder)
+    (folder / "lora_weights.safetensors").write_bytes(b"new weights")
+    messages = run.request(
+        FakeBackend(), [line(run, "k1", "Line.", lora="loras/v", lora_sha=planned)]
+    )
+    assert errors(messages)["k1"][0] == "stale_input"
+
+
+def test_a_missing_reference_fails_its_own_line(run):
+    take = line(run, "k1", "Line.")
+    (run.root / "voices" / "a.wav").unlink()
+    messages = run.request(FakeBackend(), [take, line(run, "k2", "Two.", ref="b")])
+    assert errors(messages)["k1"][0] == "missing_file" and "k2" in results(messages)
+
+
+def test_another_engine_than_the_keys_name_is_refused_before_anything(run):
+    backend = FakeBackend(identity_error="model revision 0000, expected 32279effe8c1")
+    with pytest.raises(synthesis.OpFailed, match="model revision"):
+        run.request(backend, [line(run, "k1", "Line.")])
+    assert backend.requests == [] and backend.starts == []
+
+
+# -- references and the engine --------------------------------------------------------------
+
+
+def test_references_are_encoded_once_by_content_before_the_engine_starts(run):
+    backend = FakeBackend()
+    run.request(backend, [line(run, "k1", "One."), line(run, "k2", "Two.")])
+    run.request(backend, [line(run, "k3", "Three.")])
+    assert len(backend.encoded) == 1
+    assert backend.starts == [(10, 6, [])]
+    prepared = cache.prepared_reference(run.root, sha(run.root / "voices" / "a.wav"))
+    assert prepared.read_bytes() == b"prepared:reference a"
+    assert {r.latents for r in backend.requests} == {
+        cache.reference_latents(run.root, sha(run.root / "voices" / "a.wav")).read_bytes()
+    }
+
+
+def test_a_new_reference_stops_the_engine_before_it_is_encoded(run):
+    backend = FakeBackend()
+    run.request(backend, [line(run, "k1", "One.")])
+    run.request(backend, [line(run, "k2", "Two.", ref="b")])
+    assert backend.stops == 1 and len(backend.starts) == 2
+
+
+def test_the_engine_is_kept_between_requests_of_one_step_count(run):
+    backend = FakeBackend()
+    run.request(backend, [line(run, "k1", "One.")], steps=10)
+    run.request(backend, [line(run, "k2", "Two.")], steps=10)
+    run.request(backend, [line(run, "k3", "Three.")], steps=25)
+    assert [s[0] for s in backend.starts] == [10, 25] and backend.stops == 1
+
+
+def test_lora_slots_are_given_for_the_whole_volume_at_start(run):
+    backend = FakeBackend()
+    run.request(backend, [line(run, "k1", "One.")], loras=["loras/a", "loras/b"])
+    assert backend.starts[0][2] == [str(run.root / "loras/a"), str(run.root / "loras/b")]
+
+
+def test_a_dead_engine_fails_the_request_and_keeps_what_was_stored(run):
+    backend = FakeBackend(die_after=2)
+    takes = [line(run, f"k{n}", f"Line {n}.") for n in range(4)]
+    with pytest.raises(synthesis.OpFailed, match="engine stopped"):
+        run.request(backend, takes)
+    made = [n for n in range(4) if cache.is_made(run.root, f"k{n}")]
+    assert made == [0, 1]
+
+
+def test_a_cancel_stops_at_once_and_keeps_what_was_stored(run):
+    cancel = threading.Event()
+    backend = FakeBackend()
+    original = backend.judge
+
+    def judge(worker):
+        inner = original(worker)
+
+        def run_(samples, rate, info):
+            cancel.set()
+            return inner(samples, rate, info)
+
+        return run_
+
+    backend.judge = judge
+    run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(5)], cancel=cancel)
+    assert sum(cache.is_made(run.root, f"k{n}") for n in range(5)) <= 1
+
+
+# -- speech tags ----------------------------------------------------------------------------
+
+
+def test_a_tag_whose_carrier_never_cuts_is_spoken_alone(run):
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: (0.5, ("tag_not_found",)), "said Ilse.": 0.92})
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    out = results(run.request(backend, [take]))["k1"]
+    # tag_not_found caps at 0.5: the fallback seeds are tried first, as for a cut end
+    assert [r.text for r in backend.requests] == [whole] * 6 + ["said Ilse."]
+    assert seeds_of(backend, "said Ilse.") == [42]
+    assert out["tag_alone"] and out["attempts"] == 7 and out["verdict"]["score"] == 0.92
+    _, _, info = backend.judged[-1]
+    assert info["carrier"] == "" and info["text"] == info["original"] == "said Ilse."
+
+
+def test_a_tag_cut_once_keeps_its_carrier(run):
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: (0.5, ("tag_not_found",)), (whole, 3): 0.7})
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    out = results(run.request(backend, [take]))["k1"]
+    assert not out["tag_alone"] and out["verdict"]["score"] == 0.7
+
+
+def test_the_judge_gets_the_voice_references_and_the_narrator_has_no_peak_check(run):
+    backend = FakeBackend()
+    take = line(run, "k1", "Line.", voice="narrator")
+    take = take.__class__(**{**take.__dict__, "voice_peaks": False})
+    run.request(backend, [take], voices=[Voice("narrator", ("voices/a.wav", "voices/b.wav"))])
+    _, _, info = backend.judged[0]
+    assert info["peaks"] is False
+    assert info["references"] == [str(run.root / "voices/a.wav"), str(run.root / "voices/b.wav")]

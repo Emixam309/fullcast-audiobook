@@ -30,7 +30,7 @@ def take(n: int, steps: int = 10) -> Take:
         output=f"build/takes/t{n}.wav",
         reference="voices/a.wav",
         reference_text=None,
-        seed=42,
+        seeds=(42,),
         steps=steps,
         cfg=2.0,
     )

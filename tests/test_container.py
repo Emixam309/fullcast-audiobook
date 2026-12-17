@@ -226,3 +226,74 @@ def test_a_worker_tree_is_killed_by_its_job_never_by_parent_ids(tmp_path, monkey
     began = time.monotonic()
     test_killing_a_worker_kills_its_children_too(tmp_path)
     assert time.monotonic() - began < 15
+
+
+def _child_dies(pid: int, seconds: float = 10) -> bool:
+    import ctypes
+    import time
+
+    kernel = ctypes.windll.kernel32
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        code = ctypes.c_ulong()
+        if not handle or (
+            kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259
+        ):
+            return True
+        kernel.CloseHandle(handle)
+        time.sleep(0.1)
+    return False
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows job objects")
+def test_a_child_left_by_a_launcher_that_already_exited_is_killed(tmp_path):
+    # kill() only reached the job while the launcher itself was alive: a venv launcher that
+    # exited first left its interpreter running
+    import sys
+    import time
+
+    pid_file = tmp_path / "pid.txt"
+    code = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+    )
+    proc = container.WorkerProcess([sys.executable, "-c", code], tmp_path / "log.txt", 30.0)
+    proc.start()
+    deadline = time.monotonic() + 15
+    while proc.returncode is None or not pid_file.exists() or not pid_file.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    proc.kill()
+    assert _child_dies(int(pid_file.read_text()))
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows job objects")
+def test_a_clean_stop_closes_the_job_handle(tmp_path):
+    import sys
+
+    proc = container.WorkerProcess([sys.executable, "-c", "pass"], tmp_path / "log.txt", 30.0)
+    proc.start()
+    assert proc._job is not None
+    proc.close(grace=10)
+    assert proc.returncode == 0
+    assert proc._job is None
+
+
+def test_a_job_that_cannot_be_made_never_loses_the_worker(tmp_path, monkeypatch):
+    # holding() let ctypes errors escape from start(): the worker was started but unknown
+    import ctypes
+    import sys
+
+    def broken(*args, **kwargs):
+        raise OSError("no kernel32 here")
+
+    monkeypatch.setattr(ctypes, "WinDLL", broken, raising=False)
+    proc = container.WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"], tmp_path / "log.txt", 30.0
+    )
+    assert container._WindowsJob.holding(subprocess.Popen([sys.executable, "-c", "pass"])) is None
+    proc.start()
+    proc.kill()
+    assert proc.returncode is not None
