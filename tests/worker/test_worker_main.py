@@ -74,14 +74,23 @@ def test_ready_comes_first_with_versions(worker):
     assert ready["version"] == fullcast.__version__
 
 
-@pytest.mark.parametrize("op", ["synthesize", "transcribe", "align_text", "embed"])
+@pytest.mark.parametrize("op", ["transcribe", "embed"])
+def test_check_ops_fail_a_missing_file_alone_and_the_worker_goes_on(worker, op):
+    worker.until("ready")
+    worker.send("request", id="r1", op=op, params={"files": ["a.wav"]})
+    error, _ = worker.until("item_error")
+    assert (error["item"], error["code"]) == ("a.wav", "missing_file")
+    assert worker.until("done")[0]["count"] == 1
+    worker.send("shutdown")
+    worker.until("bye")
+
+
+@pytest.mark.parametrize("op", ["synthesize", "align_text"])
 def test_gpu_ops_answer_not_implemented_and_the_worker_goes_on(worker, op):
     worker.until("ready")
     params = {
         "synthesize": {"engine": {"steps": 10, "max_sequences": 6}, "takes": []},
-        "transcribe": {"files": ["a.wav"]},
         "align_text": {"items": []},
-        "embed": {"files": ["a.wav"]},
     }[op]
     worker.send("request", id="r1", op=op, params=params)
     error, _ = worker.until("error")

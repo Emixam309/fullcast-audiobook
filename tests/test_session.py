@@ -200,8 +200,8 @@ def test_real_worker_loop_says_not_implemented(project, harness):
         with pytest.raises(WorkerRequestError) as caught:
             list(session.synthesize(takes(1)))
         assert caught.value.code == "not_implemented"
-        with pytest.raises(WorkerRequestError):
-            list(session.transcribe(["a.wav"]))
+        (missing,) = session.transcribe(["a.wav"])  # the real op, on a file not there
+        assert missing.error_code == "missing_file"
         assert session.probe(megabytes=1, use_gpu=False).device == "cpu"
         session.release_gpu()
         assert harness.lock_is_free()
@@ -822,3 +822,14 @@ def test_outside_files_given_at_start_never_restart_the_worker(harness, project,
     sent = harness.requests()[1]["params"]["takes"][0]
     assert sent["reference"] == (voices / "b.wav").as_posix()
     assert sent["lora"] == (voices / "lora").as_posix()
+
+
+def test_transcribe_passes_its_options_to_the_worker(harness, project):
+    (project.root / "a.wav").write_bytes(b"x")
+    with harness.session() as session:
+        assert [r.ok for r in session.transcribe(["a.wav"], "fr", False, detect_language=True)] == [
+            True
+        ]
+    params = harness.requests()[0]["params"]
+    assert params == {"files": ["a.wav"], "language": "fr", "word_timestamps": False,
+                      "detect_language": True}  # fmt: skip

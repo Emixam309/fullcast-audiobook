@@ -80,6 +80,24 @@ def judge(
     return Judged(kept, transcript, verdict)
 
 
+def voice_profile(
+    reference: Sound,
+    references: Sequence[Sound],
+    models: Models,
+    tracker: PitchTracker | None = None,
+    peaks: bool = True,
+) -> VoiceProfile:
+    """What the checks need of a voice: the pitch of the take's ``reference`` and the ECAPA
+    centre of all the voice's ``references``. Compute it once per reference and reuse it."""
+    tracker = tracker or signal.LibrosaPitch()
+    vectors = [models.embed([r.samples], r.rate)[0] for r in references]
+    return VoiceProfile(
+        pitch=signal.reference_pitch(reference, tracker),
+        centre=voice_drift.centre(vectors) if vectors else None,
+        peaks=peaks,
+    )
+
+
 def _cut_tag(
     audio: Sound,
     whole: Transcript,

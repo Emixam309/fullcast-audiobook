@@ -282,13 +282,18 @@ class WorkerSession:
             yield from self._run("synthesize", SynthesizeParams(engine, tuple(group)), sources)
 
     def transcribe(
-        self, files: Iterable[PathLike], language: str | None = None, word_timestamps: bool = True
+        self,
+        files: Iterable[PathLike],
+        language: str | None = None,
+        word_timestamps: bool = True,
+        detect_language: bool = False,
     ) -> Iterator[ItemResult]:
-        """Transcribe audio files (results carry ``Transcript``)."""
+        """Transcribe audio files (results carry ``Transcript``); ``detect_language`` also
+        fills the transcript's language probabilities."""
         names, sources, missing = self._files_for_worker(files)
         yield from missing
         if names:
-            params = TranscribeParams(tuple(names), language, word_timestamps)
+            params = TranscribeParams(tuple(names), language, word_timestamps, detect_language)
             yield from self._run("transcribe", params, sources)
 
     def align_text(

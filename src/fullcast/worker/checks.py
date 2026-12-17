@@ -1,0 +1,83 @@
+"""Worker ops for the take checks: ``transcribe`` and ``embed`` files.
+
+Both use the worker's shared model engine (``shared_models``), which synthesis also uses to
+judge each take (``fullcast.quality.judge``). A missing file fails its own item
+(``missing_file``); an unreadable one fails its own item too (``failed``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fullcast.worker.models import LocalModels, ModelEngine
+from fullcast.worker.protocol import Embedding
+
+ENGINE_NAME = "check-models"
+
+Reader = Callable[[Path], Any]
+
+
+def read_sound(path: Path) -> Any:
+    """A file as a mono float32 ``quality.signal.Sound``."""
+    import numpy as np
+    import soundfile
+
+    from fullcast.quality.signal import Sound
+
+    samples, rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+    return Sound(np.ascontiguousarray(samples.mean(axis=1), dtype=np.float32), int(rate))
+
+
+def shared_models(worker: Any, factory: Callable[[], Any] = LocalModels) -> ModelEngine:
+    """The worker's model engine, started on first use and stopped by ``release``."""
+    return worker.engine(ENGINE_NAME, lambda: ModelEngine(factory))
+
+
+def _each_file(ctx: Any, files: tuple[str, ...], reader: Reader, factory: Callable[[], Any],
+               work: Callable[[ModelEngine, Any], Any]) -> None:  # fmt: skip
+    total = len(files)
+    engine: ModelEngine | None = None
+    for done, name in enumerate(files):
+        if ctx.cancelled:
+            return
+        path = ctx.resolve(name)
+        if not path.is_file():
+            ctx.item_error(name, "missing_file", f"{name} does not exist")
+            continue
+        if engine is None:
+            ctx.progress(done, total, "loading")
+            engine = shared_models(ctx.worker, factory)
+        ctx.progress(done, total, "loading" if engine.calls == 0 else "working")
+        try:
+            sound = reader(path)
+        except Exception as exc:  # noqa: BLE001 - one unreadable file
+            ctx.item_error(name, "failed", f"cannot read {name}: {type(exc).__name__}: {exc}")
+            continue
+        ctx.result(name, work(engine, sound))
+    ctx.progress(total, total)
+
+
+def transcribe(
+    ctx: Any, params: Any, *, reader: Reader = read_sound, factory: Callable[[], Any] = LocalModels
+) -> None:
+    def work(engine: ModelEngine, sound: Any) -> Any:
+        return engine.transcribe(
+            sound,
+            params.language,
+            word_timestamps=params.word_timestamps,
+            detect_language=params.detect_language,
+        )
+
+    _each_file(ctx, params.files, reader, factory, work)
+
+
+def embed(
+    ctx: Any, params: Any, *, reader: Reader = read_sound, factory: Callable[[], Any] = LocalModels
+) -> None:
+    def work(engine: ModelEngine, sound: Any) -> Embedding:
+        (vector,) = engine.embed([sound.samples], sound.rate)
+        return Embedding(tuple(float(v) for v in vector))
+
+    _each_file(ctx, params.files, reader, factory, work)
