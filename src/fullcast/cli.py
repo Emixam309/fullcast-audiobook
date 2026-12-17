@@ -1,9 +1,26 @@
-"""Command-line entry point (runs on the host, never imports GPU libraries)."""
+"""Command-line entry point (runs on the host, never imports GPU libraries).
+
+Exit codes: 0 success, 1 any error (a ``FullcastError`` or an unexpected exception).
+
+Unexpected exceptions count as output: their message and traceback may contain story text.
+When the project has a ``read_up_to`` boundary, or its boundary cannot be known because
+``project.toml`` does not load, the full traceback goes to ``build/private/`` and only the
+exception type, the innermost fullcast ``file:line`` and that path are printed. Without a
+project or a boundary, the normal traceback is printed. ``KeyboardInterrupt`` is not caught.
+"""
 
 import argparse
+import sys
+import traceback
 from collections.abc import Sequence
+from pathlib import Path
+from types import TracebackType
 
-from fullcast import __version__
+import fullcast
+from fullcast import __version__, events, project, spoilers
+from fullcast.spoilers import FullcastError
+
+COMMAND_MODULES = (project, events)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -12,14 +29,75 @@ def build_parser() -> argparse.ArgumentParser:
         description="Turn a novel into a full-cast audiobook.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+    for module in COMMAND_MODULES:
+        module.register(subparsers)
     return parser
+
+
+def _project_root(args: argparse.Namespace) -> Path | None:
+    """The folder of the project the command used (``--project`` or found upwards)."""
+    given = getattr(args, "project", None)
+    start = Path(given if given else Path.cwd()).resolve()
+    if given and start.is_file():
+        return start.parent
+    for folder in (start, *start.parents):
+        if (folder / project.CONFIG_NAME).is_file():
+            return folder
+        if given:  # an explicit folder is not searched upwards
+            return None
+    return None
+
+
+def _innermost_fullcast_frame(tb: TracebackType | None) -> str:
+    package = Path(fullcast.__file__).resolve().parent
+    found = "unknown location"
+    for frame, line in traceback.walk_tb(tb):
+        try:
+            relative = Path(frame.f_code.co_filename).resolve().relative_to(package)
+        except (ValueError, OSError):
+            continue
+        found = f"fullcast/{relative.as_posix()}:{line}"
+    return found
+
+
+def _report_unexpected(error: Exception, args: argparse.Namespace) -> int:
+    root = _project_root(args)
+    hidden = False
+    if root is not None:
+        try:
+            hidden = project.Project.load(root).read_up_to is not None
+        except FullcastError:
+            hidden = True  # boundary unknown: fail closed
+    if not hidden:
+        traceback.print_exception(error, file=sys.stderr)
+        return 1
+    where = _innermost_fullcast_frame(error.__traceback__)
+    summary = f"internal error: {type(error).__name__} at {where}"
+    try:
+        full = "".join(traceback.format_exception(error))
+        path = spoilers.write_private_at(root, None, {"traceback": full})
+    except Exception:  # noqa: BLE001 - never show the message, whatever failed
+        print(f"{summary} (could not write the details to build/private/)", file=sys.stderr)
+        return 1
+    print(f"{summary} (traceback: {path})", file=sys.stderr)
+    return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
-    parser.parse_args(argv)
-    parser.print_help()
-    return 0
+    args = parser.parse_args(argv)
+    handler = getattr(args, "handler", None)
+    if handler is None:
+        parser.print_help()
+        return 0
+    try:
+        return handler(args)
+    except FullcastError as error:
+        print(f"error: {error.render()}", file=sys.stderr)
+        return 1
+    except Exception as error:  # noqa: BLE001 - last line of defence for the boundary
+        return _report_unexpected(error, args)
 
 
 if __name__ == "__main__":
