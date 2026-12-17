@@ -32,6 +32,7 @@ tools), plus running processes named in ``[gpu] games`` (some games hide from
 
 from __future__ import annotations
 
+import locale
 import os
 import re
 import subprocess
@@ -106,6 +107,20 @@ def _try_lock(handle: IO[Any]) -> bool:
     return True
 
 
+def _unlock(handle: IO[Any]) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)  # same byte: never moved
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
 class GpuLock:
     """Exclusive use of the GPU, in queue order. See the module docstring.
 
@@ -153,14 +168,15 @@ class GpuLock:
         self.lock_file.parent.mkdir(parents=True, exist_ok=True)
         handle: IO[Any] | None = open(self.lock_file, "a+")  # noqa: SIM115 - held until release
         ticket = self.queue_dir / f"{time.time_ns()}_{os.getpid()}"
-        ticket.touch()
         stop = threading.Event()
-        toucher = threading.Thread(
-            target=self._touch_loop, args=(ticket, stop), name="gpu-ticket", daemon=True
-        )
-        toucher.start()
+        toucher: threading.Thread | None = None
         announced = False
         try:
+            ticket.touch()
+            toucher = threading.Thread(
+                target=self._touch_loop, args=(ticket, stop), name="gpu-ticket", daemon=True
+            )
+            toucher.start()
             while True:
                 ticket.touch()  # recreated if it was removed while this process was frozen
                 if self._is_first(ticket) and _try_lock(handle):
@@ -174,7 +190,8 @@ class GpuLock:
                     return False
         finally:
             stop.set()
-            toucher.join()
+            if toucher is not None:
+                toucher.join()
             ticket.unlink(missing_ok=True)
             if handle is not None:
                 handle.close()
@@ -183,7 +200,10 @@ class GpuLock:
         """Let the next job in. Harmless when not held."""
         handle, self._handle = self._handle, None
         if handle is not None:
-            handle.close()
+            try:
+                _unlock(handle)  # explicit; closing would drop it too
+            finally:
+                handle.close()
 
     def __enter__(self) -> GpuLock:
         self.acquire()
@@ -239,11 +259,18 @@ Runner = Callable[..., Any]
 
 
 def _output(run: Runner, argv: list[str]) -> str:
+    """A tool's output as text; never raises (names may be in any code page)."""
     try:
-        result = run(argv, capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
+        result = run(argv, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return ""
-    return result.stdout or ""
+    data = result.stdout or b""
+    if isinstance(data, str):
+        return data
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode(locale.getpreferredencoding(False), errors="replace")
 
 
 def _process_names(run: Runner) -> list[str]:

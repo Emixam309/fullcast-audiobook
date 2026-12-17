@@ -55,3 +55,11 @@ def test_hidden_games_by_process_name_on_linux():
 def test_missing_tools_mean_no_game():
     run = fake_run({"nvidia-smi": FileNotFoundError(), "tasklist": OSError(), "ps": OSError()})
     assert find_games(["x.exe"], run=run) == []
+
+
+def test_non_ascii_program_names_never_raise():
+    smi = "200, C:\\Games\\J\u00e9u\\game.exe\n".encode("cp1252") + b"\xff\xfe\n"
+    tasks = '"\u00c9pique.exe","42"\n'.encode("cp850")
+    run = fake_run({"nvidia-smi": smi, "tasklist": tasks, "ps": tasks})
+    found = find_games(["other.exe"], run=run)
+    assert len(found) == 1 and found[0].endswith("game.exe")

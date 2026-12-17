@@ -171,3 +171,113 @@ def test_library_prints_go_to_stderr_not_to_the_protocol(tmp_path):
     assert result.stdout.splitlines() == [encode("bye").strip()]
     for noise in (b"library noise", b"raw fd noise", b"child noise"):
         assert noise in result.stderr
+
+
+def test_exit_does_not_wait_for_an_engine_that_never_stops(tmp_path):
+    from fullcast.worker.main import Channel, Worker
+
+    class Stuck:
+        def stop(self):
+            time.sleep(3600)
+
+    exits = []
+    channel = Channel(reader=None, writer=None)
+    worker = Worker(channel, {}, root=tmp_path, stop_grace=0.2, exit_process=exits.append)
+    worker.add_engine(Stuck())
+    threading.Thread(target=worker.exit_now, args=(3, "test"), daemon=True).start()
+    deadline = time.monotonic() + 5
+    while not exits and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert exits == [3]
+
+
+# -- cancel before the request starts ------------------------------------------------------
+
+
+def serve_lines(tmp_path, *messages, handlers=None):
+    """Run the real loop in-process on a fixed input; return the output messages and worker."""
+    import io
+
+    from fullcast.worker.main import Channel, Worker
+
+    reader = io.BytesIO(b"".join(encode(kind, **fields) for kind, fields in messages))
+    writer = io.BytesIO()
+    worker = Worker(
+        Channel(reader, writer), handlers or {}, root=tmp_path, exit_process=lambda c: None
+    )
+    assert worker.serve() == 0
+    out = [json.loads(line) for line in writer.getvalue().splitlines()]
+    return out, worker
+
+
+def counting_handler(calls):
+    def handler(ctx, params):
+        for name in params.files:
+            if ctx.cancelled:
+                break
+            calls.append(name)
+            ctx.result(name, {"vector": [0.0]})
+
+    return handler
+
+
+def test_a_cancel_sent_right_after_its_request_is_kept(tmp_path):
+    calls = []
+    files = {"files": [f"a{i}.wav" for i in range(20)]}
+    out, worker = serve_lines(
+        tmp_path,
+        ("request", {"id": "r1", "op": "embed", "params": files}),
+        ("cancel", {"id": "r1"}),
+        ("shutdown", {}),
+        handlers={"embed": counting_handler(calls)},
+    )
+    done = next(m for m in out if m["type"] == "done")
+    assert done == {"v": 1, "type": "done", "id": "r1", "count": 0, "cancelled": True}
+    assert calls == []
+    assert worker._cancels == {}
+
+
+def test_a_remembered_cancel_never_hits_a_later_request(tmp_path):
+    calls = []
+    files = {"files": ["a.wav", "b.wav"]}
+    out, worker = serve_lines(
+        tmp_path,
+        ("cancel", {"id": "r2"}),  # for a request not sent yet: ignored, not stored
+        ("request", {"id": "r1", "op": "embed", "params": files}),
+        ("cancel", {"id": "r1"}),
+        ("request", {"id": "r1", "op": "embed", "params": files}),  # same id, later
+        ("request", {"id": "r2", "op": "embed", "params": files}),
+        ("shutdown", {}),
+        handlers={"embed": counting_handler(calls)},
+    )
+    dones = [m for m in out if m["type"] == "done"]
+    assert [(d["id"], d["cancelled"], d["count"]) for d in dones] == [
+        ("r1", True, 0),
+        ("r1", False, 2),
+        ("r2", False, 2),
+    ]
+    assert worker._cancels == {}
+
+
+def test_request_and_cancel_back_to_back_over_a_pipe(tmp_path):
+    for _ in range(3):
+        pipe = Pipe(tmp_path)
+        try:
+            pipe.until("ready")
+            pipe.send(
+                "request", id="p", op="probe", params={"megabytes": 1, "gpu": False, "seconds": 30}
+            )
+            pipe.send("cancel", id="p")
+            done = pipe.until("done", timeout=20)[0]
+            assert done["cancelled"] is True
+        finally:
+            pipe.close()
+
+
+def test_a_cancel_with_an_unhashable_id_does_not_stop_the_reader(worker):
+    worker.until("ready")
+    worker.send("cancel", id=["not", "hashable"])
+    worker.send("cancel", id={"a": 1})
+    worker.send("request", id="p", op="probe", params={"megabytes": 1, "gpu": False})
+    done = worker.until("done", timeout=20)[0]
+    assert done["count"] == 1

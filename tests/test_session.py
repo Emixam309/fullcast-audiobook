@@ -1,0 +1,824 @@
+"""WorkerSession against a fake worker (a plain process with the real message loop)."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from fullcast.container import ProcessLauncher
+from fullcast.events import read_events, read_status, write_control
+from fullcast.gpu import GpuLock
+from fullcast.project import Project
+from fullcast.session import (
+    SessionMisuse,
+    StopRequested,
+    Timings,
+    WorkerCrashed,
+    WorkerHang,
+    WorkerRequestError,
+    WorkerSession,
+    WorkerStartError,
+)
+from fullcast.worker.protocol import AlignItem, Take, TakeOutput, Transcript
+
+FAKE = Path(__file__).resolve().parent / "fake_worker.py"
+FAST = Timings(
+    start_timeout=10,
+    hang_timeout=1.0,
+    load_timeout=3.0,
+    heartbeat_interval=0.2,
+    worker_heartbeat_timeout=5,
+    tick=0.02,
+    control_poll=0.02,
+    game_poll=0.05,
+    game_clear=0.2,
+    release_timeout=5,
+    shutdown_timeout=5,
+    status_interval=0,
+)
+SECRET = "The heir sealed the northern gate"
+
+
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.CloseHandle(handle)
+        return code.value == 259
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_dead(pid: int, seconds: float = 15) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Harness:
+    def __init__(self, project: Project, tmp_path: Path) -> None:
+        self.project = project
+        self.state = tmp_path / "state"
+        self.lock_dir = tmp_path / "lock"
+
+    def lock(self) -> GpuLock:
+        return GpuLock(
+            self.lock_dir / "gpu.lock",
+            self.lock_dir / "queue",
+            poll=0.02,
+            ticket_ttl=5.0,
+            touch_interval=0.05,
+        )
+
+    def session(self, scenario: str = "", delay: float = 0.0, **kwargs) -> WorkerSession:
+        command = [
+            sys.executable,
+            str(FAKE),
+            "--state",
+            str(self.state),
+            "--scenario",
+            scenario,
+            "--delay",
+            str(delay),
+        ]
+        options = {"timings": FAST, "find_games": lambda programs: [], **kwargs}
+        return WorkerSession(
+            self.project,
+            kwargs.pop("volume", "vol01"),
+            launcher=ProcessLauncher(command, self.project.root),
+            lock=self.lock(),
+            **{k: v for k, v in options.items() if k != "volume"},
+        )
+
+    def launches(self) -> list[dict]:
+        path = self.state / "launches.jsonl"
+        return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+    def requests(self) -> list[dict]:
+        path = self.state / "requests.jsonl"
+        return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+    def lock_is_free(self) -> bool:
+        other = self.lock()
+        free = other.acquire(should_abort=lambda: True)
+        other.release()
+        return free
+
+
+@pytest.fixture
+def harness(project, tmp_path):
+    return Harness(project, tmp_path)
+
+
+def takes(n: int, steps=(10,)) -> list[Take]:
+    return [
+        Take(
+            id=f"t{i}",
+            text=f"Line {i}.",
+            output=f"build/takes/t{i}.wav",
+            reference="voices/ref.wav",
+            reference_text="Reference words.",
+            seed=42,
+            steps=steps[i % len(steps)],
+            cfg=2.0,
+        )
+        for i in range(n)
+    ]
+
+
+def kinds(project) -> list[str]:
+    return [e["kind"] for e in read_events(project)]
+
+
+# -- normal runs ---------------------------------------------------------------------------
+
+
+def test_synthesize_groups_by_steps_in_one_container(harness, project):
+    with harness.session() as session:
+        results = list(session.synthesize(takes(5, steps=(10, 16, 10, 25, 16))))
+    assert sorted(r.item for r in results) == [f"t{i}" for i in range(5)]
+    assert all(r.ok and isinstance(r.data, TakeOutput) for r in results)
+    assert results[0].source.id == results[0].item
+    requests = harness.requests()
+    assert [r["params"]["engine"]["steps"] for r in requests] == [10, 16, 25]
+    assert all(r["params"]["engine"]["max_sequences"] == 6 for r in requests)
+    assert len(harness.launches()) == 1
+    assert (project.root / "build" / "takes" / "t3.wav").read_bytes() == b"RIFF"
+    assert harness.lock_is_free()
+    assert not alive(harness.launches()[0]["pid"]) or wait_dead(harness.launches()[0]["pid"])
+    assert read_status(project).state == "idle"
+    assert {"session_start", "worker_start", "worker_ready", "gpu_acquired", "session_end"} <= set(
+        kinds(project)
+    )
+
+
+def test_one_worker_serves_every_op(harness):
+    with harness.session() as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+        transcripts = list(session.transcribe(["a.wav", Path("b.wav")]))
+        assert [t.data for t in transcripts][0] == Transcript("text of a.wav", "en")
+        assert transcripts[1].source == Path("b.wav")
+        assert len(list(session.embed(["a.wav"]))) == 1
+        assert len(list(session.align_text([AlignItem("x", "a.wav", "words")]))) == 1
+    assert len(harness.launches()) == 1
+    assert [r["op"] for r in harness.requests()] == [
+        "synthesize",
+        "transcribe",
+        "embed",
+        "align_text",
+    ]
+
+
+def test_an_item_error_does_not_stop_the_others(harness):
+    with harness.session("item-error=t1") as session:
+        results = {r.item: r for r in session.synthesize(takes(3))}
+    assert results["t1"].error_code == "failed" and not results["t1"].ok
+    assert results["t0"].ok and results["t2"].ok
+
+
+def test_real_worker_loop_says_not_implemented(project, harness):
+    launcher = ProcessLauncher([sys.executable, "-m", "fullcast.worker.main"], project.root)
+    session = WorkerSession(project, "vol01", launcher=launcher, lock=harness.lock(), timings=FAST)
+    with session:
+        with pytest.raises(WorkerRequestError) as caught:
+            list(session.synthesize(takes(1)))
+        assert caught.value.code == "not_implemented"
+        with pytest.raises(WorkerRequestError):
+            list(session.transcribe(["a.wav"]))
+        assert session.probe(megabytes=1, use_gpu=False).device == "cpu"
+        session.release_gpu()
+        assert harness.lock_is_free()
+
+
+# -- failures ------------------------------------------------------------------------------
+
+
+def test_crash_in_the_middle_keeps_the_results_already_given(harness):
+    got = []
+    with harness.session("crash-after=2") as session:
+        with pytest.raises(WorkerCrashed) as caught:
+            for result in session.synthesize(takes(5)):
+                got.append(result.item)
+    assert got == ["t0", "t1"]
+    assert "exit code 5" in str(caught.value)
+    assert "3 items left" in str(caught.value)
+    assert wait_dead(harness.launches()[0]["pid"])
+    assert harness.lock_is_free()
+
+
+def test_a_stall_restarts_once_with_fewer_sequences(harness, project):
+    with harness.session("hang-after=1,once") as session:
+        results = list(session.synthesize(takes(4)))
+    assert sorted(r.item for r in results) == ["t0", "t1", "t2", "t3"]
+    first, second = harness.requests()
+    assert (first["launch"], first["params"]["engine"]["max_sequences"]) == (1, 6)
+    assert (second["launch"], second["params"]["engine"]["max_sequences"]) == (2, 4)
+    assert [t["id"] for t in second["params"]["takes"]] == ["t1", "t2", "t3"]
+    assert wait_dead(harness.launches()[0]["pid"])
+    assert "worker_hang" in kinds(project)
+
+
+def test_a_second_stall_gives_up(harness):
+    got = []
+    with harness.session("hang-after=1") as session:
+        with pytest.raises(WorkerHang) as caught:
+            for result in session.synthesize(takes(4)):
+                got.append(result.item)
+    assert got == ["t0", "t1"]  # one take per launch before each stall
+    assert "4 sequences" in str(caught.value)
+    assert "2 items left" in str(caught.value)
+    assert len(harness.launches()) == 2
+    assert all(wait_dead(launch["pid"]) for launch in harness.launches())
+    assert harness.lock_is_free()
+
+
+def test_model_loading_has_a_longer_limit(harness):
+    # 1.5 s in "loading" is over hang_timeout (1 s) but under load_timeout (3 s).
+    with harness.session("load-seconds=1.5") as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+    assert len(harness.launches()) == 1
+
+
+def test_garbage_on_stdout_is_ignored(harness):
+    with harness.session("garbage") as session:
+        assert len(list(session.synthesize(takes(3)))) == 3
+        log = session.log_path
+    assert "ignored a line of worker output" in log.read_text(encoding="utf-8")
+
+
+def test_slow_start_is_waited_for(harness):
+    with harness.session("slow-start=1.0") as session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+
+
+def test_too_slow_a_start_fails_and_leaves_nothing(harness):
+    timings = Timings(**{**FAST.__dict__, "start_timeout": 0.5})
+    with harness.session("slow-start=5", timings=timings) as session:
+        with pytest.raises(WorkerStartError):
+            list(session.synthesize(takes(1)))
+    assert wait_dead(harness.launches()[0]["pid"])
+    assert harness.lock_is_free()
+
+
+def test_exit_during_start_and_wrong_protocol(harness):
+    with harness.session("exit-on-start") as session:
+        with pytest.raises(WorkerStartError) as caught:
+            list(session.synthesize(takes(1)))
+    assert "exit code 4" in str(caught.value)
+    with harness.session("bad-protocol") as session:
+        with pytest.raises(WorkerStartError) as caught:
+            list(session.synthesize(takes(1)))
+    assert "protocol 99" in str(caught.value)
+
+
+def test_large_output_and_stderr_flow(harness):
+    started = time.monotonic()
+    with harness.session("large") as session:
+        (result,) = session.transcribe(["a.wav"])
+        assert len(result.data.text) == 4 * 2**20
+        log = session.log_path
+    assert log.stat().st_size > 8 * 2**20
+    assert time.monotonic() - started < 30
+
+
+# -- control, games, releasing -------------------------------------------------------------
+
+
+def test_stop_ends_cleanly_with_what_is_done(harness, project):
+    got = []
+    with harness.session(delay=0.1) as session:
+        with pytest.raises(StopRequested):
+            for result in session.synthesize(takes(20)):
+                got.append(result.item)
+                if len(got) == 1:
+                    write_control(project, "stop")
+        assert session.stopped
+    assert 1 <= len(got) < 20
+    assert harness.lock_is_free()
+    assert read_status(project).state == "stopped"
+
+
+def test_stop_before_starting_launches_nothing(harness, project):
+    write_control(project, "stop")
+    with harness.session() as session:
+        with pytest.raises(StopRequested):
+            list(session.synthesize(takes(2)))
+    assert harness.launches() == []
+
+
+def test_pause_releases_the_gpu_and_resumes(harness, project):
+    seen_free = []
+
+    def resume_later():
+        time.sleep(0.4)
+        seen_free.append(harness.lock_is_free())
+        write_control(project, "run")
+
+    got = []
+    with harness.session(delay=0.05) as session:
+        for result in session.synthesize(takes(8)):
+            got.append(result.item)
+            if len(got) == 1:
+                write_control(project, "pause")
+                threading.Thread(target=resume_later).start()
+    assert sorted(got) == sorted(f"t{i}" for i in range(8))
+    assert seen_free == [True]
+    assert len(harness.launches()) == 1  # the container stayed
+    assert len(harness.requests()) == 2
+    events = kinds(project)
+    assert events.index("paused") < events.index("resumed")
+    assert "gpu_released" in events
+
+
+def test_a_game_pauses_the_work_until_it_has_been_gone_a_while(harness, project, tmp_path):
+    config = project.config_path
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "# pause_for_games = false", "pause_for_games = true"
+        ),
+        encoding="utf-8",
+    )
+    project = Project.load(project.root)
+    harness.project = project
+    calls = []
+
+    def games(programs):
+        calls.append(time.monotonic())
+        return ["C:/Games/Some Game/game.exe"] if 3 <= len(calls) <= 6 else []
+
+    got = []
+    with harness.session(delay=0.05, find_games=games) as session:
+        got = [r.item for r in session.synthesize(takes(10))]
+    assert sorted(got) == sorted(f"t{i}" for i in range(10))
+    events = kinds(project)
+    assert events.index("game_pause") < events.index("game_resume")
+    assert len(harness.launches()) == 1
+
+
+def test_gpu_released_blocks_gpu_calls_and_takes_the_gpu_back_after(harness):
+    with harness.session() as session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+        with session.gpu_released():
+            assert harness.lock_is_free()
+            with pytest.raises(SessionMisuse):
+                list(session.synthesize(takes(1)))
+        assert len(list(session.synthesize(takes(2)))) == 2
+        assert session.lock.held
+    assert len(harness.launches()) == 1
+
+
+def test_waits_for_the_gpu_and_can_be_stopped_while_waiting(harness, project):
+    holder = harness.lock()
+    holder_proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pathlib import Path; from fullcast.gpu import GpuLock;"
+            "l = GpuLock(Path(sys.argv[1]), Path(sys.argv[2]), poll=0.02);"
+            "l.acquire(); print('held', flush=True); sys.stdin.readline()",
+            str(holder.lock_file),
+            str(holder.queue_dir),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder_proc.stdout.readline().strip() == "held"
+        threading.Timer(0.5, lambda: write_control(project, "stop")).start()
+        with harness.session() as session:
+            with pytest.raises(StopRequested):
+                list(session.synthesize(takes(1)))
+        assert "gpu_wait" in kinds(project)
+        assert harness.launches() == []
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(10)
+
+
+def test_abandoning_a_generator_keeps_the_worker(harness):
+    with harness.session(delay=0.05) as session:
+        for _ in session.synthesize(takes(10)):
+            break
+        assert len(list(session.synthesize(takes(2)))) == 2
+    assert len(harness.launches()) == 1
+
+
+# -- paths ---------------------------------------------------------------------------------
+
+
+def test_outside_folders_are_mounted_and_outputs_stay_inside(harness, project, tmp_path):
+    outside = tmp_path / "voices-elsewhere"
+    outside.mkdir()
+    (outside / "ref.wav").write_bytes(b"x")
+    with harness.session() as session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+        take = Take("x", "Hi.", "build/x.wav", str(outside / "ref.wav"), None, 1, 10, 2.0)
+        assert len(list(session.synthesize([take]))) == 1
+        with pytest.raises(SessionMisuse):
+            bad = Take("y", "Hi.", str(tmp_path / "y.wav"), "voices/ref.wav", None, 1, 10, 2.0)
+            list(session.synthesize([bad]))
+    second = harness.requests()[1]["params"]["takes"][0]
+    assert second["reference"] == (outside / "ref.wav").as_posix()
+    assert second["output"] == "build/x.wav"
+    assert len(harness.launches()) == 2  # a new folder to mount: a new worker
+
+
+# -- ending in every case ------------------------------------------------------------------
+
+
+def test_keyboard_interrupt_leaves_no_worker(harness):
+    with pytest.raises(KeyboardInterrupt):
+        with harness.session(delay=0.05) as session:
+            for _ in session.synthesize(takes(20)):
+                raise KeyboardInterrupt
+    assert wait_dead(harness.launches()[0]["pid"])
+    assert harness.lock_is_free()
+
+
+HOST = """
+import sys
+from pathlib import Path
+from fullcast.container import ProcessLauncher
+from fullcast.gpu import GpuLock
+from fullcast.project import Project
+from fullcast.session import Timings, WorkerSession
+from fullcast.worker.protocol import Take
+
+root, fake, state, lock = (Path(a) for a in sys.argv[1:5])
+launcher = ProcessLauncher(
+    [sys.executable, str(fake), "--state", str(state), "--delay", "0.2"], root
+)
+timings = Timings(heartbeat_interval=0.2, worker_heartbeat_timeout=3, tick=0.02)
+lock = GpuLock(lock / "gpu.lock", lock / "queue", poll=0.02)
+with WorkerSession(Project.load(root), "vol01", launcher=launcher, lock=lock, timings=timings) as s:
+    for r in s.synthesize(
+        [Take(f"t{i}", "x", f"build/t{i}.wav", "r.wav", None, 1, 10, 2.0) for i in range(100)]
+    ):
+        print(r.item, flush=True)
+"""
+
+
+def test_killed_host_leaves_no_worker(harness, project):
+    host = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            HOST,
+            str(project.root),
+            str(FAKE),
+            str(harness.state),
+            str(harness.lock_dir),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert host.stdout.readline().strip() == "t0"
+        host.kill()
+        host.wait(10)
+        (launch,) = harness.launches()
+        assert wait_dead(launch["pid"], 10)
+        assert harness.lock_is_free()
+    finally:
+        if host.poll() is None:
+            host.kill()
+
+
+# -- spoiler boundary ----------------------------------------------------------------------
+
+
+def test_worker_text_stays_private_for_a_restricted_volume(harness, project):
+    session = harness.session(f"stderr-text={SECRET},crash-after=0", volume="vol05")
+    with session:
+        with pytest.raises(WorkerCrashed) as caught:
+            list(session.synthesize(takes(1)))
+    error = caught.value
+    assert SECRET not in str(error)
+    rendered = error.render()
+    assert SECRET not in rendered and "build/private/" in rendered
+    assert project.private_dir in session.log_path.parents
+    visible = project.events_path.read_text(encoding="utf-8")
+    visible += project.status_path.read_text(encoding="utf-8")
+    assert SECRET not in visible
+
+
+# -- misuse and slow callers ---------------------------------------------------------------
+
+
+def test_a_request_inside_another_is_refused_at_once(harness):
+    with harness.session(delay=0.05) as session:
+        outer = session.synthesize(takes(4))
+        next(outer)
+        with pytest.raises(SessionMisuse):
+            list(session.transcribe(["a.wav"]))
+        with pytest.raises(SessionMisuse):
+            with session.gpu_released():
+                pass
+        with pytest.raises(SessionMisuse):
+            session.release_gpu()
+        rest = list(outer)  # the outer request is intact
+        assert len(rest) == 3
+    assert len(harness.launches()) == 1
+
+
+def test_a_slow_caller_is_not_a_stall(harness):
+    got = []
+    timings = Timings(**{**FAST.__dict__, "hang_timeout": 0.5})
+    with harness.session(timings=timings) as session:
+        for result in session.synthesize(takes(2)):
+            got.append(result.item)
+            time.sleep(0.8)  # longer than hang_timeout
+    assert len(got) == 2
+    assert len(harness.launches()) == 1
+
+
+def test_interrupt_in_the_loop_body_does_not_wait_for_the_item_in_progress(harness):
+    started = None
+    timings = Timings(**{**FAST.__dict__, "hang_timeout": 60.0})
+    with pytest.raises(KeyboardInterrupt):
+        with harness.session("item-error=t9", delay=2.0, timings=timings) as session:
+            for _ in session.synthesize(takes(3)):
+                started = time.monotonic()
+                raise KeyboardInterrupt
+    assert time.monotonic() - started < 1.5  # the next item alone takes 2 s
+    assert wait_dead(harness.launches()[0]["pid"])
+
+
+def test_after_an_abandoned_request_the_next_one_works(harness):
+    with harness.session(delay=0.3) as session:
+        for _ in session.synthesize(takes(5)):
+            break
+        assert [r.item for r in session.synthesize(takes(1, steps=(16,)))] == ["t0"]
+    assert len(harness.launches()) == 1
+
+
+# -- fix round 1 ---------------------------------------------------------------------------
+
+
+def test_a_stop_seen_right_after_sending_a_request_is_honoured(harness, project):
+    """Stop written during start-up: the cancel follows the request at once and must hold."""
+    got = []
+    threading.Timer(0.5, lambda: write_control(project, "stop")).start()
+    with harness.session("slow-start=1", delay=0.2) as session:
+        with pytest.raises(StopRequested):
+            for result in session.synthesize(takes(20)):
+                got.append(result.item)
+    assert len(got) <= 1
+
+
+def test_a_game_frees_the_lock_and_releases_the_engines(harness, project, monkeypatch):
+    from fullcast import container
+
+    sent = []
+    original = container.WorkerProcess.send
+    monkeypatch.setattr(
+        container.WorkerProcess,
+        "send",
+        lambda self, kind, **f: sent.append(kind) or original(self, kind, **f),
+    )
+    config = project.config_path
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "# pause_for_games = false", "pause_for_games = true"
+        ),
+        encoding="utf-8",
+    )
+    harness.project = Project.load(project.root)
+    calls, free_during_game = [], []
+
+    def games(programs):
+        calls.append(1)
+        playing = 3 <= len(calls) <= 6
+        if playing and len(calls) >= 5:
+            free_during_game.append(harness.lock_is_free())
+        return ["game.exe"] if playing else []
+
+    with harness.session(delay=0.05, find_games=games) as session:
+        assert len(list(session.synthesize(takes(10)))) == 10
+    assert free_during_game and all(free_during_game)
+    assert "cancel" in sent and "release" in sent
+    assert sent.index("cancel") < sent.index("release")
+
+
+def test_a_worker_holding_cuda_after_release_is_removed(harness, project):
+    with harness.session("cuda-leak") as session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+        session.release_gpu()
+        first = harness.launches()[0]["pid"]
+        assert wait_dead(first)
+        assert len(list(session.synthesize(takes(1)))) == 1
+    assert len(harness.launches()) == 2
+    assert "worker_cuda_leak" in kinds(project)
+
+
+def test_an_interrupt_during_start_up_leaves_nothing(harness):
+    import _thread
+
+    timings = Timings(**{**FAST.__dict__, "start_timeout": 30})
+    with pytest.raises(KeyboardInterrupt):
+        with harness.session("slow-start=10", timings=timings) as session:
+            threading.Timer(1.0, _thread.interrupt_main).start()
+            list(session.synthesize(takes(1)))
+    assert wait_dead(harness.launches()[0]["pid"])
+    assert harness.lock_is_free()
+
+
+def test_an_interrupt_during_the_lock_wait_leaves_nothing(harness):
+    import _thread
+
+    holder = harness.lock()
+    holder_proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pathlib import Path; from fullcast.gpu import GpuLock;"
+            "l = GpuLock(Path(sys.argv[1]), Path(sys.argv[2]), poll=0.02);"
+            "l.acquire(); print('held', flush=True); sys.stdin.readline()",
+            str(holder.lock_file),
+            str(holder.queue_dir),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder_proc.stdout.readline().strip() == "held"
+        with pytest.raises(KeyboardInterrupt):
+            with harness.session() as session:
+                threading.Timer(0.5, _thread.interrupt_main).start()
+                list(session.synthesize(takes(1)))
+        assert harness.launches() == []
+        assert list(holder.queue_dir.iterdir()) == []  # our ticket is gone
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(10)
+    assert harness.lock_is_free()
+
+
+def test_request_and_item_errors_stay_private_for_a_restricted_volume(harness, project):
+    with harness.session(f"request-error,secret={SECRET}", volume="vol05") as session:
+        with pytest.raises(WorkerRequestError) as caught:
+            list(session.synthesize(takes(1)))
+    assert SECRET not in str(caught.value)
+    assert SECRET not in caught.value.render()
+    assert "build/private/" in caught.value.render()
+    with harness.session(f"item-error=t0,secret={SECRET}", volume="vol05") as session:
+        results = {r.item: r for r in session.synthesize(takes(2))}
+    assert SECRET in results["t0"].error  # given to the caller, never shown
+    visible = project.events_path.read_text(encoding="utf-8")
+    visible += project.status_path.read_text(encoding="utf-8")
+    assert SECRET not in visible
+
+
+def test_a_stall_always_restarts_with_fewer_sequences(harness, project):
+    config = project.config_path
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("# max_sequences = 6", "max_sequences = 4"),
+        encoding="utf-8",
+    )
+    harness.project = Project.load(project.root)
+    with harness.session("hang-after=1,once") as session:
+        assert len(list(session.synthesize(takes(3)))) == 3
+    first, second = harness.requests()
+    assert first["params"]["engine"]["max_sequences"] == 4
+    assert second["params"]["engine"]["max_sequences"] == 3
+
+
+def test_a_stop_is_seen_while_draining_an_abandoned_request(harness, project):
+    timings = Timings(**{**FAST.__dict__, "hang_timeout": 60.0})
+    with harness.session(delay=2.0, timings=timings) as session:
+        for _ in session.synthesize(takes(5)):
+            break
+        write_control(project, "stop")
+        started = time.monotonic()
+        with pytest.raises(StopRequested):
+            list(session.synthesize(takes(1)))
+        assert time.monotonic() - started < 1.5  # the item in progress alone takes 2 s
+
+
+def test_a_newer_protocol_is_reported_at_once(harness):
+    timings = Timings(**{**FAST.__dict__, "start_timeout": 20})
+    started = time.monotonic()
+    with harness.session("bad-version", timings=timings) as session:
+        with pytest.raises(WorkerStartError) as caught:
+            list(session.synthesize(takes(1)))
+    assert "protocol 2" in str(caught.value)
+    assert time.monotonic() - started < 10
+
+
+def test_outside_files_are_mounted_one_by_one(harness, project, tmp_path):
+    voices = tmp_path / "voices-elsewhere"
+    voices.mkdir()
+    (voices / "ref.wav").write_bytes(b"x")
+    (voices / "lora").mkdir()
+    take = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, 1, 10, 2.0,
+                lora=str(voices / "lora"))  # fmt: skip
+    with harness.session() as session:
+        assert len(list(session.synthesize([take]))) == 1
+        assert session._external == [voices / "ref.wav", voices / "lora"]
+        missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, 1, 10, 2.0)
+        assert [r.error_code for r in session.synthesize([missing])] == ["missing_file"]
+        assert session._external == [voices / "ref.wav", voices / "lora"]
+
+
+def test_the_lock_is_freed_even_if_removing_the_worker_is_interrupted(harness, monkeypatch):
+    session = harness.session()
+    with session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+
+        def interrupted():
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(session, "_shutdown_worker", interrupted)
+        monkeypatch.setattr(session, "_kill_worker", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            session.close()
+    assert harness.lock_is_free()
+
+
+def test_an_interrupt_right_after_the_worker_process_starts_kills_it(harness, monkeypatch):
+    from fullcast import container
+
+    original = container.WorkerProcess.start
+    pids = []
+
+    def start_then_interrupt(self):
+        original(self)
+        pids.append(self._proc.pid)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(container.WorkerProcess, "start", start_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        with harness.session("slow-start=5") as session:
+            list(session.synthesize(takes(1)))
+    assert not alive(pids[0])  # killed on the way out, not left to time out
+
+
+def test_a_worker_on_another_wire_version_is_refused_even_if_it_claims_ours(harness):
+    timings = Timings(**{**FAST.__dict__, "start_timeout": 20})
+    started = time.monotonic()
+    with harness.session("wire-version-only", timings=timings) as session:
+        with pytest.raises(WorkerStartError) as caught:
+            list(session.synthesize(takes(1)))
+    assert "protocol 2" in str(caught.value)
+    assert time.monotonic() - started < 10
+
+
+def test_a_missing_outside_file_fails_its_item_only(harness, project, tmp_path):
+    voices = tmp_path / "voices-elsewhere"
+    voices.mkdir()
+    (voices / "ref.wav").write_bytes(b"x")
+    good = Take("x", "Hi.", "build/x.wav", str(voices / "ref.wav"), None, 1, 10, 2.0)
+    missing = Take("y", "Hi.", "build/y.wav", str(voices / "nope.wav"), None, 1, 10, 2.0)
+    no_lora = Take("z", "Hi.", "build/z.wav", "voices/ref.wav", None, 1, 10, 2.0,
+                   lora=str(voices / "no-lora"))  # fmt: skip
+    with harness.session() as session:
+        results = {r.item: r for r in session.synthesize([good, missing, no_lora])}
+        assert results["x"].ok
+        assert results["y"].error_code == "missing_file" and results["y"].source is missing
+        assert results["z"].error_code == "missing_file"
+        heard = {r.item: r for r in session.transcribe([voices / "ref.wav", voices / "gone.wav"])}
+    assert [r.ok for r in heard.values()].count(True) == 1
+    assert next(r for r in heard.values() if not r.ok).error_code == "missing_file"
+    assert not (voices / "nope.wav").exists()  # never created by a mount
+
+
+def test_outside_files_given_at_start_never_restart_the_worker(harness, project, tmp_path):
+    voices = tmp_path / "voices-elsewhere"
+    (voices / "lora").mkdir(parents=True)
+    for name in ("a.wav", "b.wav"):
+        (voices / name).write_bytes(b"x")
+    outside = [voices / "a.wav", voices / "b.wav", voices / "lora", voices / "later.wav"]
+    with harness.session(outside=outside) as session:
+        first = Take("x", "Hi.", "build/x.wav", str(voices / "a.wav"), None, 1, 10, 2.0)
+        assert [r.ok for r in session.synthesize([first])] == [True]
+        second = Take("y", "Hi.", "build/y.wav", str(voices / "b.wav"), None, 1, 10, 2.0,
+                      lora=str(voices / "lora"))  # fmt: skip
+        assert [r.ok for r in session.synthesize([second])] == [True]
+        assert [r.ok for r in session.transcribe([voices / "a.wav"])] == [True]
+        (voices / "lora" / "inner.wav").write_bytes(b"x")  # inside a mounted folder: no new mount
+        assert [r.ok for r in session.transcribe([voices / "lora" / "inner.wav"])] == [True]
+        assert len(session._external) == 3
+    assert len(harness.launches()) == 1
+    assert harness.requests()[3]["params"]["files"] == [(voices / "lora" / "inner.wav").as_posix()]
+    sent = harness.requests()[1]["params"]["takes"][0]
+    assert sent["reference"] == (voices / "b.wav").as_posix()
+    assert sent["lora"] == (voices / "lora").as_posix()

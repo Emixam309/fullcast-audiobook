@@ -13,8 +13,8 @@ import json
 import math
 import os
 import re
+import secrets
 import string
-import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath
@@ -27,9 +27,6 @@ _VOLUME_RE = re.compile(r"vol(\d+)")
 _SAFE_FILE_RE = re.compile(r"[A-Za-z0-9_.-]+")
 _LABEL_RE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,47}")
 _MIN_LEAK_LENGTH = 4
-# The process umask, read once at import (reading it means setting it, which is not thread-safe).
-_UMASK = os.umask(0o022)
-os.umask(_UMASK)
 
 
 def volume_number(volume: str) -> int | None:
@@ -156,13 +153,12 @@ def atomic_write_text(path: Path, text: str) -> None:
     Retries briefly on Windows sharing violations; leaves no temp file behind on failure.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
-    tmp = Path(name)
+    # Not mkstemp, which gives 0600: created with 0666, the umask applies as for any file.
+    tmp = path.parent / f"{path.name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        if os.name != "nt":  # mkstemp gives 0600; the usual mode lets the container read it
-            os.chmod(tmp, 0o666 & ~_UMASK)
         for attempt in range(10):
             try:
                 os.replace(tmp, path)

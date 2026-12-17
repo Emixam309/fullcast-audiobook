@@ -1,0 +1,868 @@
+"""A worker session: one container and its engines serve a whole volume.
+
+::
+
+    with WorkerSession(project, "vol03") as session:
+        for result in session.synthesize(takes):
+            ...                                  # each take as soon as it is done
+        with session.gpu_released():
+            assemble_chapters()                  # CPU only: other GPU jobs may run meanwhile
+        for result in session.transcribe(files):
+            ...
+
+What the session takes care of:
+
+- **One GPU job at a time.** The GPU lock (``fullcast.gpu``) is taken before the first GPU
+  request and held until ``gpu_released``, a pause, or the end of the session.
+- **Results one by one.** Each method is a generator of ``ItemResult``; a crash loses only
+  the items in progress. Items left unanswered are sent again after a restart.
+- **Step counts.** Takes are grouped by diffusion step count; the worker restarts its
+  engine between groups, in the same container.
+- **A stalled engine.** No progress for ``hang_timeout`` (10 min) while work is pending (a
+  longer ``load_timeout`` while an engine loads): the container is removed and a new one
+  carries on with fewer sequences at a time (at most ``Timings.reduced_sequences``, 4, and
+  always fewer than before). A second stall ends the session with ``WorkerHang``.
+- **Files outside the project** are mounted one by one, read-only. Give the outside files of
+  a whole volume at the start (``outside=``): a path first seen later needs a new mount, so
+  the worker restarts. A missing input file fails its own item (``missing_file``), never the
+  whole call.
+- **Pause and stop** (``build/control.json``), honoured between items: pause finishes the
+  items in progress, frees the GPU and waits; stop finishes them and raises
+  ``StopRequested`` with every result already given out.
+- **Games** (``[gpu] pause_for_games``, off by default): a game starting acts like a pause;
+  work resumes after 120 s without a game.
+- **A clean end in every case.** On leaving the ``with`` block, normally or by an exception
+  (Ctrl+C included), the worker and its container are gone and the lock is free. If the
+  host process is killed, the worker sees its input close (or the heartbeat stop) and
+  exits; ``--rm`` removes the container.
+
+Worker messages may contain story text: they only ever reach the user through ``details``
+(``fullcast.spoilers``). The worker log lives in ``build/private/`` for that reason.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import os
+import signal
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePath
+from typing import Any
+
+from fullcast import gpu
+from fullcast.container import EXITED, ContainerLauncher, Launcher, WorkerProcess
+from fullcast.events import EventLog, Status, read_control
+from fullcast.project import Project
+from fullcast.spoilers import FullcastError, Label
+from fullcast.worker.protocol import (
+    ERROR_CODES,
+    OPS,
+    PROTOCOL_VERSION,
+    AlignItem,
+    AlignParams,
+    EmbedParams,
+    EngineConfig,
+    OpSpec,
+    ProbeOutput,
+    ProbeParams,
+    ProtocolError,
+    SynthesizeParams,
+    Take,
+    TranscribeParams,
+    from_dict,
+    to_dict,
+)
+
+PathLike = str | PurePath
+
+
+# -- errors --------------------------------------------------------------------------------
+
+
+class WorkerError(FullcastError):
+    """The worker failed. ``details`` holds what it said, which may contain story text."""
+
+
+class WorkerStartError(WorkerError):
+    pass
+
+
+class WorkerCrashed(WorkerError):
+    pass
+
+
+class WorkerHang(WorkerError):
+    pass
+
+
+class WorkerRequestError(WorkerError):
+    """The worker refused or failed a whole request; ``code`` says why."""
+
+    def __init__(self, message: str, /, code: str = "failed", **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.code = code
+
+
+class StopRequested(FullcastError):
+    """``build/control.json`` asked to stop. Every result already given out stands."""
+
+
+class SessionMisuse(FullcastError):
+    """A call the session cannot honour as made (GPU work while the GPU is released...)."""
+
+
+# -- settings and results ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Timings:
+    """Every delay of the session, in seconds. Tests shrink them."""
+
+    start_timeout: float = 300.0  # container start and Python imports, until "ready"
+    hang_timeout: float = 600.0  # no progress while work is pending: the engine has stalled
+    load_timeout: float = 1800.0  # the same while an engine loads its models
+    heartbeat_interval: float = 5.0
+    worker_heartbeat_timeout: float = 60.0  # the worker exits after this long without the host
+    tick: float = 0.5  # how often the session looks at control.json, games and the clock
+    control_poll: float = 2.0
+    game_poll: float = 20.0
+    game_clear: float = 120.0  # time without a game before work resumes
+    release_timeout: float = 120.0
+    shutdown_timeout: float = 30.0
+    status_interval: float = 1.0
+    # max_sequences after a stall: at most this, and always fewer than before (at least 1)
+    reduced_sequences: int = 4
+
+
+@dataclass(frozen=True)
+class ItemResult:
+    """One item of a request: ``data`` (the op's result class) or an error.
+
+    ``source`` is the object the caller passed (a ``Take``, a file path...). ``error`` is the
+    worker's message and may contain story text: show it only through ``details``.
+    """
+
+    item: str
+    source: Any
+    data: Any = None
+    error_code: str | None = None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error_code is None
+
+
+class _Counts:
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.done = 0
+        self.errors = 0
+
+
+def _stamp() -> str:
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _code(value: object) -> str:
+    return value if isinstance(value, str) and value in ERROR_CODES else "failed"
+
+
+# -- the session ---------------------------------------------------------------------------
+
+
+class WorkerSession:
+    """See the module docstring. Use it as a context manager; not thread-safe."""
+
+    def __init__(
+        self,
+        project: Project,
+        volume: str,
+        *,
+        launcher: Launcher | None = None,
+        lock: gpu.GpuLock | None = None,
+        find_games: Callable[[Iterable[str]], list[str]] = gpu.find_games,
+        timings: Timings | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        outside: Iterable[PathLike] = (),
+    ) -> None:
+        self.project = project
+        self.volume = volume
+        self.settings = project.volume_settings(volume)  # also checks the volume name
+        self.launcher = launcher if launcher is not None else ContainerLauncher(project)
+        self.lock = lock if lock is not None else gpu.GpuLock.for_settings(project.gpu)
+        self.timings = timings or Timings()
+        self.events = EventLog(project)
+        self.stopped = False
+        self.max_sequences = self.settings.max_sequences
+        logs = project.private_dir if project.read_up_to is not None else project.build_dir
+        self.log_path = logs / "logs" / f"worker-{volume}-{_stamp()}.log"
+        self._find_games = find_games
+        self._clock = clock
+        self._sleep = sleep
+        self._worker: WorkerProcess | None = None
+        self._external: list[Path] = []
+        self._mounts_changed = False
+        self._released_depth = 0
+        self._hang_restarts = 0
+        self._in_request = False
+        self._draining: str | None = None  # an abandoned request still running in the worker
+        self._ids = itertools.count(1)
+        self._closed = False
+        self._last_status = -1e9
+        self._old_signals: dict[int, Any] = {}
+        for value in outside:  # mounted from the first start; a missing one fails its items later
+            path = self._absolute(value)
+            inside = path.is_relative_to(project.root)
+            if path.exists() and not inside and path not in self._external:
+                self._external.append(path)
+
+    # -- context ---------------------------------------------------------------------------
+
+    def __enter__(self) -> WorkerSession:
+        self._catch_signals()
+        self.events.emit("session_start", volume=self.volume)
+        return self
+
+    def __exit__(self, exc_type: type | None, exc: BaseException | None, tb: object) -> None:
+        try:
+            self.close(fast=exc_type is not None and not issubclass(exc_type, StopRequested))
+        finally:
+            self._restore_signals()
+
+    def close(self, *, fast: bool = False) -> None:
+        """End the worker (``fast``: kill it at once) and free the GPU lock. Idempotent."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if fast:
+                self._kill_worker()
+            else:
+                self._shutdown_worker()
+        finally:
+            try:
+                self._kill_worker()  # whatever happened above, nothing is left behind
+            finally:
+                self.lock.release()  # even if a second interrupt cuts the line above
+            self.events.emit("session_end", volume=self.volume, stopped=self.stopped)
+            self._status("stopped" if self.stopped else "idle", force=True)
+
+    # -- GPU work --------------------------------------------------------------------------
+
+    def synthesize(self, takes: Iterable[Take]) -> Iterator[ItemResult]:
+        """Synthesize ``takes``, grouped by step count. Yields one result per take.
+
+        Path fields of a take may be host paths (absolute or project-relative); outputs must
+        be inside the project. Results come in completion order.
+        """
+        groups: dict[int, list[Take]] = {}
+        sources: dict[str, Any] = {}
+        missing: list[ItemResult] = []
+        for take in takes:
+            if take.id in sources:
+                raise SessionMisuse("two takes share one id; ids must be unique per call")
+            sources[take.id] = take
+            try:
+                converted = self._take_for_worker(take)
+            except _MissingFile as exc:
+                missing.append(_missing(take.id, take, exc))
+                continue
+            groups.setdefault(take.steps, []).append(converted)
+        yield from missing
+        for steps, group in groups.items():
+            engine = EngineConfig(steps=steps, max_sequences=self.max_sequences)
+            yield from self._run("synthesize", SynthesizeParams(engine, tuple(group)), sources)
+
+    def transcribe(
+        self, files: Iterable[PathLike], language: str | None = None, word_timestamps: bool = True
+    ) -> Iterator[ItemResult]:
+        """Transcribe audio files (results carry ``Transcript``)."""
+        names, sources, missing = self._files_for_worker(files)
+        yield from missing
+        if names:
+            params = TranscribeParams(tuple(names), language, word_timestamps)
+            yield from self._run("transcribe", params, sources)
+
+    def align_text(
+        self, items: Iterable[AlignItem], language: str | None = None
+    ) -> Iterator[ItemResult]:
+        """Time each word of a known text in its audio (results carry ``Alignment``)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, audio=audio))
+        if converted:
+            yield from self._run("align_text", AlignParams(tuple(converted), language), sources)
+
+    def embed(self, files: Iterable[PathLike]) -> Iterator[ItemResult]:
+        """Speaker embedding of each file (results carry ``Embedding``)."""
+        names, sources, missing = self._files_for_worker(files)
+        yield from missing
+        if names:
+            yield from self._run("embed", EmbedParams(tuple(names)), sources)
+
+    def probe(
+        self, megabytes: int = 256, use_gpu: bool = True, seconds: float = 0.0
+    ) -> ProbeOutput:
+        """Diagnostic: hold ``megabytes`` on the GPU in the worker until the GPU is released."""
+        params = ProbeParams(megabytes=megabytes, gpu=use_gpu, seconds=seconds)
+        for result in self._run("probe", params, {"probe": params}):
+            if not result.ok:
+                raise WorkerRequestError(
+                    "the probe failed", details=result.error, project=self.project
+                )
+            return result.data
+        raise WorkerError("the probe gave no result")  # unreachable: _run yields or raises
+
+    # -- releasing the GPU -----------------------------------------------------------------
+
+    def release_gpu(self) -> None:
+        """Stop the worker's engines and free the GPU lock; the container stays.
+
+        Use it before a long step that does not need the GPU, so that another job may use
+        it. Costs an engine start on the next GPU call (about 40 s for synthesis), plus the
+        wait if another job took the GPU meanwhile. Prefer ``gpu_released``.
+        """
+        self._check_idle()
+        self._release()
+
+    @contextmanager
+    def gpu_released(self) -> Iterator[None]:
+        """Run a block without the GPU; any GPU call inside it raises ``SessionMisuse``.
+
+        The GPU is taken again, lazily, by the next GPU call after the block.
+        """
+        self._check_idle()
+        self._release()
+        self._released_depth += 1
+        try:
+            yield
+        finally:
+            self._released_depth -= 1
+
+    # -- the request loop ------------------------------------------------------------------
+
+    def _check_idle(self) -> None:
+        """One request at a time: results of another request must be read or closed first."""
+        if self._in_request:
+            raise SessionMisuse(
+                "another request of this session is still running; read all its results "
+                "(or close its generator) before starting a new one or releasing the GPU"
+            )
+
+    def _run(self, op: str, params: Any, sources: Mapping[str, Any]) -> Iterator[ItemResult]:
+        spec = OPS[op]
+        if self._closed:
+            raise SessionMisuse("the session is closed")
+        self._check_idle()
+        pending = {spec.key(item): item for item in spec.items(params)}
+        counts = _Counts(len(pending))
+        while pending:
+            self._honour_control()
+            self._ensure_gpu()
+            request = spec.with_items(params, list(pending.values()))
+            if isinstance(request, SynthesizeParams):
+                engine = dataclasses.replace(request.engine, max_sequences=self.max_sequences)
+                request = dataclasses.replace(request, engine=engine)
+            request_id = f"r{next(self._ids)}"
+            assert self._worker is not None
+            if not self._worker.send("request", id=request_id, op=op, params=to_dict(request)):
+                self._crashed(len(pending))
+            self._status("running", op, counts, force=True)
+            self._in_request = True
+            try:
+                outcome = yield from self._stream(spec, request_id, pending, sources, counts)
+            finally:
+                self._in_request = False
+            if outcome == "done":
+                if pending:
+                    self._kill_worker()
+                    raise WorkerError(
+                        "the worker ended a request with {left} items unanswered; log: {log}",
+                        left=len(pending),
+                        log=self.log_path,
+                        project=self.project,
+                    )
+                return
+            if outcome == "hang":
+                self._stalled(len(pending))
+            elif outcome == "pause":
+                self._release()
+                self._wait_while_paused()
+            elif outcome == "game":
+                self._release()
+                self._wait_for_games()
+            else:  # "stop"
+                self._stop()
+
+    def _stream(
+        self,
+        spec: OpSpec,
+        request_id: str,
+        pending: dict[str, Any],
+        sources: Mapping[str, Any],
+        counts: _Counts,
+    ) -> Iterator[ItemResult]:
+        """Results of one request until it ends. Returns done, hang, pause, game or stop."""
+        t = self.timings
+        worker = self._worker
+        assert worker is not None
+        now = self._clock()
+        last_progress, loading = now, False
+        next_control, next_game = now, now + t.game_poll
+        cancel: str | None = None
+        cancel_sent = False
+        try:
+            while True:
+                now = self._clock()
+                if cancel is None and now >= next_control:
+                    next_control = now + t.control_poll
+                    command = read_control(self.project)
+                    if command != "run":
+                        cancel = command
+                if cancel is None and self.project.gpu.pause_for_games and now >= next_game:
+                    next_game = now + t.game_poll
+                    if self._find_games(self.project.gpu.games):
+                        cancel = "game"
+                if cancel is not None and not cancel_sent:
+                    cancel_sent = True
+                    worker.send("cancel", id=request_id)
+                    self.events.emit("request_cancel", volume=self.volume, reason=Label(cancel))
+                limit = t.load_timeout if loading else t.hang_timeout
+                if now - last_progress > limit:
+                    return "hang"
+                message = worker.get(t.tick)
+                if message is None:
+                    continue
+                if message is EXITED:
+                    self._crashed(len(pending))
+                kind, same = message["type"], message.get("id") == request_id
+                if kind == "progress" and same:
+                    last_progress, loading = now, message.get("phase") == "loading"
+                elif kind in ("result", "item_error") and same:
+                    last_progress, loading = now, False
+                    key = message.get("item")
+                    if not isinstance(key, str) or key not in pending:
+                        worker.note(f"ignored a {kind} for an unknown item")
+                        continue
+                    del pending[key]
+                    result = self._item_result(spec, key, sources.get(key), message)
+                    counts.done += 1
+                    counts.errors += 0 if result.ok else 1
+                    self._status("running", spec.name, counts)
+                    yield result
+                    # the time the caller spends on a result is not a stall
+                    last_progress = max(last_progress, self._clock())
+                elif kind == "done" and same:
+                    return cancel or "done"
+                elif kind == "error" and (same or message.get("id") is None):
+                    code = _code(message.get("code"))
+                    raise WorkerRequestError(
+                        f"the worker could not run {spec.name} ({code})",
+                        code=code,
+                        details=str(message.get("message", "")),
+                        volume=self.volume,
+                        project=self.project,
+                    )
+                else:
+                    worker.note(f"ignored a {kind} message")
+        except GeneratorExit:
+            self._abandon(request_id)
+            raise
+
+    def _item_result(self, spec: OpSpec, key: str, source: Any, message: dict) -> ItemResult:
+        if message["type"] == "item_error":
+            return ItemResult(
+                key, source, error_code=_code(message.get("code")), error=message.get("message")
+            )
+        try:
+            data = from_dict(spec.result, message.get("data"))
+        except ProtocolError as exc:
+            return ItemResult(key, source, error_code="protocol", error=str(exc))
+        return ItemResult(key, source, data=data)
+
+    def _abandon(self, request_id: str) -> None:
+        """The caller stopped reading: cancel without waiting (an interrupt must stay quick).
+
+        The worker finishes the item in progress; ``_drain`` reads the end of the request
+        before the next one.
+        """
+        worker = self._worker
+        if worker is None or not worker.send("cancel", id=request_id):
+            self._kill_worker()
+            return
+        self._draining = request_id
+
+    def _drain(self) -> bool:
+        """Wait for the end of an abandoned request, or remove the worker.
+
+        Returns True if a stop was asked for meanwhile (the worker is then removed at once).
+        """
+        request_id, self._draining = self._draining, None
+        worker = self._worker
+        if request_id is None or worker is None:
+            return False
+        t = self.timings
+        deadline = self._clock() + t.hang_timeout
+        next_control = self._clock()
+        while self._clock() < deadline:
+            if self._clock() >= next_control:
+                next_control = self._clock() + t.control_poll
+                if read_control(self.project) == "stop":
+                    self._kill_worker()
+                    return True
+            message = worker.get(t.tick)
+            if message is EXITED:
+                break
+            if message is not None and message["type"] in ("done", "error"):
+                if message.get("id") == request_id:
+                    return False
+        self._kill_worker()
+        return False
+
+    # -- worker lifecycle ------------------------------------------------------------------
+
+    def _ensure_gpu(self) -> None:
+        if self._released_depth:
+            raise SessionMisuse(
+                "GPU work was asked for inside gpu_released(); leave the block first"
+            )
+        games = self.project.gpu.pause_for_games
+        while not self.lock.held:
+            if games:
+                self._wait_for_games()
+            self._status("waiting_gpu", force=True)
+            taken = self.lock.acquire(
+                should_abort=lambda: read_control(self.project) == "stop",
+                on_wait=lambda: self.events.emit("gpu_wait", volume=self.volume),
+            )
+            if not taken:
+                self._stop()
+            if games and self._find_games(self.project.gpu.games):
+                self.lock.release()
+                continue
+            self.events.emit("gpu_acquired", volume=self.volume)
+        if self._drain():
+            self._stop()
+        worker = self._worker
+        if worker is not None and (self._mounts_changed or worker.returncode is not None):
+            self._shutdown_worker()
+        if self._worker is None:
+            self._start_worker()
+
+    def _start_worker(self) -> None:
+        t = self.timings
+        self._mounts_changed = False
+        argv = self.launcher.argv(
+            external=tuple(self._external), heartbeat_timeout=t.worker_heartbeat_timeout
+        )
+        worker = WorkerProcess(argv, self.log_path, t.heartbeat_interval)
+        worker.note(f"starting the worker ({len(self._external)} outside paths)")
+        started = self._clock()
+        self.events.emit("worker_start", volume=self.volume, max_sequences=self.max_sequences)
+        self._worker = worker  # recorded first: an interrupt during start() still removes it
+        try:
+            worker.start()
+        except OSError as exc:
+            self._worker = None
+            raise WorkerStartError(
+                "could not start the worker; is Docker installed and running?",
+                details=str(exc),
+                project=self.project,
+            ) from None
+        while True:
+            if self._clock() - started > t.start_timeout:
+                self._kill_worker()
+                raise WorkerStartError(
+                    "the worker did not answer within {seconds} s; log: {log}",
+                    seconds=round(t.start_timeout),
+                    log=self.log_path,
+                    project=self.project,
+                )
+            message = worker.get(t.tick)
+            if message is None:
+                continue
+            if message is EXITED:
+                code = worker.wait(10)
+                tail = self._log_tail()
+                self._kill_worker()
+                raise WorkerStartError(
+                    "the worker exited while starting (exit code {code}); log: {log}",
+                    code=-1 if code is None else code,
+                    log=self.log_path,
+                    details=tail,
+                    volume=self.volume,
+                    project=self.project,
+                )
+            if message["type"] != "ready":
+                worker.note(f"ignored a {message['type']} message before ready")
+                continue
+            protocol = message.get("protocol")
+            if protocol != PROTOCOL_VERSION:
+                self._kill_worker()
+                raise WorkerStartError(
+                    "the worker speaks protocol {got}, this fullcast speaks {want}",
+                    got=protocol if isinstance(protocol, int) else -1,
+                    want=PROTOCOL_VERSION,
+                    project=self.project,
+                )
+            self.events.emit(
+                "worker_ready", volume=self.volume, seconds=round(self._clock() - started, 1)
+            )
+            return
+
+    def _release(self) -> None:
+        """Engines stopped (no GPU memory left) and the lock freed; the container stays."""
+        self._drain()
+        worker = self._worker
+        if worker is not None and worker.returncode is None:
+            if not worker.send("release"):
+                self._kill_worker()
+            else:
+                deadline = self._clock() + self.timings.release_timeout
+                while True:
+                    message = worker.get(self.timings.tick)
+                    if message is EXITED or self._clock() > deadline:
+                        self._kill_worker()
+                        break
+                    if message is not None and message["type"] == "released":
+                        if message.get("cuda_initialized"):
+                            # its own process would keep GPU memory: only removing it is safe
+                            worker.note("the worker process holds a CUDA context: removed")
+                            self.events.emit("worker_cuda_leak", volume=self.volume)
+                            self._kill_worker()
+                        break
+        if self.lock.held:
+            self.lock.release()
+            self.events.emit("gpu_released", volume=self.volume)
+
+    def _shutdown_worker(self) -> None:
+        worker = self._worker
+        if worker is None:
+            return
+        if worker.send("shutdown"):
+            deadline = self._clock() + self.timings.shutdown_timeout
+            while self._clock() < deadline:
+                if worker.get(self.timings.tick) is EXITED:
+                    break
+        worker.close(grace=10)
+        self.launcher.cleanup()
+        self._worker = None
+
+    def _kill_worker(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.kill()
+            self.launcher.cleanup()
+
+    def _crashed(self, left: int) -> None:
+        worker = self._worker
+        code = worker.wait(10) if worker is not None else None
+        tail = self._log_tail()
+        self._kill_worker()
+        self.events.emit(
+            "worker_crash", volume=self.volume, code=-1 if code is None else code, left=left
+        )
+        raise WorkerCrashed(
+            "the worker stopped unexpectedly (exit code {code}) with {left} items left; log: {log}",
+            code=-1 if code is None else code,
+            left=left,
+            log=self.log_path,
+            details=tail,
+            volume=self.volume,
+            project=self.project,
+        )
+
+    def _stalled(self, left: int) -> None:
+        minutes = round(self.timings.hang_timeout / 60, 1)
+        self._kill_worker()  # a stalled engine cannot be trusted to obey: remove it all
+        if self._hang_restarts >= 1:
+            self.events.emit("worker_hang", volume=self.volume, left=left, again=True)
+            raise WorkerHang(
+                "the engine made no progress for {minutes} min, again with {sequences} "
+                "sequences at a time; stopped with {left} items left. log: {log}",
+                minutes=minutes,
+                sequences=self.max_sequences,
+                left=left,
+                log=self.log_path,
+                project=self.project,
+            )
+        self._hang_restarts += 1
+        # Strictly fewer sequences, at most reduced_sequences: 6 -> 4, 4 -> 3, 2 -> 1.
+        self.max_sequences = max(1, min(self.max_sequences - 1, self.timings.reduced_sequences))
+        self.events.emit(
+            "worker_hang", volume=self.volume, left=left, max_sequences=self.max_sequences
+        )
+
+    def _log_tail(self, lines: int = 40) -> str:
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return "\n".join(text.splitlines()[-lines:])
+
+    # -- control and games -----------------------------------------------------------------
+
+    def _honour_control(self) -> None:
+        command = read_control(self.project)
+        if command == "stop":
+            self._stop()
+        if command == "pause":
+            self._release()
+            self._wait_while_paused()
+
+    def _wait_while_paused(self) -> None:
+        self.events.emit("paused", volume=self.volume)
+        self._status("paused", force=True)
+        while (command := read_control(self.project)) == "pause":
+            self._sleep(self.timings.control_poll)
+        if command == "stop":
+            self._stop()
+        self.events.emit("resumed", volume=self.volume)
+
+    def _wait_for_games(self) -> None:
+        games = self._find_games(self.project.gpu.games)
+        if not games:
+            return
+        self.events.emit(
+            "game_pause", volume=self.volume, count=len(games), details={"programs": games}
+        )
+        self._status("paused_game", force=True)
+        clear_since: float | None = None
+        while True:
+            if read_control(self.project) == "stop":
+                self._stop()
+            self._sleep(self.timings.game_poll)
+            now = self._clock()
+            if self._find_games(self.project.gpu.games):
+                clear_since = None
+            elif clear_since is None:
+                clear_since = now
+            if clear_since is not None and now - clear_since >= self.timings.game_clear:
+                break
+        self.events.emit("game_resume", volume=self.volume)
+
+    def _stop(self) -> None:
+        self.stopped = True
+        self._release()
+        self.events.emit("stopped", volume=self.volume)
+        self._status("stopped", force=True)
+        raise StopRequested("stopped as asked in {path}", path=self.project.control_path)
+
+    # -- paths -----------------------------------------------------------------------------
+
+    def _absolute(self, value: PathLike) -> Path:
+        path = Path(value)
+        return Path(os.path.normpath(path if path.is_absolute() else self.project.root / path))
+
+    def _path_for_worker(self, value: PathLike, *, writable: bool = False) -> str:
+        root = self.project.root
+        path = self._absolute(value)
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            pass
+        if writable:
+            raise SessionMisuse("{path} is outside the project folder", path=path)
+        # The file or folder itself is mounted, never its parent: a file at a drive root would
+        # otherwise expose the whole drive. It must exist (Docker would create a folder).
+        if not path.exists():
+            raise _MissingFile(path)
+        for index, mounted in enumerate(self._external):
+            if path != mounted and path.is_relative_to(mounted):  # inside a mounted folder
+                inner = path.relative_to(mounted).as_posix()
+                return f"{self.launcher.external_path(index, mounted)}/{inner}"
+        if path not in self._external:
+            self._external.append(path)
+            self._mounts_changed = self._worker is not None
+        return self.launcher.external_path(self._external.index(path), path)
+
+    def _files_for_worker(
+        self, files: Iterable[PathLike]
+    ) -> tuple[list[str], dict[str, Any], list[ItemResult]]:
+        names, sources, missing = [], {}, []
+        for value in files:
+            try:
+                name = self._path_for_worker(value)
+            except _MissingFile as exc:
+                missing.append(_missing(str(value), value, exc))
+                continue
+            if name not in sources:
+                names.append(name)
+                sources[name] = value
+        return names, sources, missing
+
+    def _take_for_worker(self, take: Take) -> Take:
+        return dataclasses.replace(
+            take,
+            output=self._path_for_worker(take.output, writable=True),
+            reference=self._path_for_worker(take.reference),
+            lora=None if take.lora is None else self._path_for_worker(take.lora),
+        )
+
+    # -- status and signals ----------------------------------------------------------------
+
+    def _status(
+        self,
+        state: str,
+        step: str | None = None,
+        counts: _Counts | None = None,
+        force: bool = False,
+    ) -> None:
+        now = self._clock()
+        if not force and now - self._last_status < self.timings.status_interval:
+            return
+        self._last_status = now
+        self.events.write_status(
+            Status(
+                state=state,
+                step=step,
+                volume=self.volume,
+                done=counts.done if counts else 0,
+                total=counts.total if counts else 0,
+                errors=counts.errors if counts else 0,
+            )
+        )
+
+    def _catch_signals(self) -> None:
+        """Ctrl+Break (Windows) and SIGTERM end the session like Ctrl+C: cleanly."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for name in ("SIGBREAK", "SIGTERM"):
+            number = getattr(signal, name, None)
+            if number is not None:
+                self._old_signals[number] = signal.signal(number, _interrupt)
+
+    def _restore_signals(self) -> None:
+        for number, handler in self._old_signals.items():
+            signal.signal(number, handler)
+        self._old_signals.clear()
+
+
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+class _MissingFile(Exception):
+    """An input file outside the project does not exist."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(str(path))
+        self.path = path
+
+
+def _missing(item: str, source: Any, exc: _MissingFile) -> ItemResult:
+    return ItemResult(item, source, error_code="missing_file", error=f"{exc.path} does not exist")
