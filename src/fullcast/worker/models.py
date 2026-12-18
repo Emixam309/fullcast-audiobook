@@ -69,9 +69,6 @@ class LocalModels:
         self.cache = cache
         self._whisper: Any = None
         self._ecapa: Any = None
-        self._tracker: Any = None
-        self._centres: dict[str, Any] = {}
-        self._pitches: dict[str, Any] = {}
 
     @staticmethod
     def _to_16k(samples: Any, rate: int) -> Any:
@@ -120,50 +117,6 @@ class LocalModels:
             )
         text = " ".join(s.text for s in segments)
         return Transcript(text, language or info.language, words, probs)
-
-    def judge(self, samples: Any, rate: int, info: dict) -> tuple[Any, int, Any, Any]:
-        """Judge one raw take (``quality.judge``) for the synthesis op; ``info`` as made by
-        ``worker.synthesis.Line.info``. Returns the samples to keep, their rate, their
-        transcript and the verdict. Voice profiles are computed once per voice and
-        reference: the ECAPA centre of the voice's references, the pitch of the reference."""
-        from types import SimpleNamespace
-
-        from fullcast.languages import get_language
-        from fullcast.quality import signal, voice_drift
-        from fullcast.quality.judge import judge
-        from fullcast.quality.signal import Sound
-        from fullcast.quality.take_check import VoiceProfile
-        from fullcast.worker.checks import read_sound
-
-        if self._tracker is None:
-            self._tracker = signal.LibrosaPitch()
-        voice, reference = info["voice"], info["reference"]
-        if voice not in self._centres:
-            sounds = [read_sound(Path(p)) for p in info["references"]]
-            vectors = [self.embed([s.samples], s.rate)[0] for s in sounds]
-            self._centres[voice] = voice_drift.centre(vectors) if vectors else None
-        if reference not in self._pitches:
-            self._pitches[reference] = signal.reference_pitch(
-                read_sound(Path(reference)), self._tracker
-            )
-        profile = VoiceProfile(
-            pitch=self._pitches[reference],
-            centre=self._centres[voice],
-            peaks=bool(info["peaks"]),
-            pace=info["pace"],
-        )
-        take = SimpleNamespace(
-            text=info["text"],
-            original=info["original"],
-            carrier=info["carrier"],
-            tag_text=info["tag_text"],
-            is_shout=info["is_shout"],
-        )
-        judged = judge(
-            Sound(samples, rate), take, get_language(info["language"]), self, profile,
-            self._tracker,
-        )  # fmt: skip
-        return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
 
     def embed(self, clips: Sequence[Any], rate: int) -> list[Any]:
         import torch
@@ -281,9 +234,6 @@ class ModelEngine:
 
     def embed(self, clips: Sequence[Any], rate: int) -> list[Any]:
         return self._call("embed", list(clips), rate)
-
-    def judge(self, samples: Any, rate: int, info: dict) -> tuple[Any, int, Any, Any]:
-        return self._call("judge", samples, rate, info)
 
     def stop(self) -> None:
         try:

@@ -283,6 +283,8 @@ class TakeOutput:
     attempts: int = 0  # tries of the line
     tries: tuple[Verdict, ...] = ()  # the verdict of every try, in order
     tag_alone: bool = False  # a speech tag whose carrier never cut: spoken alone
+    note: str = ""  # why a line stopped before its seeds were all tried (an error)
+    already_made: bool = False  # found stored whole: nothing was made for it
 
 
 @dataclass(frozen=True)

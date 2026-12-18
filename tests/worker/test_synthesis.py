@@ -115,11 +115,38 @@ def test_no_fallback_seeds_for_an_interjection_whisper_hears_as_nothing(run):
     assert seeds_of(backend, "Hm.") == [42, 7, 3]
 
 
-def test_every_line_goes_to_the_engine_before_any_verdict(run):
+def test_no_more_lines_in_flight_than_the_window(run):
+    # all lines went to the engine at once: memory and waiting verdicts grew with the volume
+    from fullcast.worker.scheduler import WINDOW_PER_SEQUENCE
+
     backend = FakeBackend()
-    takes = [line(run, f"k{n}", f"Line {n}.") for n in range(5)]
-    run.request(backend, takes)
-    assert [r.text for r in backend.requests[:5]] == [f"Line {n}." for n in range(5)]
+    seen = []
+    backend.on_judge = lambda text, seed: seen.append(len(backend.requests)) if not seen else None
+    run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(60)])
+    window = WINDOW_PER_SEQUENCE * 6
+    assert seen[0] <= window
+    assert backend.most_unjudged <= window
+    assert sum(cache.is_made(run.root, f"k{n}") for n in range(60)) == 60
+
+
+def test_audio_held_does_not_grow_with_the_number_of_lines(run, monkeypatch):
+    # stored lines kept their best take until the request ended
+    from fullcast.worker.scheduler import JUDGE_THREADS, WINDOW_PER_SEQUENCE
+
+    backend = FakeBackend({("Line 3.", 42): 0.5})
+    held = []
+    store = cache.store_take
+
+    def watching(*args, **kwargs):
+        store(*args, **kwargs)
+        held.append(backend.alive_arrays())
+
+    monkeypatch.setattr(cache, "store_take", watching)
+    run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(150)])
+    window = WINDOW_PER_SEQUENCE * 6
+    # each line in flight: one take out of the engine and one best, plus the judges' own
+    assert len(held) == 150
+    assert max(held) <= 2 * window + JUDGE_THREADS
 
 
 # -- the store ------------------------------------------------------------------------------
@@ -268,7 +295,10 @@ def test_a_cancel_stops_at_once_and_keeps_what_was_stored(run):
 
     backend.judge = judge
     run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(5)], cancel=cancel)
-    assert sum(cache.is_made(run.root, f"k{n}") for n in range(5)) <= 1
+    # the takes being judged when the cancel came are kept, no other try is made
+    stored = sum(cache.is_made(run.root, f"k{n}") for n in range(5))
+    assert stored == len(backend.judged) >= 1
+    assert len(backend.requests) == 5
 
 
 # -- speech tags ----------------------------------------------------------------------------
@@ -344,3 +374,116 @@ def test_a_cut_tag_is_kept_over_a_better_scored_uncut_one(run):
     assert [r["code"] for r in out["verdict"]["reasons"]] == ["tag_residue"]
     samples, _ = synthesis_audio(run, "k1")
     assert round(float(samples[0]) * 10000) == 7
+
+
+def test_an_old_record_never_stays_next_to_new_audio(tmp_path, monkeypatch):
+    # record present, audio removed to force a remake, crash between the two writes: the old
+    # verdict described the new audio
+    import numpy as np
+
+    from fullcast.quality.transcript import Transcript, write_take_record
+    from fullcast.quality.verdict import Verdict
+
+    audio = cache.take_audio(tmp_path, "k1")
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"old")
+    write_take_record(audio, Transcript("old words", "en"), Verdict(0.95), 1)
+    audio.unlink()
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cache, "write_take_record", crash)
+    with pytest.raises(KeyboardInterrupt):
+        cache.store_take(audio, np.zeros(10, np.float32), RATE, Transcript("x", "en"),
+                         Verdict(1.0), 1)  # fmt: skip
+    assert audio.is_file() and not cache.is_made(tmp_path, "k1")
+
+
+# -- fix round 1 ------------------------------------------------------------------------------
+
+
+def test_a_line_already_stored_is_answered_without_any_work(run):
+    # a worker restarted between store and result, or another run, made it already
+    backend = FakeBackend()
+    run.request(backend, [line(run, "k1", "One.")])
+    before = len(backend.requests)
+    out = results(run.request(backend, [line(run, "k1", "One."), line(run, "k2", "Two.")]))
+    assert out["k1"]["already_made"] and out["k1"]["verdict"]["score"] == 0.95
+    assert not out["k2"]["already_made"]
+    assert [r.text for r in backend.requests[before:]] == ["Two."]
+
+
+def test_a_failed_try_keeps_the_best_take_already_judged(run):
+    backend = FakeBackend({("Line.", 42): 0.6}, fail_generation=[("Line.", 7)])
+    out = results(run.request(backend, [line(run, "k1", "Line.")]))["k1"]
+    assert out["verdict"]["score"] == 0.6 and out["attempts"] == 1
+    assert "generation failed" in out["note"]
+    samples, _ = synthesis_audio(run, "k1")
+    assert round(float(samples[0]) * 10000) == 42
+
+
+def test_a_judge_error_without_any_take_fails_its_line_only(run):
+    backend = FakeBackend(fail_judging=[("One.", 42)])
+    messages = run.request(backend, [line(run, "k1", "One."), line(run, "k2", "Two.")])
+    code, message = errors(messages)["k1"]
+    assert code == "failed" and "judging failed" in message and "k2" in results(messages)
+
+
+def test_a_generation_error_without_any_take_fails_its_line_only(run):
+    backend = FakeBackend(fail_generation=[("One.", 42)])
+    messages = run.request(backend, [line(run, "k1", "One."), line(run, "k2", "Two.")])
+    assert "generation failed" in errors(messages)["k1"][1] and "k2" in results(messages)
+
+
+def test_an_engine_dying_while_a_take_is_judged_fails_the_request(run):
+    backend = FakeBackend()
+
+    def die(text, seed):
+        if text == "Line 2.":
+            backend.dead = True
+
+    backend.on_judge = die
+    with pytest.raises(synthesis.OpFailed, match="engine stopped"):
+        run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(20)])
+    assert not all(cache.is_made(run.root, f"k{n}") for n in range(20))
+
+
+def test_a_cancel_never_waits_for_a_hung_judge(run):
+    import time
+
+    cancel, release = threading.Event(), threading.Event()
+    backend = FakeBackend()
+
+    first = threading.Lock()
+
+    def judge_hook(text, seed):
+        if first.acquire(blocking=False):  # the first take judged asks for the cancel
+            cancel.set()
+        else:
+            release.wait(30)  # the others hang in the check models
+
+    backend.on_judge = judge_hook
+    began = time.monotonic()
+    try:
+        run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(5)], cancel=cancel)
+        assert time.monotonic() - began < 10
+        assert sum(cache.is_made(run.root, f"k{n}") for n in range(5)) == 1
+    finally:
+        release.set()
+
+
+def test_a_lora_whose_settings_cannot_be_read_fails_only_its_lines(run):
+    for name in ("good", "bad"):
+        folder = run.root / "loras" / name
+        folder.mkdir(parents=True)
+        (folder / "lora_config.json").write_text('{"lora_config": {"r": 8}}')
+    sha_of = FileHashes(None).lora
+    takes = [
+        line(run, "k1", "One.", lora="loras/good", lora_sha=sha_of(run.root / "loras/good")),
+        line(run, "k2", "Two.", lora="loras/bad", lora_sha=sha_of(run.root / "loras/bad")),
+    ]
+    backend = FakeBackend(bad_loras={"bad"})
+    messages = run.request(backend, takes, loras=["loras/good", "loras/bad"])
+    assert "lora_config.json" in errors(messages)["k2"][1] and "k1" in results(messages)
+    assert backend.starts[0][2] == [str(run.root / "loras/good")]

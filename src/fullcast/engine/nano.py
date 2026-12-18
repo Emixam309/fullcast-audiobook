@@ -27,6 +27,7 @@ from fullcast.engine.settings import (
     ENGINE_PACKAGE,
     ENGINE_PACKAGE_VERSION,
     ENGINE_PATCHES,
+    file_sha,
 )
 
 # Process-wide settings, set in the worker before the engine starts (the engine's process
@@ -82,6 +83,7 @@ class EncoderSettings:
 
 
 START_TIMEOUT = 900.0  # seconds for an engine to load (weights, warmup, graph capture)
+ENCODE_TIMEOUT = 300.0  # seconds to encode one reference (a minute of audio takes seconds)
 STOP_TIMEOUT = 30.0
 
 
@@ -124,10 +126,13 @@ def identity_problems(revision: str, version: str, patches_dir: Path, site: Path
         problems.append(f"model revision {revision[:12]}, expected {ENGINE_MODEL_REVISION}")
     if version != ENGINE_PACKAGE_VERSION:
         problems.append(f"{ENGINE_PACKAGE} {version}, expected {ENGINE_PACKAGE_VERSION}")
-    for name in ENGINE_PATCHES:
+    for name, sha in ENGINE_PATCHES.items():
         path = patches_dir / f"{name}.patch"
         if not path.is_file():
             problems.append(f"patch {name} is not in the image")
+            continue
+        if file_sha(path) != sha:
+            problems.append(f"patch {name} in the image differs from the one the keys name")
             continue
         for target, lines in added_lines(path.read_text(encoding="utf-8")).items():
             try:
@@ -173,6 +178,31 @@ def model_folder(cache: Path) -> str:
     model = pins.MODELS["voxcpm2"]
     found = find_snapshot(cache, model.repo_id, model.revision)
     return str(found) if found else pins.resolve("voxcpm2", cache)
+
+
+LORA_LISTS = ("target_modules_lm", "target_modules_dit", "target_proj_modules")
+
+
+def lora_problem(folder: Path) -> str | None:
+    """Why the engine could not use this LoRA folder's settings (None: it can). Checked
+    before the engine starts, so that one bad folder fails its own lines only."""
+    try:
+        data = json.loads((folder / "lora_config.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return f"lora_config.json cannot be read ({type(exc).__name__})"
+    block = data.get("lora_config", data) if isinstance(data, dict) else None
+    if not isinstance(block, dict):
+        return "lora_config.json holds no settings"
+    rank = block.get("r")
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank <= 0:
+        return "lora_config.json has no rank r"
+    for name in LORA_LISTS:
+        value = block.get(name)
+        if value is not None and not (
+            isinstance(value, list) and all(isinstance(x, str) for x in value)
+        ):
+            return f"lora_config.json: {name} is not a list of names"
+    return None
 
 
 def lora_config(folders: Sequence[Path]) -> Any:
@@ -225,7 +255,13 @@ class _Loop:
         self.thread.start()
 
     def run(self, coroutine: Any, timeout: float | None = None) -> Any:
-        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout)
+        """The coroutine's result; on a timeout it is cancelled before ``TimeoutError``."""
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        try:
+            return future.result(timeout)
+        except BaseException:
+            future.cancel()
+            raise
 
     def submit(self, coroutine: Any) -> Future:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop)
@@ -327,40 +363,65 @@ class NanoEngine:
             self._loop.close()
 
 
-def encode_references(model_dir: str, wavs: Sequence[Path], targets: Sequence[Path],
-                      settings: EncoderSettings | None = None) -> None:  # fmt: skip
-    """Encode each prepared reference into its latents file (atomic), with a small engine of
-    its own, stopped before returning."""
-    s = settings or EncoderSettings()
+def _open_encoder(model_dir: str, s: EncoderSettings) -> Any:
+    from nanovllm_voxcpm import VoxCPM
 
-    async def run() -> None:
-        from nanovllm_voxcpm import VoxCPM
-
-        os.environ[KV_BLOCKS_VARIABLE] = str(s.kv_cache_blocks)
-        try:
-            encoder = VoxCPM.from_pretrained(
-                model=model_dir,
-                max_num_seqs=s.max_num_seqs,
-                max_num_batched_tokens=s.max_num_batched_tokens,
-                max_model_len=s.max_model_len,
-                gpu_memory_utilization=s.gpu_memory_utilization,
-                devices=[0],  # no LoRA: the audio encoder has none
-            )
-        finally:
-            del os.environ[KV_BLOCKS_VARIABLE]
-        try:
-            await encoder.wait_for_ready()
-            for wav, target in zip(wavs, targets, strict=True):
-                latents = await encoder.encode_latents(wav.read_bytes(), "wav")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                temporary = target.with_name(target.name + ".part")
-                temporary.write_bytes(latents)
-                os.replace(temporary, target)
-        finally:
-            await encoder.stop()
-
-    loop = _Loop("reference-encoder")
+    os.environ[KV_BLOCKS_VARIABLE] = str(s.kv_cache_blocks)
     try:
-        loop.run(run(), START_TIMEOUT)
+        return VoxCPM.from_pretrained(
+            model=model_dir,
+            max_num_seqs=s.max_num_seqs,
+            max_num_batched_tokens=s.max_num_batched_tokens,
+            max_model_len=s.max_model_len,
+            gpu_memory_utilization=s.gpu_memory_utilization,
+            devices=[0],  # no LoRA: the audio encoder has none
+        )
     finally:
-        loop.close()
+        del os.environ[KV_BLOCKS_VARIABLE]
+
+
+def _kill(server: Any) -> None:
+    """Last resort: end an engine's processes that would not stop (their GPU memory goes)."""
+    for one in getattr(server, "servers", ()):
+        process = getattr(one, "process", None)
+        if process is not None and process.is_alive():
+            process.kill()
+
+
+def encode_references(model_dir: str, wavs: Sequence[Path], targets: Sequence[Path],
+                      settings: EncoderSettings | None = None, *, open_encoder: Any = None,
+                      load_timeout: float = START_TIMEOUT,
+                      encode_timeout: float = ENCODE_TIMEOUT) -> None:  # fmt: skip
+    """Encode each prepared reference into its latents file (atomic), with a small engine of
+    its own. One timeout for the load and one per reference; whatever happens, the encoder
+    is stopped (killed if it will not stop) before this returns: it is not one of the
+    worker's engines, so nothing else would free its GPU memory."""
+    s = settings or EncoderSettings()
+    opener = open_encoder or (lambda: _open_encoder(model_dir, s))
+    loop = _Loop("reference-encoder")
+    holder: list[Any] = []
+
+    async def start() -> None:
+        holder.append(opener())  # created inside the loop: the engine needs a running loop
+        await holder[0].wait_for_ready()
+
+    async def encode(wav: Path) -> bytes:
+        return await holder[0].encode_latents(wav.read_bytes(), "wav")
+
+    try:
+        loop.run(start(), load_timeout)
+        for wav, target in zip(wavs, targets, strict=True):
+            latents = loop.run(encode(wav), encode_timeout)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + ".part")
+            temporary.write_bytes(latents)
+            os.replace(temporary, target)
+    finally:
+        try:
+            if holder:
+                loop.run(holder[0].stop(), STOP_TIMEOUT)
+        except BaseException:
+            _kill(holder[0])
+            raise
+        finally:
+            loop.close()
