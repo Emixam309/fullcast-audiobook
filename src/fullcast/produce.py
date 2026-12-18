@@ -47,8 +47,9 @@ the extracts, ``--voices`` after the retake pass. ``--until`` stops after the st
 **Stop and pause** (``build/control.json``) are honoured between steps and chapters, and
 inside the worker. A stop left by an earlier run is cleared at the start, and said; a stop
 while the status says another command is running is not: produce refuses to start. One
-``produce`` per volume at a time (``build/produce/<vol>.lock``). A failing step stops the
-chain with its cause; the command prints the step and the command to resume.
+``produce`` per volume at a time (``build/produce/<vol>.lock``, ``produce_state.VolumeLock``:
+a lock left by a run that was killed is cleared, and said). A failing step stops the chain
+with its cause; the command prints the step and the command to resume.
 
 Visible output past ``read_up_to`` (screen, state, status, events) holds numbers, step names,
 segment ids and paths only (``fullcast.spoilers``).
@@ -89,6 +90,11 @@ PLAN_FORMAT = 2
 ACTIVE_STATES = ("running", "waiting_gpu", "paused", "paused_game")
 
 SessionFactory = Callable[..., Any]
+
+
+def is_produce_step(step: str | None) -> bool:
+    """Whether a status step was written by ``produce`` (``produce.generate:synthesize``)."""
+    return step is not None and (step == "produce" or step.startswith("produce."))
 
 
 @dataclass
@@ -733,12 +739,14 @@ def _steps(options: Options) -> tuple[list[str], list[str]]:
 
 
 def _clear_leftover_stop(ctx: _Run) -> None:
-    """A stop of an earlier run is cleared; a stop meant for a command at work is not."""
+    """A stop of an earlier run is cleared; a stop meant for a command at work is not. A
+    status left at work by a produce of this volume is not one: this run holds its lock."""
     if read_control(ctx.project) != "stop":
         return
     where = spoilers.public_path(ctx.project, ctx.project.control_path)
     status = read_status(ctx.project)
-    if status is not None and status.state in ACTIVE_STATES:
+    ours = status is not None and status.volume == ctx.volume and is_produce_step(status.step)
+    if status is not None and status.state in ACTIVE_STATES and not ours:
         raise ProduceError(
             "{path} asks to stop while another command is at work (fullcast status); start "
             "produce once it has stopped, or write {{\"command\": \"run\"}} there",
@@ -799,7 +807,7 @@ def produce(
         out(f"note: {note}")
     if options.dry_run:
         return _dry_run(ctx, steps)
-    with VolumeLock(ctx.root, volume).held(project):
+    with VolumeLock(ctx.root, volume).held(project, out):
         return _chain(ctx, steps)
 
 

@@ -22,7 +22,8 @@ exists, never from memory, and never start again: never delete `build/`, the tak
 annotations or the review files, and never pass `--force` to get past a refusal.
 
 1. `fullcast status --project <folder> <vol>`: the command at work, if any, and the last step.
-   If a command is still at work, wait for it or ask the owner; never start a second one.
+   If a command is still at work, wait for it or ask the owner; never start a second one. A
+   status that says its run is no longer running was left by a killed run: go on.
 2. Look at the files of the volume and start at the first line of this table that applies:
 
 | What exists | Next |
@@ -34,9 +35,10 @@ annotations or the review files, and never pass `--force` to get past a refusal.
 | questions in `volume_review.md` not answered: the review rows they name are still `proposed` in `<CC>_review.tsv` | step 3, the owner's answers |
 | anything else | `fullcast produce <vol> --dry-run`: it says from which step a run starts and how many takes are left |
 
-3. `build/produce/<vol>.lock` with no command at work in `fullcast status` and no `fullcast`
-   process running is left by a run killed outright: remove that one file, nothing else.
-   A stop left in `build/control.json` is cleared by `produce` itself.
+3. A `build/produce/<vol>.lock` left by a run that was killed is cleared by `produce` itself,
+   which says so; so is a stop left in `build/control.json`. `fullcast status` says when the
+   run that wrote its status is no longer running. If `produce` still refuses the lock (a
+   live run, or one written on another machine), ask the owner.
 4. Generation cut in the middle: run the same `fullcast produce <vol>` again. Takes already
    made are kept, steps whose inputs did not change are skipped, and the retake pass never
    asks a line twice.

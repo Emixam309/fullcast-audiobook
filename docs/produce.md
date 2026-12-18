@@ -72,11 +72,24 @@ between steps, between chapters, and by the worker between takes. A stop ends th
 failing step does, with the command to resume. A pause frees the GPU and waits for `"run"`.
 A stop still in the file when `produce` starts was left by an earlier run: it is cleared, and
 said, unless `fullcast status` shows another command at work, for which it is meant: then
-`produce` does not start. One `produce` of a volume runs at a time
-(`build/produce/<vol>.lock`; a run killed outright leaves it: remove it by hand).
+`produce` does not start; a status left at work by an earlier `produce` of the same volume
+is not one (that run is over: this one holds the volume's lock).
+
+One `produce` of a volume runs at a time: `build/produce/<vol>.lock`. A run holds it with a
+lock of the operating system on the file, which the system drops when the process ends,
+however it ends; the file also names the run (pid, machine, start time). A lock file left by
+a run that was killed on this machine is recognised, cleared, and said in one line (`note:
+build/produce/vol03.lock was left by a run that was killed (pid 4242, ...); cleared`); a pid
+reused since by another program changes nothing. A lock held by a live run is refused, and
+so is one written on another machine (through a shared folder, its run cannot be seen from
+here) or by an older `fullcast` (a bare pid): remove that file only once you know no run
+uses it.
 
 `fullcast status` shows the step running (`produce.generate`, or
-`produce.generate:synthesize` while the worker makes takes).
+`produce.generate:synthesize` while the worker makes takes). When the `produce` that wrote
+the status is no longer running (killed, or the machine stopped), it says so under the
+activity line, and `fullcast status --json` gives `"running": false` (`true` while it runs;
+`null` for another command's status, or when it cannot be told).
 
 ## Options
 
@@ -106,7 +119,8 @@ Options are command options or `project.toml` keys, never environment variables.
 - Overwriting a book: an earlier, different `build/m4b/<vol>.m4b`, or copy in `output_dir`,
   is archived first ([formats](formats.md), section 12); a book made again the same is left in
   place and not archived twice.
-- A second `produce` of the same volume while one runs.
+- A second `produce` of the same volume while one runs, or while a lock written on another
+  machine is there.
 
 ## The report
 

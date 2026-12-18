@@ -5,7 +5,8 @@ own fingerprints (assembled, extracts written) and the segment ids of its takes 
 the threshold, the lines the retake pass asked, the audit file. Hashes, numbers, step names,
 paths and segment ids only: nothing of the book.
 
-``build/produce/<vol>.lock`` (``VolumeLock``): one ``produce`` of a volume at a time.
+``build/produce/<vol>.lock`` (``VolumeLock``): one ``produce`` of a volume at a time; a
+lock left by a run that was killed is recognised and cleared.
 """
 
 from __future__ import annotations
@@ -14,10 +15,14 @@ import contextlib
 import hashlib
 import json
 import os
+import socket
+import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from fullcast import spoilers
 from fullcast.spoilers import FullcastError, atomic_write_text
 
 STATE_DIR = Path("build") / "produce"
@@ -122,31 +127,162 @@ class Print:
         return self._hash.hexdigest()[:32]
 
 
+LOCK_TRIES = 10  # a status probe holds the lock for an instant: try again before refusing
+LOCK_WAIT = 0.1
+LOCK_COMMAND = "fullcast produce"
+
+
+def _host() -> str:
+    return socket.gethostname()
+
+
+def _owner(text: str) -> dict[str, Any] | None:
+    """The record of a lock file; None for an older bare pid or anything unreadable."""
+    try:
+        record = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("host"), str):
+        return None
+    return record
+
+
 class VolumeLock:
-    """``build/produce/<vol>.lock``, created alone or not at all; it names the process."""
+    """``build/produce/<vol>.lock``: one ``produce`` of a volume at a time.
+
+    Whether a run holds it is known from an operating-system lock on the file's first byte,
+    taken as the GPU lock takes its own (``msvcrt.locking`` on Windows, ``flock`` elsewhere)
+    and dropped by the system when the process ends, however it ends. A pid reused by
+    another program therefore keeps nothing locked. The file also holds a record of its run
+    (pid, machine, start time, command) for the messages, and to recognise a lock written on
+    another machine, whose own lock may not reach this one through a shared folder.
+
+    A lock whose system lock is free and whose record names this machine was left by a run
+    that was killed: it is cleared and said. A lock held by a live run, one written on
+    another machine, and one in the older format (a bare pid, no machine) are refused.
+    """
 
     def __init__(self, root: Path, volume: str) -> None:
         self.path = Path(root) / STATE_DIR / f"{volume}.lock"
 
+    def _refused(self, project: Any) -> ProduceError:
+        return ProduceError(
+            "{path}: another fullcast produce of this volume is running; if none is (a "
+            "run killed outright), remove this file",
+            project=project, path=self.path,
+        )  # fmt: skip
+
+    def _open(self, create: bool) -> Any:
+        flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | (os.O_CREAT if create else 0)
+        return os.fdopen(os.open(self.path, flags), "r+b", buffering=0)
+
+    def _same_file(self, handle: Any) -> bool:
+        """Whether ``self.path`` still names the open file (a run ending removes it)."""
+        try:
+            found, opened = self.path.stat(), os.fstat(handle.fileno())
+        except OSError:
+            return False
+        return (found.st_dev, found.st_ino) == (opened.st_dev, opened.st_ino)
+
+    def _take(self, project: Any, sleep: Callable[[float], None]) -> Any:
+        for attempt in range(LOCK_TRIES):
+            handle = self._open(create=True)
+            if _lock(handle):
+                if self._same_file(handle):
+                    return handle
+                _unlock(handle)
+            handle.close()
+            if attempt + 1 < LOCK_TRIES:
+                sleep(LOCK_WAIT)
+        raise self._refused(project)
+
     @contextlib.contextmanager
-    def held(self, project: Any = None) -> Iterator[None]:
+    def held(
+        self, project: Any = None, out: Callable[[str], None] | None = None,
+        *, sleep: Callable[[float], None] = time.sleep,
+    ) -> Iterator[None]:  # fmt: skip
+        """Hold the lock (class docstring); ``out`` gets the line saying a dead one was
+        cleared."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self._take(project, sleep)
         try:
-            handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            raise ProduceError(
-                "{path}: another fullcast produce of this volume is running; if none is (a "
-                "run killed outright), remove this file",
-                project=project, path=self.path,
-            ) from None  # fmt: skip
-        token = f"{os.getpid()}"
-        try:
-            os.write(handle, token.encode())
-        finally:
-            os.close(handle)
+            handle.seek(0)
+            left = handle.read().decode("utf-8", errors="replace").strip()
+            if left:
+                owner = _owner(left)
+                if owner is None or owner["host"] != _host():
+                    raise self._refused(project)
+                if out is not None:
+                    shown = spoilers.public_path(project, self.path) if project else self.path
+                    pid, started = owner.get("pid"), owner.get("started")
+                    out(f"note: {shown} was left by a run that was killed (pid {pid}, "
+                        f"started {started}); cleared")  # fmt: skip
+            record = {"pid": os.getpid(), "host": _host(), "command": LOCK_COMMAND,
+                      "started": datetime.now(UTC).isoformat(timespec="seconds")}  # fmt: skip
+            handle.seek(0)
+            handle.truncate(0)
+            handle.write(json.dumps(record).encode("utf-8"))
+        except BaseException:
+            _unlock(handle)
+            handle.close()
+            raise
         try:
             yield
         finally:
-            with contextlib.suppress(OSError):
-                if self.path.read_text(encoding="utf-8") == token:
-                    self.path.unlink()
+            self._release(handle)
+
+    def _release(self, handle: Any) -> None:
+        removed = False
+        try:
+            handle.seek(0)
+            handle.truncate(0)
+            # removed while still held where the system allows it (not on Windows, where an
+            # open file cannot be removed): a run waiting on this file then sees it is gone
+            self.path.unlink()
+            removed = True
+        except OSError:
+            pass
+        finally:
+            _unlock(handle)
+            handle.close()
+        if not removed:
+            with contextlib.suppress(OSError):  # a run that opened it meanwhile keeps it
+                self.path.unlink()
+
+    def holder_alive(self) -> bool | None:
+        """True: a run holds the lock; False: none does (no file, or one left by a killed
+        run of this machine); None: cannot tell (another machine's, or the older format)."""
+        try:
+            handle = self._open(create=False)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+        with handle:
+            if not _lock(handle):
+                return True
+            try:
+                handle.seek(0)
+                left = handle.read().decode("utf-8", errors="replace").strip()
+            finally:
+                _unlock(handle)
+        if not left:
+            return False
+        owner = _owner(left)
+        return False if owner is not None and owner["host"] == _host() else None
+
+
+def _lock(handle: Any) -> bool:
+    """The system lock on the first byte (``gpu`` does the same for the GPU lock)."""
+    from fullcast.gpu import _try_lock
+
+    handle.seek(0)  # msvcrt locks from the current position: always byte 0
+    return _try_lock(handle)
+
+
+def _unlock(handle: Any) -> None:
+    from fullcast.gpu import _unlock as unlock
+
+    with contextlib.suppress(OSError, ValueError):
+        handle.seek(0)
+        unlock(handle)

@@ -229,12 +229,26 @@ def _event_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _still_running(project: Project, status: Status) -> bool | None:
+    """Whether the ``produce`` that wrote an at-work status still runs (its volume lock is
+    held); None for any other status, or when it cannot be told."""
+    from fullcast.produce import ACTIVE_STATES, is_produce_step
+    from fullcast.produce_state import VolumeLock
+
+    if status.state not in ACTIVE_STATES or not is_produce_step(status.step) or not status.volume:
+        return None
+    return VolumeLock(project.root, status.volume).holder_alive()
+
+
 def collect_status(project: Project, volume: str | None = None) -> dict[str, Any]:
     status = read_status(project)
     if volume is not None and status is not None and status.volume != volume:
         status = None
     names = project.volumes() if volume is None else [volume]
     events = _volume_events(project, volume)
+    shown = None
+    if status is not None:
+        shown = {**asdict(status), "running": _still_running(project, status)}
     return {
         "project": {
             "title": project.title,
@@ -244,7 +258,7 @@ def collect_status(project: Project, volume: str | None = None) -> dict[str, Any
         },
         "control": read_control(project),
         "volumes": [{"name": n, "restricted": project.is_restricted(n)} for n in names],
-        "status": asdict(status) if status else None,
+        "status": shown,
         "events": _event_summary(events),
         "takes": summarize_takes(events),
     }
@@ -273,6 +287,11 @@ def format_status(data: Mapping[str, Any]) -> str:
             f"{status['retakes']} retakes, {status['errors']} errors "
             f"(updated {status['updated_at'] or UNKNOWN})"
         )
+        if status.get("running") is False:
+            lines.append(
+                f"  the run that wrote it is no longer running (killed or crashed): "
+                f"fullcast produce {status['volume']} resumes it"
+            )
     events = data["events"]
     noun = "error" if events["errors"] == 1 else "errors"
     if data.get("takes"):

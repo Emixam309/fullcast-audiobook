@@ -598,6 +598,134 @@ def test_two_runs_of_one_volume_are_refused(work, engine):
     run(work, engine)  # the lock is gone with its holder
 
 
+HOLD_THE_LOCK = """
+import sys, time
+from pathlib import Path
+from fullcast.produce_state import VolumeLock
+with VolumeLock(Path(sys.argv[1]), "vol01").held():
+    print("held", flush=True)
+    time.sleep(120)
+"""
+
+
+@pytest.fixture
+def holder(work):
+    """A separate process holding the volume lock, as a real ``fullcast produce`` does."""
+    import subprocess
+    import sys
+
+    process = subprocess.Popen([sys.executable, "-c", HOLD_THE_LOCK, str(work.root)],
+                               stdout=subprocess.PIPE, text=True)  # fmt: skip
+    assert process.stdout.readline().strip() == "held"
+    yield process
+    process.kill()
+    process.wait()
+
+
+def lock_path(work):
+    return work.root / "build" / "produce" / "vol01.lock"
+
+
+def write_lock(work, **record):
+    path = lock_path(work)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def this_host():
+    import socket
+
+    return socket.gethostname()
+
+
+def test_a_lock_left_by_a_killed_run_is_cleared_and_said(work, engine, holder):
+    holder.kill()  # killed outright: its lock file stays
+    holder.wait()
+    # the pid recorded (on Windows a virtual environment's python runs under a launcher)
+    pid = json.loads(lock_path(work).read_text(encoding="utf-8"))["pid"]
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome) == list(produce.STEPS)
+    notes = [line for line in lines if "run that was killed" in line]
+    assert len(notes) == 1 and "cleared" in notes[0] and f"pid {pid}" in notes[0]
+    assert not lock_path(work).exists()
+
+
+def test_a_lock_held_by_a_live_run_is_refused_with_the_same_message(work, engine, holder):
+    with pytest.raises(produce.ProduceError, match="another fullcast produce of this volume is "
+                       "running; if none is"):  # fmt: skip
+        run(work, engine)
+    assert lock_path(work).is_file()  # the live run's lock is left alone
+
+
+def test_a_reused_pid_does_not_keep_a_dead_lock(work, engine):
+    import os
+
+    # the pid of the killed run now names a live process (this one): still a dead lock
+    write_lock(work, pid=os.getpid(), host=this_host(), started="2026-01-01T00:00:00+00:00",
+               command="fullcast produce")  # fmt: skip
+    lines = []
+    run(work, engine, lines)
+    assert sum("run that was killed" in line for line in lines) == 1
+
+
+def test_a_lock_written_on_another_machine_is_refused(work, engine):
+    write_lock(work, pid=4242, host="another-machine", started="2026-01-01T00:00:00+00:00",
+               command="fullcast produce")  # fmt: skip
+    with pytest.raises(produce.ProduceError, match="another fullcast produce"):
+        run(work, engine)
+    assert json.loads(lock_path(work).read_text(encoding="utf-8"))["host"] == "another-machine"
+
+
+def test_a_lock_of_the_older_format_is_refused(work, engine):
+    # a bare pid, written before the lock named its machine: nothing tells where it ran
+    lock_path(work).parent.mkdir(parents=True, exist_ok=True)
+    lock_path(work).write_text("4242", encoding="utf-8")
+    with pytest.raises(produce.ProduceError, match="another fullcast produce"):
+        run(work, engine)
+
+
+def frozen_status(work):
+    from fullcast.events import EventLog, Status
+
+    EventLog(work).write_status(Status(state="running", step="produce.generate:synthesize",
+                                       volume="vol01", done=2, total=9))  # fmt: skip
+
+
+def test_status_says_a_killed_run_no_longer_runs(work, holder):
+    from fullcast.events import collect_status, format_status
+
+    frozen_status(work)
+    alive = collect_status(work)
+    assert alive["status"]["running"] is True
+    assert "no longer running" not in format_status(alive)
+    holder.kill()
+    holder.wait()
+    dead = collect_status(work)
+    assert dead["status"]["running"] is False
+    assert "the run that wrote it is no longer running" in format_status(dead)
+
+
+def test_status_of_another_command_is_not_judged(work):
+    from fullcast.events import EventLog, Status, collect_status, format_status
+
+    EventLog(work).write_status(Status(state="running", step="synthesize", volume="vol01"))
+    data = collect_status(work)
+    assert data["status"]["running"] is None
+    assert "no longer running" not in format_status(data)
+
+
+def test_a_stop_left_with_the_status_of_a_killed_run_is_cleared(work, engine, holder):
+    frozen_status(work)
+    write_control(work, "stop")
+    holder.kill()
+    holder.wait()
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome) == list(produce.STEPS)
+    assert any("stop left" in line for line in lines)
+
+
 def test_a_stop_for_another_running_command_is_not_cleared(work, engine):
     from fullcast.events import EventLog, Status, read_control
 
