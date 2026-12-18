@@ -212,7 +212,7 @@ def test_an_item_error_does_not_stop_the_others(harness):
     assert results["t0"].ok and results["t2"].ok
 
 
-def test_real_worker_loop_says_not_implemented(project, harness):
+def test_the_real_worker_loop_refuses_to_synthesize_outside_the_engine_image(project, harness):
     launcher = ProcessLauncher([sys.executable, "-m", "fullcast.worker.main"], project.root)
     session = WorkerSession(project, "vol01", launcher=launcher, lock=harness.lock(), timings=FAST)
     with session:
@@ -867,3 +867,10 @@ def test_transcribe_passes_its_options_to_the_worker(harness, project):
     params = harness.requests()[0]["params"]
     assert params == {"files": ["a.wav"], "language": "fr", "word_timestamps": False,
                       "detect_language": True}  # fmt: skip
+
+
+def test_holding_the_gpu_starts_no_worker(harness):
+    with harness.session() as session:
+        session.hold_gpu()
+        assert session.lock.held and harness.launches() == []
+    assert harness.lock_is_free()

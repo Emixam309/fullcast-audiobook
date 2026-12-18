@@ -34,6 +34,7 @@ from fullcast.engine.settings import (
     REFERENCE_CHANNELS,
     REFERENCE_LIMITER,
     REFERENCE_LOUDNESS_LUFS,
+    REFERENCE_PREPARATION_VERSION,
     REFERENCE_SILENCE_SECONDS,
 )
 from fullcast.quality.transcript import read_take_record, transcript_path, write_take_record
@@ -74,6 +75,8 @@ def store_take(audio: Path, samples: Any, rate: int, transcript: Any, verdict: A
     from fullcast.engine.wav import wav_bytes
 
     audio.parent.mkdir(parents=True, exist_ok=True)
+    # an older record goes first: never a record next to audio it does not describe
+    transcript_path(audio).unlink(missing_ok=True)
     temporary = audio.with_name(audio.name + ".part")
     temporary.write_bytes(wav_bytes(samples, rate))
     os.replace(temporary, audio)
@@ -97,6 +100,7 @@ def reference_digest(ref_sha: str) -> str:
         REFERENCE_LOUDNESS_LUFS,
         REFERENCE_SILENCE_SECONDS,
         REFERENCE_LIMITER,
+        REFERENCE_PREPARATION_VERSION,
         ENGINE_IDENTITY,
     ]
     return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:32]

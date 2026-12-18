@@ -22,8 +22,8 @@ def image(tmp_path, monkeypatch):
     site = tmp_path / "site"
     (site / "pkg").mkdir(parents=True)
     (site / "pkg" / "mod.py").write_text("def f():\n    return 2\n    pass\n")
-    monkeypatch.setattr(nano, "ENGINE_PATCHES", ("one",))
     (patches / "one.patch").write_text(PATCH)
+    monkeypatch.setattr(nano, "ENGINE_PATCHES", {"one": settings.file_sha(patches / "one.patch")})
     return patches, site
 
 
@@ -93,3 +93,84 @@ def test_a_reference_is_mono_level_and_ends_in_silence():
     assert out.ndim == 1 and len(out) == 3 * rate + int(0.4 * rate)
     assert not out[-int(0.4 * rate) :].any()
     assert np.abs(out).max() <= 1.0
+
+
+# -- fix round 1 ------------------------------------------------------------------------------
+
+
+def test_the_identity_names_every_patch_with_its_content():
+    # one patch name was hardcoded: the second patch, or a patch's content, changed no key
+    base = settings.engine_identity({"a": "1" * 64})
+    assert settings.engine_identity({"a": "1" * 64, "b": "2" * 64}) != base  # added
+    assert settings.engine_identity({}) != base  # removed
+    assert settings.engine_identity({"a": "3" * 64}) != base  # changed
+    assert settings.ENGINE_IDENTITY == settings.engine_identity(settings.ENGINE_PATCHES)
+    for name in settings.ENGINE_PATCHES:
+        assert name in settings.ENGINE_IDENTITY
+
+
+def test_the_patch_hashes_of_the_identity_are_those_of_the_docker_files():
+    # a patch edited in docker/ without its hash here would make other audio under old keys
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[2] / "docker" / "patches"
+    found = {p.stem: settings.file_sha(p) for p in folder.glob("*.patch")}
+    assert found == settings.ENGINE_PATCHES
+
+
+def test_the_image_check_fails_on_a_patch_file_that_differs(image):
+    patches, site = image
+    (patches / "one.patch").write_text(PATCH + "\n")
+    problems = nano.identity_problems(settings.ENGINE_MODEL_REVISION, "2.0.4", patches, site)
+    assert problems == ["patch one in the image differs from the one the keys name"]
+
+
+def test_a_new_preparation_of_references_renames_them(monkeypatch):
+    before = cache.reference_digest("abc")
+    monkeypatch.setattr(cache, "REFERENCE_PREPARATION_VERSION", 2)
+    assert cache.reference_digest("abc") != before
+
+
+class HangingEncoder:
+    def __init__(self, log, hang_at):
+        self.log = log
+        self.hang_at = hang_at
+        self.count = 0
+
+    async def wait_for_ready(self):
+        self.log.append("ready")
+
+    async def encode_latents(self, data, kind):
+        import asyncio
+
+        self.count += 1
+        if self.count == self.hang_at:
+            await asyncio.sleep(3600)
+        return b"latents"
+
+    async def stop(self):
+        self.log.append("stopped")
+
+
+def test_a_hanging_reference_encoder_is_stopped_on_its_timeout(tmp_path):
+    # one 900 s timeout covered everything, and on timeout the encoder was never stopped
+    log = []
+    wavs = [tmp_path / f"{n}.wav" for n in range(3)]
+    for wav in wavs:
+        wav.write_bytes(b"x")
+    targets = [tmp_path / f"{n}.latents" for n in range(3)]
+    with pytest.raises(TimeoutError):
+        nano.encode_references("model", wavs, targets, open_encoder=lambda: HangingEncoder(log, 2),
+                               encode_timeout=0.3)  # fmt: skip
+    assert log == ["ready", "stopped"]
+    assert targets[0].is_file() and not targets[1].exists()
+
+
+def test_a_lora_folder_whose_settings_the_engine_cannot_use_is_named(tmp_path):
+    assert nano.lora_problem(tmp_path) == "lora_config.json cannot be read (FileNotFoundError)"
+    (tmp_path / "lora_config.json").write_text('{"lora_config": {"r": 0}}')
+    assert nano.lora_problem(tmp_path) == "lora_config.json has no rank r"
+    (tmp_path / "lora_config.json").write_text('{"lora_config": {"r": 8, "target_modules_lm": 3}}')
+    assert "target_modules_lm" in nano.lora_problem(tmp_path)
+    (tmp_path / "lora_config.json").write_text('{"lora_config": {"r": 8}}')
+    assert nano.lora_problem(tmp_path) is None

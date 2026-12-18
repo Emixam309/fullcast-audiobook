@@ -274,20 +274,24 @@ class WorkerSession:
         language: str = "en",
         voices: Mapping[str, Sequence[PathLike]] | None = None,
         loras: Iterable[PathLike] = (),
+        references: Iterable[tuple[PathLike, str]] = (),
     ) -> Iterator[ItemResult]:
         """Synthesize ``takes`` (one line each, all its seeds), grouped by step count. Yields
         one result per take, in completion order.
 
         Groups run largest first, so that a problem shows early, except that the step count
-        of the engine already running goes first: the engine restarts only between step
-        counts, at most once per count over a volume's generation and its retakes. Inside a
-        group, takes of one LoRA and one reference follow each other (the engine's prefix
-        cache keeps the reference's blocks).
+        of the engine already running goes first: within one call each step count starts
+        its engine once, and a next call (retakes) begins with the engine still running.
+        The engine also restarts when a request brings references never encoded, or LoRAs
+        it has no slot for: give the volume's at the first call. Inside a group, takes of
+        one LoRA and one reference follow each other (the engine's prefix cache keeps the
+        reference's blocks).
 
         ``voices`` maps a voice to its reference files (the drift check); ``loras`` lists
         every LoRA folder of the volume, so that the engine has a slot for each from its
-        start. Path fields may be host paths (absolute or project-relative); outputs must be
-        inside the project.
+        start; ``references`` gives (file, planned hash) of every reference of the volume,
+        encoded with the first request. Path fields may be host paths (absolute or
+        project-relative); outputs must be inside the project.
         """
         groups: dict[int, list[Take]] = {}
         sources: dict[str, Any] = {}
@@ -310,15 +314,19 @@ class WorkerSession:
                 folders.append(self._path_for_worker(folder))
             except _MissingFile:
                 continue  # a take using it fails on its own
-        references = tuple(
-            sorted({Reference(t.reference, t.ref_sha) for g in groups.values() for t in g},
-                   key=lambda r: r.path)
-        )  # fmt: skip
+        given = set()
+        for path, sha in references:
+            try:
+                given.add(Reference(self._path_for_worker(path), sha))
+            except _MissingFile:
+                continue  # a take using it fails on its own
+        given |= {Reference(t.reference, t.ref_sha) for g in groups.values() for t in g}
+        every = tuple(sorted(given, key=lambda r: (r.path, r.sha)))
         order = sorted(groups, key=lambda steps: (steps != self._engine_steps, -len(groups[steps])))
         for steps in order:
             group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
             engine = EngineConfig(steps, self.max_sequences, tuple(folders))
-            params = SynthesizeParams(engine, tuple(group), language, shared, references)
+            params = SynthesizeParams(engine, tuple(group), language, shared, every)
             self._engine_steps = steps
             yield from self._run("synthesize", params, sources)
 
@@ -581,7 +589,26 @@ class WorkerSession:
 
     # -- worker lifecycle ------------------------------------------------------------------
 
+    def hold_gpu(self) -> None:
+        """Take the GPU lock now, waiting for any other GPU job, without starting the worker.
+
+        Use it to decide what to do once no other job can change it (another ``fullcast
+        generate`` of the same volume may have made takes while this one waited).
+        """
+        self._check_idle()
+        self._take_lock()
+
     def _ensure_gpu(self) -> None:
+        self._take_lock()
+        if self._drain():
+            self._stop()
+        worker = self._worker
+        if worker is not None and (self._mounts_changed or worker.returncode is not None):
+            self._shutdown_worker()
+        if self._worker is None:
+            self._start_worker()
+
+    def _take_lock(self) -> None:
         if self._released_depth:
             raise SessionMisuse(
                 "GPU work was asked for inside gpu_released(); leave the block first"
@@ -601,13 +628,6 @@ class WorkerSession:
                 self.lock.release()
                 continue
             self.events.emit("gpu_acquired", volume=self.volume)
-        if self._drain():
-            self._stop()
-        worker = self._worker
-        if worker is not None and (self._mounts_changed or worker.returncode is not None):
-            self._shutdown_worker()
-        if self._worker is None:
-            self._start_worker()
 
     def _start_worker(self) -> None:
         t = self.timings

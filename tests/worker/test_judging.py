@@ -1,0 +1,61 @@
+"""Voice profiles of the judging threads are kept by content, never by name."""
+
+import os
+from types import SimpleNamespace
+
+from fullcast.worker.judging import TakeJudge
+
+
+class Models:
+    def __init__(self):
+        self.embedded = 0
+
+    def embed(self, clips, rate):
+        self.embedded += len(clips)
+        return [sum(clip) for clip in clips]
+
+
+def judge_with_counts():
+    calls = {"pitch": 0}
+    models = Models()
+
+    def read(path):
+        return SimpleNamespace(samples=list(path.read_bytes()), rate=16000)
+
+    def pitch_of(sound, tracker):
+        calls["pitch"] += 1
+        return sum(sound.samples)
+
+    judge = TakeJudge(lambda: models, read=read, pitch_of=pitch_of, centre_of=tuple,
+                      tracker=object)  # fmt: skip
+    return judge, calls, models
+
+
+def info(reference, references):
+    paths = [str(p) for p in references]
+    return {"voice": "Ilse", "reference": str(reference), "references": paths, "peaks": True,
+            "pace": None}  # fmt: skip
+
+
+def test_a_reference_replaced_under_the_same_name_gets_a_new_profile(tmp_path):
+    # pitch was cached by path and centre by voice name: a new recording kept the old ones
+    judge, calls, models = judge_with_counts()
+    ref = tmp_path / "calm.wav"
+    ref.write_bytes(b"\x01\x02")
+    first = judge.profile(info(ref, [ref]))
+    assert judge.profile(info(ref, [ref])) == first and calls["pitch"] == 1
+    ref.write_bytes(b"\x05\x06\x07")
+    os.utime(ref, ns=(1, 1))  # even with an older time stamp
+    second = judge.profile(info(ref, [ref]))
+    assert calls["pitch"] == 2 and models.embedded == 2
+    assert second.pitch != first.pitch and second.centre != first.centre
+
+
+def test_the_same_content_under_another_name_is_not_measured_again(tmp_path):
+    judge, calls, models = judge_with_counts()
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    a.write_bytes(b"\x01\x02")
+    b.write_bytes(b"\x01\x02")
+    judge.profile(info(a, [a]))
+    judge.profile(info(b, [b]))
+    assert calls["pitch"] == 1 and models.embedded == 1

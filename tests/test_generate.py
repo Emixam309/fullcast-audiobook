@@ -236,3 +236,78 @@ def _with_session(function, engine):
         return function(*args, session=engine.session, **kwargs)
 
     return run
+
+
+# -- fix round 1 ------------------------------------------------------------------------------
+
+
+class Recorder:
+    """A session that answers from a script, recording what it is given."""
+
+    def __init__(self, results=None, on_hold=None):
+        self.results = results
+        self.on_hold = on_hold
+        self.calls = []
+
+    def __call__(self, project, volume, outside=()):
+        self.outside = list(outside)
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def hold_gpu(self):
+        if self.on_hold:
+            self.on_hold()
+
+    def synthesize(self, takes, **kwargs):
+        self.calls.append((list(takes), kwargs))
+        yield from (self.results(t) for t in self.calls[-1][0])
+
+
+def test_takes_made_by_another_run_while_this_one_waited_are_not_made_again(work):
+    # the missing takes were computed before the GPU lock: a second run remade everything
+    import numpy as np
+
+    from fullcast.quality.transcript import Transcript
+    from fullcast.quality.verdict import Verdict
+
+    def other_run():
+        for key in keys(work):
+            cache.store_take(cache.take_audio(work.root, key), np.zeros(10, np.float32), 16000,
+                             Transcript("x", "en"), Verdict(1.0), 1)  # fmt: skip
+
+    session = Recorder(on_hold=other_run)
+    summary = generate(work, "vol01", session=session)
+    assert summary.missing == 0 and summary.made == 0 and session.calls == []
+
+
+def test_a_line_that_failed_counts_for_the_safety_stop(tmp_path):
+    from fullcast.session import ItemResult
+
+    project = english_work(tmp_path)
+    write_chapter(project, *[narr(f"{n:04d}", n, f"Narrated line number {n} here.")
+                             for n in range(1, 12)])  # fmt: skip
+    session = Recorder(lambda take: ItemResult(take.id, take, error_code="failed", error="x"))
+    with pytest.raises(SafetyStopped):
+        generate(project, "vol01", session=session)
+
+
+def test_the_session_gets_every_reference_and_voice_of_the_volume_from_the_start(work):
+    # drift references of voices without a take were left out, and references never used
+    # by a take were encoded later, stopping the engine
+    from fullcast.quality.verdict import Verdict
+    from fullcast.session import ItemResult
+    from fullcast.worker.protocol import TakeOutput
+
+    made = TakeOutput("x.wav", 1.0, 16000, Verdict(1.0), 1, (Verdict(1.0),))
+    session = Recorder(lambda take: ItemResult(take.id, take, data=made))
+    generate(work, "vol01", session=session, voices=["Ilse"])
+    _, kwargs = session.calls[0]
+    assert set(kwargs["voices"]) == {"narrator", "Ilse", "Brann"}
+    given = {Path(path).name for path, _ in kwargs["references"]}
+    assert {"calm.wav", "anger.wav", "tense.wav", "spell.wav"} <= given
+    assert len(kwargs["references"]) == 12

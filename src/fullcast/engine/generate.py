@@ -30,13 +30,14 @@ from fullcast.annotation.model import NARRATOR
 from fullcast.casting.cast import Cast
 from fullcast.engine import cache
 from fullcast.engine.commands import plan_volume, volume_chapters
+from fullcast.engine.keys import FileHashes
 from fullcast.engine.settings import PlanSettings
 from fullcast.engine.take import Take
 from fullcast.events import EventLog
 from fullcast.languages import get_language
 from fullcast.project import Project
 from fullcast.quality.report import record_take
-from fullcast.quality.verdict import SafetyStop
+from fullcast.quality.verdict import SafetyStop, Verdict
 from fullcast.spoilers import FullcastError
 from fullcast.worker import protocol
 
@@ -45,6 +46,14 @@ SessionFactory = Callable[..., AbstractContextManager[Any]]
 
 class GenerateError(FullcastError):
     pass
+
+
+@dataclass(frozen=True)
+class VolumeFiles:
+    voices: dict[str, list[Path]]
+    loras: list[str]
+    references: list[tuple[Path, str]]
+    outside: list[Path]
 
 
 @dataclass
@@ -61,6 +70,7 @@ class Summary:
     wall_s: float = 0.0
     refusals: Counter = field(default_factory=Counter)
     errors: Counter = field(default_factory=Counter)
+    already_made: int = 0  # found made by the worker (another run made them meanwhile)
 
     def lines(self) -> list[str]:
         out = [
@@ -75,6 +85,8 @@ class Summary:
                 f"{self.made / max(minutes, 1e-9):.1f} takes per minute, "
                 f"{self.tries / self.made:.2f} tries per take)"
             )
+        if self.already_made:
+            out.append(f"{self.already_made} takes were made meanwhile by another run")
         if self.tags_alone:
             out.append(f"{self.tags_alone} speech tags spoken alone (their carrier never cut)")
         if self.refusals:
@@ -128,19 +140,27 @@ def worker_take(take: Take, settings: PlanSettings) -> protocol.Take:
     )
 
 
-def _volume_files(project: Project, volume: str, takes: list[Take]) -> tuple[dict, list, list]:
-    """Each voice's references (drift check), the volume's LoRA folders, outside paths."""
+def _volume_files(project: Project, volume: str, takes: list[Take]) -> VolumeFiles:
+    """What the session needs from the start for the whole volume (``takes``: every take of
+    its plan): each voice's references, every LoRA folder, every reference of the cast with
+    its hash (encoded at the first request), and the paths outside the project."""
     cast = Cast.load(project, volume)
     root = Path(project.root)
+    hashes = FileHashes.for_project(project)
     voices: dict[str, list[Path]] = {}
-    for name in sorted({t.voice for t in takes}):
-        voice = cast.voices.get(name)
-        files = [cast.ref_path(r) for r in voice.refs.values()] if voice else []
-        voices[name] = sorted(set(files))
+    references: dict[Path, str] = {}
+    for name, voice in sorted(cast.voices.items()):
+        files = sorted({cast.ref_path(r) for r in voice.refs.values()})
+        found = [f for f in files if f.is_file()]
+        voices[name] = found
+        for path in found:
+            references[path] = hashes.file(path)
+    hashes.save()
     loras = sorted({t.lora for t in takes if t.lora})
-    paths = [root / p for p in loras] + [root / t.ref for t in takes]
-    outside = sorted({p.resolve() for p in paths if not p.resolve().is_relative_to(root.resolve())})
-    return voices, loras, outside
+    paths = [root / p for p in loras] + [root / t.ref for t in takes] + list(references)
+    resolved = {p.resolve() for p in paths}
+    outside = sorted(p for p in resolved if not p.is_relative_to(root.resolve()))
+    return VolumeFiles(voices, loras, sorted(references.items()), outside)
 
 
 def generate(
@@ -177,10 +197,7 @@ def generate(
         return summary
     settings = PlanSettings.for_volume(project, volume)
     language = get_language(project.language)
-    every = [t for plan in plans for t in plan]
-    voice_files, _, outside = _volume_files(project, volume, todo)
-    _, loras, outside_all = _volume_files(project, volume, every)
-    sources = {t.key: t for t in todo}
+    files = _volume_files(project, volume, [t for plan in plans for t in plan])
     events = EventLog(project)
     safety = SafetyStop()
     events.emit("generate_start", volume=volume, takes=len(todo))
@@ -190,21 +207,36 @@ def generate(
         session = WorkerSession
     started = clock()
     try:
-        with session(project, volume, outside=outside_all) as worker:
+        with session(project, volume, outside=files.outside) as worker:
+            hold = getattr(worker, "hold_gpu", None)
+            if hold is not None:
+                # another run of this volume may have made takes while this one waited
+                hold()
+                todo = cache.missing_takes(project.root, todo)
+                summary.missing = len(todo)
+                if not todo:
+                    return summary
+            sources = {t.key: t for t in todo}
             results = worker.synthesize(
-                [worker_take(t, settings) for t in todo],
-                language=language.code, voices=voice_files, loras=loras,
+                [worker_take(t, settings) for t in todo], language=language.code,
+                voices=files.voices, loras=files.loras, references=files.references,
             )  # fmt: skip
             for result in results:
                 take = sources[result.item]
+                words = len(language.tokens(take.original))
                 if not result.ok:
                     summary.errors[result.error_code or "failed"] += 1
                     events.emit("take_failed", volume=volume, code=spoilers.Label(
                         result.error_code or "failed"), details=result.error)  # fmt: skip
+                    # a line with no take counts as failed for the safety stop
+                    if safety.add_line(Verdict(0.0), words, take.voice, bool(take.carrier)):
+                        raise safety.error(volume, project)
+                    continue
+                if result.data.already_made:
+                    summary.already_made += 1
                     continue
                 _count(summary, result.data)
                 record_take(events, volume, result.data.tries, result.data.verdict)
-                words = len(language.tokens(take.original))
                 if safety.add_line(result.data.verdict, words, take.voice, bool(take.carrier)):
                     raise safety.error(volume, project)
     finally:

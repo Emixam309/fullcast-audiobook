@@ -17,19 +17,42 @@ from typing import Any
 # preparation of the references...): every take is then made again.
 KEY_VERSION = 1
 # The voice model and the engine that runs it, as pinned by the engine image: another model
-# revision or engine version gives other audio for the same inputs. The worker checks these
-# against the image before its engine starts (``engine.nano.check_identity``): the model
-# revision pinned in ``pinned_models.py``, the installed package version, and every patch
-# applied to it.
+# revision, engine version or patch gives other audio for the same inputs. The worker checks
+# these against the image before its engine starts (``engine.nano.check_identity``): the
+# model revision pinned in ``pinned_models.py``, the installed package version, and each
+# patch file (by content) and its lines applied to the package.
 ENGINE_MODEL = "VoxCPM2"
 ENGINE_MODEL_REVISION = "32279effe8c1"  # the start of the pinned revision
 ENGINE_PACKAGE = "nano-vllm-voxcpm"
 ENGINE_PACKAGE_VERSION = "2.0.4"
-ENGINE_PATCHES = ("nanovllm-lora-triton", "nanovllm-prefix-cache-adapter")
-ENGINE_IDENTITY = (
-    f"{ENGINE_MODEL}@{ENGINE_MODEL_REVISION} {ENGINE_PACKAGE} {ENGINE_PACKAGE_VERSION} "
-    "prefix-cache-adapter-patch"
-)
+# Every patch of ``docker/patches/`` with the SHA-256 of its file: a test checks them against
+# the files, so a patch changed there must change its hash here, and with it every key.
+ENGINE_PATCHES = {
+    "nanovllm-lora-triton": "c660ed762aa29c3cebfeda904a54909adf40ab95bfc55694b3a46b446756af5f",
+    "nanovllm-prefix-cache-adapter": (
+        "023972c5e6aead5f45149743ea0ab59151339c7ea4c869c1d5d3371e5fe80d41"
+    ),
+}
+
+
+def file_sha(path: Any) -> str:
+    """SHA-256 of a file's bytes."""
+    import hashlib
+    from pathlib import Path
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def engine_identity(patches: dict[str, str]) -> str:
+    """The engine named in every key: model revision, package version, each patch by
+    content."""
+    named = " ".join(f"{name}@{sha[:12]}" for name, sha in sorted(patches.items()))
+    return (
+        f"{ENGINE_MODEL}@{ENGINE_MODEL_REVISION} {ENGINE_PACKAGE} {ENGINE_PACKAGE_VERSION} {named}"
+    )
+
+
+ENGINE_IDENTITY = engine_identity(ENGINE_PATCHES)
 # How a reference is prepared before the engine hears it (``engine.refs``): mono, loudness
 # evened out, and silence added at the end. A reference that stops on a sound is continued by
 # the model: each take then starts with the end of the reference.
@@ -39,6 +62,10 @@ REFERENCE_SILENCE_SECONDS = 0.4
 # Peaks above this level after the loudness change are rounded by a soft limiter instead of
 # lowering the whole reference (which brought the level differences back).
 REFERENCE_LIMITER = 0.8
+# Raise it whenever ``engine.refs`` prepares references otherwise with the same constants
+# (the measure of short clips, the limiter's curve...): prepared references and their latents
+# are then made again.
+REFERENCE_PREPARATION_VERSION = 1
 # How seeds are drawn for the tries of one take (``quality.verdict.seed_for``): the seeds in
 # order, the fallback seeds when the best try is poor, all shifted by 1000 per retake.
 SEED_RULE_VERSION = 1
