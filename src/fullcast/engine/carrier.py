@@ -89,3 +89,15 @@ def with_carrier(carrier: str, tag: str, language: Language, comma: bool) -> str
     if comma:
         return f"{carrier}, {tag.lstrip(',').strip()}"
     return f"{carrier} {tag}"
+
+
+def tag_of(original: str, language: Language) -> str:
+    """The tag's own words in a take's ``original`` written by ``with_carrier``: what
+    follows the carrier, which ``carrier_for`` always writes between straight quotation
+    marks (the tool's own mark, whatever the language)."""
+    if original.startswith('"'):
+        end = original.find('"', 1)
+        if end > 0:
+            rest = original[end + 1 :]
+            return rest.lstrip(", ").strip() if language.spaced else rest
+    return original

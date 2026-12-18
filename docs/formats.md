@@ -363,34 +363,45 @@ unknown voice names) is shown after them for volumes you have read, and written 
 
 ## 9. Assembled chapters (`build/chapters/<vol>/CC.wav`, `CC.timeline.json`)
 
-`fullcast assemble <vol> [chapters]` puts each chapter together from its stored takes, once
-every take is made. The chapter is a mono 32-bit float WAV at the takes' rate. Each take, already
-trimmed (a speech tag already cut from its carrier), is brought to -22 LUFS (peaks above 0.8
-softly limited) and follows the silence the plan gives it, cut to whole samples
-(`int(rate * pause)`). No gain is applied to the chapter as a whole.
+`fullcast assemble <vol> [chapters] [--no-relisten]` puts each chapter together from its
+stored takes, once every take is made. The chapter is a mono 32-bit float WAV at the takes'
+rate. Each take, already trimmed (a speech tag already cut from its carrier), is brought to
+-22 LUFS (peaks above 0.8 softly limited) and follows the silence the plan gives it, cut to
+whole samples (`int(rate * pause)`). No gain is applied to the chapter as a whole.
+
+Refused before anything is written: a chapter with no takes, a take not made (its key is
+listed; counted only past `read_up_to`), a take that cannot be read (cut short, malformed),
+takes at several rates, and a chapter too long for one WAV file (about 6.2 h at 48 kHz).
 
 `CC.timeline.json` says where each take is. It holds hashes, segment ids and numbers only,
 never text, and is the input of the music step:
 
 ```json
 {
- "format": 1,
+ "format": 2,
  "volume": "vol03",
  "chapter": "07",
  "rate": 48000,
  "audio": "07.wav",
+ "audio_size": 1267258,
+ "audio_mtime_ns": 1797000000000000000,
  "samples": 316800,
  "seconds": 6.6,
  "takes": [
-  {"key": "4f0c…", "segment_ids": ["0001"], "pause": 0.0, "start": 0.0, "end": 2.1,
-   "start_sample": 0, "end_sample": 100800},
-  {"key": "9a2e…", "segment_ids": ["0002", "0003"], "pause": 1.0, "start": 3.1, "end": 6.6,
-   "start_sample": 148800, "end_sample": 316800}
+  {"key": "4f0c…", "mark": "91d2…", "segment_ids": ["0001"], "pause": 0.0, "start": 0.0,
+   "end": 2.1, "start_sample": 0, "end_sample": 100800},
+  {"key": "9a2e…", "mark": "07be…", "segment_ids": ["0002", "0003"], "pause": 1.0,
+   "start": 3.1, "end": 6.6, "start_sample": 148800, "end_sample": 316800}
  ]
 }
 ```
 
-- `key`: the take's cache key (`build/takes/<key>.wav`).
+- `audio_size`, `audio_mtime_ns`: the size and modification time of the chapter file the
+  timeline describes. The audio and the timeline are each written in full, then renamed, the
+  audio first; a reader must refuse a pair where these do not match the audio (an assembly
+  interrupted between the two renames): `fullcast.assembly.chapter.read_chapter` does.
+- `key`: the take's cache key (`build/takes/<key>.wav`). `mark`: a hash of the take's audio,
+  which changes when a take is made again under the same key.
 - `segment_ids`: the annotation segments read in the take, in order. Neighbours of one voice
   merged into one take share it; a long segment cut at sentence ends gives several takes with
   the same ids, one after the other.
@@ -406,15 +417,21 @@ both sides; one file per extract (`001-tag.wav`, `002-below_threshold+changed.wa
 
 - `tag`: a speech tag cut from its carrier;
 - `below_threshold`: a take kept under the threshold;
-- `changed`: a take that is not the one at the same place in the previous assembly, or whose
-  pause changed (a retake): both its junctions are in the extract. The first assembly of a
-  chapter has none.
+- `changed`: a take that is not the one offered at the same place the last time extracts were
+  written (a retake, a take made again), whose pause changed, or that follows a removed take.
 
-Overlapping extracts are merged. `relisten.json` lists each file with its kinds, segment ids,
-start and end in the chapter. File names hold a number and the kinds only. The folder is
-emptied at each assembly.
+Neighbouring places are merged up to 30 s; a longer run gives several extracts. A first
+assembly, or one where more than 20 takes changed, has no `changed` extracts: the chapter is
+new and is to be listened to whole (`whole_chapter`, and a line on screen); tags and takes
+under the threshold are still offered.
 
-## 11. Audit of a volume (`fullcast audit <vol>`)
+`relisten.json`: `{"whole_chapter": true, "extracts": [{"file", "kinds", "segment_ids",
+"start", "end"}, ...]}`. `listened.json` records what was last offered; it is replaced only
+when extracts are written, so the changes of an assembly made with `--no-relisten` are offered
+by the next one. Each assembly removes the previous extracts, with or without new ones. File
+names hold a number and the kinds only.
+
+## 11. Audit of a volume (`fullcast audit <vol> [--retake]`)
 
 Words said wrong across a volume, from the transcripts stored with the takes (no new
 transcription). The screen shows counts. The details go to `build/audit/<vol>.json`, or to
@@ -422,6 +439,9 @@ transcription). The screen shows counts. The details go to `build/audit/<vol>.js
 counts per word and per voice, and the place of each finding in the assembled chapter when the
 chapter is assembled (`in_chapter`, seconds). A finding has a `kind` (`replaced`, `swallowed`,
 `doubtful`), the `expected` and `heard` words, Whisper's `probability` and a `weight`; a take
-whose findings weigh 2 or more is a line to retake. Respelled words (`lexicon.tsv`) heard as
-any of their forms, accents aside, are not findings. `--retake` asks a retake of every line
-found (`retakes/<vol>.json`).
+whose findings weigh 2 or more is a line to retake. Each finding is listed once. Not findings:
+respelled words (`lexicon.tsv`) heard as any of their forms, accents aside; numbers said in
+words and heard as digits, and homophones, when the language gives them (French does);
+otherwise digits heard for words are warnings that never weigh. `--retake` asks a retake of
+every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
+(the audit is incomplete), 0 otherwise.

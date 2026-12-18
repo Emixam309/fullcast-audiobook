@@ -1,5 +1,7 @@
 """A speech tag is generated behind the last words of the line before it, then cut off."""
 
+import pytest
+
 from fullcast.engine.carrier import carrier_words
 from fullcast.languages import get_language
 from plan_builder import english_work, narr, plan_of, quote, tag
@@ -162,3 +164,21 @@ def test_the_carrier_is_said_as_its_line_with_the_line_own_pronounce(tmp_path):
     assert plan.takes[0].text == "Ask Anne."
     assert plan.takes[1].carrier == '"Ask Anne."'
     assert plan.takes[1].text == '"Ask Anne.", said Ilse.'
+
+
+@pytest.mark.parametrize(
+    "code, tag, comma",
+    [
+        ("en", "said Ilse.", True),
+        ("en", "Ilse frowned.", False),
+        ("ja", "とイルゼは言った。", False),
+    ],
+)
+def test_the_tag_is_found_again_behind_its_carrier(code, tag, comma):
+    # the audit judges a tag on its own book words; it cut the carrier off by hand, with an
+    # assumption on its quotation marks, away from the code that writes them
+    from fullcast.engine.carrier import tag_of, with_carrier
+
+    language = get_language(code)
+    original = with_carrier('"words of the line"', tag, language, comma)
+    assert tag_of(original, language).lstrip(", ") == tag.lstrip(", ")

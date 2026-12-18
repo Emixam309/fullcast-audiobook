@@ -6,15 +6,19 @@ take of a volume, from the record stored with it (``<key>.transcript.json``). It
 Whisper: a take without a record is not made, and is counted (``not_made``).
 
 The words heard are aligned with the best of the text sent and the book's text (for a speech
-tag: the tag alone, as stored). Each difference is a finding:
+tag: the tag alone, as stored, and its own book words, ``carrier.tag_of``). Each difference is
+a finding; inside a span close as a whole, each word far on its own (``WORD_DIFFERENT_BELOW``)
+is still one:
 
 - ``replaced``: expected words heard as other words; ``swallowed``: not heard at all;
 - ``doubtful``: heard as written, but Whisper was unsure (it often "corrects" a word said
   wrong towards the right word, with a low probability). Never more than a warning.
 
-Not findings: spellings that differ by little (``DIFFERENT_BELOW``), spans heard with digits
-(numbers), and a name the project respells (``lexicon.tsv``) heard as the book writes it or as
-the lexicon writes it, accents aside: those are the spellings the audit admits.
+Not findings: spellings that differ by little (``DIFFERENT_BELOW``); a number said in words
+and heard as digits, and homophones, from the language (``Language.audit_words``; a language
+without them gets digits heard for words as warnings that never weigh); and a name the
+project respells (``lexicon.tsv``) heard as the book writes it or as the lexicon writes it,
+accents aside: those are the spellings the audit admits.
 
 Weights decide a retake, leniently ("Whisper makes mistakes too: no needless retakes"):
 
@@ -25,8 +29,8 @@ Weights decide a retake, leniently ("Whisper makes mistakes too: no needless ret
   its own way, with confidence, when it is said right.
 
 A take reaching ``RETAKE_WEIGHT`` is a line to retake (as the take check: two words missed, or
-a group swallowed); its other findings and those of other takes are warnings. Standard
-library only.
+a group swallowed); its findings that weigh go with it, every other finding is a warning:
+each finding is reported once. Standard library only.
 """
 
 from __future__ import annotations
@@ -36,13 +40,14 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fullcast.engine import cache
+from fullcast.engine.carrier import tag_of
 from fullcast.engine.take import Plan, Take
-from fullcast.languages.base import Language
+from fullcast.languages.base import AuditWords, Language
 from fullcast.quality.transcript import Transcript, heard_tokens, read_take_record
 from fullcast.text.lexicon import Lexicon
 
@@ -57,6 +62,9 @@ SURE_PROBABILITY = 0.7
 # otherwise (agreement, a homophone); spans without spaces from this similarity too.
 DIFFERENT_BELOW = 0.8
 JOINED_DIFFERENT_BELOW = 0.85
+# Inside a span close as a whole, a word less similar than this to every word heard there is
+# still a word said wrong (a word 0.5 similar hid inside a span 0.84 similar).
+WORD_DIFFERENT_BELOW = 0.6
 # Expected spans shorter than this (letters, without spaces) are never findings.
 MIN_LETTERS = 3
 # Swallowed words all this short weigh nothing (stutters, interjections).
@@ -107,30 +115,23 @@ class AuditReport:
     audited: int = 0
     not_made: int = 0
     without_words: int = 0
-    counted: tuple[Finding, ...] = field(default=(), repr=False)
+
+    def findings(self) -> list[Finding]:
+        """Every finding once: those of the lines to retake, then the warnings."""
+        return [f for r in self.retakes for f in r.findings] + list(self.warnings)
 
     def by_word(self) -> Counter[str]:
-        """Takes per expected word said wrong (findings that weigh), most frequent first."""
-        return Counter(f.expected for f in self.counted)
+        """Findings that weigh, per expected word."""
+        return Counter(f.expected for f in self.findings() if f.weight)
 
     def by_voice(self) -> Counter[str]:
         """Findings that weigh, per voice."""
-        return Counter(f.voice for f in self.counted)
+        return Counter(f.voice for f in self.findings() if f.weight)
 
 
-def _tag_words(take: Take) -> str:
-    """The book's words of a speech tag: its original without the carrier in front."""
-    original = take.original
-    if original.startswith('"'):
-        end = original.find('"', 1)
-        if end > 0:
-            return original[end + 1 :].lstrip(" ,")
-    return original
-
-
-def _readings(take: Take) -> list[str]:
+def _readings(take: Take, language: Language) -> list[str]:
     if take.carrier:
-        return [take.tag_text, _tag_words(take)]
+        return [take.tag_text, tag_of(take.original, language)]
     return [take.text, take.original]
 
 
@@ -178,6 +179,26 @@ def _similar(a: str, b: str) -> bool:
     )
 
 
+def _ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _excused(said: str, got: str, variants: list[set[str]], words: AuditWords | None) -> str | None:
+    """Why ``got`` for ``said`` is no word said wrong: ``admitted`` (a number heard as
+    digits, a homophone, a respelled name), ``unknown_number`` (digits heard, and the
+    language gives no number words to tell), or None."""
+    if _DIGIT.search(got):
+        if words is None:
+            return "unknown_number"
+        if words.is_number(said.split()):
+            return "admitted"
+    if words is not None and words.same_sound(said, got):
+        return "admitted"
+    if _admitted(said, got, variants):
+        return "admitted"
+    return None
+
+
 def audit_take(
     take: Take, transcript: Transcript, language: Language, lexicon: Lexicon, chapter: str = ""
 ) -> list[Finding]:
@@ -186,13 +207,14 @@ def audit_take(
     heard = found.tokens
     if not heard:
         return []
-    readings = [r for r in _readings(take) if r]
+    readings = [r for r in _readings(take, language) if r]
     best = max(
         readings,
         key=lambda t: difflib.SequenceMatcher(None, language.tokens(t), heard).ratio(),
     )
     expected = language.tokens(best)
     variants = _variants(readings, lexicon, language)
+    words = language.audit_words
 
     def word(index: int) -> Any:
         return transcript.words[found.word_of[index]]
@@ -213,19 +235,36 @@ def audit_take(
             continue
         said = " ".join(expected[i1:i2])
         got = " ".join(heard[j1:j2])
-        if op == "insert" or len(said.replace(" ", "")) < MIN_LETTERS or _similar(said, got):
+        if op == "insert" or len(said.replace(" ", "")) < MIN_LETTERS:
             continue
-        if _DIGIT.search(got):
-            continue  # a number heard as digits
-        if _admitted(said, got, variants):
-            continue  # a respelled name heard the book's way or the lexicon's way
-        probability = min((word(j).probability for j in range(j1, j2)), default=0.0)
+        span = range(j1, j2)
+        if _similar(said, got):
+            # close as a whole, yet one short word in it may be far on its own
+            for name in said.split():
+                if len(name) < MIN_LETTERS or name in got.replace(" ", ""):
+                    continue
+                j = max(span, key=lambda k: _ratio(name, heard[k]))
+                if _ratio(name, heard[j]) >= WORD_DIFFERENT_BELOW:
+                    continue
+                if _excused(name, heard[j], variants, words) is not None:
+                    continue
+                w = word(j)
+                weight = 1 if w.probability < SURE_PROBABILITY else 0
+                out.append(finding("replaced", name, heard[j], w.probability, w.start, weight))
+            continue
+        probability = min((word(j).probability for j in span), default=0.0)
         at = word(j1).start if j1 < len(heard) else (transcript.words[-1].end if heard else 0.0)
         kind = "replaced" if got else "swallowed"
-        words = said.split()
+        excuse = _excused(said, got, variants, words)
+        if excuse == "admitted":
+            continue
+        if excuse == "unknown_number":  # no number words for this language: never weighs
+            out.append(finding(kind, said, got, probability, at, 0))
+            continue
+        parts = said.split()
         if kind == "swallowed":
-            short = all(len(w) <= SHORT_WORD for w in words)
-            weight = 0 if short else (2 if len(words) >= 2 else 1)
+            short = all(len(w) <= SHORT_WORD for w in parts)
+            weight = 0 if short else (2 if len(parts) >= 2 else 1)
         else:
             weight = 1 if probability < SURE_PROBABILITY else 0
         out.append(finding(kind, said, got, probability, at, weight))
@@ -250,7 +289,6 @@ def audit_volume(
     root = Path(root) if root is not None else Path(project.root)
     retakes: list[AuditRetake] = []
     warnings: list[Finding] = []
-    counted: list[Finding] = []
     seen: set[str] = set()
     audited = not_made = without_words = 0
     for plan in plans:
@@ -268,7 +306,6 @@ def audit_volume(
             audited += 1
             findings = audit_take(take, record.transcript, language, lexicon, plan.chapter)
             weighing = tuple(f for f in findings if f.weight)
-            counted += weighing
             weight = sum(f.weight for f in weighing)
             if weight >= RETAKE_WEIGHT:
                 retakes.append(AuditRetake(plan.chapter, take.segment_ids, take.key,
@@ -278,4 +315,4 @@ def audit_volume(
             else:
                 warnings += findings
     return AuditReport(volume, tuple(retakes), tuple(warnings), audited, not_made,
-                       without_words, tuple(counted))  # fmt: skip
+                       without_words)  # fmt: skip

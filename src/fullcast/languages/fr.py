@@ -9,7 +9,13 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fullcast.languages.base import ElisionRules, Language, SpeechTag, SpeechTagRules
+from fullcast.languages.base import (
+    AuditWords,
+    ElisionRules,
+    Language,
+    SpeechTag,
+    SpeechTagRules,
+)
 
 # Onomatopoeia the model cannot say (it turned them into unrelated words): a sayable spelling
 # chosen by ear, otherwise removed, which is only the last resort because a sound still adds to
@@ -224,6 +230,24 @@ class FrenchElision(ElisionRules):
 FRENCH_TAGS = FrenchSpeechTags()
 FRENCH_ELISION = FrenchElision()
 
+# From the tool replaced (its audit filter), with "douze" to "soixante", which its list lacked.
+FRENCH_AUDIT = AuditWords(
+    number_words=frozenset(
+        "zéro un une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze "
+        "quinze seize vingt vingts trente quarante cinquante soixante cent cents mille million "
+        "millions milliard milliards".split()
+    ),
+    homophones=(
+        frozenset({"ces", "ses", "c est", "s est"}),
+        frozenset({"ver", "verre", "vers"}),
+        frozenset({"toc", "toque"}),
+        frozenset({"cent", "100"}),
+        frozenset({"cinq", "5"}),
+        frozenset({"et", "est"}),
+        frozenset({"a", "à"}),
+    ),
+)
+
 
 @dataclass(frozen=True)
 class French(Language):
@@ -237,6 +261,10 @@ class French(Language):
     @property
     def elision_rules(self) -> ElisionRules | None:
         return FRENCH_ELISION
+
+    @property
+    def audit_words(self) -> AuditWords | None:
+        return FRENCH_AUDIT
 
     def _before_quotes(self, text: str) -> str:
         text = stutters(onomatopoeia(text))
