@@ -208,13 +208,19 @@ volume past `read_up_to`.
 `fullcast cast add` measured (section 6): a reference never measured, or changed since, is a
 warning (references made before, or by hand, are all "never measured": listen to them;
 measuring one means making it again with `cast add`, which makes its lines again); the
-errors and warnings found when it was made are repeated; a transcript that does
+errors and warnings found when it was made are repeated; a transcript changed since its
+add (edited by hand) is a warning, `transcript_changed_since_add`: it is no longer checked
+against the audio, and the warning gives the command that verifies it again (`cast add`
+of the reference itself, `--as-is` at its own path with `--text-file` its own `.txt`, run
+from the project folder; a new reference, to hear and approve again). An editor's final
+newline or byte order mark is no change. References added before the transcript was
+recorded (no `"transcript"` in their record) raise no such warning. A transcript that does
 not end on a sentence end (of the project's language) is an error, since the model continues
 the end of its reference at the start of every take. Errors make the exit code 1.
 
 ## 6. Making references and hearing the voices
 
-### `fullcast cast add <voice> <key> <audio> [--from S] [--to S] [--as-is] [--volume V] [--file F]`
+### `fullcast cast add <voice> <key> <audio> [--from S] [--to S] [--as-is] [--volume V] [--file F] [--text T | --text-file F]`
 
 Makes the reference `key` of `voice` from a recording (any format the engine image reads:
 WAV, FLAC, OGG, MP3) and writes it in `cast.json` (the shared part, or the block of `--volume`;
@@ -240,11 +246,32 @@ in the worker) and waits for the GPU like any other job.
    most 0.15 s before the word) and gets a 15 ms fade in.
 4. The cut file is transcribed again: Whisper's text of it is its transcript (`.txt` next
    to it), so the text always matches the audio. Its checks are stored next to it
-   (`<name>.check.json`, with the file's hash).
+   (`<name>.check.json`, with the file's hash, and the transcript's: where it came from,
+   and its digest as the engine reads it, so that `cast check` sees an edit).
 5. `--as-is` keeps the file whole: it is refused unless its last 20 ms are under -35 dB (a
    reference cut in the middle of a word is refused) and it ends on a sentence (below). It still
    writes a new file (one channel, float WAV) and a new transcript: a reference that existed
    before is then a new reference, and every line made with it is made again.
+
+**A transcript you know** (a corpus that ships its sentences, a text you had read aloud):
+give it with `--text "..."` or `--text-file F` (UTF-8). Whisper's text is then not written;
+yours is checked against what is heard, the same comparison as for a take, with its
+threshold (0.9, `src/fullcast/quality/text_check.py`):
+
+- It must end on a sentence end of the project's language, its own final punctuation
+  (refused before any work otherwise, `text_no_sentence_end`).
+- The text is the window's: the window (`--from`/`--to`, or the whole file with `--as-is`)
+  is cut on silence alone, from its first word to its last, one cut only. A text that does
+  not match the words heard in the cut is refused (`text_mismatch`), with both texts in the
+  details: correct the text, or the window so that it holds this text and only it. Whisper
+  mishearing words (two of four letters or more) refuses a right text too: give a window
+  where it is heard well, or another recording.
+- A text that matches is written as given, its spelling and punctuation yours; the record
+  says it was given and verified (`"transcript": {"source": "given", "verified_score": ...}`),
+  not heard.
+- A `.txt` of the same name next to the recording is never taken silently: the add, run
+  without a text, writes Whisper's and says that the file is there and how to give it.
+- Not for a timbre-only voice (no transcript).
 
 **Whether a reference ends on a sentence** is decided from the audio and the words, never
 from a punctuation mark of Whisper's alone: Whisper may write a clean clip with no

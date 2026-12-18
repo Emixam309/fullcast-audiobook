@@ -50,7 +50,9 @@ from typing import Any
 
 from fullcast.languages import get_language
 from fullcast.languages.base import Language
+from fullcast.quality.text_check import text_verdict
 from fullcast.quality.transcript import Word
+from fullcast.quality.verdict import THRESHOLD
 from fullcast.spoilers import FullcastError, Label, atomic_write_text, volume_number
 from fullcast.worker.protocol import LEVEL_FRAME
 
@@ -542,6 +544,8 @@ class AddResult:
     errors: list[Finding] = field(default_factory=list)
     warnings: list[Finding] = field(default_factory=list)
     replaced: bool = False
+    # the transcript given (``text`` of add_reference) and verified, rather than heard
+    given: bool = False
     # copies of the files replaced (``<name>.old``, relative paths) that the add could not
     # remove: the next add of this reference is refused until they are removed by hand
     leftovers: list[str] = field(default_factory=list)
@@ -574,6 +578,27 @@ def file_sha(path: Path) -> str:
         while block := handle.read(1 << 20):
             digest.update(block)
     return digest.hexdigest()
+
+
+def transcript_sha(text: str) -> str:
+    """The digest of a transcript as the plan reads it (``utf-8-sig``, stripped): an editor's
+    final newline or byte order mark changes nothing the engine reads."""
+    return hashlib.sha256(text.lstrip("﻿").strip().encode("utf-8")).hexdigest()
+
+
+def given_text(text: str, language: Language) -> str:
+    """A transcript given by the owner, stripped; refused before any work when it is empty
+    or does not end on a sentence end of ``language`` (its own final punctuation)."""
+    text = text.lstrip("﻿").strip()
+    if not text:
+        raise PrepareError("the text given is empty", codes=["text_empty"])
+    if not ends_sentence(text, language):
+        raise PrepareError(
+            "the text given does not end on a sentence end of the project's language: end it "
+            "with its final punctuation (a full stop, a question or exclamation mark)",
+            codes=["text_no_sentence_end"],
+        )
+    return text
 
 
 def default_session() -> SessionFactory:
@@ -642,6 +667,7 @@ def add_reference(
     volume: str | None = None,
     target: str | None = None,
     session: SessionFactory | None = None,
+    text: str | None = None,
 ) -> AddResult:
     """Make the reference ``key`` of ``voice`` from ``audio`` and write it in cast.json.
 
@@ -650,7 +676,15 @@ def add_reference(
     the longest when a window is given); ``whole`` keeps the file as it is and refuses it unless it
     ends on such a point. The cut file is transcribed again: its words are its transcript
     (``.txt`` next to it), and its checks (``final_findings``) are stored next to it
-    (``.check.json``).
+    (``.check.json``, with the digest of the transcript written: ``cast check`` sees an
+    edit of it).
+
+    ``text``: the transcript, known to the owner. It must end on a sentence end (checked
+    before any work); the window is then cut on silence alone, from its first word to its
+    last (the text is the window's: choose ``start``-``end`` or ``whole`` to hold it and
+    only it), and the words heard in the cut are compared with it as a take's are
+    (``quality.text_check.text_verdict``, threshold 0.9): a text that does not match is
+    refused with both texts in the details; one that matches is written as given.
 
     What holds when it fails. A refusal, or a failure before the files are written, changes
     nothing: cast.json is checked before any work, and an add never starts while a copy
@@ -708,6 +742,12 @@ def add_reference(
         raise PrepareError("this voice borrows another one (same_as): add the reference there")
     timbre_only = bool(known and known.timbre_only)
     language = get_language(project.language)
+    owner_text = None if text is None else given_text(text, language)
+    if owner_text is not None and timbre_only:
+        raise PrepareError(
+            "a timbre-only voice has no transcript: add its reference without a text",
+            codes=["text_timbre_only"],
+        )
     if target is not None:
         relative = target
     elif volume is None:
@@ -768,9 +808,10 @@ def add_reference(
             refused: list[list[Finding]] = []
             first_heard = ""
             ends_refused: set[int] = set()
-            for rank in range(1 if whole else MAX_TRIES):
+            # a text given is the window's: one cut only, on silence
+            for rank in range(1 if whole or owner_text is not None else MAX_TRIES):
                 cut = choose_cut(heard.words, levels, language, longest=given, whole=whole,
-                                 timbre_only=timbre_only, rank=rank)  # fmt: skip
+                                 timbre_only=timbre_only, rank=rank, text=owner_text)  # fmt: skip
                 if cut.refusals:
                     if rank == 0:
                         raise _refused(cut.refusals, {"heard": heard.text.strip()}, project,
@@ -802,10 +843,28 @@ def add_reference(
                 whisper_text = re.sub(r"\s+", " ", said.text).strip() or words_text(
                     said.words, language
                 )
-                errors, warnings = final_findings(
-                    said.words, _levels(made), language, expected_last=last,
-                    halves_distance=distance, timbre_only=timbre_only, text=whisper_text,
-                )  # fmt: skip
+                score = None
+                if owner_text is None:
+                    errors, warnings = final_findings(
+                        said.words, _levels(made), language, expected_last=last,
+                        halves_distance=distance, timbre_only=timbre_only, text=whisper_text,
+                    )  # fmt: skip
+                else:  # the owner's text, checked against the words heard as a take's
+                    errors, warnings = final_findings(
+                        said.words, _levels(made), language, expected_last=None,
+                        halves_distance=distance, text=owner_text, given=True,
+                    )  # fmt: skip
+                    verdict = text_verdict([owner_text], said, language)
+                    score = verdict.score
+                    if not verdict.accepted:
+                        errors.append(Finding(
+                            "text_mismatch",
+                            f"the text given does not match the words heard in the reference "
+                            f"(score {score:.2f}, under {THRESHOLD:.2f}; "
+                            f"{', '.join(verdict.codes) or 'text_mismatch'}): both texts are "
+                            "in the details; correct the text, or the window (--from, --to) "
+                            "so that it holds this text and only it",
+                        ))  # fmt: skip
                 if not errors:
                     break
                 # a window refused: the next candidate with another end is tried
@@ -815,8 +874,15 @@ def add_reference(
                 ends_refused.add(cut.last)
         if errors:  # every window tried was refused: the first one's reasons are told
             details = {"heard": first_heard, "windows tried": len(refused)}
+            if owner_text is not None:
+                details = {"text given": owner_text, **details}
             raise _refused(refused[0], details, project, volume)
-        text = None if timbre_only else with_full_stop(whisper_text, language)
+        if timbre_only:
+            text = None
+        elif owner_text is not None:
+            text = owner_text  # its spelling and punctuation are the owner's
+        else:
+            text = with_full_stop(whisper_text, language)
         replaced = final.exists() or (
             previous is not None
             and not same_file(root, previous, relative)
@@ -835,6 +901,13 @@ def add_reference(
             "errors": [],
             "warnings": [{"code": w.code, "message": w.message} for w in warnings],
         }
+        if text is not None:
+            # given and verified against the words heard, or heard: cast check compares the
+            # digest with the .txt (edited by hand since?)
+            record["transcript"] = {"source": "heard", "sha256": transcript_sha(text)}
+            if owner_text is not None:
+                record["transcript"] = {"source": "given", "verified_score": round(score, 3),
+                                        "sha256": transcript_sha(text)}  # fmt: skip
 
         def write(data: dict[str, Any]) -> None:
             voice_entry(data, voice, volume).setdefault("refs", {})[key] = relative
@@ -915,7 +988,8 @@ def add_reference(
             except OSError:
                 leftovers.append(aside.relative_to(root).as_posix())
         return AddResult(final, text, made.seconds, source_start, source_end, errors,
-                         warnings, replaced, leftovers)  # fmt: skip
+                         warnings, replaced, given=owner_text is not None,
+                         leftovers=leftovers)  # fmt: skip
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

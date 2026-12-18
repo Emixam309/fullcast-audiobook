@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fullcast.casting.prepare import Finding, ends_sentence, file_sha, reference_record
+from fullcast.casting.prepare import (
+    Finding,
+    ends_sentence,
+    file_sha,
+    reference_record,
+    transcript_sha,
+)
 from fullcast.languages import get_language
 
 
@@ -74,6 +80,18 @@ def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> l
             for item in record.get("warnings", []):
                 add("warning", item.get("code", "warning"), item.get("message", ""))
         transcript = path.with_suffix(".txt")
+        checked = (record or {}).get("transcript")
+        if not timbre_only and transcript.is_file() and isinstance(checked, dict):
+            # a record written before transcripts were recorded has no digest: no warning
+            text = transcript.read_text(encoding="utf-8-sig")
+            if checked.get("sha256") not in (None, transcript_sha(text)):
+                command = verify_command(project, cast, voice, key, path)
+                add("warning", "transcript_changed_since_add",
+                    "the transcript changed since fullcast cast add checked it against the "
+                    "audio (edited by hand?): verify it again, which compares it with the "
+                    f"words heard and writes it as it is if they match: `{command}`, run "
+                    "from the project folder (the reference is then a new one: listen to it "
+                    "and approve its voice again)")  # fmt: skip
         if not timbre_only and transcript.is_file():
             text = transcript.read_text(encoding="utf-8-sig").strip()
             if text and not ends_sentence(text, language):
@@ -139,6 +157,35 @@ def approval_findings(annotations: Iterable[Any], cast: Any) -> list[RefFinding]
             f"seen; listen, then record the approval with `{command}`",
         )))  # fmt: skip
     return out
+
+
+def verify_command(project: Any, cast: Any, voice: str, key: str, path: Path) -> str:
+    """The ``cast add`` that checks a reference's own transcript against its own audio and
+    writes it back in place: the file kept whole, at its path, in the part (shared, or the
+    volume's block) that names it."""
+    from fullcast.casting.cast import CAST_FILE
+    from fullcast.casting.cast_edit import _block_name
+
+    shown = spoilers_path(project, path)
+    text = shown[: -len(path.suffix)] + ".txt" if path.suffix else shown + ".txt"
+    in_block = False
+    if cast.volume:
+        try:
+            raw = json.loads((Path(project.root) / CAST_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        block = _block_name(raw, cast.volume)
+        refs = raw.get("volumes", {}).get(block, {}).get(voice, {}).get("refs", {})
+        in_block = block is not None and key in refs
+
+    def quoted(value: str) -> str:
+        return f'"{value}"' if any(c.isspace() for c in value) else value
+
+    parts = ["fullcast cast add", quoted(voice), quoted(key), quoted(shown), "--as-is",
+             "--file", quoted(shown), "--text-file", quoted(text)]  # fmt: skip
+    if in_block:
+        parts += ["--volume", cast.volume]
+    return " ".join(parts)
 
 
 def spoilers_path(project: Any, path: Path) -> str:
