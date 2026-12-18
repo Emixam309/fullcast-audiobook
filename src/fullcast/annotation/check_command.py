@@ -67,6 +67,13 @@ def render(project: Project, report: Report) -> list[str]:
                 count=len(beyond),
             )
         )
+    if report.references is not None and any(report.references):
+        # counts only: the voices and files are listed by cast check, redacted there
+        problems, warnings = report.references
+        lines.append(
+            f"{report.volume}: the references of the volume have {problems} problem(s) and "
+            f"{warnings} warning(s) in `fullcast cast check {report.volume}`: read them there"
+        )
     lines += [f"note: {note}" for note in report.skipped]
     return lines
 
