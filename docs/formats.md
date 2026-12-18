@@ -13,12 +13,18 @@ Files of one volume (`vol03`, chapter `07`):
 | `annotations/vol03/07_decisions.tsv` | the annotator | who speaks each segment and how |
 | `annotations/vol03/07.json` | `fullcast annotate apply` (never by hand) | the final annotation |
 | `annotations/vol03/07_review.tsv` | reviewers | proposed changes, accepted or not |
+| `annotations/vol03/07_summary.md`, `annotations/vol03/volume_summary.md` | the plugin's agents (no command) | a summary of the chapter, of the volume |
+| `annotations/vol03/07_review_notes.md`, `annotations/vol03/volume_review.md` | the plugin's agents (no command) | the reviewers' notes on the chapter, on the volume |
+| `source/vol03/07_<lang>.txt` or `source/vol03/<lang>.txt` | you, optional | a comparison text: the original or another translation (plain UTF-8), per chapter or for the volume, read by the reviewing agents; the EPUB files of `source/` are the books imported |
 | `characters.json`, `cast.json`, `nuances.tsv` | you | who speaks, which recordings carry each voice: see [casting](casting.md) |
 | `lexicon.tsv` | you | respellings for the voice, applied just before synthesis: see [checks](checks.md) |
 | `checks_accepted.tsv` | you | warnings of `fullcast check` you have settled: see [checks](checks.md) |
 | `build/chapters/vol03/07.wav`, `07.timeline.json` | `fullcast assemble` | the chapter, and where each take is in it (section 9) |
 | `build/relisten/vol03/07/` | `fullcast assemble` | short extracts to hear again (section 10) |
 | `build/audit/vol03.json` | `fullcast audit` | words said wrong across the volume (section 11) |
+| `covers/vol03.jpg` (or `.jpeg`, `.png`) | you, optional | the volume's cover, put in its m4b (section 12) |
+| `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
+| `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
 
 ## 1. Chapter text (`text/<vol>/CC.txt`)
 
@@ -453,3 +459,30 @@ front of a line, when the language gives them (French does);
 otherwise digits heard for words are warnings that never weigh. `--retake` asks a retake of
 every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
 (the audit is incomplete), 0 otherwise.
+
+## 12. The book (`build/m4b/<vol>.m4b`) and its cover (`covers/<vol>.jpg`)
+
+`fullcast produce` puts every chapter of a volume into one m4b: mono AAC at 96 kbit/s, the
+whole book brought to -16 LUFS (integrated) with its peaks kept under -1.5 dB, two seconds of
+silence between chapters. It is encoded in the engine image, which has ffmpeg, without the
+GPU. A chapter is taken only if its audio and timeline match (section 9) and it holds the
+takes of the current plan, in order; a volume with a chapter missing is never encoded.
+
+- **Chapters**: one per annotated chapter, at the place its timeline gives, titled by its
+  kept section of `text/<vol>/chapters.toml` (the section whose `file` is the chapter's
+  text), or `Chapter 7` without one.
+- **Tags**: `title` (`book_title` of `chapters.toml`, or `<title> - vol03` from
+  `project.toml`), `album` (the work's title), `artist` and `album_artist` (its author),
+  `genre` (`Audiobook`), `track` (the volume number), and the audio track's language (ISO
+  639-2, `fra` for `fr`).
+- **Cover**: optional, one per volume: `covers/<vol>.jpg`, `.jpeg` or `.png` at the project
+  root (the first found, in that order). A JPEG is put in as it is, any other picture made a
+  JPEG. Without one the book is made without a cover and `produce` says where to put it.
+  New projects keep `covers/` out of git, like `voices/` and `source/`: cover art is not
+  yours to publish.
+
+An earlier `build/m4b/<vol>.m4b` is moved to `build/m4b/archive/<vol>.<date-time>.m4b`
+(the date and time it was last written) before the new one takes its place; with
+`[project] output_dir`, the copy there, `<output_dir>/<title> - <vol>.m4b`, is archived the
+same way in `<output_dir>/archive/`. Nothing is ever overwritten. A book made again with the
+same bytes as the one in place leaves it untouched, and nothing is archived.

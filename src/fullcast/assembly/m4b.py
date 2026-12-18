@@ -1,0 +1,241 @@
+"""A volume as one m4b: what is encoded (chapters, times, tags, cover), and where it goes.
+
+::
+
+    covers/<vol>.jpg (or .jpeg, .png)   the volume's cover, optional (docs/formats.md)
+    build/m4b/<vol>.m4b                 the book
+    build/m4b/archive/                  every earlier book of the volume, never overwritten
+    <output_dir>/<title> - <vol>.m4b    the copy in the library ([project] output_dir)
+    <output_dir>/archive/               earlier copies, never overwritten
+
+The encoding itself runs in the worker (``worker.m4b_encode``: ffmpeg exists only in the
+engine image), without the GPU. Here, on the host: the chapters are read with
+``read_chapter`` only (an audio and timeline that do not match are refused) and must hold the
+takes of the current plan, in order: a chapter assembled from other takes is refused, and so
+is a volume with a chapter missing. Chapter ``n`` starts after the chapters before it and
+``GAP_SECONDS`` of silence after each.
+
+Tags: ``title`` (``book_title`` of ``text/<vol>/chapters.toml``, else "<work> - <vol>"),
+``album`` (the work), ``artist`` and ``album_artist`` (its author), ``genre``, ``track`` (the
+volume number). Chapter titles come from the kept sections of ``chapters.toml`` (the section
+whose file is the chapter's text), else "Chapter <n>". Titles are story text: they travel
+only into the book and the worker's work folder under ``build/private/``.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tomllib
+from collections.abc import Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter
+from fullcast.engine.take import Plan
+from fullcast.worker.protocol import ChapterMark, EncodeItem, MetaTag
+
+M4B_DIR = Path("build") / "m4b"
+COVERS_DIR = Path("covers")
+COVER_SUFFIXES = (".jpg", ".jpeg", ".png")
+ARCHIVE_DIR = "archive"
+GAP_SECONDS = 2.0  # silence between two chapters, as the tool replaced had
+LOUDNESS_LUFS = -16.0  # the book's integrated loudness: the level of commercial audiobooks
+PEAK_DB = -1.5  # its highest peak
+BITRATE_K = 96  # mono AAC
+GENRE = "Audiobook"
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+# ISO 639-2/T code of each language the engine speaks (the audio track's language).
+ISO_639_2 = {
+    "ar": "ara", "my": "mya", "zh": "zho", "da": "dan", "nl": "nld", "en": "eng", "fi": "fin",
+    "fr": "fra", "de": "deu", "el": "ell", "he": "heb", "hi": "hin", "id": "ind", "it": "ita",
+    "ja": "jpn", "km": "khm", "ko": "kor", "lo": "lao", "ms": "msa", "no": "nor", "pl": "pol",
+    "pt": "por", "ru": "rus", "es": "spa", "sw": "swa", "sv": "swe", "tl": "tgl", "th": "tha",
+    "tr": "tur", "vi": "vie",
+}  # fmt: skip
+
+
+def book_path(project: Any, volume: str) -> Path:
+    return Path(project.root) / M4B_DIR / f"{volume}.m4b"
+
+
+def part_path(project: Any, volume: str) -> Path:
+    return Path(project.root) / M4B_DIR / f"{volume}.m4b.part"
+
+
+def find_cover(project: Any, volume: str) -> Path | None:
+    """``covers/<vol>.jpg``, ``.jpeg`` or ``.png``; None when the volume has none."""
+    for suffix in COVER_SUFFIXES:
+        path = Path(project.root) / COVERS_DIR / f"{volume}{suffix}"
+        if path.is_file():
+            return path
+    return None
+
+
+def _chapters_file(project: Any, volume: str) -> dict[str, Any]:
+    path = Path(project.text_dir) / volume / "chapters.toml"
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def chapter_titles(project: Any, volume: str, chapters: Sequence[str]) -> dict[str, str]:
+    """Each chapter's title: its kept section in chapters.toml, else "Chapter <n>"."""
+    sections = _chapters_file(project, volume).get("section", [])
+    by_file = {}
+    for section in sections if isinstance(sections, list) else []:
+        if isinstance(section, dict) and section.get("kept") and section.get("file"):
+            title = str(section.get("title", "")).strip()
+            if title:
+                by_file[str(section["file"])] = title
+    out = {}
+    for chapter in chapters:
+        fallback = f"Chapter {int(chapter)}" if chapter.isdigit() else f"Chapter {chapter}"
+        out[chapter] = by_file.get(f"{chapter}.txt", fallback)
+    return out
+
+
+def book_tags(project: Any, volume: str) -> tuple[MetaTag, ...]:
+    book_title = str(_chapters_file(project, volume).get("book_title", "")).strip()
+    tags = [
+        MetaTag("title", book_title or f"{project.title} - {volume}"),
+        MetaTag("album", project.title),
+        MetaTag("genre", GENRE),
+    ]
+    if project.author:
+        tags += [MetaTag("artist", project.author), MetaTag("album_artist", project.author)]
+    number = spoilers.volume_number(volume)
+    if number is not None:
+        tags.append(MetaTag("track", str(number)))
+    return tuple(tags)
+
+
+def chapter_seconds(project: Any, volume: str, chapter: str) -> float:
+    timeline = read_chapter(chapter_path(Path(project.root), volume, chapter), project)
+    return timeline.samples / timeline.rate if timeline.rate else 0.0
+
+
+def _relative(project: Any, path: Path) -> str:
+    try:
+        return path.relative_to(project.root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def book_item(project: Any, volume: str, plans: Sequence[Plan]) -> EncodeItem:
+    """What the worker encodes for ``volume``: every chapter of ``plans`` (the whole volume),
+    each checked against its plan (module docstring)."""
+    root = Path(project.root)
+    titles = chapter_titles(project, volume, [p.chapter for p in plans])
+    marks: list[ChapterMark] = []
+    inputs: list[str] = []
+    start = 0.0
+    for index, plan in enumerate(plans):
+        audio = chapter_path(root, volume, plan.chapter)
+        timeline = read_chapter(audio, project)  # refuses an audio and timeline apart
+        if [e.key for e in timeline.takes] != [t.key for t in plan]:
+            raise AssemblyError(
+                "{where}: the chapter is not assembled from the current takes; assemble it "
+                "again", project=project, volume=volume, where=Path(volume) / plan.chapter,
+            )  # fmt: skip
+        if index:
+            start += GAP_SECONDS
+        seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
+        marks.append(ChapterMark(titles[plan.chapter], round(start * 1000),
+                                 round((start + seconds) * 1000)))  # fmt: skip
+        start += seconds
+        inputs.append(str(audio))
+    cover = find_cover(project, volume)
+    return EncodeItem(
+        id=volume,
+        inputs=tuple(inputs),
+        output=_relative(project, part_path(project, volume)),
+        work=(Path("build") / "private" / "tmp" / f"m4b-{volume}").as_posix(),
+        chapters=tuple(marks),
+        tags=book_tags(project, volume),
+        cover=None if cover is None else _relative(project, cover),
+        language=ISO_639_2.get(project.language, ""),
+        gap=GAP_SECONDS,
+        loudness=LOUDNESS_LUFS,
+        peak=PEAK_DB,
+        bitrate_k=BITRATE_K,
+    )
+
+
+def archive(path: Path) -> Path | None:
+    """Move ``path`` into ``archive/`` next to it, named after its modification time; a
+    name already taken gets a number. None when there is nothing to archive."""
+    if not path.exists():
+        return None
+    stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y%m%d-%H%M%S")
+    folder = path.parent / ARCHIVE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{path.stem}.{stamp}{path.suffix}"
+    number = 2
+    while target.exists():
+        target = folder / f"{path.stem}.{stamp}-{number}{path.suffix}"
+        number += 1
+    os.replace(path, target)
+    return target
+
+
+def same_content(a: Path, b: Path) -> bool:
+    """Whether two files hold the same bytes (read by blocks; sizes first)."""
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with a.open("rb") as one, b.open("rb") as two:
+            while True:
+                block = one.read(1 << 20)
+                if block != two.read(1 << 20):
+                    return False
+                if not block:
+                    return True
+    except OSError:
+        return False
+
+
+def install(part: Path, final: Path) -> Path | None:
+    """Put the finished ``part`` at ``final``, the book there before archived first. A book
+    the same as the one in place is not archived: the one in place stays, untouched."""
+    if final.exists() and same_content(part, final):
+        part.unlink()
+        return None
+    archived = archive(final)
+    os.replace(part, final)
+    return archived
+
+
+def safe_name(text: str) -> str:
+    """``text`` usable as a file name on any system."""
+    return re.sub(r"\s+", " ", _UNSAFE.sub(" ", text)).strip(" .") or "book"
+
+
+def library_path(project: Any, volume: str) -> Path | None:
+    if project.output_dir is None:
+        return None
+    return Path(project.output_dir) / f"{safe_name(project.title)} - {volume}.m4b"
+
+
+def copy_to_library(project: Any, volume: str, book: Path) -> tuple[Path, Path | None]:
+    """Copy ``book`` to the library (``output_dir``): written whole under another name, then
+    the copy there before archived and the new one put in its place."""
+    dest = library_path(project, volume)
+    if dest is None:
+        raise AssemblyError("no output_dir in project.toml", project=project)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and same_content(book, dest):
+        return dest, None  # already there: nothing copied, nothing archived
+    part = dest.with_name(dest.name + ".part")
+    try:
+        shutil.copyfile(book, part)
+        archived = install(part, dest)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    return dest, archived

@@ -97,7 +97,7 @@ def _run(args: argparse.Namespace) -> int:
         every = None
     else:
         plans = every = plan_volume(project, args.volume, rehash=args.rehash)
-    language_rate = _rate(project)
+    language_rate = speech_rate(project)
     found = summary(project, plans, language_rate)
     steps = ", ".join(f"{count}: {n}" for count, n in found["steps"].items()) or "none"
     print(
@@ -126,7 +126,8 @@ def _same_chapter(name: str, asked: str) -> bool:
     return name == asked or (asked.isdigit() and int(name) == int(asked))
 
 
-def _rate(project: Project) -> float:
+def speech_rate(project: Project) -> float:
+    """Characters spoken per second of audio in the project's language (for estimates)."""
     from fullcast.languages import get_language
 
     return get_language(project.language).max_chunk_chars / TAKE_SECONDS

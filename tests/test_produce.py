@@ -1,0 +1,620 @@
+"""fullcast produce on a fake engine image: the whole chain, resuming, and nothing twice."""
+
+import json
+
+import pytest
+
+from check_builder import Chapter, clean_chapter, french_project
+from fullcast import cli, produce
+from fullcast.assembly import m4b
+from fullcast.engine import cache
+from fullcast.engine.commands import plan_volume
+from fullcast.engine.retakes import Retakes
+from fullcast.events import read_events, read_status, write_control
+from fullcast.project import Project
+from fullcast.session import StopRequested
+from test_generate import Engine
+from test_session import alive
+
+STORY = ("Odile", "Hugues", "Bastien", "ravie", "Asseyez")
+
+
+def with_library(project, library):
+    config = project.config_path
+    text = config.read_text(encoding="utf-8").replace(
+        '# output_dir = "../library"', f'output_dir = "{library.as_posix()}"'
+    )
+    config.write_text(text, encoding="utf-8")
+    return Project.load(project.root)
+
+
+@pytest.fixture
+def work(tmp_path):
+    project = french_project(tmp_path)
+    clean_chapter().write(project, "vol01", "01")
+    clean_chapter("Le vent tomba.").write(project, "vol01", "02")
+    return with_library(project, tmp_path / "library")
+
+
+@pytest.fixture
+def engine(work, tmp_path):
+    return Engine(work, tmp_path)
+
+
+def run(work, engine, lines=None, **options):
+    lines = [] if lines is None else lines
+    return produce.produce(work, "vol01", produce.Options(**options), session=engine.session,
+                           out=lines.append, sleep=lambda s: None)  # fmt: skip
+
+
+def ran(outcome):
+    return [s.name for s in outcome.steps if s.ran]
+
+
+def kinds(project):
+    return [e["kind"] for e in read_events(project)]
+
+
+def book(project):
+    return json.loads(m4b.book_path(project, "vol01").read_text(encoding="utf-8"))
+
+
+# -- the whole chain -----------------------------------------------------------------------
+
+
+def test_a_two_chapter_volume_goes_to_the_m4b(work, engine, tmp_path):
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome) == list(produce.STEPS)
+    assert all(cache.is_made(work.root, t.key) for p in plan_volume(work, "vol01") for t in p)
+    made = book(work)
+    assert [c["title"] for c in made["chapters"]] == ["Chapter 1", "Chapter 2"]
+    first = m4b.chapter_seconds(work, "vol01", "01")
+    assert made["chapters"][1]["start_ms"] == round((first + m4b.GAP_SECONDS) * 1000)
+    tags = {t["key"]: t["value"] for t in made["tags"]}
+    assert tags["album"] == "Oeuvre" and made["language"] == "fra" and made["cover"] is None
+    library = tmp_path / "library" / "Oeuvre - vol01.m4b"
+    assert library.read_bytes() == m4b.book_path(work, "vol01").read_bytes()
+    text = "\n".join(lines)
+    assert "no cover" in text and "covers/vol01" in text
+    assert "0 take(s) kept below the threshold" in text
+    # one worker from generation to the retake pass, another one for the encoding
+    assert len(engine.read("launches.jsonl")) == 2
+    assert engine.harness.lock_is_free()
+    assert read_status(work).state == "finished"
+
+
+def test_a_finished_volume_runs_nothing_again(work, engine):
+    run(work, engine)
+    launches = len(engine.read("launches.jsonl"))
+    events = kinds(work).count("session_start")
+    stamps = {
+        p: p.stat().st_mtime_ns
+        for p in (work.root / "build").rglob("*")
+        if p.is_file()
+        and "produce" not in p.parts
+        and p.suffix != ".jsonl"
+        and p.name != "status.json"
+    }
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome) == []
+    assert len(engine.read("launches.jsonl")) == launches
+    assert kinds(work).count("session_start") == events  # no session, no container
+    assert all(p.stat().st_mtime_ns == t for p, t in stamps.items())
+    assert sum("skipped (inputs unchanged)" in line for line in lines) == len(produce.STEPS)
+
+
+def test_the_gpu_is_free_and_no_worker_alive_from_the_assembly_on(work, engine, monkeypatch):
+    seen = []
+    assemble = produce.RUNNERS["assemble"]
+
+    def watch(ctx):
+        seen.append(engine.harness.lock_is_free())
+        seen.append(not any(alive(launch["pid"]) for launch in engine.read("launches.jsonl")))
+        assemble(ctx)
+
+    monkeypatch.setitem(produce.RUNNERS, "assemble", watch)
+    run(work, engine)
+    assert seen == [True, True]
+
+
+def test_the_status_names_the_produce_step_during_generation(work, engine, monkeypatch):
+    from fullcast.engine import generate as module
+
+    seen = []
+    record = module.record_take
+
+    def look(*args, **kwargs):
+        seen.append(read_status(work).step)
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(module, "record_take", look)
+    run(work, engine)
+    assert seen and all(step == "produce.generate:synthesize" for step in seen)
+
+
+# -- resuming ------------------------------------------------------------------------------
+
+
+class Boom(Exception):
+    pass
+
+
+@pytest.mark.parametrize("step", produce.STEPS)
+def test_an_error_at_any_step_resumes_from_that_step(work, engine, monkeypatch, step):
+    original = produce.RUNNERS[step]
+
+    def fail(ctx):
+        raise Boom
+
+    monkeypatch.setitem(produce.RUNNERS, step, fail)
+    progress = produce.Progress()
+    with pytest.raises(Boom):
+        produce.produce(work, "vol01", session=engine.session, out=lambda s: None,
+                        progress=progress)  # fmt: skip
+    assert progress.step == step
+    monkeypatch.setitem(produce.RUNNERS, step, original)
+    outcome = run(work, engine)
+    index = produce.STEPS.index(step)
+    assert ran(outcome) == list(produce.STEPS[index:])
+    assert m4b.book_path(work, "vol01").is_file()
+
+
+@pytest.mark.parametrize("step", produce.STEPS)
+def test_a_stop_before_any_step_resumes_from_that_step(work, engine, monkeypatch, step):
+    original = produce.RUNNERS[step]
+    index = produce.STEPS.index(step)
+    if index:
+        before = produce.RUNNERS[produce.STEPS[index - 1]]
+
+        def then_stop(ctx):
+            before(ctx)
+            write_control(work, "stop")
+
+        monkeypatch.setitem(produce.RUNNERS, produce.STEPS[index - 1], then_stop)
+    else:
+        monkeypatch.setattr(produce, "_clear_leftover_stop", lambda ctx: None)
+        write_control(work, "stop")
+    with pytest.raises(StopRequested):
+        run(work, engine)
+    monkeypatch.undo()
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome) == list(produce.STEPS[index:])
+    assert any("stop left" in line for line in lines)  # the old stop is cleared, and said
+    assert produce.RUNNERS[step] is original
+
+
+def test_a_crash_during_generation_resumes_without_making_a_take_twice(work, engine):
+    engine.set(die_after=3)
+    with pytest.raises(Exception):  # noqa: B017 - the worker's crash, whatever its class
+        run(work, engine)
+    first = [g["text"] for g in engine.read("generated.jsonl")]
+    engine.set()
+    outcome = run(work, engine)
+    assert ran(outcome) == list(produce.STEPS[produce.STEPS.index("generate") :])
+    second = [g["text"] for g in engine.read("generated.jsonl")][len(first) :]
+    made_first = {g["text"] for g in engine.read("generated.jsonl")[:3]}
+    assert not made_first & set(second)
+
+
+# -- the retake pass -----------------------------------------------------------------------
+
+
+def wrong_line(work):
+    """A line whose end is swallowed when heard ("Je" for "Je suis arrivé."): a retake."""
+    return next(t for p in plan_volume(work, "vol01") for t in p if "arriv" in t.text)
+
+
+HEARD = "Je"
+
+
+def test_one_retake_pass_then_nothing_more(work, engine):
+    # only this line has word times: the others are not audited
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    lines = []
+    run(work, engine, lines)
+    retakes = Retakes.path_for(work, "vol01")
+    assert json.loads(retakes.read_text(encoding="utf-8"))["retakes"] == {line.line_key: 1}
+    assert len(engine.read("launches.jsonl")) == 2  # generation and its retakes in one worker
+    text = "\n".join(lines)
+    assert "1 line(s) asked again" in text and "1 line(s) still found wrong" in text
+    before = retakes.read_bytes()
+    generated = len(engine.read("generated.jsonl"))
+    again = run(work, engine)
+    assert ran(again) == []
+    assert retakes.read_bytes() == before
+    assert len(engine.read("generated.jsonl")) == generated
+
+
+def test_a_stop_between_the_retake_request_and_its_takes_asks_nothing_twice(
+    work, engine, monkeypatch
+):
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+
+    def stop_at_once(*args, **kwargs):
+        raise StopRequested("stopped")
+
+    monkeypatch.setattr(produce, "_make_retakes", stop_at_once)
+    with pytest.raises(StopRequested):
+        run(work, engine)
+    monkeypatch.undo()
+    run(work, engine)
+    retakes = json.loads(Retakes.path_for(work, "vol01").read_text(encoding="utf-8"))
+    assert retakes["retakes"] == {line.line_key: 1}
+    assert all(cache.is_made(work.root, t.key) for p in plan_volume(work, "vol01") for t in p)
+
+
+# -- options -------------------------------------------------------------------------------
+
+
+def test_until_stops_after_its_step_and_the_next_run_goes_on(work, engine):
+    outcome = run(work, engine, until="generate")
+    assert ran(outcome) == ["check", "plan", "generate"]
+    assert not m4b.book_path(work, "vol01").exists()
+    assert ran(run(work, engine)) == list(produce.STEPS[3:])
+
+
+def test_some_chapters_only_never_make_a_book_nor_record_anything(work, engine):
+    lines = []
+    outcome = run(work, engine, lines, chapters=("1",))
+    assert ran(outcome) == ["check", "plan", "generate", "audit", "retakes", "assemble",
+                            "relisten"]  # fmt: skip
+    assert not m4b.book_path(work, "vol01").exists()
+    assert (work.root / "build/chapters/vol01/01.wav").is_file()
+    assert not (work.root / "build/chapters/vol01/02.wav").exists()
+    assert "the m4b needs the whole volume" in "\n".join(lines)
+    assert ran(run(work, engine)) == list(produce.STEPS)  # nothing recorded
+
+
+def test_some_voices_only_stop_before_the_assembly(work, engine):
+    outcome = run(work, engine, voices=("Hugues",))
+    assert ran(outcome) == ["check", "plan", "generate", "audit", "retakes"]
+    generated = {g["text"] for g in engine.read("generated.jsonl")}
+    hugues = {t.text for p in plan_volume(work, "vol01") for t in p if t.voice == "Hugues"}
+    assert generated == hugues
+
+
+def test_a_retake_asked_by_id_is_made_once(work, engine):
+    run(work, engine)
+    plan = plan_volume(work, "vol01")[0]
+    take = next(t for t in plan if t.voice == "Odile")
+    segment = take.segment_ids[0]
+    generated = len(engine.read("generated.jsonl"))
+    outcome = run(work, engine, retakes=(f"01/{segment}",))
+    assert "generate" in ran(outcome) and "m4b" in ran(outcome)
+    assert len(engine.read("generated.jsonl")) > generated
+    assert Retakes.load(work, "vol01").number(take.line_key) == 1
+
+
+def test_dry_run_counts_and_starts_nothing(work, engine):
+    lines = []
+    outcome = run(work, engine, lines, dry_run=True)
+    assert ran(outcome) == []
+    assert engine.read("launches.jsonl") == []
+    assert not (work.root / "build" / "produce").exists()
+    text = "\n".join(lines)
+    assert "takes to make" in text and "min of audio" in text
+    assert "would run from step check" in text
+    run(work, engine)
+    lines = []
+    run(work, engine, lines, dry_run=True)
+    assert "nothing would run" in "\n".join(lines)
+
+
+def test_dry_run_estimates_the_time_from_earlier_generations(work, engine):
+    run(work, engine, until="generate")
+    Chapter().narration("Chapitre trois").narration("Il pleuvait.").write(work, "vol01", "03")
+    lines = []
+    run(work, engine, lines, dry_run=True)
+    assert "about" in "\n".join(lines) and "of generation" in "\n".join(lines)
+
+
+# -- refusals ------------------------------------------------------------------------------
+
+
+def test_a_main_voice_not_approved_stops_at_the_check(work, engine):
+    cast = json.loads(work.root.joinpath("cast.json").read_text(encoding="utf-8"))
+    cast["voices"]["Bastien"]["approved"] = False
+    work.root.joinpath("cast.json").write_text(json.dumps(cast), encoding="utf-8")
+    progress = produce.Progress()
+    with pytest.raises(produce.ProduceError, match="check"):
+        produce.produce(work, "vol01", session=engine.session, out=lambda s: None,
+                        progress=progress)  # fmt: skip
+    assert progress.step == "check"
+    assert engine.read("launches.jsonl") == []
+
+
+def test_an_existing_book_is_archived_when_made_again(work, engine):
+    run(work, engine)
+    first = m4b.book_path(work, "vol01").read_bytes()
+    (work.root / "covers").mkdir()
+    (work.root / "covers" / "vol01.jpg").write_bytes(b"jpeg")
+    outcome = run(work, engine)
+    assert ran(outcome) == ["m4b", "copy"]
+    archived = list((work.root / "build" / "m4b" / "archive").iterdir())
+    assert [p.read_bytes() for p in archived] == [first]
+    assert len(list((work.root.parent / "library" / "archive").iterdir())) == 1
+    assert book(work)["cover"] == "covers/vol01.jpg"
+
+
+# -- the command and the spoiler boundary --------------------------------------------------
+
+
+def test_the_command_says_where_it_stopped_and_how_to_resume(work, engine, capsys, monkeypatch):
+    monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
+    cast = json.loads(work.root.joinpath("cast.json").read_text(encoding="utf-8"))
+    cast["voices"]["Bastien"]["approved"] = False
+    work.root.joinpath("cast.json").write_text(json.dumps(cast), encoding="utf-8")
+    code = cli.main(["produce", "vol01", "--until", "audit", "--project", str(work.root)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "stopped at step check" in err
+    assert f"fullcast produce vol01 --until audit --project {work.root}" in err
+
+
+def test_the_command_runs_the_chain(work, engine, capsys, monkeypatch):
+    monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
+    assert cli.main(["produce", "vol01", "--project", str(work.root)]) == 0
+    out = capsys.readouterr().out
+    assert "copy:" in out and "Oeuvre - vol01.m4b" in out
+
+
+def test_past_read_up_to_the_screen_shows_numbers_and_paths_only(tmp_path):
+    project = french_project(tmp_path, read_up_to="vol00")
+    clean_chapter().write(project, "vol01", "01")
+    project = with_library(project, tmp_path / "library")
+    engine = Engine(project, tmp_path)
+    lines = []
+    run(project, engine, lines)
+    text = "\n".join(lines)
+    assert not any(word in text for word in STORY)
+    assert m4b.book_path(project, "vol01").is_file()
+    visible = (project.root / "build" / "produce").rglob("*")
+    assert not any(word in p.read_text(encoding="utf-8") for p in visible if p.is_file()
+                   for word in STORY)  # fmt: skip
+
+
+# -- fix round 1: what each step reads -----------------------------------------------------
+
+
+def audio_stamps(project):
+    build = project.root / "build"
+    found = [p for f in ("chapters", "m4b") for p in (build / f).rglob("*") if p.is_file()]
+    return {p: p.stat().st_mtime_ns for p in found}
+
+
+def archives(project, tmp_path):
+    found = list((project.root / "build" / "m4b").rglob("archive/*"))
+    return found + list((tmp_path / "library").rglob("archive/*"))
+
+
+def test_a_root_setting_that_changes_no_sound_redoes_no_audio(work, engine, tmp_path):
+    run(work, engine)
+    stamps = audio_stamps(work)
+    library = (tmp_path / "library" / "Oeuvre - vol01.m4b").stat().st_mtime_ns
+    config = work.config_path
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        'read_up_to = "vol02"', 'read_up_to = "vol03"'), encoding="utf-8")  # fmt: skip
+    outcome = run(work, engine)
+    assert ran(outcome) == ["check", "plan"]
+    assert audio_stamps(work) == stamps and archives(work, tmp_path) == []
+    assert (tmp_path / "library" / "Oeuvre - vol01.m4b").stat().st_mtime_ns == library
+
+
+def test_one_line_changed_redoes_its_take_its_chapter_and_the_book(work, engine, tmp_path):
+    run(work, engine)
+    first = work.root / "build" / "chapters" / "vol01" / "01.wav"
+    before = first.stat().st_mtime_ns
+    generated = len(engine.read("generated.jsonl"))
+    clean_chapter("Le vent se leva.").write(work, "vol01", "02")
+    lines = []
+    outcome = run(work, engine, lines)
+    assert {"generate", "assemble", "m4b"} <= set(ran(outcome))
+    assert len(engine.read("generated.jsonl")) == generated + 1
+    assert first.stat().st_mtime_ns == before  # the other chapter's audio is left alone
+    assert "assemble: vol01/01: unchanged" in "\n".join(lines)
+    # every fake take lasts 0.5 s: the book encoded again is the same, so nothing is archived
+    assert archives(work, tmp_path) == []
+
+
+def test_a_book_made_again_the_same_is_not_archived(work, engine, tmp_path):
+    import os
+
+    run(work, engine)
+    chapter = work.root / "build" / "chapters" / "vol01" / "01.wav"
+    stamp = chapter.stat().st_mtime_ns + 10**9
+    os.utime(chapter, ns=(stamp, stamp))  # the timeline no longer matches: assembled again
+    outcome = run(work, engine)
+    assert "m4b" in ran(outcome)
+    assert archives(work, tmp_path) == []
+
+
+def test_a_deleted_extract_is_written_again(work, engine):
+    run(work, engine)
+    extract = next((work.root / "build" / "relisten" / "vol01" / "01").glob("*.wav"))
+    extract.unlink()
+    assert ran(run(work, engine)) == ["relisten"]
+    assert extract.is_file()
+
+
+def test_a_crash_in_the_middle_of_the_assembly_keeps_the_chapters_done(work, engine,
+                                                                        monkeypatch):  # fmt: skip
+    from fullcast.assembly import chapter as module
+
+    assemble = module.assemble_chapter
+    calls = []
+
+    def second_fails(plan, *args, **kwargs):
+        calls.append(plan.chapter)
+        if len(calls) == 2:
+            raise Boom
+        return assemble(plan, *args, **kwargs)
+
+    monkeypatch.setattr(module, "assemble_chapter", second_fails)
+    with pytest.raises(Boom):
+        run(work, engine)
+    monkeypatch.undo()
+    first = work.root / "build" / "chapters" / "vol01" / "01.wav"
+    before = first.stat().st_mtime_ns
+    lines = []
+    run(work, engine, lines)
+    assert first.stat().st_mtime_ns == before
+    assert "assemble: vol01/01: unchanged" in "\n".join(lines)
+    assert m4b.book_path(work, "vol01").is_file()
+
+
+def test_a_stop_between_two_chapters_resumes_at_the_second(work, engine, monkeypatch):
+    from fullcast.assembly import chapter as module
+
+    assemble = module.assemble_chapter
+
+    def then_stop(plan, *args, **kwargs):
+        result = assemble(plan, *args, **kwargs)
+        write_control(work, "stop")
+        return result
+
+    monkeypatch.setattr(module, "assemble_chapter", then_stop)
+    with pytest.raises(StopRequested):
+        run(work, engine)
+    monkeypatch.undo()
+    assert (work.root / "build" / "chapters" / "vol01" / "01.wav").is_file()
+    assert not (work.root / "build" / "chapters" / "vol01" / "02.wav").exists()
+    lines = []
+    run(work, engine, lines)
+    assert "assemble: vol01/01: unchanged" in "\n".join(lines)
+
+
+# -- fix round 1: the GPU between steps ----------------------------------------------------
+
+
+def test_the_gpu_is_free_during_the_audit(work, engine, monkeypatch):
+    seen = []
+    audit = produce.RUNNERS["audit"]
+
+    def look(ctx):
+        seen.append(engine.harness.lock_is_free())
+        audit(ctx)
+
+    monkeypatch.setitem(produce.RUNNERS, "audit", look)
+    run(work, engine)
+    assert seen == [True]
+
+
+def test_a_pause_between_steps_waits_without_the_gpu(work, engine, monkeypatch):
+    generate = produce.RUNNERS["generate"]
+
+    def then_pause(ctx):
+        generate(ctx)
+        write_control(work, "pause")
+
+    seen = []
+
+    def wait(seconds):
+        seen.append(engine.harness.lock_is_free())
+        write_control(work, "run")
+
+    monkeypatch.setitem(produce.RUNNERS, "generate", then_pause)
+    produce.produce(work, "vol01", session=engine.session, out=lambda s: None, sleep=wait)
+    assert seen == [True]
+
+
+def test_a_retake_pass_after_the_audit_takes_the_gpu_again(work, engine):
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine)
+    assert Retakes.load(work, "vol01").number(line.line_key) == 1
+    assert len(engine.read("launches.jsonl")) == 2  # the worker stayed, the GPU was retaken
+    assert kinds(work).count("gpu_acquired") == 2
+
+
+# -- fix round 1: partial runs, retakes, refusals -----------------------------------------
+
+
+def test_a_partial_run_asks_a_retake_once(work, engine):
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine, chapters=("1",))
+    run(work, engine)
+    assert Retakes.load(work, "vol01").number(line.line_key) == 1
+
+
+def test_a_partial_run_leaves_the_volume_audit_alone(work, engine):
+    run(work, engine)
+    audit = work.root / "build" / "audit" / "vol01.json"
+    before = audit.read_bytes()
+    lines = []
+    run(work, engine, lines, chapters=("1",))
+    assert audit.read_bytes() == before
+    assert "not written" in "\n".join(lines)
+
+
+def test_an_ambiguous_retake_chapter_is_refused_and_kept_in_the_resume_command(
+    work, engine, capsys, monkeypatch
+):
+    folder = work.annotations_dir / "vol01"
+    (folder / "001.json").write_bytes((folder / "01.json").read_bytes())
+    with pytest.raises(produce.ProduceError, match="2 chapters"):
+        run(work, engine, retakes=("1/0003",))
+    monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
+    code = cli.main(["produce", "vol01", "--retake", "1/0003", "--project", str(work.root)])
+    assert code == 1
+    assert "--retake 1/0003" in capsys.readouterr().err
+
+
+def test_a_failing_close_does_not_hide_the_error(work, engine, monkeypatch):
+    def broken_close(self, error=None):
+        raise RuntimeError("close failed")
+
+    generate = produce.RUNNERS["generate"]
+
+    def then_fail(ctx):
+        generate(ctx)
+        raise Boom
+
+    monkeypatch.setattr(produce._Worker, "close", broken_close)
+    monkeypatch.setitem(produce.RUNNERS, "generate", then_fail)
+    with pytest.raises(Boom):
+        run(work, engine)
+    assert read_status(work).state == "failed"
+    assert kinds(work)[-1] == "produce_end"
+
+
+def test_the_encoding_error_names_its_code(work, engine):
+    engine.set(encode_error=True)
+    with pytest.raises(produce.ProduceError, match=r"\(failed\)"):
+        run(work, engine)
+
+
+def test_two_runs_of_one_volume_are_refused(work, engine):
+    from fullcast.produce_state import VolumeLock
+
+    with VolumeLock(work.root, "vol01").held():
+        with pytest.raises(produce.ProduceError, match="another fullcast produce"):
+            run(work, engine)
+    run(work, engine)  # the lock is gone with its holder
+
+
+def test_a_stop_for_another_running_command_is_not_cleared(work, engine):
+    from fullcast.events import EventLog, Status, read_control
+
+    EventLog(work).write_status(Status(state="running", step="synthesize", volume="vol01"))
+    write_control(work, "stop")
+    with pytest.raises(produce.ProduceError, match="another command"):
+        run(work, engine)
+    assert read_control(work) == "stop"
+
+
+def test_the_report_lists_the_takes_below_the_threshold(work, engine):
+    line = wrong_line(work)
+    engine.set(scores={line.text: 0.3})
+    lines = []
+    run(work, engine, lines)
+    text = "\n".join(lines)
+    # the line is read in both chapters: one take, heard at two places
+    assert "2 take(s) kept below the threshold" in text
+    first = next(t for t in plan_volume(work, "vol01")[0] if t.key == line.key)
+    assert f"vol01/01: {first.segment_ids[0]}" in text

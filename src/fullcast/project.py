@@ -392,9 +392,11 @@ language = {language}
 _GITIGNORE = """\
 # Everything under build/ can be recomputed. Keep retakes/ (retakes asked after listening).
 build/
-# Voice references and source books are yours; keep them out of any public repository.
+# Voice references, source books and covers (covers/<vol>.jpg, put in each volume's m4b) are
+# yours; keep them out of any public repository.
 voices/
 source/
+covers/
 """
 
 _DECISIONS = """\

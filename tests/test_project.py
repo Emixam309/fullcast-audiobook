@@ -108,6 +108,7 @@ def test_new_project_layout_and_gitignore(tmp_path):
         assert (root / name).is_dir()
     ignored = (root / ".gitignore").read_text(encoding="utf-8").split()
     assert {"build/", "voices/", "source/"} <= set(ignored)
+    assert "covers/" in ignored  # a book's cover art is not the user's to publish either
 
 
 def test_template_documents_every_setting_and_stays_in_sync(tmp_path):

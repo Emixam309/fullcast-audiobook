@@ -1,0 +1,1013 @@
+"""``fullcast produce <vol>``: a volume from its checked annotations to its m4b, resumable.
+
+Steps, in order (``STEPS``), each the code of the command that does it alone:
+
+=========  ===========================================================================
+check      ``fullcast check`` on the whole volume (annotations, lexicon, voices; a main
+           voice not approved after listening is an error there): any error stops.
+plan       the takes of every chapter (``fullcast plan``); kept in ``build/produce/``.
+generate   the missing takes (``fullcast generate``), in a worker session.
+audit      words said wrong (``fullcast audit``); details as ``fullcast audit`` writes them.
+retakes    one pass: a retake of each line the audit found that produce never asked
+           before, made in the same worker session, then the audit again (reported only).
+assemble   each chapter from its takes (``fullcast assemble``), on the host; a chapter whose
+           takes, pauses and files did not change is left alone.
+relisten   the extracts to listen to again, per chapter, the same way.
+m4b        the chapters as one m4b (``assembly.m4b``), encoded in the worker without the
+           GPU; an earlier, different book is archived, never overwritten.
+copy       the book copied to ``[project] output_dir``, a different copy there archived.
+=========  ===========================================================================
+
+**The GPU.** One worker session serves the generation and the retake pass. The GPU is
+released as soon as the generation ends (the container stays): the audit needs none, and the
+retake pass takes it again only when there are lines to retake. The session is closed before
+the assembly. The encoding starts its own worker, which never takes the GPU. A pause asked
+between steps or chapters waits with the GPU released.
+
+**Resuming.** After a step has run on the whole volume, ``build/produce/<vol>.json``
+(``produce_state``) keeps a fingerprint of what that step reads and writes, never of the step
+before it: small files by content, takes, chapters and books by size and modification time.
+A step whose fingerprint did not change is skipped and says so. A step that runs again and
+leaves the same output (a plan with the same takes) makes no later step stale, so a change
+that does not change the sound (``read_up_to``, another volume's cast) re-runs only the check
+and the plan. The assembly and the extracts keep a fingerprint per chapter: only the
+chapters whose takes or files changed are made again. A finished volume run again reads only
+file sizes and times and a few small files: no plan, no session, no container.
+
+**The retake pass asks each line once.** The lines it asked are kept in the state file
+before anything is made, in a partial run too: run again, interrupted or not, it never asks
+them a second time.
+
+**Partial runs** (``--chapters``, ``--voices``) record no step and never make a book: the m4b
+needs the whole volume; they leave the volume's audit file alone. ``--chapters`` stops after
+the extracts, ``--voices`` after the retake pass. ``--until`` stops after the step named.
+``--retake <chapter>/<segment>`` asks a retake before the steps
+(``engine.retakes.request_retake``). ``--dry-run`` makes and writes nothing.
+
+**Stop and pause** (``build/control.json``) are honoured between steps and chapters, and
+inside the worker. A stop left by an earlier run is cleared at the start, and said; a stop
+while the status says another command is running is not: produce refuses to start. One
+``produce`` per volume at a time (``build/produce/<vol>.lock``). A failing step stops the
+chain with its cause; the command prints the step and the command to resume.
+
+Visible output past ``read_up_to`` (screen, state, status, events) holds numbers, step names,
+segment ids and paths only (``fullcast.spoilers``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import sys
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import fullcast
+from fullcast import spoilers
+from fullcast.events import (
+    EventLog,
+    Status,
+    read_control,
+    read_events,
+    read_status,
+    write_control,
+)
+from fullcast.produce_state import STATE_DIR, Print, ProduceError, State, VolumeLock
+from fullcast.project import Project
+from fullcast.spoilers import FullcastError, Label, atomic_write_text
+
+__all__ = ["STEPS", "Options", "Outcome", "ProduceError", "Progress", "produce"]
+
+STEPS = ("check", "plan", "generate", "audit", "retakes", "assemble", "relisten", "m4b", "copy")
+PAUSE_POLL = 2.0
+PLAN_FORMAT = 2
+# the status of a command at work: a stop then is meant for it, not left over
+ACTIVE_STATES = ("running", "waiting_gpu", "paused", "paused_game")
+
+SessionFactory = Callable[..., Any]
+
+
+@dataclass
+class Options:
+    chapters: tuple[str, ...] = ()
+    voices: tuple[str, ...] = ()
+    retakes: tuple[str, ...] = ()  # "<chapter>/<segment id>"
+    until: str | None = None
+    dry_run: bool = False
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.chapters or self.voices)
+
+
+@dataclass
+class Progress:
+    """The step running, still set when a step fails; whether the --retake were asked."""
+
+    step: str | None = None
+    retakes_asked: bool = False
+
+
+@dataclass(frozen=True)
+class StepReport:
+    name: str
+    ran: bool
+    seconds: float | None = None
+    note: str = ""
+
+
+@dataclass
+class Outcome:
+    steps: list[StepReport] = field(default_factory=list)
+    book: Path | None = None
+    library: Path | None = None
+
+
+# -- one run -------------------------------------------------------------------------------
+
+
+class _Worker:
+    """The worker session of the generation and the retake pass: opened by the first take to
+    make, then given to every later call, closed before the assembly."""
+
+    def __init__(self, ctx: _Run) -> None:
+        self.ctx = ctx
+        self.session: Any = None
+        self._manager: Any = None
+
+    def factory(self, project: Project, volume: str, outside: Iterable[Any] = ()) -> Any:
+        if self.session is None:
+            manager = self.ctx.open_session(project, volume, outside=outside)
+            self.session = manager.__enter__()
+            self._manager = manager
+            self.ctx.set_stage()
+        return contextlib.nullcontext(self.session)
+
+    def release_gpu(self) -> None:
+        """The GPU back to other jobs; the container stays for a retake pass."""
+        release = getattr(self.session, "release_gpu", None)
+        if release is not None:
+            release()
+
+    def close(self, error: BaseException | None = None) -> None:
+        manager, self._manager, self.session = self._manager, None, None
+        if manager is None:
+            return
+        if error is None:
+            manager.__exit__(None, None, None)
+        else:
+            manager.__exit__(type(error), error, error.__traceback__)
+
+
+class _Run:
+    def __init__(self, project: Project, volume: str, options: Options, *,
+                 open_session: SessionFactory, out: Callable[[str], None],
+                 clock: Callable[[], float], sleep: Callable[[float], None],
+                 progress: Progress) -> None:  # fmt: skip
+        self.project = project
+        self.volume = volume
+        self.options = options
+        self.open_session = open_session
+        self.out = out
+        self.clock = clock
+        self.sleep = sleep
+        self.progress = progress
+        self.root = Path(project.root)
+        self.state = State.load(self.root, volume)
+        self.events = EventLog(project)
+        self.worker = _Worker(self)
+        self.audit_report: Any = None
+        self._plans: list[Any] | None = None
+        self.book: Path | None = None
+        self.library: Path | None = None
+        self._memo: dict[str, Any] = {}
+
+    def fp(self, step: str) -> str | None:
+        """The fingerprint of ``step`` now (cached until files change)."""
+        return self.memo(f"step:{step}", lambda: FINGERPRINTS[step](self))
+
+    def memo(self, name: str, compute: Callable[[], Any]) -> Any:
+        if name not in self._memo:
+            self._memo[name] = compute()
+        return self._memo[name]
+
+    def files_changed(self) -> None:
+        self._memo.clear()
+
+    # -- shared helpers --------------------------------------------------------------------
+
+    @property
+    def plan_file(self) -> Path:
+        return self.root / STATE_DIR / f"{self.volume}.plan.json"
+
+    def chapter_subset(self) -> list[str] | None:
+        from fullcast.engine.generate import chapter_names
+
+        return chapter_names(self.project, self.volume, self.options.chapters)
+
+    def plans(self, *, again: bool = False) -> list[Any]:
+        if self._plans is None or again:
+            from fullcast.engine.commands import plan_volume
+
+            self._plans = plan_volume(self.project, self.volume, self.chapter_subset())
+        return self._plans
+
+    def wanted(self, takes: Iterable[Any]) -> list[Any]:
+        voices = set(self.options.voices)
+        return [t for t in takes if not voices or t.voice in voices]
+
+    def write_plan(self) -> None:
+        """Keys, segment ids and pauses of every take, by chapter: what the generation and
+        the assembly read. Rewritten the same, it changes no later fingerprint."""
+        if self.options.partial:
+            return
+        chapters = [{"chapter": p.chapter, "takes": [
+            [t.key, list(t.segment_ids), round(t.pause_before, 6)] for t in p
+        ]} for p in self.plans()]  # fmt: skip
+        body = json.dumps({"format": PLAN_FORMAT, "chapters": chapters}) + "\n"
+        try:
+            if self.plan_file.read_text(encoding="utf-8") == body:
+                return  # the same: left as it is
+        except OSError:
+            pass
+        atomic_write_text(self.plan_file, body)
+
+    def planned(self) -> list[dict[str, Any]] | None:
+        """The recorded plan, by chapter; None when there is none."""
+
+        def read() -> list[dict[str, Any]] | None:
+            try:
+                data = json.loads(self.plan_file.read_text(encoding="utf-8"))
+                if data.get("format") != PLAN_FORMAT:
+                    return None
+                return [{"chapter": str(c["chapter"]), "takes": c["takes"]}
+                        for c in data["chapters"]]  # fmt: skip
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                return None
+
+        return self.memo("planned", read)
+
+    def checkpoint(self) -> None:
+        """Honour build/control.json between steps and chapters; a pause frees the GPU."""
+        from fullcast.session import StopRequested
+
+        command = read_control(self.project)
+        if command == "pause":
+            self.worker.release_gpu()
+            self.events.emit("paused", volume=self.volume)
+            self.status("paused")
+            while (command := read_control(self.project)) == "pause":
+                self.sleep(PAUSE_POLL)
+            self.events.emit("resumed", volume=self.volume)
+        if command == "stop":
+            self.status("stopped")
+            raise StopRequested("stopped as asked in {path}", path=self.project.control_path)
+
+    def status(self, state: str, done: int = 0) -> None:
+        step = self.progress.step
+        self.events.write_status(Status(
+            state=state, step=f"produce.{step}" if step else "produce", volume=self.volume,
+            done=done, total=len(STEPS),
+        ))  # fmt: skip
+
+    def set_stage(self) -> None:
+        if self.worker.session is not None and self.progress.step:
+            self.worker.session.stage = f"produce.{self.progress.step}"
+
+    def make(self, takes: list[Any], every: list[Any]) -> Any:
+        """Make the missing takes of ``takes`` in the shared worker session."""
+        from fullcast.engine.generate import Summary, make_takes
+
+        summary = Summary()
+        make_takes(self.project, self.volume, takes, plan_takes=every,
+                   session=self.worker.factory, summary=summary)  # fmt: skip
+        return summary
+
+    def audit(self) -> tuple[Any, Path | None]:
+        """Audit the takes planned; the details are written for a whole-volume run only (a
+        partial one would replace the volume's file with a part of it)."""
+        from fullcast.quality.audit import audit_volume
+        from fullcast.quality.audit_command import details, write_details
+
+        report = audit_volume(self.project, self.volume, self.plans())
+        self.audit_report = report
+        if self.options.partial:
+            return report, None
+        path = write_details(self.project, self.volume, details(self.project, report))
+        self.state.audit_file = spoilers.public_path(self.project, path)
+        return report, path
+
+
+# -- fingerprints: what each step reads and writes -----------------------------------------
+
+
+def _sources(ctx: _Run) -> str:
+    """What the check and the plan read: project files, the volume's annotations and texts,
+    the references (transcripts by content, audio and LoRA files by size and time)."""
+    from fullcast.casting.cast import Cast
+    from fullcast.engine.settings import ENGINE_IDENTITY, KEY_VERSION, SEED_RULE_VERSION
+
+    def compute() -> str:
+        root = ctx.root
+        p = Print(root, "sources", fullcast.__version__, KEY_VERSION, SEED_RULE_VERSION,
+                  ENGINE_IDENTITY)  # fmt: skip
+        for path in sorted(root.iterdir()):
+            if path.is_file() and path.suffix in (".toml", ".json", ".tsv"):
+                p.content(path)
+        p.tree(ctx.project.annotations_dir / ctx.volume, p.content)
+        p.tree(ctx.project.text_dir / ctx.volume, p.content)
+        try:
+            cast = Cast.load(ctx.project, ctx.volume)
+        except FullcastError:
+            p.add("cast unreadable")
+            return p.digest()
+        for _name, voice in sorted(cast.voices.items()):
+            for _key, relative in sorted(voice.refs.items()):
+                ref = cast.ref_path(relative)
+                p.stat(ref)
+                p.content(ref.with_suffix(".txt"))
+            lora = cast.lora_path(voice)
+            if lora is not None:
+                p.tree(lora, p.stat)
+        return p.digest()
+
+    return ctx.memo("sources", compute)
+
+
+def _take_files(ctx: _Run, keys: Iterable[str], p: Print) -> None:
+    from fullcast.engine import cache
+    from fullcast.quality.transcript import transcript_path
+
+    for key in keys:
+        audio = cache.take_audio(ctx.root, key)
+        p.stat(audio)
+        p.stat(transcript_path(audio))
+
+
+def _all_keys(planned: list[dict[str, Any]]) -> list[str]:
+    return sorted({take[0] for chapter in planned for take in chapter["takes"]})
+
+
+def _retakes_file(ctx: _Run) -> Path:
+    from fullcast.engine.retakes import Retakes
+
+    return Retakes.path_for(ctx.project, ctx.volume)
+
+
+def _chapter_audio(ctx: _Run, chapter: str) -> tuple[Path, Path]:
+    from fullcast.assembly.chapter import chapter_path, timeline_path
+
+    audio = chapter_path(ctx.root, ctx.volume, chapter)
+    return audio, timeline_path(audio)
+
+
+def _fp_check(ctx: _Run) -> str | None:
+    return _sources(ctx)
+
+
+def _fp_plan(ctx: _Run) -> str | None:
+    p = Print(ctx.root, "plan", _sources(ctx))
+    p.content(_retakes_file(ctx))
+    p.content(ctx.plan_file)
+    return p.digest()
+
+
+def _takes_print(ctx: _Run) -> str | None:
+    """The plan kept and every take of it (the generation's input and output)."""
+    planned = ctx.planned()
+    if planned is None:
+        return None
+
+    def compute() -> str:
+        p = Print(ctx.root, "takes")
+        p.content(ctx.plan_file)
+        _take_files(ctx, _all_keys(planned), p)
+        return p.digest()
+
+    return ctx.memo("takes", compute)
+
+
+def _fp_generate(ctx: _Run) -> str | None:
+    takes = _takes_print(ctx)
+    return None if takes is None else Print(ctx.root, "generate", takes).digest()
+
+
+def _fp_audit(ctx: _Run) -> str | None:
+    takes = _takes_print(ctx)
+    if takes is None or ctx.state.audit_file is None:
+        return None
+    p = Print(ctx.root, "audit", takes)
+    p.content(ctx.root / ctx.state.audit_file)
+    return p.digest()
+
+
+def _fp_retakes(ctx: _Run) -> str | None:
+    if ctx.state.audit_file is None:
+        return None
+    p = Print(ctx.root, "retakes", sorted(ctx.state.auto_retaken))
+    p.content(ctx.root / ctx.state.audit_file)
+    p.content(_retakes_file(ctx))
+    return p.digest()
+
+
+def chapter_print(ctx: _Run, chapter: dict[str, Any]) -> str:
+    """What the assembly of one chapter reads and writes: its takes with their segment ids
+    and pauses, their files, the chapter and its timeline."""
+    p = Print(ctx.root, "chapter", chapter["chapter"], chapter["takes"])
+    _take_files(ctx, sorted({take[0] for take in chapter["takes"]}), p)
+    for path in _chapter_audio(ctx, chapter["chapter"]):
+        p.stat(path)
+    return p.digest()
+
+
+def extracts_print(ctx: _Run, chapter: str) -> str:
+    """What the extracts of one chapter read and write: the chapter, its timeline, and every
+    file of its extracts folder."""
+    from fullcast.assembly.relisten import RELISTEN_DIR
+
+    p = Print(ctx.root, "extracts", chapter)
+    for path in _chapter_audio(ctx, chapter):
+        p.stat(path)
+    p.tree(ctx.root / RELISTEN_DIR / ctx.volume / chapter, p.stat)
+    return p.digest()
+
+
+def _fp_assemble(ctx: _Run) -> str | None:
+    planned = ctx.planned()
+    if planned is None:
+        return None
+    return Print(ctx.root, "assemble", [chapter_print(ctx, c) for c in planned]).digest()
+
+
+def _fp_relisten(ctx: _Run) -> str | None:
+    planned = ctx.planned()
+    if planned is None:
+        return None
+    prints = [extracts_print(ctx, c["chapter"]) for c in planned]
+    return Print(ctx.root, "relisten", prints).digest()
+
+
+def _fp_m4b(ctx: _Run) -> str | None:
+    from fullcast.assembly import m4b
+
+    planned = ctx.planned()
+    if planned is None:
+        return None
+    chapters = [c["chapter"] for c in planned]
+    cover = m4b.find_cover(ctx.project, ctx.volume)
+    tags = [(t.key, t.value) for t in m4b.book_tags(ctx.project, ctx.volume)]
+    titles = m4b.chapter_titles(ctx.project, ctx.volume, chapters)
+    p = Print(ctx.root, "m4b", m4b.GAP_SECONDS, m4b.LOUDNESS_LUFS, m4b.PEAK_DB,
+              m4b.BITRATE_K, ctx.project.language, tags, titles)  # fmt: skip
+    for chapter in chapters:
+        for path in _chapter_audio(ctx, chapter):
+            p.stat(path)
+    p.add(cover is not None)
+    if cover is not None:
+        p.stat(cover)
+    p.stat(m4b.book_path(ctx.project, ctx.volume))
+    return p.digest()
+
+
+def _fp_copy(ctx: _Run) -> str | None:
+    from fullcast.assembly import m4b
+
+    dest = m4b.library_path(ctx.project, ctx.volume)
+    p = Print(ctx.root, "copy", None if dest is None else str(dest))
+    p.stat(m4b.book_path(ctx.project, ctx.volume))
+    if dest is not None:
+        p.stat(dest)
+    return p.digest()
+
+
+FINGERPRINTS: dict[str, Callable[[_Run], str | None]] = {
+    "check": _fp_check,
+    "plan": _fp_plan,
+    "generate": _fp_generate,
+    "audit": _fp_audit,
+    "retakes": _fp_retakes,
+    "assemble": _fp_assemble,
+    "relisten": _fp_relisten,
+    "m4b": _fp_m4b,
+    "copy": _fp_copy,
+}
+
+
+# -- the steps -----------------------------------------------------------------------------
+
+
+def _check(ctx: _Run) -> None:
+    from fullcast.annotation.check_command import render
+    from fullcast.annotation.checks import check_volume
+
+    report = check_volume(ctx.project, ctx.volume)  # the whole volume, approvals included
+    for line in render(ctx.project, report):
+        ctx.out(f"check: {line}")
+    if report.errors:
+        raise ProduceError(
+            "{where}: {count} error(s) in the checks; fix them (fullcast check), then resume",
+            project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+            count=len(report.errors),
+        )  # fmt: skip
+
+
+def _plan(ctx: _Run) -> None:
+    from fullcast.engine.commands import speech_rate, summary
+
+    plans = ctx.plans(again=True)
+    ctx.write_plan()
+    found = summary(ctx.project, plans, speech_rate(ctx.project))
+    ctx.out(
+        f"plan: {len(plans)} chapter(s), {found['takes']} take(s) ({found['distinct']} "
+        f"distinct, {found['made']} already made), about {found['minutes']} min of audio"
+    )
+
+
+def _generate(ctx: _Run) -> None:
+    every = [t for plan in ctx.plans() for t in plan]
+    takes = ctx.wanted(every)
+    if ctx.options.voices and not takes:
+        raise ProduceError(
+            "{where}: no take of these chapters is read by the voices asked",
+            project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+        )  # fmt: skip
+    made = ctx.make(takes, every)
+    ctx.worker.release_gpu()  # the audit needs no GPU; a retake pass takes it again
+    if not made.missing:
+        ctx.out(f"generate: nothing to make ({made.planned} takes, all made)")
+    for line in made.lines() if made.missing else []:
+        ctx.out(f"generate: {line}")
+    if made.errors:
+        raise ProduceError(
+            "{where}: {count} take(s) failed; their messages are in the event log (fullcast "
+            "status)", project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+            count=sum(made.errors.values()),
+        )  # fmt: skip
+
+
+def _shown(ctx: _Run, path: Path | None) -> str:
+    if path is None:
+        return "not written (a partial run)"
+    return spoilers.public_path(ctx.project, path)
+
+
+def _audit(ctx: _Run) -> None:
+    report, path = ctx.audit()
+    ctx.out(
+        f"audit: {report.audited} takes audited ({report.not_made} not made, "
+        f"{report.without_words} without word times); {len(report.retakes)} line(s) to "
+        f"retake, {len(report.warnings)} warning(s); details: {_shown(ctx, path)}"
+    )
+    if report.not_made and not ctx.options.voices:
+        raise ProduceError("{where}: {count} take(s) not made: the audit is incomplete",
+                           project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+                           count=report.not_made)  # fmt: skip
+
+
+def _retakes(ctx: _Run) -> None:
+    from fullcast.quality.audit_command import ask_lines
+
+    report = ctx.audit_report
+    if report is None:  # the audit step was up to date: read it again, write nothing
+        from fullcast.quality.audit import audit_volume
+
+        report = audit_volume(ctx.project, ctx.volume, ctx.plans())
+    found = [r for r in report.retakes if not ctx.options.voices or r.voice in ctx.options.voices]
+    lines = list(dict.fromkeys(r.line_key for r in found))
+    asked = [line for line in lines if line not in ctx.state.auto_retaken]
+    if not asked:
+        ctx.out(f"retakes: nothing to ask ({len(lines)} line(s) found wrong, each asked once "
+                "already by produce)" if lines else "retakes: no line found wrong")  # fmt: skip
+        return
+    ask_lines(ctx.project, ctx.volume, asked)
+    # kept before anything is made, partial run or not: a line is never asked twice
+    ctx.state.auto_retaken += asked
+    ctx.state.save()
+    _make_retakes(ctx, len(asked))
+
+
+def _make_retakes(ctx: _Run, asked: int) -> None:
+    every = [t for plan in ctx.plans(again=True) for t in plan]
+    ctx.write_plan()
+    made = ctx.make(ctx.wanted(every), every)
+    ctx.worker.release_gpu()
+    if made.errors:
+        raise ProduceError("{where}: {count} retake(s) failed; see the event log",
+                           project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+                           count=sum(made.errors.values()))  # fmt: skip
+    report, path = ctx.audit()
+    ctx.out(
+        f"retakes: {asked} line(s) asked again, {made.made} take(s) made; {len(report.retakes)} "
+        f"line(s) still found wrong (details: {_shown(ctx, path)})"
+    )
+    if not ctx.options.partial:
+        ctx.files_changed()
+        for step in ("plan", "generate", "audit"):  # as they are after the pass
+            ctx.state.record(step, ctx.fp(step), None)
+
+
+def _chapters_planned(ctx: _Run) -> list[tuple[Any, dict[str, Any] | None]]:
+    """Each chapter's plan with its recorded entry (None in a partial run)."""
+    entries = {} if ctx.options.partial else {c["chapter"]: c for c in ctx.planned() or []}
+    return [(plan, entries.get(plan.chapter)) for plan in ctx.plans()]
+
+
+def _assemble(ctx: _Run) -> None:
+    from fullcast.assembly.chapter import assemble_chapter
+    from fullcast.assembly.commands import summary_line
+
+    for plan, entry in _chapters_planned(ctx):
+        ctx.checkpoint()
+        record = ctx.state.chapter(plan.chapter)
+        if entry is not None and record.get("assembled") == chapter_print(ctx, entry):
+            ctx.out(f"assemble: {ctx.volume}/{plan.chapter}: unchanged")
+            continue
+        audio = assemble_chapter(plan, ctx.root, project=ctx.project, relisten=False)
+        ctx.out(f"assemble: {summary_line(audio, ctx.project)}")
+        if entry is not None:
+            record["assembled"] = chapter_print(ctx, entry)
+            ctx.state.save()  # a crash later keeps this chapter
+
+
+def _relisten(ctx: _Run) -> None:
+    from fullcast.assembly.chapter import relisten_chapter
+    from fullcast.assembly.commands import summary_line
+
+    for plan, entry in _chapters_planned(ctx):
+        ctx.checkpoint()
+        record = ctx.state.chapter(plan.chapter)
+        if entry is not None and record.get("extracts") == extracts_print(ctx, plan.chapter):
+            continue
+        shown, states = relisten_chapter(plan, ctx.root, project=ctx.project)
+        ctx.out(f"relisten: {summary_line(shown, ctx.project)}")
+        below = {k for k, s in states.items() if not s.verdict.accepted}
+        ids = [i for t in plan if t.key in below for i in t.segment_ids]
+        record["below"] = list(dict.fromkeys(ids))
+        if entry is not None:
+            record["extracts"] = extracts_print(ctx, plan.chapter)
+        ctx.state.save()
+
+
+def _m4b(ctx: _Run) -> None:
+    from fullcast.assembly import m4b
+
+    plans = ctx.plans()
+    item = m4b.book_item(ctx.project, ctx.volume, plans)
+    cover = m4b.find_cover(ctx.project, ctx.volume)
+    if cover is None:
+        where = spoilers.public_path(ctx.project, Path(ctx.project.root) / m4b.COVERS_DIR)
+        ctx.out(f"m4b: no cover (put one at {where}/{ctx.volume}.jpg or .png)")
+    with ctx.open_session(ctx.project, ctx.volume) as session:
+        if hasattr(session, "stage"):
+            session.stage = "produce.m4b"
+        results = list(session.encode_m4b([item]))
+    (result,) = results
+    if not result.ok:
+        from fullcast.worker.protocol import ERROR_CODES
+
+        code = result.error_code if result.error_code in ERROR_CODES else "failed"
+        raise ProduceError(
+            f"{{where}}: the encoding failed ({code})", details=result.error,
+            project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+        )  # fmt: skip
+    final = m4b.book_path(ctx.project, ctx.volume)
+    archived = m4b.install(m4b.part_path(ctx.project, ctx.volume), final)
+    ctx.book = final
+    data = result.data
+    note = ""
+    if archived is not None:
+        note = f"; the earlier book archived as {spoilers.public_path(ctx.project, archived)}"
+    ctx.out(
+        f"m4b: {len(plans)} chapter(s), {data.seconds / 3600:.2f} h, "
+        f"{data.size / 1e6:.1f} MB, loudness {data.measured_lufs} LUFS + {data.gain_db} dB -> "
+        f"{spoilers.public_path(ctx.project, final)}{note}"
+    )
+
+
+def _copy(ctx: _Run) -> None:
+    from fullcast.assembly import m4b
+
+    if ctx.project.output_dir is None:
+        ctx.out("copy: no output_dir in project.toml; the book stays in build/m4b/")
+        return
+    book = m4b.book_path(ctx.project, ctx.volume)
+    dest, archived = m4b.copy_to_library(ctx.project, ctx.volume, book)
+    ctx.library = dest
+    note = f" (the copy there before archived as {archived})" if archived else ""
+    ctx.out(f"copy: {dest}{note}")
+
+
+RUNNERS: dict[str, Callable[[_Run], None]] = {
+    "check": _check,
+    "plan": _plan,
+    "generate": _generate,
+    "audit": _audit,
+    "retakes": _retakes,
+    "assemble": _assemble,
+    "relisten": _relisten,
+    "m4b": _m4b,
+    "copy": _copy,
+}
+
+
+# -- the chain -----------------------------------------------------------------------------
+
+
+def _steps(options: Options) -> tuple[list[str], list[str]]:
+    """The steps of this run, and the notes on those left out."""
+    notes = []
+    last = len(STEPS)
+    if options.voices:
+        last = STEPS.index("assemble")
+        notes.append("--voices: stops after the retake pass (the chapters need every voice)")
+    elif options.chapters:
+        last = STEPS.index("m4b")
+        notes.append("--chapters: the m4b needs the whole volume; it is not made")
+    if options.until is not None:
+        last = min(last, STEPS.index(options.until) + 1)
+    return list(STEPS[:last]), notes
+
+
+def _clear_leftover_stop(ctx: _Run) -> None:
+    """A stop of an earlier run is cleared; a stop meant for a command at work is not."""
+    if read_control(ctx.project) != "stop":
+        return
+    where = spoilers.public_path(ctx.project, ctx.project.control_path)
+    status = read_status(ctx.project)
+    if status is not None and status.state in ACTIVE_STATES:
+        raise ProduceError(
+            "{path} asks to stop while another command is at work (fullcast status); start "
+            "produce once it has stopped, or write {{\"command\": \"run\"}} there",
+            project=ctx.project, path=ctx.project.control_path,
+        )  # fmt: skip
+    write_control(ctx.project, "run")
+    ctx.out(f"note: a stop left in {where} by an earlier run was cleared")
+
+
+def _ask_retakes(ctx: _Run) -> None:
+    """Each ``--retake <chapter>/<segment>``, asked once before the steps: once asked, the
+    command to resume does not repeat it."""
+    from fullcast.engine.generate import chapter_names
+    from fullcast.engine.retakes import request_retake
+
+    for asked in ctx.options.retakes:
+        given, _, segment = asked.partition("/")
+        if not given or not segment:
+            raise ProduceError("--retake expects <chapter>/<segment id>, such as 07/0042")
+        found = chapter_names(ctx.project, ctx.volume, [given]) or []
+        if len(found) != 1:
+            raise ProduceError(
+                "{where}: --retake names {count} chapters; give the chapter as its file is "
+                "named", project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
+                count=len(found),
+            )  # fmt: skip
+        changed = request_retake(ctx.project, ctx.volume, found[0], segment)
+        count = sum(len(takes) for takes in changed.values())
+        # chapter numbers and segment ids are not story text
+        ctx.out(f"retake asked: {ctx.volume}/{found[0]} segment {segment}, {count} take(s) to "
+                "make again")  # fmt: skip
+    ctx.progress.retakes_asked = True
+
+
+def produce(
+    project: Project,
+    volume: str,
+    options: Options | None = None,
+    *,
+    session: SessionFactory | None = None,
+    out: Callable[[str], None] = print,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    progress: Progress | None = None,
+) -> Outcome:
+    """Run the steps of ``volume`` (module docstring). ``session(project, volume,
+    outside=...)`` opens a worker session (``WorkerSession`` by default). Raises the error of
+    a failing step; ``progress.step`` then names it."""
+    options = options or Options()
+    progress = progress if progress is not None else Progress()
+    project.volume_settings(volume)  # checks the name
+    if options.until is not None and options.until not in STEPS:
+        raise ProduceError("unknown step for --until; the steps are: " + ", ".join(STEPS))
+    ctx = _Run(project, volume, options, open_session=session or _default_session(), out=out,
+               clock=clock, sleep=sleep, progress=progress)  # fmt: skip
+    steps, notes = _steps(options)
+    for note in notes:
+        out(f"note: {note}")
+    if options.dry_run:
+        return _dry_run(ctx, steps)
+    with VolumeLock(ctx.root, volume).held(project):
+        return _chain(ctx, steps)
+
+
+def _chain(ctx: _Run, steps: list[str]) -> Outcome:
+    volume, options, progress = ctx.volume, ctx.options, ctx.progress
+    _clear_leftover_stop(ctx)
+    ctx.events.emit("produce_start", volume=volume)
+    outcome = Outcome()
+    try:
+        if options.retakes:
+            _ask_retakes(ctx)
+        for index, name in enumerate(steps):
+            progress.step = name
+            if name == "assemble":
+                ctx.worker.close()  # the GPU is free from the assembly on
+            ctx.checkpoint()
+            fresh = None if options.partial else ctx.fp(name)
+            if fresh is not None and fresh == ctx.state.fingerprint(name):
+                outcome.steps.append(StepReport(name, False, None, "inputs unchanged"))
+                ctx.events.emit("produce_step", volume=volume, step=Label(name), ran=False)
+                continue
+            if not options.partial:
+                ctx.state.forget(name)
+                ctx.state.save()
+            ctx.status("running", index)
+            ctx.set_stage()
+            started = ctx.clock()
+            try:
+                RUNNERS[name](ctx)
+            finally:
+                ctx.files_changed()
+            seconds = ctx.clock() - started
+            outcome.steps.append(StepReport(name, True, seconds))
+            ctx.events.emit("produce_step", volume=volume, step=Label(name), ran=True,
+                            seconds=round(seconds, 1))  # fmt: skip
+            if not options.partial:
+                ctx.state.record(name, ctx.fp(name), seconds)
+                ctx.state.save()
+    except BaseException as error:
+        from fullcast.session import StopRequested
+
+        try:
+            ctx.worker.close(error)
+        except Exception:  # noqa: BLE001 - never hide the error that stopped the chain
+            ctx.events.emit("worker_close_failed", volume=volume)
+        stopped = isinstance(error, StopRequested | KeyboardInterrupt)
+        ctx.status("stopped" if stopped else "failed")
+        ctx.events.emit("produce_end", volume=volume, step=Label(progress.step or "start"),
+                        ok=False)  # fmt: skip
+        raise
+    ctx.worker.close()
+    progress.step = None
+    outcome.book, outcome.library = ctx.book, ctx.library
+    _report(ctx, outcome)
+    ctx.status("finished", len(STEPS))
+    ctx.events.emit("produce_end", volume=volume, ok=True)
+    return outcome
+
+
+def _report(ctx: _Run, outcome: Outcome) -> None:
+    from fullcast.casting.cast import Cast
+    from fullcast.casting.needs import fallback_lines
+    from fullcast.engine.plan import chapter_annotation
+
+    ctx.out(f"{ctx.volume}: report")
+    for step in outcome.steps:
+        if step.ran:
+            ctx.out(f"  {step.name}: {step.seconds:.1f} s")
+        else:
+            ctx.out(f"  {step.name}: skipped (inputs unchanged)")
+    try:
+        names = ctx.chapter_subset()
+        if names is None:
+            from fullcast.engine.commands import volume_chapters
+
+            names = volume_chapters(ctx.project, ctx.volume)
+    except FullcastError:
+        return
+    below = {f"{ctx.volume}/{n}": ", ".join(ctx.state.chapters.get(n, {}).get("below", []))
+             for n in names if ctx.state.chapters.get(n, {}).get("below")}  # fmt: skip
+    count = sum(len(ctx.state.chapters.get(n, {}).get("below", [])) for n in names)
+    ctx.out("  " + spoilers.redact(
+        ctx.project, ctx.volume, "{count} take(s) kept below the threshold (segment ids by "
+        "chapter; their extracts are in {where})", below or None, count=count,
+        where=Path("build") / "relisten" / ctx.volume,
+    ))  # fmt: skip
+    try:
+        annotations = [chapter_annotation(ctx.project, ctx.volume, n) for n in names]
+        counts = fallback_lines(annotations, Cast.load(ctx.project, ctx.volume))
+    except FullcastError:
+        return
+    ctx.out("  " + spoilers.redact(
+        ctx.project, ctx.volume, "{volume}: {count} line(s) read with a fallback written in "
+        "cast.json, by voice", dict(sorted(counts.items())) or None,
+        volume=Path(ctx.volume), count=sum(counts.values()),
+    ))  # fmt: skip
+
+
+def _dry_run(ctx: _Run, steps: list[str]) -> Outcome:
+    import dataclasses as dc
+
+    from fullcast.engine import cache
+    from fullcast.engine.commands import speech_rate, summary
+
+    out = ctx.out
+    out(f"{ctx.volume}: dry run; nothing is made or written")
+    if ctx.options.retakes:
+        out(f"note: {len(ctx.options.retakes)} --retake not asked in a dry run")
+    if ctx.options.partial:
+        out("would run every step asked (a partial run records nothing)")
+    else:
+        first = next((n for n in steps if ctx.fp(n) is None
+                      or ctx.fp(n) != ctx.state.fingerprint(n)), None)  # fmt: skip
+        out(f"would run from step {first}" if first else "nothing would run: every step is "
+            "up to date")  # fmt: skip
+    plans = ctx.plans()
+    seen: set[str] = set()
+    missing_plans = []
+    for plan in plans:
+        todo = []
+        for take in ctx.wanted(plan):
+            if take.key not in seen and not cache.is_made(ctx.root, take.key):
+                todo.append(take)
+            seen.add(take.key)
+        missing_plans.append(dc.replace(plan, takes=tuple(todo), skipped=()))
+    found = summary(ctx.project, missing_plans, speech_rate(ctx.project))
+    out(f"{found['distinct']} takes to make, about {found['minutes']} min of audio")
+    speed = _past_speed(ctx)
+    if found["distinct"] and speed:
+        minutes = found["minutes"] * 60 / speed / 60
+        out(f"about {minutes:.0f} min of generation at the speed of earlier runs "
+            f"({speed:.2f} s of audio per second)")  # fmt: skip
+    elif found["distinct"]:
+        out("no earlier generation of this project to estimate the time from")
+    return Outcome([StepReport(n, False, None, "dry run") for n in steps])
+
+
+def _past_speed(ctx: _Run) -> float | None:
+    audio = wall = 0.0
+    for event in read_events(ctx.project):
+        if event.get("kind") == "generate_end" and event.get("made"):
+            audio += float(event.get("audio_seconds") or 0)
+            wall += float(event.get("seconds") or 0)
+    return audio / wall if audio and wall else None
+
+
+def _default_session() -> SessionFactory:
+    from fullcast.session import WorkerSession
+
+    return WorkerSession
+
+
+# -- the command ---------------------------------------------------------------------------
+
+
+def resume_command(args: argparse.Namespace, *, retakes: bool = False) -> str:
+    """The command that resumes this run: the same without --dry-run, and without --retake
+    once they were asked (``retakes`` False)."""
+    parts = ["fullcast", "produce", args.volume]
+    if args.chapters:
+        parts += ["--chapters", args.chapters]
+    if args.voices:
+        parts += ["--voices", args.voices]
+    for asked in (args.retake or []) if retakes else []:
+        parts += ["--retake", asked]
+    if args.until:
+        parts += ["--until", args.until]
+    if args.project:
+        parts += ["--project", str(args.project)]
+    return " ".join(parts)
+
+
+def _split(value: str | None) -> tuple[str, ...]:
+    return tuple(v.strip() for v in (value or "").split(",") if v.strip())
+
+
+def _run(args: argparse.Namespace) -> int:
+    project = Project.load(args.project) if args.project else Project.find()
+    options = Options(chapters=_split(args.chapters), voices=_split(args.voices),
+                      retakes=tuple(args.retake or ()), until=args.until,
+                      dry_run=args.dry_run)  # fmt: skip
+    progress = Progress()
+    try:
+        produce(project, args.volume, options, progress=progress)
+    except BaseException as error:
+        step = progress.step or "start"
+        if isinstance(error, FullcastError):
+            print(f"error: {error.render()}", file=sys.stderr)
+        again = resume_command(args, retakes=not progress.retakes_asked)
+        print(f"produce stopped at step {step}; resume with: {again}", file=sys.stderr)
+        if isinstance(error, FullcastError):
+            return 1
+        raise
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast produce``."""
+    parser = subparsers.add_parser(
+        "produce", help="a volume from its checked annotations to its m4b (resumable)"
+    )
+    parser.add_argument("volume", help="volume name, e.g. vol03")
+    parser.add_argument("--project", help="project folder (default: found from here)")
+    parser.add_argument("--chapters", help="only these chapters, comma-separated (no m4b)")
+    parser.add_argument("--voices", help="only these voices, comma-separated (no assembly)")
+    parser.add_argument("--retake", action="append", metavar="CHAPTER/SEGMENT",
+                        help="ask a retake of a line first, e.g. 07/0042 (repeatable)")  # fmt: skip
+    parser.add_argument("--until", choices=STEPS, help="stop after this step")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="say what would run and the takes to make; make nothing")  # fmt: skip
+    parser.set_defaults(handler=_run)
