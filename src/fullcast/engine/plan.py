@@ -7,6 +7,8 @@ For each chapter, in order:
 3. its words are cut at sentence ends to the language's take length (``speech.chunks``);
 4. each piece is turned into the text sent (lexicon, language rules, ``pronounce=``:
    ``speech``); a speech tag is written behind the end of the line before it (``carrier``);
+   for a timbre-only voice, the text never opens with a parenthesised group, which the
+   engine would obey as an instruction (``speech.without_opening_parenthesis``);
 5. each take gets its pause (``pauses``), its retake number and its key (``keys``).
 
 A chapter whose lines cannot all be cast is refused as a whole, with every need listed.
@@ -29,7 +31,7 @@ from fullcast.engine.pauses import pause_before
 from fullcast.engine.retakes import Retakes
 from fullcast.engine.runs import Run, merge_runs
 from fullcast.engine.settings import PlanSettings
-from fullcast.engine.speech import chunks, speak
+from fullcast.engine.speech import chunks, speak, without_opening_parenthesis
 from fullcast.engine.steps import steps_for
 from fullcast.engine.take import Plan, Skipped, Take
 from fullcast.languages import get_language
@@ -167,11 +169,16 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
             original = carriers.with_carrier(carrier, piece, language, comma)
             if not tag_text or not said_carrier:
                 continue
+            if resolution.timbre_only:
+                said_carrier = without_opening_parenthesis(said_carrier, language)
             text = carriers.with_carrier(said_carrier, tag_text, language, comma)
         else:
             text = speak(piece, lexicon, language, segment.pronounce)
             if not text:
                 continue
+        if resolution.timbre_only:
+            # without a transcript, an opening "(...)" is obeyed as an instruction, not said
+            text = without_opening_parenthesis(text, language)
         out.append(
             {
                 **shared,

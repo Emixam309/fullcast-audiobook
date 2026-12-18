@@ -103,6 +103,13 @@ A voice has:
   reports a missing folder, a single file, or a folder without `lora_config.json`.
 - `timbre_only`: the voice copies the timbre of its references without their transcripts
   (for a character whose recordings are in a language the model cannot transcribe).
+  Without a transcript, the engine takes a group in brackets at the very start of the text
+  as a style instruction: it obeys it and never says it. So for these voices only, a line
+  that opens with a parenthesis (after any quote, dash or space; ASCII or full-width
+  brackets) is sent without its brackets, every word kept: `(It snowed.) We left.` is sent
+  `It snowed. We left.`, and `(Quietly) over here.` is sent `Quietly, over here.` (a comma
+  for the pause of the bracket). Voices with transcripts read such a group aloud and get
+  the line as written. The tool never sends a style instruction.
 - `approved`: `true` once you have listened to the voice and accept it. Required for the
   `narrator` voice and for the voices of `main` characters and of the narrating character;
   not for minor characters. Write it with `fullcast cast approve` (section 6), which adds
