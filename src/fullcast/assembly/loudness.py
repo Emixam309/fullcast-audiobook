@@ -1,0 +1,149 @@
+"""Loudness of takes, measured and evened on the host with the standard library.
+
+Every take of a chapter is brought to one perceived loudness before the takes are put end to
+end, as the tool this one replaces did in its assembly (EBU R128 integrated loudness, measured
+as ``pyloudnorm`` measures it, which ``engine.refs`` uses for references in the worker). The
+chapter itself gets no gain here: the book's one gain belongs to the final encoding.
+
+Why on the host: the worker holds the GPU lock for any request, and assembly needs no GPU. A
+measure here costs about 0.1 s per minute of audio per filter stage (two stages), and the
+result is cached per take (``assembly.chapter``), so a chapter assembled again after a few
+retakes measures only the new takes.
+"""
+
+from __future__ import annotations
+
+import math
+from array import array
+from collections.abc import Sequence
+
+from fullcast.engine.refs import SHORT_SECONDS
+
+# Two references of different moods (a calm voice, a deep voice) sounded at different volumes
+# in the book: every take is brought to this loudness. The tool replaced used the level of its
+# references, with headroom against clipping.
+TAKE_LOUDNESS_LUFS = -22.0
+# Rare peaks above this level after the gain are rounded by a soft limiter; lowering the whole
+# take for them brought the level differences back.
+TAKE_LIMITER = 0.8
+# Shorter takes are left as they are (nothing to measure).
+MIN_SECONDS = 0.05
+
+# ITU-R BS.1770 gating, as pyloudnorm applies it.
+_BLOCK_SECONDS = 0.4
+_STEP = 0.25  # 75 % overlap
+_ABSOLUTE_GATE = -70.0
+_RELATIVE_GATE = 10.0
+_OFFSET = -0.691
+
+
+def _biquad(kind: str, gain_db: float, q: float, frequency: float, rate: float) -> list[float]:
+    """Coefficients ``b0 b1 b2 a1 a2`` (``a0`` = 1) of pyloudnorm's K-weighting stages."""
+    a = 10 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * (frequency / rate)
+    alpha = math.sin(w0) / (2.0 * q)
+    cos = math.cos(w0)
+    if kind == "high_shelf":
+        b = [
+            a * ((a + 1) + (a - 1) * cos + 2 * math.sqrt(a) * alpha),
+            -2 * a * ((a - 1) + (a + 1) * cos),
+            a * ((a + 1) + (a - 1) * cos - 2 * math.sqrt(a) * alpha),
+        ]
+        den = [
+            (a + 1) - (a - 1) * cos + 2 * math.sqrt(a) * alpha,
+            2 * ((a - 1) - (a + 1) * cos),
+            (a + 1) - (a - 1) * cos - 2 * math.sqrt(a) * alpha,
+        ]
+    else:  # high_pass
+        b = [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2]
+        den = [1 + alpha, -2 * cos, 1 - alpha]
+    return [b[0] / den[0], b[1] / den[0], b[2] / den[0], den[1] / den[0], den[2] / den[0]]
+
+
+def _weighted_energy(samples: Sequence[float], rate: int) -> array:
+    """Running sum of the squared K-weighted signal: entry ``i`` covers samples ``[0, i)``."""
+    b0, b1, b2, a1, a2 = _biquad("high_shelf", 4.0, 1 / math.sqrt(2), 1500.0, rate)
+    c0, c1, c2, d1, d2 = _biquad("high_pass", 0.0, 0.5, 38.0, rate)
+    s1 = s2 = t1 = t2 = total = 0.0
+    out = array("d", [0.0])
+    append = out.append
+    for x in samples:  # both stages in transposed direct form II, as scipy's lfilter
+        y = b0 * x + s1
+        s1 = b1 * x - a1 * y + s2
+        s2 = b2 * x - a2 * y
+        z = c0 * y + t1
+        t1 = c1 * y - d1 * z + t2
+        t2 = c2 * y - d2 * z
+        total += z * z
+        append(total)
+    return out
+
+
+def _level(energy: float) -> float:
+    return _OFFSET + 10.0 * math.log10(energy) if energy > 0 else -math.inf
+
+
+def integrated_loudness(samples: Sequence[float], rate: int) -> float:
+    """Integrated loudness of mono ``samples`` in LUFS; ``-inf`` when nothing is above the
+    gates or the audio is shorter than one 0.4 s block."""
+    count = len(samples)
+    if count < _BLOCK_SECONDS * rate:
+        return -math.inf
+    energy = _weighted_energy(samples, rate)
+    seconds = count / rate
+    blocks = int(round((seconds - _BLOCK_SECONDS) / (_BLOCK_SECONDS * _STEP))) + 1
+    width = _BLOCK_SECONDS * rate
+    means = []
+    for j in range(blocks):
+        low = min(int(_BLOCK_SECONDS * (j * _STEP) * rate), count)
+        high = min(int(_BLOCK_SECONDS * (j * _STEP + 1) * rate), count)
+        means.append((energy[high] - energy[low]) / width)
+    levels = [_level(z) for z in means]
+    loud = [z for z, level in zip(means, levels, strict=True) if level >= _ABSOLUTE_GATE]
+    if not loud:
+        return -math.inf
+    relative = _level(sum(loud) / len(loud)) - _RELATIVE_GATE
+    kept = [
+        z
+        for z, level in zip(means, levels, strict=True)
+        if level > relative and level > _ABSOLUTE_GATE
+    ]
+    return _level(sum(kept) / len(kept)) if kept else -math.inf
+
+
+def take_gain(samples: Sequence[float], rate: int) -> float | None:
+    """The gain that brings a take to ``TAKE_LOUDNESS_LUFS``; None: leave it as it is."""
+    count = len(samples)
+    if count < int(MIN_SECONDS * rate):
+        return None
+    measured = samples
+    if count < int(SHORT_SECONDS * rate):
+        # under 1.5 s the 0.4 s blocks misjudge it: measured repeated end to end
+        measured = array("f", samples) * math.ceil(SHORT_SECONDS * rate / count)
+    level = integrated_loudness(measured, rate)
+    if not math.isfinite(level):
+        return None
+    return 10.0 ** ((TAKE_LOUDNESS_LUFS - level) / 20.0)
+
+
+def apply_gain(samples: Sequence[float], gain: float | None) -> array:
+    """``samples`` times ``gain`` (float32), peaks above ``TAKE_LIMITER`` softly rounded."""
+    if gain is None:
+        return array("f", samples)
+    out = array("f", [x * gain for x in samples])
+    limit = TAKE_LIMITER
+    if out and (max(out) > limit or min(out) < -limit):
+        span = 1.0 - limit
+        for index, x in enumerate(samples):
+            value = x * gain
+            if value > limit:
+                out[index] = limit + span * math.tanh((value - limit) / span)
+            elif value < -limit:
+                out[index] = -(limit + span * math.tanh((-value - limit) / span))
+    return out
+
+
+def even_take(samples: Sequence[float], rate: int) -> array:
+    """A take at ``TAKE_LOUDNESS_LUFS``, peaks softly limited (the tool replaced's
+    ``egaliser``)."""
+    return apply_gain(samples, take_gain(samples, rate))
