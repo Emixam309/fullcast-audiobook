@@ -195,20 +195,33 @@ def _ratio(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
+def number_excuse(said: str, got: str, words: AuditWords | None) -> str | None:
+    """The audit's rule on numbers, shared with the take's text check: ``admitted`` when
+    number words (``AuditWords.number_words``) were heard as digits and the other words of
+    the span are close, ``unknown_number`` when digits were heard and the language gives no
+    number words to tell (never weighs), else None (no digit heard, or digits for a word
+    that is no number)."""
+    if not _DIGIT.search(got):
+        return None
+    if words is None:
+        return "unknown_number"
+    said_rest = words.without_numbers(said.split())
+    if said_rest is not None:  # number words heard as digits; the other words, judged
+        got_rest = [t for t in got.split() if not _DIGIT.search(t)]
+        if not said_rest and not got_rest:
+            return "admitted"
+        if said_rest and got_rest and _similar(" ".join(said_rest), " ".join(got_rest)):
+            return "admitted"
+    return None
+
+
 def _excused(said: str, got: str, variants: list[set[str]], words: AuditWords | None) -> str | None:
     """Why ``got`` for ``said`` is no word said wrong: ``admitted`` (a number heard as
     digits, a homophone, a respelled name), ``unknown_number`` (digits heard, and the
     language gives no number words to tell), or None."""
-    if _DIGIT.search(got):
-        if words is None:
-            return "unknown_number"
-        said_rest = words.without_numbers(said.split())
-        if said_rest is not None:  # number words heard as digits; the other words, judged
-            got_rest = [t for t in got.split() if not _DIGIT.search(t)]
-            if not said_rest and not got_rest:
-                return "admitted"
-            if said_rest and got_rest and _similar(" ".join(said_rest), " ".join(got_rest)):
-                return "admitted"
+    excuse = number_excuse(said, got, words)
+    if excuse is not None:
+        return excuse
     if words is not None and words.same_sound(said, got):
         return "admitted"
     if _admitted(said, got, variants):

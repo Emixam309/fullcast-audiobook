@@ -73,9 +73,26 @@ numbers were set from the logs of an earlier tool on French volumes.
 - **Take lengths outside alphabetic scripts are estimates**, not measurements: a take that
   drifts at its end in such a language calls for a shorter length (`CHARS_PER_SECOND` in
   `base.py`).
-- **What has been tried, as of December 2026:** French text on the engine. This is how far
-  the trials went, not a limit of the tool: short passages in English and Japanese, with no
-  module, are the next trials planned, and this page will say how they went.
+- **What has been tried, as of December 2026.**
+  - French and English went from an EPUB to an m4b on the engine. English had no module of
+    its own: 24 takes, none under the threshold.
+  - Japanese, also with no module, reached the m4b, but its checks are not reliable:
+    - The text check and the audit compare characters. The same word written in kanji or in
+      kana counts as an error, and a real misreading is not told apart from a spelling
+      variant or a homophone.
+    - The limits that count "words" (the length of a speech tag, the carrier placed before a
+      tag) count characters in a script without spaces.
+    - `fullcast cast add` refuses a reference whose transcription has no final full stop,
+      which Whisper often leaves out in Japanese.
+  - A language module is where this would be solved (a tokeniser that reads kana, the
+    readings of the kanji, the sentence ends). None of it is planned: no module is being
+    written for Japanese.
+  - Number words heard as digits ("forty" heard as "40") are forgiven by the take's text
+    check by the audit's rule, in a narrower width: a run of at most 4 words said (2 with no
+    number words for the language) heard as digits only, with other words left on both
+    sides. A number written in digits in the book, a line that is only a number and a line
+    heard as digits are judged as written. Without a module the check cannot tell which
+    number was said: "forty" heard as "14" inside a sentence is forgiven.
 
 ## 4. Writing a language module
 
