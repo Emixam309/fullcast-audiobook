@@ -104,8 +104,15 @@ activity line, and `fullcast status --json` gives `"running": false` (`true` whi
   repeat it; if asking failed, it does.
 - `--until STEP`: stop after this step, its fingerprint recorded; the next run goes on.
 - `--dry-run`: make and write nothing. Says from which step a run would start, how many
-  takes are to make, their minutes of audio, and, when this project has generated before,
-  about how long it would take at that speed.
+  takes are to make, their minutes of audio, and about how long the generation would take,
+  with what that rests on. The estimate rests only on earlier generations of this project by
+  `fullcast generate` or `produce` of 10 takes or more, timed from their first take made: an
+  engine start (the median of theirs) plus the audio at their pace. An audition, a run of
+  fewer takes, or a run made before `fullcast` recorded these times does not count: the wait
+  for the GPU and the engine start would weigh as if they were generation (an audition of 2
+  takes, 330 s of it waiting for the GPU, once made 2 min of audio look like 172 min).
+  Without a comparable run it says so and gives a range: 0.5 to 2 s of audio per second
+  after an engine start of about 40 s. A wait for the GPU is never counted.
 
 Options are command options or `project.toml` keys, never environment variables.
 

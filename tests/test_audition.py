@@ -69,6 +69,14 @@ def test_one_folder_per_voice_with_a_reference_and_an_example_per_key(work, engi
     assert len(generated(engine)) == 3
 
 
+def test_the_audition_is_not_taken_for_a_generation_by_the_estimate(work, engine):
+    from fullcast.events import read_events
+
+    run_audition(work, "vol01", session=engine.session)
+    ends = [e for e in read_events(work) if e["kind"] == "generate_end"]
+    assert ends and all(e["command"] == "audition" for e in ends)
+
+
 def test_the_example_is_a_middle_length_line_not_the_first(work, engine):
     plan = plan_audition(work, "vol01")
     calm = next(e for e in plan.examples if e.voice == "Ilse" and e.key == "calm")

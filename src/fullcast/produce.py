@@ -935,23 +935,66 @@ def _dry_run(ctx: _Run, steps: list[str]) -> Outcome:
         missing_plans.append(dc.replace(plan, takes=tuple(todo), skipped=()))
     found = summary(ctx.project, missing_plans, speech_rate(ctx.project))
     out(f"{found['distinct']} takes to make, about {found['minutes']} min of audio")
-    speed = _past_speed(ctx)
-    if found["distinct"] and speed:
-        minutes = found["minutes"] * 60 / speed / 60
-        out(f"about {minutes:.0f} min of generation at the speed of earlier runs "
-            f"({speed:.2f} s of audio per second)")  # fmt: skip
-    elif found["distinct"]:
-        out("no earlier generation of this project to estimate the time from")
+    if found["distinct"]:
+        out(_estimate(ctx, found["minutes"] * 60))
     return Outcome([StepReport(n, False, None, "dry run") for n in steps])
 
 
-def _past_speed(ctx: _Run) -> float | None:
-    audio = wall = 0.0
-    for event in read_events(ctx.project):
-        if event.get("kind") == "generate_end" and event.get("made"):
-            audio += float(event.get("audio_seconds") or 0)
-            wall += float(event.get("seconds") or 0)
-    return audio / wall if audio and wall else None
+# The time estimate of --dry-run. It rests only on earlier generations of the volume's own
+# kind (fullcast generate or produce, never an audition) of at least ESTIMATE_MIN_TAKES takes,
+# timed from their first take made: the wait for the GPU and the engine start are not
+# generation time. Without one, a range is said from DEFAULT_SPEEDS, which bracket what the
+# engine made on one machine (about 1.8 s of audio per second at full pace, 0.7 counting
+# its start), and ENGINE_START_SECONDS (about 40 s measured to the first take).
+ESTIMATE_MIN_TAKES = 10
+DEFAULT_SPEEDS = (0.5, 2.0)  # s of audio per second
+ENGINE_START_SECONDS = 40.0
+
+
+def _comparable(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    found = []
+    for event in events:
+        if event.get("kind") != "generate_end" or event.get("command") != "generate":
+            continue
+        try:
+            takes = int(event["steady_takes"])
+            seconds = float(event["steady_seconds"])
+            audio = float(event["steady_audio_seconds"])
+            float(event["start_seconds"])
+        except (KeyError, TypeError, ValueError):
+            continue  # an older event, without the times the estimate needs
+        if takes >= ESTIMATE_MIN_TAKES and seconds > 0 and audio > 0:
+            found.append(event)
+    return found
+
+
+def _estimate(ctx: _Run, audio: float) -> str:
+    """The line saying how long the generation would take, and what that rests on."""
+    import statistics
+
+    runs = _comparable(read_events(ctx.project))
+    if not runs:
+        slow, fast = DEFAULT_SPEEDS
+        low = (ENGINE_START_SECONDS + audio / fast) / 60
+        high = (ENGINE_START_SECONDS + audio / slow) / 60
+        return (
+            f"no comparable earlier generation in this project (fullcast generate or produce, "
+            f"{ESTIMATE_MIN_TAKES} takes or more; auditions do not count): between {low:.0f} "
+            f"and {high:.0f} min of generation, at {slow} to {fast} s of audio per second after "
+            f"an engine start of about {ENGINE_START_SECONDS:.0f} s; any GPU wait not counted"
+        )
+    speed = sum(float(e["steady_audio_seconds"]) for e in runs) / sum(
+        float(e["steady_seconds"]) for e in runs
+    )
+    start = statistics.median(float(e["start_seconds"]) for e in runs)
+    minutes = (start + audio / speed) / 60
+    takes = sum(int(e["steady_takes"]) for e in runs)
+    return (
+        f"about {minutes:.0f} min of generation: an engine start of about {start:.0f} s, then "
+        f"{audio / 60:.1f} min of audio at {speed:.2f} s of audio per second, measured on "
+        f"{len(runs)} earlier generation(s) of this project ({takes} takes, timed from their "
+        "first take; the GPU wait and the engine start left out); any GPU wait not counted"
+    )
 
 
 def _default_session() -> SessionFactory:

@@ -334,7 +334,7 @@ def run_audition(
     summary = Summary()
     make_takes(
         project, volume, [e.take for e in plan.examples], plan_takes=plan.plan_takes,
-        session=session, summary=summary,
+        session=session, summary=summary, command="audition",
     )  # fmt: skip
     folders, stems = _names(plan.examples, hidden, previous)
     real = Cast.load(project, volume)

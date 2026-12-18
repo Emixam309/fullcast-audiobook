@@ -204,11 +204,20 @@ def make_takes(
     session: SessionFactory | None = None,
     clock: Callable[[], float] = time.monotonic,
     summary: Summary | None = None,
+    command: str = "generate",
 ) -> Summary:
     """Make the takes of ``takes`` not stored yet, in one worker session (steps 2 to 4 of
     the module docstring). ``plan_takes``: every take of the volume's plan, whose references
-    and LoRAs the session is given from the start. Used by ``generate`` and by
-    ``fullcast audition`` (a few lines of the volume): one way to make a take."""
+    and LoRAs the session is given from the start. Used by ``generate`` and ``produce``, and
+    by ``fullcast audition`` (a few lines of the volume, ``command="audition"``): one way to
+    make a take.
+
+    ``generate_end`` records, besides the whole time (``seconds``: the container, the wait
+    for the GPU and the engine start included), what an estimate of a later run can rest
+    on: ``command``; ``start_seconds``, from holding the GPU to the first take made (the
+    engine start and the first takes); ``steady_seconds`` and ``steady_audio_seconds``, from
+    the first take made to the last, and the audio of the takes after the first
+    (``steady_takes``)."""
     summary = summary if summary is not None else Summary()
     summary.planned = len({t.key for t in takes})
     todo = cache.missing_takes(project.root, takes)
@@ -226,6 +235,7 @@ def make_takes(
 
         session = WorkerSession
     started = clock()
+    pace = _Pace()
     try:
         with session(project, volume, outside=files.outside) as worker:
             hold = getattr(worker, "hold_gpu", None)
@@ -236,6 +246,7 @@ def make_takes(
                 summary.missing = len(todo)
                 if not todo:
                     return summary
+            pace.held = clock()
             sources = {t.key: t for t in todo}
             results = worker.synthesize(
                 [worker_take(t, settings) for t in todo], language=language.code,
@@ -256,6 +267,7 @@ def make_takes(
                     summary.already_made += 1
                     continue
                 _count(summary, result.data)
+                pace.made(clock(), result.data.duration_s)
                 record_take(events, volume, result.data.tries, result.data.verdict)
                 if safety.add_line(result.data.verdict, words, take.voice, bool(take.carrier)):
                     raise safety.error(volume, project)
@@ -264,8 +276,38 @@ def make_takes(
         events.emit(
             "generate_end", volume=volume, made=summary.made, errors=sum(summary.errors.values()),
             seconds=summary.wall_s, audio_seconds=round(summary.audio_s, 1),
+            command=spoilers.Label(command), **pace.fields(),
         )  # fmt: skip
     return summary
+
+
+@dataclass
+class _Pace:
+    """When the GPU was held, and when the takes came (``make_takes``)."""
+
+    held: float | None = None
+    first: float | None = None
+    last: float | None = None
+    steady_audio: float = 0.0
+    steady_takes: int = 0
+
+    def made(self, now: float, audio: float) -> None:
+        if self.first is None:
+            self.first = now
+        else:
+            self.steady_audio += audio
+            self.steady_takes += 1
+        self.last = now
+
+    def fields(self) -> dict[str, float | int]:
+        if self.held is None or self.first is None or self.last is None:
+            return {}
+        return {
+            "start_seconds": round(self.first - self.held, 1),
+            "steady_seconds": round(self.last - self.first, 1),
+            "steady_audio_seconds": round(self.steady_audio, 1),
+            "steady_takes": self.steady_takes,
+        }
 
 
 def _count(summary: Summary, output: protocol.TakeOutput) -> None:
