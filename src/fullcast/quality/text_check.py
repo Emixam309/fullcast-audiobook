@@ -49,6 +49,13 @@ CLOSE_LANGUAGES = {
 }
 
 _DIGIT = re.compile(r"\d")
+# Words heard before the first word of the line or after its last (the engine went on from the
+# end of its reference, or read something else): refused from two words, one of them longer
+# than three letters (the volume audit's ``extra_start`` rule). One word, or short words
+# only, is left: Whisper writes a hesitation or splits a word. Interjections of the language
+# (``AuditWords.interjections``) never count.
+EXTRA_MIN_WORDS = 2
+EXTRA_LONG_WORD = 4
 
 
 class Language(Protocol):
@@ -57,21 +64,27 @@ class Language(Protocol):
     def tokens(self, text: str) -> list[str]: ...
 
 
-def text_verdict(expected: Sequence[str], transcript: Transcript, language: Language) -> Verdict:
+def text_verdict(
+    expected: Sequence[str], transcript: Transcript, language: Language, *, judge_start: bool = True
+) -> Verdict:
     """Score of the words heard against the best of ``expected`` (the text sent to the engine,
     then the book's text: a respelled name is written the book's way by Whisper).
 
     The language check uses ``transcript.language_probs`` when present, on lines of at least
-    three words (counted on the last of ``expected``).
+    three words (counted on the last of ``expected``). ``judge_start``: False for a speech tag
+    said behind its carrier (what comes before the tag is cut away; the tag checks judge what
+    is left in front of it).
     """
     if language.code in POORLY_TRANSCRIBED:
         scorer = Scorer(1.0)
         scorer.note("cannot_judge", 1)
         return scorer.verdict()
     heard = language.tokens(transcript.text)
+    words = getattr(language, "audit_words", None)
+    spoken = words.interjections if words is not None else frozenset()
     best: Scorer | None = None
     for text in expected:
-        scorer = _score_one(language.tokens(text), heard)
+        scorer = _score_one(language.tokens(text), heard, spoken, judge_start)
         if best is None or scorer.score > best.score:
             best = scorer
     assert best is not None, "expected at least one text"
@@ -93,7 +106,19 @@ def text_verdict(expected: Sequence[str], transcript: Transcript, language: Lang
     return best.verdict()
 
 
-def _score_one(expected: list[str], heard: list[str]) -> Scorer:
+def _extra(tokens: list[str], spoken: frozenset[str]) -> int:
+    """How many words of ``tokens`` are extra words (``EXTRA_MIN_WORDS``); 0 when they are
+    too few or too short to be more than a hesitation or a split word."""
+    words = [t for t in tokens if t not in spoken]
+    if len(words) >= EXTRA_MIN_WORDS and any(len(t) >= EXTRA_LONG_WORD for t in words):
+        return len(words)
+    return 0
+
+
+def _score_one(
+    expected: list[str], heard: list[str], spoken: frozenset[str] = frozenset(),
+    judge_start: bool = True,
+) -> Scorer:  # fmt: skip
     ratio = difflib.SequenceMatcher(None, expected, heard).ratio()
     scorer = Scorer(ratio)
     if ratio < THRESHOLD:
@@ -120,9 +145,22 @@ def _score_one(expected: list[str], heard: list[str]) -> Scorer:
     # that is missing or heard very differently counts as missed. Lenient ("Whisper makes
     # mistakes too, avoid needless retakes"): spans heard with digits are ignored, and the take
     # is capped only from 2 missed words, or 2 words swallowed at once.
-    missed = 0
     matcher = difflib.SequenceMatcher(None, expected, heard, autojunk=False)
-    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+    opcodes = matcher.get_opcodes()
+    # Words heard before the first word of the line, or after its last: the similarity counts
+    # only what is missing, so "Cold, menacing tone. Tu croyais..." passed at 0.93. A first
+    # word heard otherwise (a replace, not an insert) is the start check's business.
+    if expected and opcodes:
+        op, _, _, j1, j2 = opcodes[0]
+        extra = _extra(heard[j1:j2], spoken) if op == "insert" and judge_start else 0
+        if extra:
+            scorer.cap("extra_start", extra)
+        op, i1, _, j1, j2 = opcodes[-1]
+        extra = _extra(heard[j1:j2], spoken) if op == "insert" and i1 == len(expected) else 0
+        if extra:
+            scorer.cap("extra_end", extra)
+    missed = 0
+    for op, i1, i2, j1, j2 in opcodes:
         if op not in ("replace", "delete"):
             continue
         said, got = "".join(expected[i1:i2]), "".join(heard[j1:j2])

@@ -44,6 +44,19 @@ REASONS: dict[str, ReasonInfo] = {
         "ratio",
         "the first word is not heard among the first three (start swallowed); best similarity",
     ),
+    "extra_start": ReasonInfo(
+        0.6,
+        "words",
+        "words heard before the first word of the text (the engine went on from the end of its "
+        "reference, or read something else): two or more, one longer than three letters, "
+        "interjections aside; not judged for a speech tag behind its carrier",
+    ),
+    "extra_end": ReasonInfo(
+        0.6,
+        "words",
+        "words heard after the last word of the text, as extra_start (four words or more are "
+        "also an end_missing)",
+    ),
     "words_missed": ReasonInfo(
         0.75,
         "words",

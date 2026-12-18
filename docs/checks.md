@@ -147,3 +147,33 @@ alias belongs only to characters who do not speak before it. It is counted
 (`1 warning(s) rely on volumes past read_up_to`) and its details go to `build/private/`. A
 `name` warning shows the line, the tag and the line's voice, never the character an alias
 belongs to.
+
+## After generation: the words of each take
+
+`fullcast check` runs before any GPU time. Once a take is made, Whisper's transcript of it is
+judged against the line (`src/fullcast/quality/text_check.py`); a take under 0.9 is refused
+and the next seed is tried, and the best take is kept, flagged, when none passes. The reasons
+on the words (each is counted by `fullcast status`):
+
+| Reason | What it means | Score kept at most |
+|---|---|---|
+| `text_mismatch` | the words heard differ from the line; the score is their similarity | the similarity |
+| `end_missing` | the last two words are not among the last five heard (stopped early) | 0.5 |
+| `start_missing` | the first word (3 letters or more) is not among the first three heard | 0.6 |
+| `words_missed` | two words of 4 letters or more swallowed or mangled | 0.75 |
+| `extra_start` | words heard before the first word of the line | 0.6 |
+| `extra_end` | words heard after the last word of the line | 0.6 |
+| `wrong_language` | Whisper hears another language clearly more | 0.5 |
+
+`extra_start` and `extra_end`: the similarity counts only what is missing, so a take that
+opens with words that are not in the line (the engine went on from the end of its reference,
+or read something else) scored up to 1.0. They are refused from **two words, one of them
+longer than three letters**; the interjections of the language (`euh`, `hmm`, `ah`...) never
+count. One word alone, or short words only, are left: Whisper writes a hesitation in front of
+a line, or splits a first word. On the takes of the trials this refused no take accepted
+today other than ones that read an instruction aloud. `extra_start` is not judged on a speech
+tag said behind its carrier (the audio in front of the tag is cut away; the tag checks judge
+what is left). Four words or more after the end are also an `end_missing`. In scripts written
+without spaces a token is a character, so these two reasons never fire there.
+
+These rules judge new takes only: a take already kept is never judged again by an upgrade.
