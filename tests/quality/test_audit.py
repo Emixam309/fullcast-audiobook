@@ -291,3 +291,103 @@ def test_the_command_fails_when_takes_are_not_made(tmp_path, capsys):
     assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 1
     captured = capsys.readouterr()
     assert "1 not made" in captured.out and "incomplete" in captured.err
+
+
+def test_words_heard_before_the_first_word_of_a_tag_are_a_retake(tmp_path):
+    # the tool replaced checked the assembled chapter for words before the first expected one
+    # (the end of the line left in front of a tag, the narrator repeating it)
+    project = english_work(tmp_path)
+    plan = plan_of(project, quote("0001", 1, '"You are late," '), tag("0002", 1, "said Ilse."))
+    found = audit_take(plan.takes[1], heard("are", "late", "said", "Ilse."), EN, Lexicon())
+    assert [(f.kind, f.heard, f.weight) for f in found] == [("extra_start", "are late", 2)]
+
+
+def test_a_short_sound_heard_before_the_first_word_is_a_warning_only(tmp_path):
+    project = english_work(tmp_path)
+    found = findings_for(project, narr("0001", 0, "The orchard was white."),
+                         ("hmm", 0.5), "The", "orchard", "was", "white.")  # fmt: skip
+    assert [(f.kind, f.weight) for f in found] == [("extra_start", 0)]
+
+
+def test_a_number_and_another_word_are_judged_word_by_word(tmp_path):
+    # the whole span was admitted when it started with a number word
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il vit douze moutons blancs.")).takes[0]
+    words = heard("Il", "vit", ("12", 0.4), ("chevaux", 0.4), "blancs.")
+    found = audit_take(take, words, FR, Lexicon())
+    assert [(f.expected, f.weight) for f in found] == [("douze moutons", 1)]
+
+
+def test_a_number_after_another_word_is_admitted(tmp_path):
+    # only a span starting with a number word was admitted
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il attendit pendant douze jours.")).takes[0]
+    words = heard("Il", "attendit", ("pendent", 0.4), ("12", 0.4), "jours.")
+    assert audit_take(take, words, FR, Lexicon()) == []
+
+
+def test_an_interjection_heard_before_the_first_word_is_not_extra(tmp_path):
+    # the tool replaced excused interjections in front of a line ("eh bien")
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il compta les moutons.")).takes[0]
+    words = heard(("Eh", 0.6), ("bien", 0.6), "Il", "compta", "les", "moutons.")
+    assert audit_take(take, words, FR, Lexicon()) == []
+
+
+def test_a_cleanly_cut_tag_gives_no_extra_start(tmp_path):
+    project = english_work(tmp_path)
+    plan = plan_of(project, quote("0001", 1, '"You are late," '), tag("0002", 1, "said Ilse."))
+    assert audit_take(plan.takes[1], heard("said", ("Ilse.", 0.9)), EN, Lexicon()) == []
+
+
+def test_words_before_the_start_are_not_counted_as_an_empty_word(tmp_path):
+    project = english_work(tmp_path)
+    plan = plan_of(project, quote("0001", 1, '"You are late," '), tag("0002", 1, "said Ilse."))
+    store(project.root, plan.takes[0].key, words=[("You", 0.9), ("are", 0.9), ("late", 0.9)])
+    store(project.root, plan.takes[1].key,
+          words=[("are", 0.9), ("late", 0.9), ("said", 0.9), ("Ilse.", 0.9)])  # fmt: skip
+    report = audit_volume(project, "vol01")
+    assert len(report.retakes) == 1 and "" not in report.by_word()
+    assert report.by_kind() == {"extra_start": 1}
+
+
+def test_a_line_used_in_two_places_is_retaken_in_both_and_both_are_named(tmp_path):
+    project = english_work(tmp_path)
+    line = narr("0001", 0, "The orchard was white with blossom.")
+    plan_of(project, line, chapter="01")
+    second = plan_of(project, narr("0001", 0, "Rain."), narr("0002", 1, line.text), chapter="02")
+    first = plan_of(project, line, chapter="01")
+    assert first.takes[0].key == second.takes[1].key
+    for take in (first.takes[0], second.takes[0]):
+        words = WORDS["0001"] if take is first.takes[0] else ["Rain."]
+        store(project.root, take.key, words=[(w, 0.95) for w in words])
+    report = audit_volume(project, "vol01")
+    (retake,) = report.retakes
+    assert retake.places == (("01", ("0001",)), ("02", ("0002",)))
+    assert cli.main(["audit", "vol01", "--retake", "--project", str(project.root)]) == 0
+    details = json.loads((project.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
+    assert details["retakes"][0]["places"] == [["01", ["0001"]], ["02", ["0002"]]]
+    from fullcast.engine.plan import build_plan
+
+    assert build_plan(project, "vol01", "01").takes[0].retake == 1
+    assert build_plan(project, "vol01", "02").takes[1].retake == 1
+
+
+def test_places_in_a_chapter_whose_audio_and_timeline_differ_are_left_out(tmp_path, capsys):
+    # the audit read the timeline unchecked: wrong places after an interrupted assembly
+    import os
+
+    from fullcast.assembly.chapter import assemble_chapter
+
+    project, plan = made_volume(tmp_path)
+    audio = assemble_chapter(plan, project.root)
+    assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
+    path = project.root / "build" / "audit" / "vol01.json"
+    assert "in_chapter" in json.loads(path.read_text("utf-8"))["retakes"][0]["findings"][0]
+    stat = audio.path.stat()
+    os.utime(audio.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
+    details = json.loads(path.read_text("utf-8"))
+    assert "in_chapter" not in details["retakes"][0]["findings"][0]
+    assert details["chapters_without_places"] == ["01"]
+    assert "1 chapter(s) assembled but not matching" in capsys.readouterr().out

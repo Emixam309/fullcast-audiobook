@@ -14,9 +14,9 @@ change are written: an assembly without extracts (``--no-relisten``) loses nothi
 changes are offered at the next one, and it removes the previous extracts, which would no
 longer match the chapter.
 
-A first assembly, or one where more than ``CHANGED_LIMIT`` takes changed, has no junction
-worth cutting out: the chapter is new and is to be listened to whole (``whole_chapter``).
-Tags and takes under the threshold are still offered.
+A first assembly, or one whose changed places would take ``WHOLE_SHARE`` of the chapter or
+more to hear, has no junction worth cutting out: the chapter is new and is to be listened to
+whole (``whole_chapter``). Tags and takes under the threshold are still offered.
 
 Extracts are short: neighbouring places are merged only up to ``MAX_EXTRACT_SECONDS``, a run
 of them gives several extracts. Each is copied block by block, never read whole. One file per
@@ -29,6 +29,8 @@ and place in the chapter, and ``whole_chapter``.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,10 +51,17 @@ BASELINE_FILE = "listened.json"
 MARGIN_SECONDS = 1.0
 # Merged without a bound, the places of a chapter where every take changed made one extract
 # of the whole chapter (about 1 GB, held twice). Merging stops at this length; one take
-# whose pauses make it longer is cut down to the take and its margins.
+# whose pauses make it longer is cut down to the take and its margins, and a take longer
+# than this alone is the one extract over it. Sized on volume 7, chapter 7 (2,005 s): one
+# take with its pauses and margins lasts 7.8 s at the median and 15.3 s at most, and the
+# longest merged extract was 23.5 s. Not chosen by ear.
 MAX_EXTRACT_SECONDS = 30.0
-# More changed takes than this: the chapter is new, listened to whole, no junction extracts.
-CHANGED_LIMIT = 20
+# When the extracts of the changed places would together last this share of the chapter or
+# more, hearing them is no shorter than hearing the chapter: it is new, to be listened to
+# whole, without them. On volume 7, chapter 7, the tags and takes under the threshold alone
+# came to 421 s, 21 % of it; a retake pass of a few dozen lines, at about 8 s each, stays
+# far under half. Not chosen by ear.
+WHOLE_SHARE = 0.5
 KINDS = ("tag", "below_threshold", "changed")
 
 Place = tuple[tuple[str, ...], int]
@@ -119,36 +128,21 @@ def changed_takes(timeline: Timeline, baseline: list[tuple[Place, Any]]) -> set[
     return changed
 
 
-def extracts_for(
-    plan: Plan, timeline: Timeline, baseline: list[tuple[Place, Any]] | None, below: set[str]
-) -> tuple[list[Extract], bool]:
-    """The extracts of ``timeline`` to listen to (module docstring), in chapter order, and
-    whether the chapter is to be listened to whole."""
-    whole = baseline is None
-    changed = set() if baseline is None else changed_takes(timeline, baseline)
-    if len(changed) > CHANGED_LIMIT:
-        whole, changed = True, set()
+def _spans(plan: Plan, timeline: Timeline, flagged: dict[int, list[str]]) -> list[Extract]:
+    """One extract per flagged take, then neighbours merged up to the cap."""
     margin = round(MARGIN_SECONDS * timeline.rate)
     cap = round(MAX_EXTRACT_SECONDS * timeline.rate)
     takes = timeline.takes
     found: list[Extract] = []
-    for index, (take, entry) in enumerate(zip(plan, takes, strict=True)):
-        kinds = []
-        if take.carrier:
-            kinds.append("tag")
-        if take.key in below:
-            kinds.append("below_threshold")
-        if index in changed:
-            kinds.append("changed")
-        if not kinds:
-            continue
+    for index in sorted(flagged):
+        entry = takes[index]
         following = takes[index + 1].start_sample if index + 1 < len(takes) else entry.end_sample
         start = max(0, entry.start_sample - entry.pause_samples - margin)
         end = min(timeline.samples, following + margin)
         if end - start > cap:  # long pauses around it: the take and its margins only
             start = max(0, entry.start_sample - margin)
             end = min(timeline.samples, entry.end_sample + margin)
-        found.append(Extract(start, end, tuple(kinds), entry.segment_ids))
+        found.append(Extract(start, end, tuple(flagged[index]), entry.segment_ids))
     merged: list[Extract] = []
     for extract in found:
         last = merged[-1] if merged else None
@@ -162,7 +156,33 @@ def extracts_for(
                 merged[-1] = Extract(last.start_sample, end, kinds, ids)
                 continue
         merged.append(extract)
-    return merged, whole
+    return merged
+
+
+def extracts_for(
+    plan: Plan, timeline: Timeline, baseline: list[tuple[Place, Any]] | None, below: set[str]
+) -> tuple[list[Extract], bool]:
+    """The extracts of ``timeline`` to listen to (module docstring), in chapter order, and
+    whether the chapter is to be listened to whole."""
+    changed = set() if baseline is None else changed_takes(timeline, baseline)
+    whole = baseline is None
+    if changed:
+        heard = sum(e.end_sample - e.start_sample
+                    for e in _spans(plan, timeline, {i: ["changed"] for i in changed}))  # fmt: skip
+        if heard >= WHOLE_SHARE * timeline.samples:
+            whole, changed = True, set()
+    flagged: dict[int, list[str]] = {}
+    for index, take in enumerate(plan):
+        kinds = []
+        if take.carrier:
+            kinds.append("tag")
+        if take.key in below:
+            kinds.append("below_threshold")
+        if index in changed:
+            kinds.append("changed")
+        if kinds:
+            flagged[index] = kinds
+    return _spans(plan, timeline, flagged), whole
 
 
 def clear_extracts(folder: Path) -> None:
@@ -180,32 +200,46 @@ def write_extracts(
     states: dict[str, TakeState],
     folder: Path,
 ) -> Relisten:
-    """Write the extracts of the chapter ``audio`` into ``folder`` (emptied first), then
-    record what they offer (``listened.json``)."""
+    """Write the extracts of the chapter ``audio`` into ``folder``, then record what they
+    offer (``listened.json``). The previous extracts are removed first; the new ones are
+    written in a folder of their own and moved in only once all are written, so a failure
+    leaves no extract without its list, and ``listened.json`` as it was."""
     below = {key for key, state in states.items() if not state.verdict.accepted}
     extracts, whole = extracts_for(plan, timeline, read_baseline(folder), below)
     clear_extracts(folder)
-    written = []
-    index = []
-    for number, extract in enumerate(extracts, start=1):
-        path = folder / f"{number:03d}-{'+'.join(extract.kinds)}.wav"
-        with wav.WavWriter(path, timeline.rate) as out:
-            for block in wav.iter_range(
-                audio, extract.start_sample, extract.end_sample, block=wav.BLOCK
-            ):
-                out.write(block)
-        written.append(path)
-        index.append(
-            {
-                "file": path.name,
-                "kinds": list(extract.kinds),
-                "segment_ids": list(extract.segment_ids),
-                "start": round(extract.start_sample / timeline.rate, 3),
-                "end": round(extract.end_sample / timeline.rate, 3),
-            }
-        )
+    folder.mkdir(parents=True, exist_ok=True)
+    staging = folder.with_name(folder.name + ".part")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir()
+    try:
+        names = []
+        index = []
+        for number, extract in enumerate(extracts, start=1):
+            name = f"{number:03d}-{'+'.join(extract.kinds)}.wav"
+            with wav.WavWriter(staging / name, timeline.rate) as out:
+                for block in wav.iter_range(
+                    audio, extract.start_sample, extract.end_sample, block=wav.BLOCK
+                ):
+                    out.write(block)
+            names.append(name)
+            index.append(
+                {
+                    "file": name,
+                    "kinds": list(extract.kinds),
+                    "segment_ids": list(extract.segment_ids),
+                    "start": round(extract.start_sample / timeline.rate, 3),
+                    "end": round(extract.end_sample / timeline.rate, 3),
+                }
+            )
+        for name in names:
+            os.replace(staging / name, folder / name)
+    except BaseException:
+        clear_extracts(folder)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     body = {"whole_chapter": whole, "extracts": index}
     atomic_write_text(folder / INDEX_FILE, json.dumps(body, indent=1) + "\n")
     baseline = [[list(ids), n, *state] for (ids, n), state in _places(timeline)]
     atomic_write_text(folder / BASELINE_FILE, json.dumps(baseline) + "\n")
-    return Relisten(tuple(written), tuple(extracts), whole)
+    return Relisten(tuple(folder / n for n in names), tuple(extracts), whole)

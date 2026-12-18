@@ -11,6 +11,9 @@ a finding; inside a span close as a whole, each word far on its own (``WORD_DIFF
 is still one:
 
 - ``replaced``: expected words heard as other words; ``swallowed``: not heard at all;
+- ``extra_start``: words heard before the first word expected (the end of the line left in
+  front of a speech tag, the line said again): 2 for two words or more, one of them longer
+  than three letters, else a warning;
 - ``doubtful``: heard as written, but Whisper was unsure (it often "corrects" a word said
   wrong towards the right word, with a low probability). Never more than a warning.
 
@@ -35,6 +38,7 @@ each finding is reported once. Standard library only.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import re
 import unicodedata
@@ -90,6 +94,8 @@ class Finding:
     probability: float
     at: float  # seconds into the take
     weight: int
+    # every (chapter, segment ids) where this take is heard: one audio, one retake for all
+    places: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,7 @@ class AuditRetake:
     voice: str
     weight: int
     findings: tuple[Finding, ...]
+    places: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,8 +128,13 @@ class AuditReport:
         return [f for r in self.retakes for f in r.findings] + list(self.warnings)
 
     def by_word(self) -> Counter[str]:
-        """Findings that weigh, per expected word."""
-        return Counter(f.expected for f in self.findings() if f.weight)
+        """Findings that weigh, per expected word (words heard before the start, which
+        expect none, are counted by ``by_kind`` only)."""
+        return Counter(f.expected for f in self.findings() if f.weight and f.expected)
+
+    def by_kind(self) -> Counter[str]:
+        """Findings that weigh, per kind."""
+        return Counter(f.kind for f in self.findings() if f.weight)
 
     def by_voice(self) -> Counter[str]:
         """Findings that weigh, per voice."""
@@ -190,8 +202,13 @@ def _excused(said: str, got: str, variants: list[set[str]], words: AuditWords | 
     if _DIGIT.search(got):
         if words is None:
             return "unknown_number"
-        if words.is_number(said.split()):
-            return "admitted"
+        said_rest = words.without_numbers(said.split())
+        if said_rest is not None:  # number words heard as digits; the other words, judged
+            got_rest = [t for t in got.split() if not _DIGIT.search(t)]
+            if not said_rest and not got_rest:
+                return "admitted"
+            if said_rest and got_rest and _similar(" ".join(said_rest), " ".join(got_rest)):
+                return "admitted"
     if words is not None and words.same_sound(said, got):
         return "admitted"
     if _admitted(said, got, variants):
@@ -235,7 +252,18 @@ def audit_take(
             continue
         said = " ".join(expected[i1:i2])
         got = " ".join(heard[j1:j2])
-        if op == "insert" or len(said.replace(" ", "")) < MIN_LETTERS:
+        if op == "insert":
+            spoken = words.interjections if words is not None else frozenset()
+            extra = [t for t in heard[j1:j2] if t not in spoken]
+            if i1 == 0 and any(len(t) >= MIN_LETTERS for t in extra):
+                # words before the first word expected: the end of the line left in front of
+                # a tag, the narrator repeating it; two words or more, one of them long, retake
+                long = len(extra) >= 2 and any(len(t) > SHORT_WORD for t in extra)
+                probability = min(word(j).probability for j in range(j1, j2))
+                out.append(finding("extra_start", "", " ".join(extra), probability, word(j1).start,
+                                   2 if long else 0))  # fmt: skip
+            continue
+        if len(said.replace(" ", "")) < MIN_LETTERS:
             continue
         span = range(j1, j2)
         if _similar(said, got):
@@ -279,7 +307,9 @@ def audit_volume(
     root: Path | None = None,
 ) -> AuditReport:
     """Audit every take of ``volume`` (its plans, all chapters by default) from the records
-    stored under ``root`` (the project's, by default). Each key is audited once."""
+    stored under ``root`` (the project's, by default). Each key is audited once, at its first
+    place; its findings and its retake name every place it is heard (``places``), and a retake
+    asked for it (its line key) reaches all of them."""
     from fullcast.engine.commands import plan_volume
     from fullcast.languages import get_language
 
@@ -290,6 +320,12 @@ def audit_volume(
     retakes: list[AuditRetake] = []
     warnings: list[Finding] = []
     seen: set[str] = set()
+    places: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for plan in plans:
+        for take in plan:
+            where = (plan.chapter, take.segment_ids)
+            if where not in places.setdefault(take.key, []):
+                places[take.key].append(where)
     audited = not_made = without_words = 0
     for plan in plans:
         for take in plan:
@@ -304,13 +340,17 @@ def audit_volume(
                 without_words += 1
                 continue
             audited += 1
-            findings = audit_take(take, record.transcript, language, lexicon, plan.chapter)
+            heard_at = tuple(places[take.key])
+            findings = [
+                dataclasses.replace(f, places=heard_at)
+                for f in audit_take(take, record.transcript, language, lexicon, plan.chapter)
+            ]
             weighing = tuple(f for f in findings if f.weight)
             weight = sum(f.weight for f in weighing)
             if weight >= RETAKE_WEIGHT:
                 retakes.append(AuditRetake(plan.chapter, take.segment_ids, take.key,
                                            take.line_key, take.voice, weight,
-                                           weighing))  # fmt: skip
+                                           weighing, heard_at))  # fmt: skip
                 warnings += [f for f in findings if not f.weight]
             else:
                 warnings += findings

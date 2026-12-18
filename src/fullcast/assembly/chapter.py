@@ -160,14 +160,6 @@ class Timeline:
                    tuple(takes), int(data["audio_size"]),
                    int(data["audio_mtime_ns"]))  # fmt: skip
 
-    @classmethod
-    def read(cls, path: Path) -> Timeline | None:
-        """The timeline stored at ``path``; None when absent or unreadable."""
-        try:
-            return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-
 
 @dataclass(frozen=True)
 class ChapterAudio:
@@ -185,11 +177,19 @@ def timeline_path(audio: Path) -> Path:
     return audio.with_name(audio.stem + TIMELINE_SUFFIX)
 
 
+def _read_timeline(path: Path) -> Timeline | None:
+    try:
+        return Timeline.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def read_chapter(audio: Path, project: Any = None) -> Timeline:
     """The timeline of the chapter ``audio``, refused when the two do not belong together
-    (no timeline, or audio of another size or time than the one it describes)."""
+    (no timeline, or audio of another size or time than the one it describes). The only way
+    to read a timeline: never without the audio it describes."""
     audio = Path(audio)
-    timeline = Timeline.read(timeline_path(audio))
+    timeline = _read_timeline(timeline_path(audio))
     try:
         stat = audio.stat()
     except OSError:

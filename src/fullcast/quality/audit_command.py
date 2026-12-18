@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.assembly.chapter import Timeline, chapter_path, timeline_path
+from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter, timeline_path
 from fullcast.engine.retakes import Retakes
 from fullcast.project import Project
 from fullcast.quality.audit import AuditReport, Finding, audit_volume
@@ -27,25 +27,37 @@ from fullcast.quality.audit import AuditReport, Finding, audit_volume
 AUDIT_DIR = Path("build") / "audit"
 
 
-def _places(project: Project, report: AuditReport) -> dict[tuple[str, str], float]:
-    """Start of each take in its assembled chapter, by (chapter, key), when assembled."""
+def _places(
+    project: Project, report: AuditReport
+) -> tuple[dict[tuple[str, str], float], list[str]]:
+    """Start of each take in its assembled chapter, by (chapter, key), read with
+    ``read_chapter``; and the chapters assembled whose audio and timeline do not match
+    (interrupted assembly, changed file): their places are left out, never guessed. A chapter
+    not assembled has no places and no note."""
     places: dict[tuple[str, str], float] = {}
-    chapters = {f.chapter for f in report.warnings} | {r.chapter for r in report.retakes}
-    for chapter in chapters:
+    unmatched: list[str] = []
+    chapters = {f.chapter for f in report.findings()}
+    for chapter in sorted(chapters):
         audio = chapter_path(Path(project.root), report.volume, chapter)
-        timeline = Timeline.read(timeline_path(audio))
-        if timeline is not None:
-            for entry in timeline.takes:
-                places.setdefault((chapter, entry.key), entry.start)
-    return places
+        if not audio.exists() and not timeline_path(audio).exists():
+            continue
+        try:
+            timeline = read_chapter(audio, project)
+        except AssemblyError:
+            unmatched.append(chapter)
+            continue
+        for entry in timeline.takes:
+            places.setdefault((chapter, entry.key), entry.start)
+    return places, unmatched
 
 
 def details(project: Project, report: AuditReport) -> dict[str, Any]:
-    places = _places(project, report)
+    places, unmatched = _places(project, report)
 
     def item(finding: Finding) -> dict[str, Any]:
         out = dataclasses.asdict(finding)
         out["segment_ids"] = list(finding.segment_ids)
+        out["places"] = [[c, list(ids)] for c, ids in finding.places]
         start = places.get((finding.chapter, finding.key))
         if start is not None:
             out["in_chapter"] = round(start + finding.at, 1)
@@ -56,10 +68,12 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
         "audited": report.audited,
         "not_made": report.not_made,
         "without_words": report.without_words,
+        "chapters_without_places": unmatched,
         "retakes": [
             {
                 "chapter": r.chapter,
                 "segment_ids": list(r.segment_ids),
+                "places": [[c, list(ids)] for c, ids in r.places],
                 "key": r.key,
                 "voice": r.voice,
                 "weight": r.weight,
@@ -69,6 +83,7 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
         ],
         "warnings": [item(f) for f in report.warnings],
         "by_word": dict(report.by_word().most_common()),
+        "by_kind": dict(report.by_kind().most_common()),
         "by_voice": dict(report.by_voice().most_common()),
     }
 
@@ -101,6 +116,11 @@ def _run(args: argparse.Namespace) -> int:
         spoilers.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
         where = spoilers.public_path(project, path)
     print(f"details: {where}")
+    if payload["chapters_without_places"]:
+        print(
+            f"note: {len(payload['chapters_without_places'])} chapter(s) assembled but not "
+            "matching their timeline: their places are left out; assemble them again"
+        )
     if args.retake:
         asked = ask_retakes(project, report)
         where = spoilers.public_path(project, Retakes.path_for(project, args.volume))

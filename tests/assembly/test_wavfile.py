@@ -107,3 +107,10 @@ def test_a_stretch_is_read_in_blocks(tmp_path):
     blocks = list(wav.iter_range(path, 1, 5, block=2))
     assert [len(b) for b in blocks] == [2, 2]
     assert array("f", [x for b in blocks for x in b]) == SAMPLES[1:5]
+
+
+def test_more_samples_than_planned_are_refused(tmp_path):
+    path = tmp_path / "c.wav"
+    with pytest.raises(ValueError, match="planned"), wav.WavWriter(path, 16000, planned=3) as out:
+        out.write(SAMPLES)
+    assert not list(tmp_path.iterdir())

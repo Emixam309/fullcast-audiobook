@@ -148,17 +148,28 @@ class ElisionRules:
 class AuditWords:
     """What the volume audit (``quality.audit``) must know of a language's words.
 
-    - ``number_words``: numbers written in words; a span starting with one and heard as
-      digits is the same number, not a word said wrong.
+    - ``number_words``: numbers written in words, and ``number_joiners`` the words between
+      them ("vingt et un"); heard as digits, they are the same number. The other words of a
+      span are still judged, word against word.
     - ``homophones``: groups of words (as tokens joined by spaces) said alike; one heard for
       another of its group is Whisper's spelling.
+    - ``interjections``: sounds heard before the first word of a line that are no extra
+      words (Whisper writes the breath or the hesitation in front of a line).
     """
 
     number_words: frozenset[str]
     homophones: tuple[frozenset[str], ...] = ()
+    number_joiners: frozenset[str] = frozenset()
+    interjections: frozenset[str] = frozenset()
 
-    def is_number(self, tokens: list[str]) -> bool:
-        return bool(tokens) and tokens[0] in self.number_words
+    def without_numbers(self, tokens: list[str]) -> list[str] | None:
+        """``tokens`` without their number words; None when there is no number word."""
+        rest = [t for t in tokens if t not in self.number_words and t not in self.number_joiners]
+        return (
+            None
+            if len(rest) == len(tokens) or all(t in self.number_joiners for t in tokens)
+            else rest
+        )
 
     def same_sound(self, said: str, heard: str) -> bool:
         return any(said in group and heard in group for group in self.homophones)
