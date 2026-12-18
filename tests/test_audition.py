@@ -3,6 +3,7 @@ example per reference key, the take cache shared with generate, names hidden pas
 boundary."""
 
 import json
+import re
 
 import pytest
 
@@ -57,16 +58,16 @@ def test_one_folder_per_voice_with_a_reference_and_an_example_per_key(work, engi
     result = run_audition(work, "vol01", session=engine.session)
     folder = work.root / "build" / "audition" / "vol01"
     names = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*.wav"))
-    assert names == [
-        "brann/calm.example.wav", "brann/calm.reference.wav",
-        "ilse/anger.example.wav", "ilse/anger.reference.wav",
-        "ilse/calm.example.wav", "ilse/calm.reference.wav",
-    ]  # fmt: skip
+    # every reference of each voice: those no line uses read a line of another emotion
+    keys = {"brann": ["anger", "calm"], "ilse": ["anger", "calm", "fear", "grave", "joy",
+            "register-incantation", "register-shout", "tension"]}  # fmt: skip
+    assert names == sorted(f"{voice}/{key}.{kind}.wav" for voice, found in keys.items()
+                           for key in found for kind in ("example", "reference"))  # fmt: skip
     # the reference as the engine hears it: the prepared file of the cache
     assert (folder / "ilse" / "calm.reference.wav").read_bytes().startswith(b"prepared:")
-    assert result.failed == 0 and len(result.heard) == 3
+    assert result.failed == 0 and len(result.heard) == 10
     # one generation per example, nothing else of the volume
-    assert len(generated(engine)) == 3
+    assert len(generated(engine)) == 10
 
 
 def test_the_audition_is_not_taken_for_a_generation_by_the_estimate(work, engine):
@@ -98,12 +99,114 @@ def test_a_missing_emotion_is_listed_and_no_fallback_is_chosen(tmp_path):
     chapter(project, extra=(quote("0013", 13, "How lovely!", voice="Brann", family="joy"),))
     plan = plan_audition(project, "vol01")
     assert [(n.kind, n.voice, n.key) for n in plan.missing] == [("family", "Brann", "joy")]
-    assert all(e.key != "joy" for e in plan.examples)
-    assert {(e.voice, e.key) for e in plan.examples} == {
-        ("Ilse", "calm"),
-        ("Ilse", "anger"),
-        ("Brann", "calm"),
-    }
+    # Brann has no joy reference: no example of joy for him, and his joy line is read with
+    # none of his references (his anger example, with no anger line, borrows another line)
+    assert ("Brann", "joy") not in {(e.voice, e.key) for e in plan.examples}
+    read = {(e.voice, e.key): e for e in plan.examples}
+    assert read[("Brann", "calm")].borrowed is None
+    assert read[("Brann", "anger")].text != "How lovely!"
+    assert {k for v, k in read if v == "Brann"} == {"calm", "anger"}
+
+
+TOO_LONG = "And then, " + "on and on, " * 25 + "it ended."  # over one take's 220 characters
+
+
+def joyful_brann(tmp_path):
+    """Brann (references calm and anger) reads only joy lines: no line of either key."""
+    project = english_work(tmp_path, voices=UNAPPROVED)
+    write_chapter(
+        project,
+        narr("0001", 1, "The orchard was quiet that morning."),
+        quote("0002", 2, "How lovely!", voice="Brann", family="joy"),  # under 3 words
+        narr("0003", 3, "He laughed."),
+        quote("0004", 4, "What a lovely morning it is.", voice="Brann", family="joy"),
+        narr("0005", 5, "He went on."),
+        quote("0006", 6, TOO_LONG, voice="Brann", family="joy"),
+        narr("0007", 7, "Ilse smiled."),
+        quote("0008", 8, "Then we go alone."),
+    )
+    return project
+
+
+def test_a_reference_with_no_line_of_its_emotion_still_gets_an_example(tmp_path):
+    project = joyful_brann(tmp_path)
+    plan = plan_audition(project, "vol01", ["Brann"])
+    examples = {e.key: e for e in plan.examples}
+    assert sorted(examples) == ["anger", "calm"]  # every reference of the voice
+    for key, example in examples.items():
+        # the longest of his real lines within one take's length, read with this reference
+        assert example.text == "What a lovely morning it is." and example.line == "01/0004"
+        assert example.take.ref_key == key and example.lines == 0
+        assert example.borrowed == "joy"
+    # no silent fallback anywhere else: the joy lines stay a need, unplanned
+    assert [(n.kind, n.voice, n.key) for n in plan.missing] == [("family", "Brann", "joy")]
+
+
+def test_the_listing_says_the_example_is_of_another_emotion_and_why(tmp_path):
+    project = joyful_brann(tmp_path)
+    engine = Engine(project, tmp_path)
+    result = run_audition(project, "vol01", ["Brann"], session=engine.session)
+    folder = result.folder / "brann"
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "anger.example.wav", "anger.reference.wav", "calm.example.wav", "calm.reference.wav",
+    ]  # fmt: skip
+    listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
+    for key in ("calm", "anger"):
+        assert re.search(rf"no line of Brann is annotated {key} in this volume: this example "
+                         r"is a line annotated joy, read with this reference", listing)  # fmt: skip
+    assert "the longest of his lines" not in listing  # no guessed pronoun
+    assert "the longest line of this voice within one take" in listing
+    assert "missing: family Brann [joy]" in listing
+    # what was heard is recorded: approve no longer says the references were not heard
+    assert approve_voice(project, "Brann").unheard == []
+
+
+def test_a_written_fallback_sends_its_lines_to_the_reference_as_before(tmp_path):
+    voices = {**UNAPPROVED, "Brann": {**UNAPPROVED["Brann"], "fallbacks": {"joy": "calm"}}}
+    project = english_work(tmp_path, voices=voices)
+    write_chapter(
+        project,
+        quote("0001", 1, "How lovely!", voice="Brann", family="joy"),
+        quote("0002", 2, "What a lovely morning it is.", voice="Brann", family="joy"),
+    )
+    plan = plan_audition(project, "vol01", ["Brann"])
+    calm = next(e for e in plan.examples if e.key == "calm")
+    assert calm.fallback and calm.borrowed is None and calm.lines == 2
+    # anger has no line: the line the fallback sends to calm is not preferred for it
+    anger = next(e for e in plan.examples if e.key == "anger")
+    assert anger.borrowed == "joy" and anger.text == "What a lovely morning it is."
+
+
+def test_a_borrowed_example_prefers_the_line_a_fallback_sends_to_its_reference(tmp_path):
+    # both lines read with calm (their family); the anger reference has none. The worried
+    # line is the one a written fallback (worry -> anger) would send to anger were calm not
+    # there: it is the example, not the longest line
+    voices = {**UNAPPROVED, "Brann": {**UNAPPROVED["Brann"], "fallbacks": {"worry": "anger"}}}
+    project = english_work(tmp_path, voices=voices)
+    write_chapter(
+        project,
+        quote("0001", 1, "We should all go home right now, before the storm.", voice="Brann"),
+        quote("0002", 2, "I do not like this at all.", voice="Brann", nuance="worry"),
+    )
+    plan = plan_audition(project, "vol01", ["Brann"])
+    anger = next(e for e in plan.examples if e.key == "anger")
+    assert anger.borrowed == "calm" and anger.line == "01/0002"
+    result = run_audition(project, "vol01", ["Brann"], session=Engine(project, tmp_path).session)
+    listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
+    assert "the fallback written in cast.json for worry sends it to this reference" in listing
+
+
+def test_check_and_generate_still_refuse_a_line_with_no_reference(tmp_path):
+    from fullcast.engine.commands import plan_volume
+    from fullcast.engine.plan import PlanError
+
+    project = joyful_brann(tmp_path)
+    engine = Engine(project, tmp_path)
+    run_audition(project, "vol01", ["Brann"], session=engine.session)
+    with pytest.raises(PlanError):
+        plan_volume(project, "vol01")
+    with pytest.raises(PlanError):
+        generate(project, "vol01", session=engine.session)
 
 
 def test_the_takes_go_to_the_cache_and_generate_reuses_them(work, engine):
@@ -111,7 +214,9 @@ def test_the_takes_go_to_the_cache_and_generate_reuses_them(work, engine):
     first = len(generated(engine))
     approve_voice(work, "Ilse")
     summary = generate(work, "vol01", session=engine.session)
-    assert summary.missing == summary.planned - first
+    # the three examples read with their own reference are the volume's takes; the others
+    # (a line read with a reference its emotion does not use) are no take of the volume
+    assert summary.missing == summary.planned - 3 and first == 10
     again = generated(engine)[first:]
     assert "Never again!" not in again and "As you wish." not in again
 
@@ -138,8 +243,7 @@ def test_listing_ends_with_the_approve_commands(work, engine):
 def test_an_audition_is_recorded_for_approve(work, engine):
     run_audition(work, "vol01", session=engine.session)
     done = approve_voice(work, "Ilse")
-    heard = {"calm", "anger"}
-    assert {k for k, _ in done.unheard} == set(VOICES["Ilse"]["refs"]) - heard
+    assert done.unheard == []  # every reference of Ilse had an example, used by a line or not
 
 
 def test_past_the_boundary_names_are_anonymous(tmp_path):
@@ -169,7 +273,7 @@ def test_the_cli_runs_the_audition(work, engine, monkeypatch, capsys):
     assert "fullcast cast approve Brann" in out and "Ilse" not in out
 
 
-def test_past_the_boundary_nothing_is_named_even_with_no_example(tmp_path):
+def test_past_the_boundary_nothing_is_named_even_with_a_borrowed_example(tmp_path):
     project = english_work(tmp_path, read_up_to="vol01")  # Brann is the voice not approved
     write_chapter(
         project,
@@ -179,10 +283,13 @@ def test_past_the_boundary_nothing_is_named_even_with_no_example(tmp_path):
     )
     engine = Engine(project, tmp_path)
     result = run_audition(project, "vol02", session=engine.session)
-    assert result.heard == [] and result.missing
+    # his references read his joy line as examples; the joy line itself stays a need
+    assert all(h.example.borrowed == "joy" for h in result.heard) and result.missing
     printed = "\n".join(report(project, result))
-    for word in ("Brann", "joy", "lovely"):
+    for word in ("Brann", "joy", "lovely", "annotated"):
         assert word not in printed
+    private = (project.root / "build/private/audition-vol02.json").read_text("utf-8")
+    assert "annotated joy" in private
 
 
 def test_a_character_without_a_voice_is_listed(tmp_path):
@@ -211,6 +318,8 @@ def test_a_second_audition_empties_the_voice_folders_and_keeps_the_names(tmp_pat
     assert sorted(p.name for p in (folder / brann).iterdir()) == [
         "ref-01.example.wav",
         "ref-01.reference.wav",
+        "ref-02.example.wav",  # his anger reference, which no line of his uses
+        "ref-02.reference.wav",
     ]
 
 
@@ -238,7 +347,7 @@ def test_a_failed_example_is_not_recorded_as_heard(work, engine, monkeypatch):
 
     monkeypatch.setattr(gen, "make_takes", lambda *a, **k: None)  # no take made
     result = run_audition(work, "vol01", session=engine.session)
-    assert result.failed == 3
+    assert result.failed == 10  # every reference of Ilse and Brann
     done = approve_voice(work, "Brann")
     assert ("calm", "no audition") in done.unheard
 

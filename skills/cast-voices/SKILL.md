@@ -36,7 +36,9 @@ Docker, the GPU and the engine image.
    must settle (below).
 6. `fullcast audition <vol>`: one folder per voice under `build/audition/<vol>/`, a reference
    file and an example line per key, and `listen.txt`. Tell the owner which files to hear;
-   say which examples are marked under the quality threshold.
+   say which examples are marked under the quality threshold, and which read a line of
+   another emotion (a key no line uses: `listen.txt` says so; those lines still need a
+   reference or a fallback).
 7. `fullcast cast approve <voice>` for each voice the owner approves, after they listened, in
    their words ("Lina is fine"). A voice they reject goes back to step 3 or 4.
 8. Done when `fullcast cast check <vol>` reports nothing.
