@@ -1,0 +1,115 @@
+"""``fullcast audit <vol> [--retake]``: words said wrong across a volume (``quality.audit``).
+
+The screen shows counts only. The details (each line to retake with its words, the warnings,
+counts per word and per voice, the place of each in the assembled chapter when there is one)
+go to ``build/audit/<vol>.json``, or to ``build/private/`` past ``read_up_to``.
+``--retake`` asks a retake of every line found (``retakes/<vol>.json``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+from pathlib import Path
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.assembly.chapter import Timeline, chapter_path, timeline_path
+from fullcast.engine.retakes import Retakes
+from fullcast.project import Project
+from fullcast.quality.audit import AuditReport, Finding, audit_volume
+
+AUDIT_DIR = Path("build") / "audit"
+
+
+def _places(project: Project, report: AuditReport) -> dict[tuple[str, str], float]:
+    """Start of each take in its assembled chapter, by (chapter, key), when assembled."""
+    places: dict[tuple[str, str], float] = {}
+    chapters = {f.chapter for f in report.warnings} | {r.chapter for r in report.retakes}
+    for chapter in chapters:
+        audio = chapter_path(Path(project.root), report.volume, chapter)
+        timeline = Timeline.read(timeline_path(audio))
+        if timeline is not None:
+            for entry in timeline.takes:
+                places.setdefault((chapter, entry.key), entry.start)
+    return places
+
+
+def details(project: Project, report: AuditReport) -> dict[str, Any]:
+    places = _places(project, report)
+
+    def item(finding: Finding) -> dict[str, Any]:
+        out = dataclasses.asdict(finding)
+        out["segment_ids"] = list(finding.segment_ids)
+        start = places.get((finding.chapter, finding.key))
+        if start is not None:
+            out["in_chapter"] = round(start + finding.at, 1)
+        return out
+
+    return {
+        "volume": report.volume,
+        "audited": report.audited,
+        "not_made": report.not_made,
+        "without_words": report.without_words,
+        "retakes": [
+            {
+                "chapter": r.chapter,
+                "segment_ids": list(r.segment_ids),
+                "key": r.key,
+                "voice": r.voice,
+                "weight": r.weight,
+                "findings": [item(f) for f in r.findings],
+            }
+            for r in report.retakes
+        ],
+        "warnings": [item(f) for f in report.warnings],
+        "by_word": dict(report.by_word().most_common()),
+        "by_voice": dict(report.by_voice().most_common()),
+    }
+
+
+def ask_retakes(project: Project, report: AuditReport) -> int:
+    """A retake of every line of the report; returns the number of lines."""
+    lines = list(dict.fromkeys(r.line_key for r in report.retakes))
+    if lines:
+        with Retakes.locked(project, report.volume):
+            retakes = Retakes.load(project, report.volume)
+            for line in lines:
+                retakes.bump(line)
+            retakes.save()
+    return len(lines)
+
+
+def _run(args: argparse.Namespace) -> int:
+    project = Project.load(args.project) if args.project else Project.find()
+    report = audit_volume(project, args.volume)
+    print(
+        f"{args.volume}: {report.audited} takes audited ({report.not_made} not made, "
+        f"{report.without_words} without word times); {len(report.retakes)} line(s) to "
+        f"retake, {len(report.warnings)} warning(s)"
+    )
+    payload = details(project, report)
+    if spoilers.is_hidden(project, args.volume):
+        where = spoilers.write_private(project, args.volume, payload)
+    else:
+        path = Path(project.root) / AUDIT_DIR / f"{args.volume}.json"
+        spoilers.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
+        where = spoilers.public_path(project, path)
+    print(f"details: {where}")
+    if args.retake:
+        asked = ask_retakes(project, report)
+        where = spoilers.public_path(project, Retakes.path_for(project, args.volume))
+        print(f"{asked} retake(s) asked in {where}")
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast audit``."""
+    parser = subparsers.add_parser(
+        "audit", help="find words said wrong in a volume, from the stored transcripts"
+    )
+    parser.add_argument("volume", help="volume name, e.g. vol03")
+    parser.add_argument("--project", help="project folder (default: found from here)")
+    parser.add_argument("--retake", action="store_true", help="ask a retake of every line found")
+    parser.set_defaults(handler=_run)
