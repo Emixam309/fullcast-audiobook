@@ -1,0 +1,61 @@
+"""``fullcast assemble <vol> [chapters] [--no-relisten]``: chapters from their stored takes.
+
+Every take must be made (``fullcast generate``); a chapter with a take missing is refused
+with the missing keys (counted only past ``read_up_to``). The screen shows numbers and paths
+only: takes, duration, extracts to relisten by kind.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.assembly.chapter import ChapterAudio, assemble_chapter
+from fullcast.assembly.relisten import KINDS
+from fullcast.engine.commands import plan_volume
+from fullcast.engine.generate import chapter_names
+from fullcast.project import Project
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
+
+
+def summary_line(audio: ChapterAudio, project: Project) -> str:
+    timeline = audio.timeline
+    seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
+    kinds: Counter[str] = Counter()
+    for path in audio.extracts:
+        kinds.update(path.stem.split("-", 1)[1].split("+"))
+    shown = ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k])
+    relisten = f"; {len(audio.extracts)} extract(s) to relisten ({shown})" if shown else ""
+    where = spoilers.public_path(project, audio.path)
+    return (
+        f"{timeline.volume}/{timeline.chapter}: {len(timeline.takes)} takes, {_clock(seconds)}"
+        f"{relisten} -> {where}"
+    )
+
+
+def _run(args: argparse.Namespace) -> int:
+    project = Project.load(args.project) if args.project else Project.find()
+    plans = plan_volume(project, args.volume, chapter_names(project, args.volume, args.chapters))
+    for plan in plans:
+        audio = assemble_chapter(plan, project.root, project=project, relisten=not args.no_relisten)
+        print(summary_line(audio, project), flush=True)
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast assemble``."""
+    parser = subparsers.add_parser(
+        "assemble", help="put each chapter together from its takes (all must be made)"
+    )
+    parser.add_argument("volume", help="volume name, e.g. vol03")
+    parser.add_argument("chapters", nargs="*", help="chapter numbers (default: all)")
+    parser.add_argument("--project", help="project folder (default: found from here)")
+    parser.add_argument(
+        "--no-relisten", action="store_true", help="write no extracts to listen to again"
+    )
+    parser.set_defaults(handler=_run)
