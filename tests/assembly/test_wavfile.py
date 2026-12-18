@@ -52,3 +52,58 @@ def test_a_file_that_is_not_mono_float_is_refused(tmp_path):
     path.write_bytes(header)
     with pytest.raises(ValueError):
         wav.read_samples(path)
+
+
+def test_a_truncated_take_is_refused_with_its_name(tmp_path):
+    # a take cut short on disk was put in the chapter silently short
+    path = tmp_path / "cut.wav"
+    with wav.WavWriter(path, 16000) as out:
+        out.write(SAMPLES)
+    path.write_bytes(path.read_bytes()[:-8])
+    with pytest.raises(ValueError, match="cut.wav"):
+        wav.read_samples(path)
+    with pytest.raises(ValueError, match="cut.wav"):
+        wav.info(path)
+
+
+def test_a_malformed_format_chunk_is_a_value_error_with_its_name(tmp_path):
+    # struct.error escaped the callers, which catch OSError and ValueError
+    path = tmp_path / "bad.wav"
+    path.write_bytes(
+        b"RIFF" + bytes(4) + b"WAVE" + b"fmt " + (2).to_bytes(4, "little") + b"\x03\x00"
+    )
+    with pytest.raises(ValueError, match="bad.wav"):
+        wav.info(path)
+
+
+def test_a_file_too_long_for_riff_is_refused_before_writing(tmp_path, monkeypatch):
+    # 32-bit RIFF sizes overflow near 6.2 h of float32 at 48 kHz: refused, not raised at the end
+    monkeypatch.setattr(wav, "MAX_SAMPLES", 4)
+    path = tmp_path / "long.wav"
+    with pytest.raises(ValueError, match="too long"):
+        wav.WavWriter(path, 16000, planned=5)
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="too long"), wav.WavWriter(path, 16000) as out:
+        out.write(SAMPLES)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_failure_while_finishing_leaves_no_part_file(tmp_path, monkeypatch):
+    path = tmp_path / "c.wav"
+
+    def refuse(src, dst):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(wav.os, "replace", refuse)
+    with pytest.raises(OSError), wav.WavWriter(path, 16000) as out:
+        out.write(SAMPLES)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_stretch_is_read_in_blocks(tmp_path):
+    path = tmp_path / "c.wav"
+    with wav.WavWriter(path, 16000) as out:
+        out.write(SAMPLES)
+    blocks = list(wav.iter_range(path, 1, 5, block=2))
+    assert [len(b) for b in blocks] == [2, 2]
+    assert array("f", [x for b in blocks for x in b]) == SAMPLES[1:5]

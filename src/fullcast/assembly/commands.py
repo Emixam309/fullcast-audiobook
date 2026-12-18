@@ -2,13 +2,13 @@
 
 Every take must be made (``fullcast generate``); a chapter with a take missing is refused
 with the missing keys (counted only past ``read_up_to``). The screen shows numbers and paths
-only: takes, duration, extracts to relisten by kind.
+only: takes, duration, extracts to relisten by kind, and whether the chapter is new (a first
+assembly, or most takes changed): then it is to be listened to whole.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from typing import Any
 
 from fullcast import spoilers
@@ -26,11 +26,14 @@ def _clock(seconds: float) -> str:
 def summary_line(audio: ChapterAudio, project: Project) -> str:
     timeline = audio.timeline
     seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
-    kinds: Counter[str] = Counter()
-    for path in audio.extracts:
-        kinds.update(path.stem.split("-", 1)[1].split("+"))
-    shown = ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k])
-    relisten = f"; {len(audio.extracts)} extract(s) to relisten ({shown})" if shown else ""
+    relisten = ""
+    if audio.relisten is not None:
+        kinds = audio.relisten.kinds()
+        shown = ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k])
+        if shown:
+            relisten = f"; {len(audio.relisten.paths)} extract(s) to relisten ({shown})"
+        if audio.relisten.whole:
+            relisten += "; new chapter: listen to it whole"
     where = spoilers.public_path(project, audio.path)
     return (
         f"{timeline.volume}/{timeline.chapter}: {len(timeline.takes)} takes, {_clock(seconds)}"

@@ -26,8 +26,13 @@ TAKE_LOUDNESS_LUFS = -22.0
 # Rare peaks above this level after the gain are rounded by a soft limiter; lowering the whole
 # take for them brought the level differences back.
 TAKE_LIMITER = 0.8
-# Shorter takes are left as they are (nothing to measure).
+# Shorter takes are left as they are, as the tool replaced did: a few milliseconds (a click, a
+# breath left by the cut) repeated to 1.5 s to be measured would be raised to the level of a
+# spoken line.
 MIN_SECONDS = 0.05
+# Raise it whenever the measure changes with the same constants: cached gains
+# (``assembly.chapter.GainCache``) are then measured again.
+MEASURE_VERSION = 1
 
 # ITU-R BS.1770 gating, as pyloudnorm applies it.
 _BLOCK_SECONDS = 0.4

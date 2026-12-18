@@ -400,8 +400,9 @@ never text, and is the input of the music step:
 
 ## 10. Extracts to relisten (`build/relisten/<vol>/CC/`)
 
-After each assembly, the places worth hearing again, each with one second of the chapter on
-both sides, one file per extract (`001-tag.wav`, `002-below_threshold+changed.wav`...):
+After each assembly, the places worth hearing again, each from the end of the take before it
+to the start of the take after it (both junctions, pauses included), with one more second on
+both sides; one file per extract (`001-tag.wav`, `002-below_threshold+changed.wav`...):
 
 - `tag`: a speech tag cut from its carrier;
 - `below_threshold`: a take kept under the threshold;

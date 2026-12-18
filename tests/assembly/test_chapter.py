@@ -54,11 +54,12 @@ def test_the_timeline_holds_keys_ids_and_instants_but_no_text(tmp_path):
     audio = assemble_chapter(plan, project.root)
     path = audio.path.with_name("01.timeline.json")
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["format"] == 1 and data["rate"] == RATE and data["audio"] == "01.wav"
+    assert data["format"] == 2 and data["rate"] == RATE and data["audio"] == "01.wav"
     assert data["volume"] == "vol01" and data["chapter"] == "01"
     first = data["takes"][1]
-    assert set(first) == {"key", "segment_ids", "pause", "start", "end", "start_sample",
-                          "end_sample"}  # fmt: skip
+    assert set(first) == {"key", "mark", "segment_ids", "pause", "start", "end",
+                          "start_sample", "end_sample"}  # fmt: skip
+    assert data["audio_size"] == audio.path.stat().st_size
     assert first["key"] == plan.takes[1].key and first["segment_ids"] == ["0002"]
     assert first["pause"] == 1.0 and first["start_sample"] == 2 * RATE
     body = path.read_text(encoding="utf-8")
@@ -129,3 +130,94 @@ def test_a_chapter_assembled_again_measures_only_the_takes_it_has_not_measured(
     store(project.root, plan.takes[0].key, tone(1.5, 0.3))  # the same key made again
     assemble_chapter(plan, project.root)
     assert measured == [1]
+
+
+def test_a_record_whose_audio_is_gone_is_a_missing_take(tmp_path):
+    project, plan = made(tmp_path)
+    cache.take_audio(project.root, plan.takes[1].key).unlink()
+    with pytest.raises(MissingTakes) as caught:
+        assemble_chapter(plan, project.root)
+    assert caught.value.keys == [plan.takes[1].key]
+
+
+def test_gains_measured_for_another_loudness_are_measured_again(tmp_path, monkeypatch):
+    # a gain cached for -22 LUFS must not be reused once takes are evened to another level
+    project, plan = made(tmp_path)
+    assemble_chapter(plan, project.root)
+    monkeypatch.setattr(chapters.loudness, "TAKE_LOUDNESS_LUFS", -18.0)
+    audio = assemble_chapter(plan, project.root)
+    entry = audio.timeline.takes[0]
+    samples = wav.read_range(audio.path, entry.start_sample, entry.end_sample)
+    assert integrated_loudness(samples, RATE) == pytest.approx(-18.0, abs=0.1)
+
+
+def test_an_empty_plan_is_refused(tmp_path):
+    # it wrote a WAV at rate 0 and an empty timeline
+    from fullcast.engine.take import Plan
+
+    project = english_work(tmp_path)
+    with pytest.raises(chapters.AssemblyError, match="no takes"):
+        assemble_chapter(Plan("vol01", "01", ()), project.root, project=project)
+    assert not (project.root / "build" / "chapters").exists()
+
+
+def test_a_truncated_take_refuses_the_chapter(tmp_path):
+    # a take cut short on disk was assembled silently short
+    project, plan = made(tmp_path)
+    audio = cache.take_audio(project.root, plan.takes[1].key)
+    audio.write_bytes(audio.read_bytes()[:-400])
+    with pytest.raises(chapters.AssemblyError, match="1 take\\(s\\) unreadable") as caught:
+        assemble_chapter(plan, project.root, project=project)
+    assert plan.takes[1].key in caught.value.render()
+    assert not (project.root / "build" / "chapters").exists()
+
+
+def test_a_chapter_too_long_for_one_file_is_refused_before_writing(tmp_path, monkeypatch):
+    project, plan = made(tmp_path)
+    monkeypatch.setattr(wav, "MAX_SAMPLES", RATE)
+    with pytest.raises(chapters.AssemblyError, match="too long"):
+        assemble_chapter(plan, project.root, project=project)
+    assert not (project.root / "build" / "chapters").exists()
+
+
+def test_the_chapter_and_its_timeline_are_read_only_as_a_pair(tmp_path):
+    project, plan = made(tmp_path)
+    audio = assemble_chapter(plan, project.root)
+    assert chapters.read_chapter(audio.path) == audio.timeline
+
+
+def test_a_crash_between_the_audio_and_its_timeline_is_seen(tmp_path, monkeypatch):
+    # new audio next to the old timeline: the music would be placed wrongly without an error
+    project, plan = made(tmp_path)
+    assemble_chapter(plan, project.root)
+    store(project.root, plan.takes[0].key, tone(1.7))  # the next assembly is longer
+    real = chapters.os.replace
+
+    def crash(src, dst):
+        if str(dst).endswith(".timeline.json"):
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    monkeypatch.setattr(chapters.os, "replace", crash)
+    with pytest.raises(KeyboardInterrupt):
+        assemble_chapter(plan, project.root)
+    monkeypatch.undo()
+    with pytest.raises(chapters.AssemblyError, match="do not match"):
+        chapters.read_chapter(chapters.chapter_path(project.root, "vol01", "01"))
+
+
+def test_a_take_made_again_with_the_same_size_and_time_is_measured_again(tmp_path):
+    # the gain cache keyed on size and time reused a stale gain for other audio
+    import os
+
+    project, plan = made(tmp_path)
+    assemble_chapter(plan, project.root)
+    path = cache.take_audio(project.root, plan.takes[0].key)
+    stat = path.stat()
+    store(project.root, plan.takes[0].key, tone(1.0, 0.4))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert path.stat().st_size == stat.st_size
+    audio = assemble_chapter(plan, project.root)
+    entry = audio.timeline.takes[0]
+    samples = wav.read_range(audio.path, entry.start_sample, entry.end_sample)
+    assert integrated_loudness(samples, RATE) == pytest.approx(TAKE_LOUDNESS_LUFS, abs=0.1)

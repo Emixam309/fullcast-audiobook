@@ -19,7 +19,7 @@ def test_the_command_assembles_each_chapter_and_prints_counts(tmp_path, capsys):
     assert cli.main(["assemble", "vol01", "--project", str(project.root)]) == 0
     out = capsys.readouterr().out
     assert "vol01/01: 3 takes, 0:04.3" in out and "vol01/02: 3 takes" in out
-    assert "1 extract(s) to relisten (tag 1)" in out
+    assert "1 extract(s) to relisten (tag 1); new chapter: listen to it whole" in out
     assert (project.root / "build" / "chapters" / "vol01" / "02.timeline.json").is_file()
     for take in SEGMENTS:
         assert take.text.strip() not in out
