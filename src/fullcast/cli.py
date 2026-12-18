@@ -45,6 +45,11 @@ from fullcast.quality import audit_command  # noqa: E402
 
 COMMAND_MODULES += (assembly, audit_command)
 
+# the whole chain of a volume
+from fullcast import produce  # noqa: E402
+
+COMMAND_MODULES += (produce,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

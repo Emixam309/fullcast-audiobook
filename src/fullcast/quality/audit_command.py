@@ -88,16 +88,31 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
     }
 
 
+def write_details(project: Project, volume: str, payload: dict[str, Any]) -> Path:
+    """Write the details of an audit: ``build/audit/<vol>.json``, or ``build/private/`` past
+    ``read_up_to``. Returns the file written."""
+    if spoilers.is_hidden(project, volume):
+        return Path(project.root) / spoilers.write_private(project, volume, payload)
+    path = Path(project.root) / AUDIT_DIR / f"{volume}.json"
+    spoilers.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
+    return path
+
+
 def ask_retakes(project: Project, report: AuditReport) -> int:
     """A retake of every line of the report; returns the number of lines."""
     lines = list(dict.fromkeys(r.line_key for r in report.retakes))
+    ask_lines(project, report.volume, lines)
+    return len(lines)
+
+
+def ask_lines(project: Project, volume: str, lines: list[str]) -> None:
+    """A retake of each line key of ``lines``, in one locked change of the retakes file."""
     if lines:
-        with Retakes.locked(project, report.volume):
-            retakes = Retakes.load(project, report.volume)
+        with Retakes.locked(project, volume):
+            retakes = Retakes.load(project, volume)
             for line in lines:
                 retakes.bump(line)
             retakes.save()
-    return len(lines)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -109,12 +124,7 @@ def _run(args: argparse.Namespace) -> int:
         f"retake, {len(report.warnings)} warning(s)"
     )
     payload = details(project, report)
-    if spoilers.is_hidden(project, args.volume):
-        where = spoilers.write_private(project, args.volume, payload)
-    else:
-        path = Path(project.root) / AUDIT_DIR / f"{args.volume}.json"
-        spoilers.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
-        where = spoilers.public_path(project, path)
+    where = spoilers.public_path(project, write_details(project, args.volume, payload))
     print(f"details: {where}")
     if payload["chapters_without_places"]:
         print(

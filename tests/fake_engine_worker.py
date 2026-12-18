@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "worker"))
 
 from fake_synthesis import load  # noqa: E402
 
+from fake_worker import fake_encode  # noqa: E402
 from fullcast.worker import main as worker_main  # noqa: E402
 from fullcast.worker import synthesis  # noqa: E402
 
@@ -34,7 +35,8 @@ def main() -> None:
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
     record(state / "launches.jsonl", {"pid": os.getpid()})
-    backend = load(state / "backend.json")
+    backend_file = state / "backend.json"
+    backend = load(backend_file)
     start, request = backend.start_engine, backend.request
 
     def logged_start(steps, max_sequences, loras):
@@ -54,8 +56,20 @@ def main() -> None:
         except synthesis.OpFailed as exc:
             raise worker_main.OpError("failed", str(exc)) from None
 
+    def encode_m4b(ctx, params):  # no ffmpeg here: the book is what was asked, as JSON
+        record(state / "encoded.jsonl", {"items": len(params.items)})
+        failing = backend_file.is_file() and json.loads(backend_file.read_text()).get(
+            "encode_error"
+        )
+        for item in params.items:
+            if failing:
+                ctx.item_error(item.id, "failed", "ffmpeg failed")
+                continue
+            ctx.result(item.id, fake_encode(ctx, item))
+
     handlers = worker_main.default_handlers()
     handlers["synthesize"] = synthesize
+    handlers["encode_m4b"] = encode_m4b
     worker_main.main(rest, handlers)
 
 

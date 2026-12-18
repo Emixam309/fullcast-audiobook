@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from fullcast.quality.transcript import Transcript
+from fullcast.quality.transcript import Transcript, Word
 from fullcast.quality.verdict import Reason, Verdict
 
 RATE = 16000
@@ -107,8 +107,13 @@ class FakeEngine:
 
 class FakeBackend:
     def __init__(self, scores=None, *, die_after=None, identity_error=None, hang=False,
-                 step=0.002, fail_generation=(), fail_judging=(), bad_loras=()):  # fmt: skip
+                 step=0.002, fail_generation=(), fail_judging=(), bad_loras=(),
+                 words=False, heard=None):  # fmt: skip
         self.scores = scores or {}
+        # words: every transcript carries its words (the text sent); heard: text -> the words
+        # heard instead, for the audit
+        self.words = words
+        self.heard = heard or {}
         self.die_after = die_after
         self.identity_error = identity_error
         self.hang = hang
@@ -182,7 +187,14 @@ class FakeBackend:
                 reasons = tuple(Reason(code, 0.0) for code in codes)
             kept = samples.copy().view(Tracked)
             self.watch(kept)
-            return kept, rate, Transcript(info["text"], info["language"]), Verdict(score, reasons)
+            said = self.heard.get(info["text"], info["text"])
+            words = ()
+            if self.words or info["text"] in self.heard:
+                words = tuple(
+                    Word(w, 0.1 * i, 0.1 * i + 0.08, 0.95) for i, w in enumerate(said.split())
+                )
+            transcript = Transcript(said, info["language"], words)
+            return kept, rate, transcript, Verdict(score, reasons)
 
         return run
 
@@ -197,6 +209,8 @@ class FakeBackend:
 
 
 def load(path: Path) -> FakeBackend:
-    """A backend from a JSON file: {"scores": {text: score}, "die_after": n}."""
+    """A backend from a JSON file: {"scores": {text: score}, "die_after": n, "words": true,
+    "heard": {text: words heard}}."""
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return FakeBackend(data.get("scores"), die_after=data.get("die_after"))
+    return FakeBackend(data.get("scores"), die_after=data.get("die_after"),
+                       words=data.get("words", False), heard=data.get("heard"))  # fmt: skip

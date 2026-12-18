@@ -215,6 +215,8 @@ class WorkerSession:
         self.timings = timings or Timings()
         self.events = EventLog(project)
         self.stopped = False
+        # a label of the caller's step (``produce.generate``), put before the op in the status
+        self.stage: str | None = None
         self.max_sequences = self.settings.max_sequences
         logs = project.private_dir if project.read_up_to is not None else project.build_dir
         self.log_path = logs / "logs" / f"worker-{volume}-{_stamp()}.log"
@@ -959,6 +961,8 @@ class WorkerSession:
         if not force and now - self._last_status < self.timings.status_interval:
             return
         self._last_status = now
+        if self.stage is not None:  # the caller's own step first: produce.generate:synthesize
+            step = self.stage if step is None else f"{self.stage}:{step}"
         self.events.write_status(
             Status(
                 state=state,

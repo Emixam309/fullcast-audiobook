@@ -1012,3 +1012,12 @@ def test_encode_m4b_sends_worker_paths_and_takes_no_gpu(harness, project):
     assert sent["op"] == "encode_m4b"
     assert sent["params"]["items"][0]["inputs"] == ["build/chapters/vol01/01.wav"]
     assert (project.root / "build/m4b/vol01.m4b.part").is_file()
+
+
+def test_a_stage_set_by_the_caller_leads_the_step_in_the_status(harness, project):
+    seen = []
+    with harness.session() as session:
+        session.stage = "produce.generate"
+        for _ in session.synthesize(takes(2)):
+            seen.append(read_status(project).step)
+    assert seen and all(step == "produce.generate:synthesize" for step in seen)

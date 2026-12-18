@@ -1,0 +1,117 @@
+# `fullcast produce`: a volume from its annotations to its m4b
+
+```
+fullcast produce vol03 [--chapters 1,2] [--voices A,B] [--retake 07/0042]
+                       [--until STEP] [--dry-run] [--project FOLDER]
+```
+
+One command takes a volume whose annotations are written and whose voices are cast and
+approved, and makes its audiobook. Every step is a command you can also run alone; `produce`
+chains them, skips what is already done, and can be stopped and run again at any time.
+
+## Steps
+
+| Step | Does | Same as |
+|---|---|---|
+| `check` | every check of the whole volume: annotations, lexicon, voices. A main voice not approved after listening is an error here; any error stops the chain | `fullcast check vol03` |
+| `plan` | the takes of every chapter | `fullcast plan vol03` |
+| `generate` | the takes not made yet | `fullcast generate vol03` |
+| `audit` | words said wrong, from the transcripts stored with the takes | `fullcast audit vol03` |
+| `retakes` | one retake pass: a new take of each line the audit found wrong, then the audit again, reported only | `fullcast audit vol03 --retake`, then `generate` |
+| `assemble` | each chapter from its takes, on this computer | `fullcast assemble vol03 --no-relisten` |
+| `relisten` | the short extracts to listen to again, per chapter | `fullcast assemble vol03` |
+| `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12) | none |
+| `copy` | the m4b copied to `[project] output_dir`, if set | none |
+
+**The GPU.** The worker container starts with the first take to make. The GPU is released
+as soon as the generation ends: the audit needs none, and the retake pass takes the GPU again
+(and starts its engine again) only when there are lines to retake. The container stops before
+the assembly. The m4b is encoded by a worker of its own, which never takes the GPU: another
+GPU job may run meanwhile. A pause asked between two steps waits with the GPU released.
+
+**One retake pass per line.** The retake pass asks each line once. The lines it asked are
+noted before anything is made, in a `--chapters` or `--voices` run too, so a run stopped in
+the middle of the pass, or run again later, never asks them a second time. A line still wrong
+after its retake is reported. To ask again, after listening, use `--retake`.
+
+## Resuming
+
+Run the same command again. Each step that ran on the whole volume notes, in
+`build/produce/<vol>.json`, a fingerprint of what **it** reads and writes, never of the step
+before it ("by content": the bytes are hashed; "by time": the size and modification time):
+
+| Step | Fingerprint |
+|---|---|
+| `check` | by content: every `.toml`, `.json`, `.tsv` file of the project folder (`project.toml`, `cast.json`, `characters.json`, `lexicon.tsv`, `nuances.tsv`, `checks_accepted.tsv`), every file of `annotations/<vol>/` and `text/<vol>/`, each reference's transcript; by time: each reference audio and LoRA file; the fullcast and cache-key versions |
+| `plan` | what `check` reads, the content of `retakes/<vol>.json`, and the plan it keeps, `build/produce/<vol>.plan.json` (each take's key, segment ids and pause) |
+| `generate` | the content of the plan kept; by time, every take and its record |
+| `audit` | the same, and the content of the audit's details file |
+| `retakes` | the content of the audit's details file and of `retakes/<vol>.json`, the lines the pass already asked |
+| `assemble` | per chapter: its takes, segment ids and pauses in the plan kept; by time, those takes and their records, the chapter and its timeline |
+| `relisten` | per chapter, by time: the chapter, its timeline, every file of its extracts folder |
+| `m4b` | by time: every chapter and timeline, the cover, the book; the tags, the chapter titles, the language and the encoding settings |
+| `copy` | `output_dir`; by time: the book and the library copy |
+
+A step whose fingerprint has not changed is skipped, and says so (`skipped (inputs
+unchanged)`). A step that runs again and leaves the same output makes no later step stale:
+a change that does not change the sound (`read_up_to`, the `[gpu]` settings, another
+volume's cast) re-runs only `check` and `plan`, which leave the same plan, and nothing after
+them. The assembly and the extracts go chapter by chapter: a chapter whose takes, pauses and
+files did not change is left alone (`assemble: vol03/07: unchanged`), so a line changed in one
+chapter makes that line's take, that chapter and the book again, not the other chapters.
+Large files are only looked at (size and modification time), never read, so a finished volume
+run again takes seconds: no plan, no worker, no container.
+
+A failing step stops the chain: the command prints the error, the step, and the command to
+resume. A step that failed has no fingerprint, so the next run starts there. Within the
+generation, the takes already made are kept: only the missing ones are made again. Within the
+assembly and the extracts, the chapters done are kept.
+
+**Stop and pause.** `build/control.json` (`{"command": "stop"}` or `"pause"`) is read
+between steps, between chapters, and by the worker between takes. A stop ends the run as a
+failing step does, with the command to resume. A pause frees the GPU and waits for `"run"`.
+A stop still in the file when `produce` starts was left by an earlier run: it is cleared, and
+said, unless `fullcast status` shows another command at work, for which it is meant: then
+`produce` does not start. One `produce` of a volume runs at a time
+(`build/produce/<vol>.lock`; a run killed outright leaves it: remove it by hand).
+
+`fullcast status` shows the step running (`produce.generate`, or
+`produce.generate:synthesize` while the worker makes takes).
+
+## Options
+
+- `--chapters 1,2`: only these chapters. Runs up to `relisten`. Records no step (the next
+  full run checks every step again), never makes an m4b (a book needs the whole volume), and
+  leaves the volume's audit file alone (its counts are shown, not written).
+- `--voices A,B`: only the takes of these voices. Runs up to `retakes` (the chapters need
+  every voice), with the same limits.
+- `--retake 07/0042`: ask a retake of segment `0042` of chapter `07` before the steps (as
+  `request_retake`: every take that reads that segment). Repeatable. A chapter number that
+  names several chapters is refused. Once asked, the command printed to resume does not
+  repeat it; if asking failed, it does.
+- `--until STEP`: stop after this step, its fingerprint recorded; the next run goes on.
+- `--dry-run`: make and write nothing. Says from which step a run would start, how many
+  takes are to make, their minutes of audio, and, when this project has generated before,
+  about how long it would take at that speed.
+
+Options are command options or `project.toml` keys, never environment variables.
+
+## What is refused
+
+- A volume with an error in `fullcast check`, a main voice not approved included: nothing
+  starts, not even a container.
+- A take that failed: the generation stops after the others, and so does the chain.
+- An incomplete audit (takes not made).
+- An m4b with a chapter missing, or a chapter not assembled from the current takes.
+- Overwriting a book: an earlier, different `build/m4b/<vol>.m4b`, or copy in `output_dir`,
+  is archived first ([formats](formats.md), section 12); a book made again the same is left in
+  place and not archived twice.
+- A second `produce` of the same volume while one runs.
+
+## The report
+
+At the end: each step's time, or that it was skipped; the takes kept below the threshold,
+with their segment ids by chapter (their extracts are in `build/relisten/<vol>/`); the lines
+read with a fallback written in `cast.json`, by voice. Past `read_up_to`, the screen, the state file, the status and the
+events hold numbers, step names and paths only; voice names and anything else from the book
+go to `build/private/`.

@@ -364,9 +364,28 @@ def assemble_chapter(
         raise
     finally:
         gains.save()
-    folder = relistening.folder_for(root, plan)
     if not relisten:
-        relistening.clear_extracts(folder)
+        relistening.clear_extracts(relistening.folder_for(root, plan))
         return ChapterAudio(out, timeline)
-    result = relistening.write_extracts(plan, timeline, out, states, folder)
-    return ChapterAudio(out, timeline, result.paths, result)
+    return _with_extracts(plan, timeline, out, states, root)
+
+
+def _with_extracts(plan: Plan, timeline: Timeline, audio: Path, states: dict[str, TakeState],
+                   root: Path) -> ChapterAudio:  # fmt: skip
+    from fullcast.assembly import relisten as relistening
+
+    folder = relistening.folder_for(root, plan)
+    result = relistening.write_extracts(plan, timeline, audio, states, folder)
+    return ChapterAudio(audio, timeline, result.paths, result)
+
+
+def relisten_chapter(
+    plan: Plan, cache_root: Path, *, project: Any = None
+) -> tuple[ChapterAudio, dict[str, TakeState]]:
+    """The extracts of a chapter already assembled (``fullcast assemble --no-relisten``, then
+    this), and the state of its takes. Its audio and timeline must match."""
+    root = Path(cache_root)
+    audio = chapter_path(root, plan.volume, plan.chapter)
+    timeline = read_chapter(audio, project)
+    states = read_take_states(plan, root, project)
+    return _with_extracts(plan, timeline, audio, states, root), states
