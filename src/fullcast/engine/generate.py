@@ -217,7 +217,9 @@ def make_takes(
     on: ``command``; ``start_seconds``, from holding the GPU to the first take made (the
     engine start and the first takes); ``steady_seconds`` and ``steady_audio_seconds``, from
     the first take made to the last, and the audio of the takes after the first
-    (``steady_takes``)."""
+    (``steady_takes``). Both times leave out the session's idle time (a pause, a game, the
+    GPU lock taken back after either: ``WorkerSession.idle_seconds``), recorded apart as
+    ``idle_seconds``."""
     summary = summary if summary is not None else Summary()
     summary.planned = len({t.key for t in takes})
     todo = cache.missing_takes(project.root, takes)
@@ -246,7 +248,8 @@ def make_takes(
                 summary.missing = len(todo)
                 if not todo:
                     return summary
-            pace.held = clock()
+            pace.idle = lambda: float(getattr(worker, "idle_seconds", 0.0))
+            pace.hold(clock())
             sources = {t.key: t for t in todo}
             results = worker.synthesize(
                 [worker_take(t, settings) for t in todo], language=language.code,
@@ -283,21 +286,32 @@ def make_takes(
 
 @dataclass
 class _Pace:
-    """When the GPU was held, and when the takes came (``make_takes``)."""
+    """When the GPU was held, and when the takes came (``make_takes``), in working time:
+    the clock less the session's idle time (``idle``: a pause, a game, the GPU lock taken
+    back after either), which is never generation."""
 
+    idle: Callable[[], float] = lambda: 0.0
     held: float | None = None
     first: float | None = None
     last: float | None = None
+    idle_held: float = 0.0
+    idle_last: float = 0.0
     steady_audio: float = 0.0
     steady_takes: int = 0
 
+    def hold(self, now: float) -> None:
+        self.idle_held = self.idle_last = self.idle()
+        self.held = now - self.idle_held
+
     def made(self, now: float, audio: float) -> None:
+        self.idle_last = self.idle()
+        working = now - self.idle_last
         if self.first is None:
-            self.first = now
+            self.first = working
         else:
             self.steady_audio += audio
             self.steady_takes += 1
-        self.last = now
+        self.last = working
 
     def fields(self) -> dict[str, float | int]:
         if self.held is None or self.first is None or self.last is None:
@@ -307,6 +321,7 @@ class _Pace:
             "steady_seconds": round(self.last - self.first, 1),
             "steady_audio_seconds": round(self.steady_audio, 1),
             "steady_takes": self.steady_takes,
+            "idle_seconds": round(self.idle_last - self.idle_held, 1),
         }
 
 

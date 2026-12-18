@@ -366,6 +366,23 @@ def test_pause_releases_the_gpu_and_resumes(harness, project):
     assert "gpu_released" in events
 
 
+def test_the_session_adds_up_its_idle_time(harness, project):
+    # a pause, and the GPU taken back after it, are idle time: not generation
+    def resume_later():
+        time.sleep(0.4)
+        write_control(project, "run")
+
+    with harness.session(delay=0.05) as session:
+        list(session.synthesize(takes(2)))
+        before = session.idle_seconds
+        assert before < 0.3  # the GPU was taken at once
+        for n, _result in enumerate(session.synthesize(takes(8))):
+            if n == 0:
+                write_control(project, "pause")
+                threading.Thread(target=resume_later).start()
+        assert 0.35 <= session.idle_seconds - before < 5
+
+
 def test_a_game_pauses_the_work_until_it_has_been_gone_a_while(harness, project, tmp_path):
     config = project.config_path
     config.write_text(
