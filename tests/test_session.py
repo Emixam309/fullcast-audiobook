@@ -869,6 +869,25 @@ def test_transcribe_passes_its_options_to_the_worker(harness, project):
                       "detect_language": True}  # fmt: skip
 
 
+def test_cut_audio_mounts_an_outside_source_and_writes_inside(harness, project, tmp_path):
+    from fullcast.worker.protocol import CutItem
+
+    raw = tmp_path / "recordings" / "raw.mp3"
+    raw.parent.mkdir()
+    raw.write_bytes(b"x")
+    items = [
+        CutItem("w", str(raw), "build/tmp/w.wav", start=1.5, end=9.0),
+        CutItem("gone", str(tmp_path / "gone.mp3"), "build/tmp/g.wav"),
+    ]
+    with harness.session(outside=[raw]) as session:
+        results = {r.item: r for r in session.cut_audio(items)}
+    assert results["gone"].error_code == "missing_file"
+    assert results["w"].ok and results["w"].data.seconds == 1.0
+    sent = harness.requests()[0]["params"]["items"][0]
+    assert sent["output"] == "build/tmp/w.wav" and sent["source"].endswith("/raw.mp3")
+    assert sent["start"] == 1.5 and sent["end"] == 9.0
+
+
 def test_holding_the_gpu_starts_no_worker(harness):
     with harness.session() as session:
         session.hold_gpu()

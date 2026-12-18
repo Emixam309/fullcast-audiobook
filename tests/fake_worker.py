@@ -36,6 +36,7 @@ from fullcast.worker import protocol
 from fullcast.worker.protocol import (
     OPS,
     Alignment,
+    CutAudio,
     Embedding,
     TakeOutput,
     Transcript,
@@ -151,6 +152,11 @@ def make_result(ctx, op: str, item, large: bool):
         return Transcript(text="t" * (4 * 2**20) if large else f"text of {item}", language="en")
     if op == "align_text":
         return Alignment(words=())
+    if op == "cut_audio":
+        path = ctx.resolve(item.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"RIFF")
+        return CutAudio(item.output, 1.0, 48000, 1, 0.02, (-20.0, -60.0))
     return Embedding(vector=(0.25, 0.5))
 
 

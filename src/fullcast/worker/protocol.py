@@ -48,7 +48,8 @@ Ops and the step count
 ----------------------
 ``synthesize`` (``SynthesizeParams`` -> ``TakeOutput``), ``transcribe`` (``TranscribeParams``
 -> ``Transcript``), ``align_text`` (``AlignParams`` -> ``Alignment``), ``embed``
-(``EmbedParams`` -> ``Embedding``), and ``probe`` (``ProbeParams`` -> ``ProbeOutput``), a
+(``EmbedParams`` -> ``Embedding``), ``cut_audio`` (``CutParams`` -> ``CutAudio``, no GPU: a
+window of a recording for a voice reference), and ``probe`` (``ProbeParams`` -> ``ProbeOutput``), a
 diagnostic that holds a small buffer on the GPU until ``release``.
 
 A synthesis engine is built for one diffusion step count. Each ``synthesize`` request carries
@@ -323,6 +324,47 @@ class Embedding:
     vector: tuple[float, ...]
 
 
+# Seconds per level frame of ``CutAudio.levels`` (the end of a reference is judged on its
+# last frame: the old tool's 20 ms).
+LEVEL_FRAME = 0.02
+
+
+@dataclass(frozen=True)
+class CutItem:
+    """A window of a recording (any format the worker reads), written as a mono float WAV.
+
+    ``start`` and ``end`` in seconds (``end`` None: to the end); fades in seconds at either
+    end. ``output`` must be inside the project.
+    """
+
+    id: str
+    source: str
+    output: str
+    start: float = 0.0
+    end: float | None = None
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+
+@dataclass(frozen=True)
+class CutParams:
+    items: tuple[CutItem, ...]
+
+
+@dataclass(frozen=True)
+class CutAudio:
+    """What was written: its length, rate, the source's channel count, and the level of each
+    ``frame`` seconds in dB, measured on the audio brought to the engine's reference
+    loudness."""
+
+    output: str
+    seconds: float
+    rate: int
+    channels: int
+    frame: float
+    levels: tuple[float, ...]
+
+
 @dataclass(frozen=True)
 class ProbeParams:
     megabytes: int = 256
@@ -372,6 +414,7 @@ OPS = {
         OpSpec("transcribe", TranscribeParams, Transcript, "files", _self),
         OpSpec("align_text", AlignParams, Alignment, "items", _by_id),
         OpSpec("embed", EmbedParams, Embedding, "files", _self),
+        OpSpec("cut_audio", CutParams, CutAudio, "items", _by_id),
         OpSpec("probe", ProbeParams, ProbeOutput, None, lambda _: "probe"),
     )
 }

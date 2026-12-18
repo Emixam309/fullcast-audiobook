@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -12,7 +13,8 @@ from fullcast.casting.errors import Reader
 from fullcast.spoilers import volume_number
 
 REGISTER_PREFIX = "register:"
-VOICE_KEYS = ("refs", "lora", "timbre_only", "approved", "fallbacks", "same_as")
+VOICE_KEYS = ("refs", "lora", "timbre_only", "approved", "approval", "fallbacks", "same_as")
+APPROVAL_KEYS = ("date", "refs", "lora")
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,13 @@ class Voice:
     same_as: str | None = None
     # true when a volume's block changed the recordings (its approval is the block's own)
     block_changed: bool = False
+    # what ``fullcast cast approve`` recorded: ``date``, ``refs`` (key -> content digest),
+    # ``lora`` (digest or None); None for an approval written by hand
+    approval: Mapping[str, Any] | None = None
+    # keys whose content changed since the recorded approval (the voice is then unapproved)
+    approval_stale: tuple[str, ...] = ()
+    # true when the approval in force is written in a volume's block (approve it there)
+    approved_in_block: bool = False
 
 
 def _bad_part(part: str) -> bool:
@@ -80,6 +89,26 @@ def _key(reader: Reader, value: Any, where: str) -> str:
     return key
 
 
+def _approval(reader: Reader, value: Any, where: str) -> dict[str, Any]:
+    """The record of ``cast approve``: the date and a digest of each reference approved."""
+    table = reader.object(value, where)
+    reader.keys(table, APPROVAL_KEYS, where, required=("date", "refs"))
+    day = reader.text(table["date"], where, "a date (YYYY-MM-DD)")
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise reader.fail("approval: expected a date written YYYY-MM-DD", where, day) from None
+    refs = reader.object(table["refs"], f"{where} > refs")
+    digests = {
+        _key(reader, k, where): reader.text(v, f"{where} > refs", "a digest")
+        for k, v in refs.items()
+    }
+    lora = table.get("lora")
+    if lora is not None:
+        lora = reader.text(lora, where, "a digest")
+    return {"date": day, "refs": digests, "lora": lora}
+
+
 def parse_block(reader: Reader, value: Any, where: str) -> dict[str, dict[str, Any]]:
     """A voice map (``voices`` or one volume's exceptions): name -> raw checked fields."""
     voices = reader.object(value, where)
@@ -108,6 +137,10 @@ def parse_block(reader: Reader, value: Any, where: str) -> dict[str, dict[str, A
                 fields[flag] = reader.flag(entry[flag], spot, flag)
         if "same_as" in entry:
             fields["same_as"] = reader.text(entry["same_as"], spot, "a voice name")
+        if "approval" in entry:
+            if entry.get("approved") is not True:
+                raise reader.fail('approval: written with "approved": true only', spot)
+            fields["approval"] = _approval(reader, entry["approval"], f"{spot} > approval")
         out[name] = fields
     return out
 
@@ -155,6 +188,7 @@ def merge(shared: Mapping[str, dict], exceptions: Mapping[str, dict]) -> dict[st
             changed.add(name)
         if "approved" in fields:
             approved_here.add(name)
+            target.pop("approval", None)  # the record goes with the approval it describes
         for key, value in fields.items():
             if key in ("refs", "fallbacks"):
                 target[key] = {**target.get(key, {}), **value}
@@ -166,6 +200,9 @@ def merge(shared: Mapping[str, dict], exceptions: Mapping[str, dict]) -> dict[st
             fields["block_changed"] = True
             if name not in approved_here:
                 fields["approved"] = False
+                fields.pop("approval", None)
+    for name in approved_here:
+        merged[name]["approved_in_block"] = True
     return merged
 
 
@@ -187,7 +224,8 @@ def build_voices(
         spot = f"voices > {name}"
         target = fields.get("same_as")
         if target is not None:
-            if set(fields) - {"same_as", "approved", "block_changed"}:
+            if set(fields) - {"same_as", "approved", "approval", "block_changed",
+                              "approved_in_block"}:  # fmt: skip
                 raise reader.fail("a voice with same_as may only add 'approved'", spot)
             if target not in merged or target == name:
                 raise reader.fail("same_as: expected another voice of cast.json", spot, target)

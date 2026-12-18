@@ -97,7 +97,7 @@ def test_every_op_has_items_and_keys():
     spec = OPS["align_text"]
     assert [spec.key(i) for i in spec.items(params)] == ["a", "b"]
     assert spec.with_items(params, spec.items(params)[1:]).items == (params.items[1],)
-    assert set(OPS) == {"synthesize", "transcribe", "align_text", "embed", "probe"}
+    assert set(OPS) == {"synthesize", "transcribe", "align_text", "embed", "cut_audio", "probe"}
 
 
 def test_a_take_output_carries_the_verdict_of_the_kept_take():
