@@ -20,6 +20,7 @@ from fullcast.engine.retakes import Retakes, unused_note
 from fullcast.engine.take import Plan
 from fullcast.languages.base import TAKE_SECONDS
 from fullcast.project import Project
+from fullcast.spoilers import FullcastError
 
 
 def _project(args: argparse.Namespace) -> Project:
@@ -79,8 +80,23 @@ def summary(project: Project, plans: list[Plan], chars_per_second: float) -> dic
 
 def _run(args: argparse.Namespace) -> int:
     project = _project(args)
-    every = plan_volume(project, args.volume, rehash=args.rehash)
-    plans = [p for p in every if not args.chapter or p.chapter == args.chapter]
+    if args.chapter:
+        known = volume_chapters(project, args.volume)
+        chapter = next((c for c in known if _same_chapter(c, args.chapter)), None)
+        if chapter is None:
+            raise FullcastError(
+                "{where}: no annotated chapter there (no annotations/{where}.json); "
+                "{count} annotated chapter(s) in this volume",
+                project=project,
+                volume=args.volume,
+                where=Path(args.volume) / args.chapter,
+                count=len(known),
+            )
+        # one chapter is planned alone: another chapter's needs never refuse it
+        plans = plan_volume(project, args.volume, [chapter], rehash=args.rehash)
+        every = None
+    else:
+        plans = every = plan_volume(project, args.volume, rehash=args.rehash)
     language_rate = _rate(project)
     found = summary(project, plans, language_rate)
     steps = ", ".join(f"{count}: {n}" for count, n in found["steps"].items()) or "none"
@@ -90,7 +106,8 @@ def _run(args: argparse.Namespace) -> int:
         f"{found['characters']} characters to synthesise, about {found['minutes']} min of "
         f"audio, {found['skipped']} segment group(s) skipped; steps {steps}"
     )
-    unused = unused_retakes(project, args.volume, every)
+    # unused retakes need the whole volume: told only when the whole volume is planned
+    unused = unused_retakes(project, args.volume, every) if every is not None else 0
     if unused:
         print(f"note: {unused_note(args.volume, unused)}")
     print(
@@ -103,6 +120,10 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     return 0
+
+
+def _same_chapter(name: str, asked: str) -> bool:
+    return name == asked or (asked.isdigit() and int(name) == int(asked))
 
 
 def _rate(project: Project) -> float:

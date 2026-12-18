@@ -71,21 +71,6 @@ class Take:
         values = {name: _checked(name, data[name]) for name in names}
         return cls(**values)
 
-    def worker_fields(self, seed: int, output: str) -> dict[str, Any]:
-        """The fields of the worker's ``Take`` message (``worker.protocol``) for one seed.
-        Paths are given as in the plan; the session rewrites them into worker paths."""
-        return {
-            "id": self.key,
-            "text": self.text,
-            "output": output,
-            "reference": self.ref,
-            "reference_text": self.ref_text,
-            "seed": seed,
-            "steps": self.steps,
-            "cfg": self.cfg,
-            "lora": self.lora,
-        }
-
 
 _STRINGS = {
     "key",

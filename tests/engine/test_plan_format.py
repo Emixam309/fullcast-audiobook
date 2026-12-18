@@ -43,21 +43,20 @@ def test_references_are_given_relative_to_the_project(tmp_path):
     assert plan.takes[1].ref_text == "Words of voices/ilse/calm.wav."
 
 
-def test_a_take_converts_to_the_worker_message_fields(tmp_path):
+def test_a_take_converts_to_one_worker_message_with_all_its_seeds(tmp_path):
+    from fullcast.engine.generate import worker_take
+    from fullcast.engine.settings import PlanSettings
+
     _, plan = sample_plan(tmp_path)
     take = plan.takes[1]
-    fields = take.worker_fields(seed=42, output="build/takes/x.wav")
-    assert fields == {
-        "id": take.key,
-        "text": take.text,
-        "output": "build/takes/x.wav",
-        "reference": take.ref,
-        "reference_text": take.ref_text,
-        "seed": 42,
-        "steps": take.steps,
-        "cfg": take.cfg,
-        "lora": None,
-    }
+    message = worker_take(take, PlanSettings())
+    assert message.id == take.key and message.text == take.text
+    assert message.output == f"build/takes/{take.key}.wav"
+    assert message.reference == take.ref and message.reference_text == take.ref_text
+    assert message.seeds == (42, 7, 3) and message.fallback_seeds == (11, 23, 57)
+    assert (message.steps, message.cfg, message.lora) == (take.steps, take.cfg, None)
+    # one way to build the message: the old one-seed form is gone
+    assert not hasattr(take, "worker_fields")
 
 
 def test_every_need_of_the_chapter_is_listed_in_one_error(tmp_path):
@@ -136,3 +135,30 @@ def test_needs_of_every_chapter_of_a_volume_come_in_one_error(tmp_path):
     with pytest.raises(PlanError) as caught:
         plan_volume(project, "vol01")
     assert {need.kind for need in caught.value.needs} == {"voice", "family"}
+
+
+def test_planning_a_chapter_that_does_not_exist_fails_clearly(tmp_path, capsys):
+    project, _ = sample_plan(tmp_path)
+    code = cli.main(["plan", "vol01", "07", "--project", str(project.root)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "07" in captured.err and "no annotated chapter" in captured.err
+    assert "take(s)" not in captured.out
+
+
+def test_planning_one_chapter_is_not_refused_for_the_needs_of_another(tmp_path, capsys):
+    project = english_work(tmp_path)
+    write_chapter(project, quote("0001", 1, '"Hello."'), chapter="01")
+    write_chapter(project, quote("0001", 1, '"Hello."', voice="Nobody"), chapter="02")
+    code = cli.main(["plan", "vol01", "01", "--project", str(project.root)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "1 chapter(s), 1 take(s)" in out
+    assert cli.main(["plan", "vol01", "--project", str(project.root)]) == 1
+
+
+def test_a_chapter_asked_without_its_leading_zero_is_planned(tmp_path, capsys):
+    project, _ = sample_plan(tmp_path)
+    code = cli.main(["plan", "vol01", "1", "--project", str(project.root)])
+    assert code == 0
+    assert "1 chapter(s), 3 take(s)" in capsys.readouterr().out

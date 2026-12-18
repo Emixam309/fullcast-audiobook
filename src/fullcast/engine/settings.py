@@ -66,6 +66,21 @@ REFERENCE_LIMITER = 0.8
 # (the measure of short clips, the limiter's curve...): prepared references and their latents
 # are then made again.
 REFERENCE_PREPARATION_VERSION = 1
+
+
+def reference_preparation() -> list[Any]:
+    """How references are prepared, as one value: named by every take key
+    (``engine.keys``) and by every prepared reference (``engine.cache``). A change of
+    preparation then renames the prepared files and remakes the takes made from them."""
+    return [
+        REFERENCE_CHANNELS,
+        REFERENCE_LOUDNESS_LUFS,
+        REFERENCE_SILENCE_SECONDS,
+        REFERENCE_LIMITER,
+        REFERENCE_PREPARATION_VERSION,
+    ]
+
+
 # How seeds are drawn for the tries of one take (``quality.verdict.seed_for``): the seeds in
 # order, the fallback seeds when the best try is poor, all shifted by 1000 per retake.
 SEED_RULE_VERSION = 1

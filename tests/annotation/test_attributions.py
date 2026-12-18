@@ -265,3 +265,11 @@ def test_keys_ignore_punctuation_and_spacing():
     one = check(chapter(("Hugues", "« Assez ! » ", "s’écria Odile.")))
     two = check(chapter(("Hugues", "« Assez… »  ", "s’écria Odile,")))
     assert one[0].key == two[0].key
+
+
+def test_a_common_word_written_like_a_capitalised_alias_is_not_a_name():
+    # "le Héraut" names Hugues; "dit héraut" in lower case is a common word (a title used
+    # as a form of address), not that name
+    assert check(chapter(("Odile", "« Non. » ", "dit héraut, l'air las."))) == []
+    found = check(chapter(("Odile", "« Non. » ", "dit le Héraut.")))
+    assert codes(found) == [("name", "01/0001")]

@@ -199,6 +199,9 @@ def _take(fields: dict[str, Any], pause: float, context: PlanContext) -> Take:
         ref_text=ref_text,
         lora_sha=lora_sha,
         steps=fields["steps"],
+        is_shout=fields["is_shout"],
+        original=fields["original"],
+        voice_peaks=fields["voice"] != NARRATOR,
     )
     retake = context.retake_of(line)
     key = take_key(

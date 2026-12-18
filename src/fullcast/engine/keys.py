@@ -10,8 +10,9 @@ kept, and nothing else:
   engine hears without it), the LoRA's weights and its settings (``lora_config.json``
   parsed: paths and training-only values such as dropout are left out);
 - cfg, steps, the seeds of the project and the rule that draws them, the retake number;
-- how references are prepared (channels, loudness, silence added), the engine and model
-  identity, and ``KEY_VERSION``;
+- how references are prepared (``settings.reference_preparation``: channels, loudness,
+  limiter, silence added, preparation version; the same value names the prepared files),
+  the engine and model identity, and ``KEY_VERSION``;
 - what the take check (``quality.take_check``, ``quality.judge``) reads to choose the try
   it keeps: ``is_shout`` (pitch allowed up to 1.7 times the reference instead of 1.3),
   ``original`` (expected words, letters for the length check, whether the language is
@@ -27,8 +28,9 @@ or renaming a reference keeps every key. Left out on purpose:
   would remake every take of it;
 - the check's own thresholds: a better check does not remake a volume (ask a retake).
 
-Retakes are numbered against ``line_key``: the line's own inputs only, so that upgrading the
-engine, the key or the seeds never forgets a retake asked by a person (``retakes``).
+Retakes are numbered against ``line_key``: the line's own inputs only (with what the take
+check reads), so that upgrading the engine, the key or the seeds never forgets a retake asked
+by a person (``retakes``).
 
 Hashing every reference and LoRA for each plan would be slow, so file hashes are cached by
 path, size, modification time, change time and file id in ``build/cache/file_hashes.json``
@@ -44,14 +46,8 @@ from pathlib import Path
 from typing import Any
 
 from fullcast.casting.needs import LORA_CONFIG
-from fullcast.engine.settings import (
-    ENGINE_IDENTITY,
-    KEY_VERSION,
-    REFERENCE_CHANNELS,
-    REFERENCE_LOUDNESS_LUFS,
-    REFERENCE_SILENCE_SECONDS,
-    SEED_RULE_VERSION,
-)
+from fullcast.engine import settings
+from fullcast.engine.settings import ENGINE_IDENTITY, KEY_VERSION, SEED_RULE_VERSION
 from fullcast.spoilers import atomic_write_text
 
 HASHES_FILE = Path("build") / "cache" / "file_hashes.json"
@@ -77,8 +73,12 @@ def line_key(
     ref_text: str | None,
     lora_sha: str | None,
     steps: int,
+    is_shout: bool,
+    original: str,
+    voice_peaks: bool,
 ) -> str:
-    """The identity of a line for retakes: its own inputs only (module docstring)."""
+    """The identity of a line for retakes: its own inputs only (module docstring), the
+    take check's included: a line the check judges differently is another line."""
     return _digest_of(
         {
             "text": text,
@@ -88,6 +88,9 @@ def line_key(
             "ref_text": ref_text,
             "lora": lora_sha,
             "steps": steps,
+            "is_shout": is_shout,
+            "original": original,
+            "voice_peaks": voice_peaks,
         }
     )
 
@@ -117,11 +120,7 @@ def take_key(
         {
             "key_version": KEY_VERSION,
             "engine": ENGINE_IDENTITY,
-            "reference_preparation": [
-                REFERENCE_CHANNELS,
-                REFERENCE_LOUDNESS_LUFS,
-                REFERENCE_SILENCE_SECONDS,
-            ],
+            "reference_preparation": settings.reference_preparation(),
             "seed_rule": SEED_RULE_VERSION,
             "seeds": list(seeds),
             "fallback_seeds": list(fallback_seeds),
@@ -157,13 +156,25 @@ def lora_settings(path: Path) -> Any:
     except (OSError, ValueError):
         return None  # cast check reports a LoRA without a readable config
     block = data.get("lora_config", data) if isinstance(data, dict) else data
-    if not isinstance(block, dict):
-        return block
-    return {
-        k: v
-        for k, v in block.items()
-        if k not in LORA_TRAINING_ONLY and not (isinstance(v, str) and ("/" in v or "\\" in v))
-    }
+    return _without_paths(block, top=True)
+
+
+def _is_path(value: Any) -> bool:
+    return isinstance(value, str) and ("/" in value or "\\" in value)
+
+
+def _without_paths(value: Any, *, top: bool = False) -> Any:
+    """``value`` without any string naming a path, at any depth (in lists and tables too),
+    and, at the top of the block, without training-only settings."""
+    if isinstance(value, dict):
+        return {
+            k: _without_paths(v)
+            for k, v in value.items()
+            if not (top and k in LORA_TRAINING_ONLY) and not _is_path(v)
+        }
+    if isinstance(value, list):
+        return [_without_paths(v) for v in value if not _is_path(v)]
+    return value
 
 
 class FileHashes:

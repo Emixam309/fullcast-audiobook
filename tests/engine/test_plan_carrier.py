@@ -149,3 +149,16 @@ def test_the_lexicon_is_applied_once_to_the_carrier_and_once_to_the_tag(tmp_path
     assert take.carrier == '"Come, Ilse-a."'
     assert take.text == '"Come, Ilse-a.", he said.'
     assert take.text.startswith(take.carrier) and take.text.endswith(take.tag_text)
+
+
+def test_the_carrier_is_said_as_its_line_with_the_line_own_pronounce(tmp_path):
+    # the carrier must sound like the line it was cut from, or the cut finds other words
+    project = english_work(tmp_path)
+    plan = plan_of(
+        project,
+        quote("0001", 1, '"Ask Ann," ', voice="Brann", pronounce=(("Ann", "Anne"),)),
+        tag("0002", 1, "said Ilse."),
+    )
+    assert plan.takes[0].text == "Ask Anne."
+    assert plan.takes[1].carrier == '"Ask Anne."'
+    assert plan.takes[1].text == '"Ask Anne.", said Ilse.'

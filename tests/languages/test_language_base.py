@@ -383,3 +383,21 @@ def test_leading_dialogue_dash_is_removed_even_when_glued(code, text, expected):
 )
 def test_spanish_and_portuguese_incise_dashes_are_not_voiced(code, text, expected):
     assert get_language(code).prepare(text) == expected
+
+
+@pytest.mark.parametrize(
+    "code, text",
+    [
+        ("fr", "Je voulais crier « Assez ! » , mais je me tus."),
+        ("fr", "Il hurla : Au feu ! ; personne ne bougea."),
+        ("en", 'She whispered "Run!" , and we ran.'),
+        ("en", "He waved (Look over there!) ) at nobody."),
+        ("ja", "止まれ！、と彼は叫んだ。"),
+        ("zh", "停下！，他喊道。"),
+        ("ar", "توقف! ، صاح الحارس."),
+    ],
+)
+def test_a_sentence_never_starts_with_a_comma_or_a_closing_mark(code, text):
+    # pieces of one voice joined in one take can leave "! , but": a comma never starts a
+    # sentence, and a take cut there started with it
+    assert get_language(code).sentences(text) == [text]

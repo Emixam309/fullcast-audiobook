@@ -77,7 +77,7 @@ def test_takes_are_stored_as_float_samples_without_loss(tmp_path):
 
 def test_a_prepared_reference_changes_name_with_its_preparation(monkeypatch):
     before = cache.reference_digest("abc")
-    monkeypatch.setattr(cache, "REFERENCE_SILENCE_SECONDS", 0.5)
+    monkeypatch.setattr(settings, "REFERENCE_SILENCE_SECONDS", 0.5)
     assert cache.reference_digest("abc") != before
     monkeypatch.setattr(cache, "ENGINE_IDENTITY", "another engine")
     assert cache.reference_digest("abc") != before
@@ -127,7 +127,7 @@ def test_the_image_check_fails_on_a_patch_file_that_differs(image):
 
 def test_a_new_preparation_of_references_renames_them(monkeypatch):
     before = cache.reference_digest("abc")
-    monkeypatch.setattr(cache, "REFERENCE_PREPARATION_VERSION", 2)
+    monkeypatch.setattr(settings, "REFERENCE_PREPARATION_VERSION", 2)
     assert cache.reference_digest("abc") != before
 
 
