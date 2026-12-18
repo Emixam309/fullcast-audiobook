@@ -11,6 +11,10 @@ Windows) takes `"<path>/fullcast" --version`; PowerShell needs the call operator
 Installing a program or building an image changes the owner's machine: ask the owner first,
 say what it does, and wait for a yes. Never do it silently, and never work around a refusal.
 
+What the machine needs (GPU, system, disk, git, uv), the models and what was never tried
+are on the [install page](install.md), for the owner: point them there when something is
+missing, and do not repeat it here.
+
 ## 1. The `fullcast` command
 
 ```
@@ -65,9 +69,8 @@ annotation and checks do not: if Docker is missing, say so and go on with the te
    ```
 
    Models are downloaded on first use into a Docker volume (or `[gpu] model_cache`), not into
-   the image. On Linux the worker runs as the calling user and a new `fullcast-models` volume
-   is owned by root: set `model_cache` under `[gpu]` to a folder of the owner's there (Linux
-   is not tested on real hardware).
+   the image: the first command that makes sound waits for them. On Linux, see the
+   [install page](install.md), section 5, before the first run.
 
 `fullcast` starts and stops its own containers. Never run `docker exec` or `docker run` for
 it, and never stop, remove or change a container it did not start.

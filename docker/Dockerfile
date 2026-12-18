@@ -1,9 +1,12 @@
 # Engine image: VoxCPM2 speech synthesis served by nano-vllm-voxcpm, faster-whisper for
 # transcription, SpeechBrain ECAPA for speaker similarity, and audio tools.
 #
-#   docker build -t fullcast-engine docker
-#   docker run --rm --gpus all -v fullcast-models:/models fullcast-engine \
+#   docker build -t fullcast-engine:dev docker
+#   docker run --rm --gpus all -v fullcast-models:/models fullcast-engine:dev \
 #       python /opt/fullcast/smoke_test.py --help
+#
+# fullcast-engine:dev is the image fullcast uses by default ([gpu] image in project.toml).
+# Install and hardware: docs/install.md.
 #
 # Models are not baked in: they are downloaded on first use into /models (mount a volume
 # there) at the revisions pinned in pinned_models.py.

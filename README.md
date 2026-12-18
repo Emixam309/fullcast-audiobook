@@ -5,20 +5,80 @@ and a final `.m4b` file. The command-line tool is `fullcast`.
 
 **Status: early development.** Nothing here is stable yet; interfaces will change.
 
-## Requirements
+## What it does
 
-- An NVIDIA GPU
-- Docker (speech synthesis runs in a container; the host tool never imports GPU libraries)
-- Python 3.11 or newer
+From an EPUB to an m4b, one volume at a time:
 
-## Install (development)
+1. **Text.** `fullcast import` turns the EPUB into one plain text per chapter and lists the
+   sections it keeps or leaves out.
+2. **Annotation.** Each chapter is cut into segments and annotated: who speaks each line
+   (or the narrator), with which emotion. The annotating is done by Claude Code agents of the
+   plugin (below), checked by `fullcast annotate validate` and `fullcast check`.
+3. **Voices.** Each voice is cast from short reference recordings of a person reading, one
+   per emotion: `fullcast cast add` cuts, transcribes and checks them; `fullcast audition`
+   lets you hear each voice before you approve it with `fullcast cast approve`. Nothing falls
+   back on its own: a line with no reference for its emotion is reported, and a person
+   decides.
+4. **Takes.** `fullcast generate` makes every line with the VoxCPM2 speech model, in a
+   Docker container on the GPU. Each take is transcribed by Whisper and checked; a refused
+   take is made again with another seed. Takes are cached: a stopped run resumes without
+   making again what exists.
+5. **Book.** `fullcast assemble` puts each chapter together, `fullcast audit` finds the
+   words said wrong, and `fullcast produce` chains all of it up to the m4b, with chapters,
+   tags and cover.
+
+The book's language is any of the 30 languages the speech model speaks; French has rules of
+its own, learned by ear ([languages](docs/adding-a-language.md)).
+
+## Hardware
+
+- An NVIDIA GPU. Tried on one RTX 4080 with 16 GB, where the engine peaked at 15.6 GB.
+- Windows 11 with Docker Desktop. Linux is meant to work but **has not been tested**.
+- About 30 GB of disk for the engine image, plus the models (downloaded on first use).
+
+Details, and everything that was never tried: [install](docs/install.md).
+
+## Install
+
+You need git, Docker with GPU support, and `uv`. The repository will switch to SHA-256 object
+names before publication, and from then git 2.30 or newer. Then, from a clone:
 
 ```
-uv sync
-uv run fullcast --version
+uv tool install --reinstall .
+fullcast --version
+docker build -t fullcast-engine:dev docker
 ```
 
-## Claude Code plugin
+The image build takes a long time. The models (VoxCPM2, Whisper, ECAPA) are downloaded at
+pinned revisions the first time they are needed. Step by step: [install](docs/install.md).
+
+## Demo
+
+*To be written: a public-domain French tale read from its EPUB to its m4b, and two short
+passages in English and Japanese. Not available yet.*
+
+## Limits
+
+- **One GPU job at a time** on the machine: `fullcast` waits for its turn.
+- **The quality of the acting has been judged by ear in French only.** For other languages,
+  "works" means the chain goes to the end with takes that Whisper understands; the checks'
+  thresholds were tuned on French, and a run that fails too often stops on its own
+  ([languages](docs/adding-a-language.md), section 2).
+- **References must be in the book's language**: the model continues its reference, so a
+  reference in another language gives only the timbre, with weak acting.
+- **The model hears emotion only through the reference**: a voice acts only the emotions
+  you have recordings for.
+- Linux, other GPUs and smaller cards have not been tried.
+
+## Voices and rights
+
+Use only voices you have the rights to, or the explicit permission of the speaker to use.
+Do not clone or imitate a real person's voice without their consent. A recording in the
+public domain lets you reuse the recording; whether you may imitate the voice of the person
+in it is a separate question, of consent, that the public domain does not settle. You are
+responsible for the texts you process and the voices you use.
+
+## Plugin
 
 This repository is also a Claude Code plugin, `fullcast`: agents that summarize, annotate and
 review each chapter, and skills (`new-audiobook`, `cast-voices`, `produce-volume`,
@@ -30,13 +90,20 @@ claude plugin install fullcast@fullcast-audiobook
 ```
 
 The skills check the `fullcast` command, Docker and the engine image as
-[docs/setup.md](docs/setup.md) says.
+[setup](docs/setup.md) says, and ask before installing anything.
 
-## Voices and rights
+## Documentation
 
-Use only voices you have the rights to, or the explicit permission of the speaker to use.
-Do not clone or imitate a real person's voice without their consent. You are responsible
-for the texts you process and the voices you use.
+| Page | What it holds |
+|---|---|
+| [install](docs/install.md) | the machine, the tool, the engine image, the models, the plugin |
+| [setup](docs/setup.md) | the checks a Claude Code session makes before its first command |
+| [formats](docs/formats.md) | every file of a work: chapter texts, annotations, chapters, the book |
+| [annotation guide](docs/annotation-guide.md) | how lines are attributed and given an emotion |
+| [checks](docs/checks.md) | `fullcast check`: attributions, lexicon, accepted warnings |
+| [casting](docs/casting.md) | characters, voices, reference recordings, auditions and approval |
+| [produce](docs/produce.md) | `fullcast produce`: a volume from its annotations to its m4b |
+| [languages](docs/adding-a-language.md) | what every language gets, and how to add rules for one |
 
 ## License
 
