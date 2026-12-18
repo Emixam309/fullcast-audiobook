@@ -893,3 +893,104 @@ def test_holding_the_gpu_starts_no_worker(harness):
         session.hold_gpu()
         assert session.lock.held and harness.launches() == []
     assert harness.lock_is_free()
+
+
+# -- ops that need no GPU ------------------------------------------------------------------
+
+
+def cuts(project, n: int) -> list:
+    from fullcast.worker.protocol import CutItem
+
+    (project.root / "rec.wav").write_bytes(b"x")
+    return [CutItem(f"c{i}", "rec.wav", f"build/tmp/c{i}.wav") for i in range(n)]
+
+
+def test_a_no_gpu_op_never_takes_the_gpu_lock(harness, project):
+    seen = []
+    with harness.session() as session:
+        for _ in session.cut_audio(cuts(project, 2)):
+            seen.append((session.lock.held, harness.lock_is_free()))
+    assert seen == [(False, True), (False, True)]
+    assert len(harness.launches()) == 1
+    assert not {"gpu_acquired", "gpu_wait"} & set(kinds(project))
+
+
+def test_a_no_gpu_op_runs_inside_gpu_released(harness, project):
+    with harness.session() as session:
+        list(session.synthesize(takes(1)))
+        with session.gpu_released():
+            results = list(session.cut_audio(cuts(project, 1)))
+            assert results[0].ok and harness.lock_is_free()
+            with pytest.raises(SessionMisuse):
+                list(session.synthesize(takes(1)))
+    assert len(harness.launches()) == 1  # the same worker served both
+
+
+def test_a_released_gpu_is_not_taken_back_by_a_no_gpu_op(harness, project):
+    with harness.session() as session:
+        list(session.synthesize(takes(1)))
+        session.release_gpu()
+        assert harness.lock_is_free()
+        list(session.cut_audio(cuts(project, 1)))
+        assert not session.lock.held and harness.lock_is_free()
+        list(session.synthesize(takes(1)))  # a GPU op takes it again
+        assert session.lock.held
+
+
+def test_a_no_gpu_op_waits_for_no_model_loading(harness, project):
+    # 1.5 s announced as "loading": over hang_timeout (1 s), under load_timeout (3 s). A
+    # no-GPU op loads no model: the silence is a stall, as for any other silence.
+    with harness.session("load-seconds=1.5") as session:
+        with pytest.raises(WorkerHang):
+            list(session.cut_audio(cuts(project, 1)))
+    assert "worker_hang" in kinds(project)
+
+
+def test_a_no_gpu_op_waits_for_no_gpu_held_by_another_job(harness, project):
+    holder = harness.lock()
+    assert holder.acquire()
+    # should the session wait for the GPU after all, a stop ends the test instead of a hang
+    timer = threading.Timer(5.0, lambda: write_control(project, "stop"))
+    timer.start()
+    try:
+        with harness.session() as session:
+            assert [r.ok for r in session.cut_audio(cuts(project, 1))] == [True]
+    finally:
+        timer.cancel()
+        holder.release()
+    assert "gpu_wait" not in kinds(project)
+
+
+def test_stop_during_a_no_gpu_op_is_honoured(harness, project):
+    got = []
+    with harness.session(delay=0.1) as session:
+        with pytest.raises(StopRequested):
+            for result in session.cut_audio(cuts(project, 20)):
+                got.append(result.item)
+                if len(got) == 1:
+                    write_control(project, "stop")
+    assert 1 <= len(got) < 20
+    assert read_status(project).state == "stopped"
+
+
+def test_pause_during_a_no_gpu_op_waits_without_the_gpu(harness, project):
+    seen_free = []
+
+    def resume_later():
+        time.sleep(0.4)
+        seen_free.append(harness.lock_is_free())
+        write_control(project, "run")
+
+    got = []
+    with harness.session(delay=0.05) as session:
+        for result in session.cut_audio(cuts(project, 6)):
+            got.append(result.item)
+            if len(got) == 1:
+                write_control(project, "pause")
+                threading.Thread(target=resume_later).start()
+        assert not session.lock.held
+    assert sorted(got) == sorted(f"c{i}" for i in range(6))
+    assert seen_free == [True]
+    events = kinds(project)
+    assert events.index("paused") < events.index("resumed")
+    assert "gpu_acquired" not in events
