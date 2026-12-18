@@ -14,12 +14,21 @@ steps), so that:
 - a line used twice in a volume is retaken in both places, as it is one generation;
 - the file holds only hashes and numbers: nothing of the book, even for a volume past
   ``read_up_to``.
+
+Two fullcast processes may ask for retakes at once (a listening tool and the command line):
+the file is read, changed and written under a lock file next to it (``<vol>.json.lock``),
+so that neither loses the other's numbers. A lock held longer than ``LOCK_WAIT_SECONDS`` is
+refused with its path, never taken from its owner.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Iterable
+import os
+import time
+import uuid
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +36,9 @@ from fullcast.engine.take import Plan, Take
 from fullcast.spoilers import FullcastError, atomic_write_text
 
 RETAKES_DIR = Path("retakes")
+# How long a retake request waits for another process holding the retakes file.
+LOCK_WAIT_SECONDS = 30.0
+_LOCK_POLL_SECONDS = 0.05
 
 
 class Retakes:
@@ -39,6 +51,43 @@ class Retakes:
     @classmethod
     def path_for(cls, project: Any, volume: str) -> Path:
         return Path(project.root) / RETAKES_DIR / f"{volume}.json"
+
+    @classmethod
+    def lock_path_for(cls, project: Any, volume: str) -> Path:
+        return Path(project.root) / RETAKES_DIR / f"{volume}.json.lock"
+
+    @classmethod
+    @contextlib.contextmanager
+    def locked(cls, project: Any, volume: str) -> Iterator[None]:
+        """Hold the lock of the volume's retakes file (see the module docstring)."""
+        lock = cls.lock_path_for(project, volume)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                break
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise FullcastError(
+                        "{path}: the retakes file is locked by another fullcast; wait for it, "
+                        "or remove this lock file if no other fullcast is running",
+                        path=lock,
+                    ) from None
+                time.sleep(_LOCK_POLL_SECONDS)
+        token = f"{os.getpid()} {uuid.uuid4().hex}"
+        try:
+            try:
+                _write_token(handle, token)
+            finally:
+                os.close(handle)
+        except BaseException:
+            _release(lock, token)
+            raise
+        try:
+            yield
+        finally:
+            _release(lock, token)
 
     @classmethod
     def load(cls, project: Any, volume: str) -> Retakes:
@@ -71,6 +120,18 @@ class Retakes:
         atomic_write_text(self.path, body + "\n")
 
 
+def _write_token(handle: int, token: str) -> None:
+    os.write(handle, token.encode())
+
+
+def _release(lock: Path, token: str) -> None:
+    """Remove the lock only if it is still ours (a person may have removed it as stale and
+    another fullcast taken it); a failure here never hides the error being raised."""
+    with contextlib.suppress(OSError):
+        if lock.read_text(encoding="utf-8") in (token, ""):
+            lock.unlink()
+
+
 def unused_note(volume: str, count: int) -> str:
     """The note for retake entries no take uses (numbers and a path only)."""
     path = (RETAKES_DIR / f"{volume}.json").as_posix()
@@ -88,21 +149,28 @@ def request_retake(
     the volume whose takes change (a line used in several chapters), those takes as they
     now are."""
     from fullcast.engine.commands import plan_volume, volume_chapters
+    from fullcast.engine.plan import PlanError
 
     chapters = volume_chapters(project, volume)
     if chapter not in chapters:
         raise _unknown(project, volume, chapter, segment_id)
-    plans = plan_volume(project, volume)
-    concerned = [t for t in plans[chapters.index(chapter)] if segment_id in t.segment_ids]
+    # the chapter asked is planned alone: another chapter's needs never refuse the retake
+    (plan,) = plan_volume(project, volume, [chapter])
+    concerned = [t for t in plan if segment_id in t.segment_ids]
     if not concerned:
         raise _unknown(project, volume, chapter, segment_id)
-    retakes = Retakes.load(project, volume)
     lines = list(dict.fromkeys(t.line_key for t in concerned))
-    for line in lines:
-        retakes.bump(line)
-    retakes.save()
+    with Retakes.locked(project, volume):  # read, change and write as one step
+        retakes = Retakes.load(project, volume)
+        for line in lines:
+            retakes.bump(line)
+        retakes.save()
     changed: dict[str, list[Take]] = {}
-    for after in plan_volume(project, volume):
+    for name in chapters:  # the other chapters that use the same line, those that can be planned
+        try:
+            (after,) = plan_volume(project, volume, [name])
+        except PlanError:
+            continue
         takes = [t for t in after if t.line_key in lines]
         if takes:
             changed[after.chapter] = takes

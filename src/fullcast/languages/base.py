@@ -66,6 +66,9 @@ _PER_CHARACTER = re.compile(
 _SENTENCE_ENDS = ".!?…‼⁇⁈⁉。！？｡।॥؟۔။។៕"
 _NO_SPACE_ENDS = "。！？｡။។៕"
 # Closing quotes and brackets kept with the sentence they close, when glued to its end.
+# Marks that go on a sentence and never start one: a sentence end followed by one of them
+# (after spaces) is not the end ("Stop! , he said", left by pieces joined in one take).
+_NEVER_STARTS = ",;:)]}、，；：）］،؛"
 _GLUED_CLOSERS = "\"'’”“»«」』）)］]】〉》〕›"
 
 # Decorations of a line that are not read (stars, notes, hearts, tildes).
@@ -244,7 +247,8 @@ class Language:
         A sentence ends on an end mark of its script, with the closing quotes glued to it (and a
         French ``»`` after a space). It does not end before a lowercase letter (``… ? asked he``,
         ``Wait… wait``), which never happens in scripts without case. ASCII marks need a space
-        after them (``3.5`` stays whole); CJK, Burmese and Khmer full stops do not.
+        after them (``3.5`` stays whole); CJK, Burmese and Khmer full stops do not. Nor does
+        it end before a comma, semicolon, colon or closing bracket (``Stop! , he said``).
         """
         ends = re.escape(_SENTENCE_ENDS + self.extra_sentence_ends)
         closers = re.escape(_GLUED_CLOSERS)
@@ -258,8 +262,10 @@ class Language:
             rest = text[end:]
             if not rest.strip():
                 break
+            following = rest.lstrip()[0]
+            if following in _NEVER_STARTS:
+                continue
             if rest[0].isspace():
-                following = rest.lstrip()[0]
                 if following.islower():
                     continue
             elif not any(char in _NO_SPACE_ENDS for char in match.group()):

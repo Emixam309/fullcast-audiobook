@@ -28,15 +28,9 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from fullcast.engine import settings
 from fullcast.engine.keys import TAKES_DIR
-from fullcast.engine.settings import (
-    ENGINE_IDENTITY,
-    REFERENCE_CHANNELS,
-    REFERENCE_LIMITER,
-    REFERENCE_LOUDNESS_LUFS,
-    REFERENCE_PREPARATION_VERSION,
-    REFERENCE_SILENCE_SECONDS,
-)
+from fullcast.engine.settings import ENGINE_IDENTITY
 from fullcast.quality.transcript import read_take_record, transcript_path, write_take_record
 
 REFS_DIR = Path("build") / "cache" / "refs"
@@ -94,15 +88,7 @@ def forget_take(audio: Path) -> None:
 
 def reference_digest(ref_sha: str) -> str:
     """Name of a prepared reference: its content and how it is prepared and encoded."""
-    inputs = [
-        ref_sha,
-        REFERENCE_CHANNELS,
-        REFERENCE_LOUDNESS_LUFS,
-        REFERENCE_SILENCE_SECONDS,
-        REFERENCE_LIMITER,
-        REFERENCE_PREPARATION_VERSION,
-        ENGINE_IDENTITY,
-    ]
+    inputs = [ref_sha, *settings.reference_preparation(), ENGINE_IDENTITY]
     return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:32]
 
 

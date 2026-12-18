@@ -99,8 +99,13 @@ def _names(characters: Characters, rules: SpeechTagRules) -> list[tuple[str, set
 
 
 def _named(subject: str, names: list[tuple[str, set[str]]], rules: SpeechTagRules) -> set[str]:
-    """The characters a tag's subject names, if it starts with a name or alias."""
-    words = rules.strip_article(subject).lower()
+    """The characters a tag's subject names, if it starts with a name or alias. Names are
+    proper names: written in lower case, the word is a common one (a title used as a form of
+    address, "said master"), not the name."""
+    bare = rules.strip_article(subject)
+    if not bare[:1].isupper():
+        return set()
+    words = bare.lower()
     for name, owners in names:
         rest = words[len(name) :]
         if words.startswith(name) and not rest[:1].isalnum():

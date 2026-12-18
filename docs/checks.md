@@ -35,7 +35,9 @@ with a dialogue tag (`said Brann`, `she asked`):
   `characters.json` count, without their article; only proper names (an alias in lower case,
   such as `the girl`, can mean anyone), and never kinship words (`Mum`, `my brother`). An
   alias shared by several characters (a family name) is a warning only when none of them
-  is the line's voice.
+  is the line's voice. A name must be written with its capital in the tag: a title used
+  as a form of address in lower case (`said master`) is read as a common word, so it is
+  never checked, even when a character has that title as an alias.
 - `first_person`: `said I` on a voice that does not tell the passage. The teller is the
   `narrator` character of `characters.json`, or the `pov` of the passage. With neither,
   `said I` is not judged, and the report says so.

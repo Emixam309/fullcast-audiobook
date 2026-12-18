@@ -116,9 +116,6 @@ def test_every_input_of_the_key_changes_it(field, value):
     [
         ("KEY_VERSION", 99),
         ("ENGINE_IDENTITY", "another engine"),
-        ("REFERENCE_SILENCE_SECONDS", 0.5),
-        ("REFERENCE_LOUDNESS_LUFS", -20.0),
-        ("REFERENCE_CHANNELS", 2),
         ("SEED_RULE_VERSION", 2),
     ],
 )
@@ -128,6 +125,29 @@ def test_every_rule_of_the_tool_that_changes_the_sound_changes_the_key(
     before = take_key(**BASE)
     monkeypatch.setattr(keys, constant, value)
     assert take_key(**BASE) != before
+
+
+@pytest.mark.parametrize(
+    "constant, value",
+    [
+        ("REFERENCE_SILENCE_SECONDS", 0.5),
+        ("REFERENCE_LOUDNESS_LUFS", -20.0),
+        ("REFERENCE_CHANNELS", 2),
+        ("REFERENCE_LIMITER", 0.9),
+        ("REFERENCE_PREPARATION_VERSION", 2),
+    ],
+)
+def test_a_new_preparation_of_references_changes_the_take_keys_and_their_names(
+    monkeypatch, constant, value
+):
+    # the limiter and the preparation version renamed the prepared references but left
+    # every take key unchanged: takes made from the old preparation were reused
+    from fullcast.engine import cache, settings
+
+    before_key, before_name = take_key(**BASE), cache.reference_digest("abc")
+    monkeypatch.setattr(settings, constant, value)
+    assert take_key(**BASE) != before_key
+    assert cache.reference_digest("abc") != before_name
 
 
 def test_a_tag_never_shares_a_key_with_a_plain_take_of_the_same_text():
@@ -312,3 +332,54 @@ def test_rehash_ignores_the_hash_cache(tmp_path):
     again._digest = lambda path: calls.append(path) or "x"  # noqa: SLF001
     again.file(ref)
     assert calls
+
+
+LINE_BASE = dict(
+    text="Hello.",
+    carrier="",
+    tag_text="",
+    ref_sha="a" * 64,
+    ref_text="Some words.",
+    lora_sha=None,
+    steps=10,
+    is_shout=False,
+    original="Hello.",
+    voice_peaks=True,
+)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("is_shout", True), ("original", "Hello"), ("voice_peaks", False)],
+)
+def test_a_retake_never_applies_to_a_line_the_take_check_judges_differently(field, value):
+    # the take check keeps another try when these change: a retake asked for one is not
+    # a retake of the other
+    assert keys.line_key(**{**LINE_BASE, field: value}) != keys.line_key(**LINE_BASE)
+
+
+def test_a_shout_and_a_plain_line_with_the_same_reference_are_two_lines_for_retakes(tmp_path):
+    voices = json.loads(json.dumps(VOICES))
+    voices["Ilse"]["refs"]["register:shout"] = voices["Ilse"]["refs"]["anger"]
+    project = english_work(tmp_path, voices=voices)
+    plan = plan_of(
+        project,
+        quote("0001", 1, '"Go!"', family="anger"),
+        quote("0002", 2, '"Go!"', family="anger", register="shout"),
+    )
+    shout, plain = plan.takes[1], plan.takes[0]
+    assert (shout.ref, shout.steps, shout.text) == (plain.ref, plain.steps, plain.text)
+    assert shout.line_key != plain.line_key
+
+
+def test_lora_config_paths_inside_lists_and_tables_do_not_change_the_key(tmp_path):
+    project, folder, config = lora_work(tmp_path)
+    config["lora_config"]["files"] = ["/somewhere/a.bin", {"cache": "C:\\cache\\b"}]
+    (folder / "lora_config.json").write_text(json.dumps(config), encoding="utf-8")
+    before = plain_key(project, *LINE)
+    config["lora_config"]["files"] = ["/elsewhere/a.bin", {"cache": "D:\\other\\b"}]
+    (folder / "lora_config.json").write_text(json.dumps(config), encoding="utf-8")
+    assert plain_key(project, *LINE) == before
+    config["lora_config"]["files"] = ["/elsewhere/a.bin", {"cache": "D:\\other\\b"}, 3]
+    (folder / "lora_config.json").write_text(json.dumps(config), encoding="utf-8")
+    assert plain_key(project, *LINE) != before

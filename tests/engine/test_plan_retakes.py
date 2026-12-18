@@ -86,14 +86,14 @@ def test_retakes_live_in_a_project_file_kept_outside_build(tmp_path):
 
 
 def test_a_retake_survives_an_upgrade_of_the_engine_or_of_the_key(tmp_path, monkeypatch):
-    from fullcast.engine import keys
+    from fullcast.engine import keys, settings
 
     project = english_work(tmp_path)
     plan_of(project, quote("0001", 1, '"Hello."'))
     request_retake(project, "vol01", "01", "0001")
     monkeypatch.setattr(keys, "KEY_VERSION", 99)
     monkeypatch.setattr(keys, "ENGINE_IDENTITY", "another engine")
-    monkeypatch.setattr(keys, "REFERENCE_SILENCE_SECONDS", 0.5)
+    monkeypatch.setattr(settings, "REFERENCE_SILENCE_SECONDS", 0.5)
     config = project.config_path
     text = config.read_text(encoding="utf-8").replace("# seeds = [42, 7, 3]", "seeds = [1]")
     config.write_text(text.replace("# cfg = 2.0", "cfg = 3.0"), encoding="utf-8")
@@ -137,3 +137,85 @@ def test_unused_retakes_of_a_restricted_volume_are_counted_only(tmp_path, capsys
     cli.main(["plan", "vol01", "--project", str(project.root)])
     out = capsys.readouterr().out
     assert "1 retake(s)" in out and "Ilse" not in out and "Goodbye" not in out
+
+
+def test_two_writers_of_the_retakes_file_never_lose_each_other_numbers(tmp_path):
+    # another fullcast holds the lock and writes a number for another line meanwhile
+    import json
+    import threading
+    import time
+
+    from fullcast.engine.retakes import Retakes
+
+    project = english_work(tmp_path)
+    plan_of(project, quote("0001", 1, '"Hello."'), quote("0002", 2, '"Bye."'))
+    path = Retakes.path_for(project, "vol01")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = Retakes.lock_path_for(project, "vol01")
+    lock.write_text("held by another process", encoding="utf-8")
+    worker = threading.Thread(target=request_retake, args=(project, "vol01", "01", "0001"))
+    worker.start()
+    time.sleep(0.3)
+    assert worker.is_alive()  # waits for the lock
+    other = build_plan(project, "vol01", "01").takes[1].line_key
+    path.write_text(json.dumps({"format": 1, "retakes": {other: 4}}), encoding="utf-8")
+    lock.unlink()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert [t.retake for t in build_plan(project, "vol01", "01")] == [1, 4]
+    assert not lock.exists()
+
+
+def test_a_retakes_file_locked_for_too_long_is_refused_with_the_lock_named(tmp_path, monkeypatch):
+    from fullcast.engine import retakes
+    from fullcast.engine.retakes import Retakes
+
+    monkeypatch.setattr(retakes, "LOCK_WAIT_SECONDS", 0.2)
+    project = english_work(tmp_path)
+    plan_of(project, quote("0001", 1, '"Hello."'))
+    lock = Retakes.lock_path_for(project, "vol01")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("held", encoding="utf-8")
+    with pytest.raises(FullcastError) as caught:
+        request_retake(project, "vol01", "01", "0001")
+    assert "lock" in str(caught.value)
+    assert lock.exists()  # never taken from its owner
+
+
+def test_a_retake_in_one_chapter_is_not_refused_for_the_needs_of_another(tmp_path):
+    project = english_work(tmp_path)
+    plan_of(project, quote("0001", 1, '"Hello."'), chapter="01")
+    write_chapter(project, quote("0001", 1, '"Hello."', voice="Nobody"), chapter="02")
+    changed = request_retake(project, "vol01", "01", "0001")
+    assert list(changed) == ["01"]
+    assert build_plan(project, "vol01", "01").takes[0].retake == 1
+
+
+def test_a_failed_write_of_the_lock_leaves_no_lock_and_keeps_its_own_error(tmp_path, monkeypatch):
+    from fullcast.engine import retakes
+    from fullcast.engine.retakes import Retakes
+
+    project = english_work(tmp_path)
+    plan_of(project, quote("0001", 1, '"Hello."'))
+
+    def full_disk(handle, token):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(retakes, "_write_token", full_disk)
+    with pytest.raises(OSError) as caught:
+        request_retake(project, "vol01", "01", "0001")
+    assert caught.value.errno == 28
+    # the descriptor was closed: the lock could be removed, even on Windows
+    assert not Retakes.lock_path_for(project, "vol01").exists()
+
+
+def test_a_lock_that_is_no_longer_ours_is_left_to_its_owner(tmp_path):
+    from fullcast.engine.retakes import Retakes
+
+    project = english_work(tmp_path)
+    lock = Retakes.lock_path_for(project, "vol01")
+    with Retakes.locked(project, "vol01"):
+        # a person removed it as stale, and another fullcast took it
+        lock.unlink()
+        lock.write_text("another fullcast", encoding="utf-8")
+    assert lock.read_text(encoding="utf-8") == "another fullcast"
