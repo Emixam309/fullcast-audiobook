@@ -14,7 +14,7 @@ What the session takes care of:
 
 - **One GPU job at a time.** The GPU lock (``fullcast.gpu``) is taken before the first GPU
   request and held until ``gpu_released``, a pause, or the end of the session.
-- **Ops without the GPU** (``OpSpec.gpu`` False, such as ``cut_audio``) start the
+- **Ops without the GPU** (``OpSpec.gpu`` False: ``cut_audio``, ``encode_m4b``) start the
   worker if needed but never take the lock, never wait for it, and run inside
   ``gpu_released``; a GPU released before stays released. The worker loads no model for
   them, so a ``loading`` phase is not given the longer ``load_timeout``, and games do not
@@ -77,6 +77,8 @@ from fullcast.worker.protocol import (
     CutItem,
     CutParams,
     EmbedParams,
+    EncodeItem,
+    EncodeParams,
     EngineConfig,
     OpSpec,
     ProbeOutput,
@@ -392,6 +394,25 @@ class WorkerSession:
             converted.append(dataclasses.replace(item, source=source, output=output))
         if converted:
             yield from self._run("cut_audio", CutParams(tuple(converted)), sources)
+
+    def encode_m4b(self, items: Iterable[EncodeItem]) -> Iterator[ItemResult]:
+        """Encode books as m4b files inside the project (results carry ``Encoded``), without
+        the GPU. Inputs and the cover may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                inputs = tuple(self._path_for_worker(p) for p in item.inputs)
+                cover = None if item.cover is None else self._path_for_worker(item.cover)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            work = self._path_for_worker(item.work, writable=True)
+            converted.append(dataclasses.replace(item, inputs=inputs, cover=cover,
+                                                 output=output, work=work))  # fmt: skip
+        if converted:
+            yield from self._run("encode_m4b", EncodeParams(tuple(converted)), sources)
 
     def probe(
         self, megabytes: int = 256, use_gpu: bool = True, seconds: float = 0.0

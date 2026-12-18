@@ -97,12 +97,20 @@ def test_every_op_has_items_and_keys():
     spec = OPS["align_text"]
     assert [spec.key(i) for i in spec.items(params)] == ["a", "b"]
     assert spec.with_items(params, spec.items(params)[1:]).items == (params.items[1],)
-    assert set(OPS) == {"synthesize", "transcribe", "align_text", "embed", "cut_audio", "probe"}
+    assert set(OPS) == {
+        "synthesize",
+        "transcribe",
+        "align_text",
+        "embed",
+        "cut_audio",
+        "encode_m4b",
+        "probe",
+    }
 
 
-def test_only_the_audio_cut_needs_no_gpu():
+def test_only_the_audio_cut_and_the_encode_need_no_gpu():
     # a no-GPU op runs without the GPU lock (session.py); every other op takes it
-    assert {name for name, spec in OPS.items() if not spec.gpu} == {"cut_audio"}
+    assert {name for name, spec in OPS.items() if not spec.gpu} == {"cut_audio", "encode_m4b"}
 
 
 def test_a_take_output_carries_the_verdict_of_the_kept_take():

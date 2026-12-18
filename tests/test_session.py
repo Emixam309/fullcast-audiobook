@@ -994,3 +994,21 @@ def test_pause_during_a_no_gpu_op_waits_without_the_gpu(harness, project):
     events = kinds(project)
     assert events.index("paused") < events.index("resumed")
     assert "gpu_acquired" not in events
+
+
+def test_encode_m4b_sends_worker_paths_and_takes_no_gpu(harness, project):
+    from fullcast.worker.protocol import ChapterMark, Encoded, EncodeItem
+
+    (project.root / "covers").mkdir()
+    (project.root / "covers" / "vol01.jpg").write_bytes(b"x")
+    item = EncodeItem("vol01", (str(project.root / "build/chapters/vol01/01.wav"),),
+                      "build/m4b/vol01.m4b.part", "build/private/tmp/m4b",
+                      (ChapterMark("One", 0, 1000),), cover="covers/vol01.jpg")  # fmt: skip
+    with harness.session() as session:
+        (result,) = session.encode_m4b([item])
+        assert not session.lock.held
+    assert isinstance(result.data, Encoded)
+    sent = harness.requests()[0]
+    assert sent["op"] == "encode_m4b"
+    assert sent["params"]["items"][0]["inputs"] == ["build/chapters/vol01/01.wav"]
+    assert (project.root / "build/m4b/vol01.m4b.part").is_file()
