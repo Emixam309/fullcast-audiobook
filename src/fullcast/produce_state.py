@@ -130,6 +130,10 @@ class Print:
 LOCK_TRIES = 10  # a status probe holds the lock for an instant: try again before refusing
 LOCK_WAIT = 0.1
 LOCK_COMMAND = "fullcast produce"
+# the byte locked on Windows, far past the record, so that the record stays readable while
+# a run holds the lock (a locked byte cannot be read by another process there); ``flock``
+# locks the whole file and reads stay free
+LOCK_BYTE = 1 << 20
 
 
 def _host() -> str:
@@ -150,9 +154,10 @@ def _owner(text: str) -> dict[str, Any] | None:
 class VolumeLock:
     """``build/produce/<vol>.lock``: one ``produce`` of a volume at a time.
 
-    Whether a run holds it is known from an operating-system lock on the file's first byte,
-    taken as the GPU lock takes its own (``msvcrt.locking`` on Windows, ``flock`` elsewhere)
-    and dropped by the system when the process ends, however it ends. A pid reused by
+    Whether a run holds it is known from an operating-system lock on the file (one byte past
+    the record, ``LOCK_BYTE``), taken as the GPU lock takes its own (``msvcrt.locking`` on
+    Windows, ``flock`` elsewhere) and dropped by the system when the process ends, however it
+    ends. A pid reused by
     another program therefore keeps nothing locked. The file also holds a record of its run
     (pid, machine, start time, command) for the messages, and to recognise a lock written on
     another machine, whose own lock may not reach this one through a shared folder.
@@ -273,10 +278,10 @@ class VolumeLock:
 
 
 def _lock(handle: Any) -> bool:
-    """The system lock on the first byte (``gpu`` does the same for the GPU lock)."""
+    """The system lock (``gpu`` takes the GPU lock the same way)."""
     from fullcast.gpu import _try_lock
 
-    handle.seek(0)  # msvcrt locks from the current position: always byte 0
+    handle.seek(LOCK_BYTE)  # msvcrt locks from the current position: always this byte
     return _try_lock(handle)
 
 
@@ -284,5 +289,5 @@ def _unlock(handle: Any) -> None:
     from fullcast.gpu import _unlock as unlock
 
     with contextlib.suppress(OSError, ValueError):
-        handle.seek(0)
+        handle.seek(LOCK_BYTE)
         unlock(handle)

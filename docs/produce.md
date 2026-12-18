@@ -77,7 +77,8 @@ is not one (that run is over: this one holds the volume's lock).
 
 One `produce` of a volume runs at a time: `build/produce/<vol>.lock`. A run holds it with a
 lock of the operating system on the file, which the system drops when the process ends,
-however it ends; the file also names the run (pid, machine, start time). A lock file left by
+however it ends; the file also names the run (pid, machine, start time), readable while
+it runs. A lock file left by
 a run that was killed on this machine is recognised, cleared, and said in one line (`note:
 build/produce/vol03.lock was left by a run that was killed (pid 4242, ...); cleared`); a pid
 reused since by another program changes nothing. A lock held by a live run is refused, and

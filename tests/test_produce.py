@@ -346,14 +346,28 @@ def test_dry_run_estimate_ignores_an_audition_of_two_takes(work, engine):
     assert "at the speed of earlier runs" not in "\n".join(lines)
 
 
-def test_an_audition_of_the_new_format_is_not_comparable_either(work, engine):
-    write_events(work, {"kind": "generate_end", "volume": "vol01", "made": 2, "errors": 0,
-                        "seconds": 62.0, "audio_seconds": 4.8, "command": "audition",
-                        "start_seconds": 46.0, "steady_seconds": 14.4,
-                        "steady_audio_seconds": 2.4, "steady_takes": 1})  # fmt: skip
+def test_an_audition_is_never_comparable_however_many_takes(work, engine):
+    # an audition makes one take per reference: it may well pass the count; only its kind
+    # keeps it out
+    write_events(work, {"kind": "generate_end", "volume": "vol01", "made": 31, "errors": 0,
+                        "seconds": 400.0, "audio_seconds": 62.0, "command": "audition",
+                        "start_seconds": 46.0, "steady_seconds": 30.0,
+                        "steady_audio_seconds": 60.0, "steady_takes": 30})  # fmt: skip
     lines = []
     run(work, engine, lines, dry_run=True)
     assert "no comparable earlier generation" in estimate(lines)[0]
+
+
+def test_a_generation_of_ten_takes_is_comparable(work, engine):
+    # "10 takes or more", as the message says: 10 made, 9 timed after the first
+    write_events(work, {"kind": "generate_end", "volume": "vol01", "made": 10, "errors": 0,
+                        "seconds": 90.0, "audio_seconds": 20.0, "command": "generate",
+                        "start_seconds": 40.0, "steady_seconds": 9.0,
+                        "steady_audio_seconds": 18.0, "steady_takes": 9})  # fmt: skip
+    lines = []
+    run(work, engine, lines, dry_run=True)
+    (said,) = estimate(lines)
+    assert "2.00 s of audio per second" in said and "(10 takes" in said
 
 
 def test_dry_run_estimates_the_time_from_comparable_generations(work, engine):
@@ -366,7 +380,7 @@ def test_dry_run_estimates_the_time_from_comparable_generations(work, engine):
     run(work, engine, lines, dry_run=True)
     (said,) = estimate(lines)
     assert "2.00 s of audio per second" in said and "engine start of about 40 s" in said
-    assert "1 earlier generation(s) of this project (30 takes" in said
+    assert "1 earlier generation(s) of this project (31 takes" in said
     assert "GPU wait" in said
 
 
@@ -688,6 +702,20 @@ def holder(work):
     process.wait()
 
 
+def kill(holder, work):
+    """Kill the holder outright and wait until its lock is free: on Windows a virtual
+    environment's python runs the interpreter under a launcher, which dies first."""
+    import time
+
+    from fullcast.produce_state import VolumeLock
+
+    holder.kill()
+    holder.wait()
+    deadline = time.monotonic() + 10
+    while VolumeLock(work.root, "vol01").holder_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def lock_path(work):
     return work.root / "build" / "produce" / "vol01.lock"
 
@@ -705,10 +733,10 @@ def this_host():
 
 
 def test_a_lock_left_by_a_killed_run_is_cleared_and_said(work, engine, holder):
-    holder.kill()  # killed outright: its lock file stays
-    holder.wait()
-    # the pid recorded (on Windows a virtual environment's python runs under a launcher)
+    # the pid recorded (on Windows a virtual environment's python runs under a launcher),
+    # readable while the run holds the lock
     pid = json.loads(lock_path(work).read_text(encoding="utf-8"))["pid"]
+    kill(holder, work)  # killed outright: its lock file stays
     lines = []
     outcome = run(work, engine, lines)
     assert ran(outcome) == list(produce.STEPS)
@@ -765,8 +793,7 @@ def test_status_says_a_killed_run_no_longer_runs(work, holder):
     alive = collect_status(work)
     assert alive["status"]["running"] is True
     assert "no longer running" not in format_status(alive)
-    holder.kill()
-    holder.wait()
+    kill(holder, work)
     dead = collect_status(work)
     assert dead["status"]["running"] is False
     assert "the run that wrote it is no longer running" in format_status(dead)
@@ -784,8 +811,7 @@ def test_status_of_another_command_is_not_judged(work):
 def test_a_stop_left_with_the_status_of_a_killed_run_is_cleared(work, engine, holder):
     frozen_status(work)
     write_control(work, "stop")
-    holder.kill()
-    holder.wait()
+    kill(holder, work)
     lines = []
     outcome = run(work, engine, lines)
     assert ran(outcome) == list(produce.STEPS)

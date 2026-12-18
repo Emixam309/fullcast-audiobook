@@ -99,3 +99,39 @@ def test_unplaced_entries_are_listed_in_chapters_toml(project, tmp_path):
         ("One", True, "chapter", "01.txt"),
         ("Two", False, "anchor_not_found", None),
     ]
+
+
+# -- the sections shown with the import --------------------------------------------------------
+
+
+def run_import(project, epub, volume, capsys):
+    from fullcast import cli
+
+    code = cli.main(["import", str(epub), volume, "--project", str(project.root)])
+    assert code == 0
+    return capsys.readouterr().out
+
+
+def test_the_import_prints_every_section_kept_or_left_out(project, tmp_path, capsys):
+    out = run_import(project, book(tmp_path), "vol01", capsys)
+    rows = [line.split(" | ") for line in out.splitlines() if " | " in line]
+    assert rows[0] == ["section", "kept", "reason", "title"]
+    assert [r[:3] for r in rows[1:]] == [
+        ["01", "no", "not_in_toc"],
+        ["02", "no", "skipped_title"],
+        ["03", "yes", "chapter"],
+        ["04", "yes", "chapter"],
+        ["05", "no", "skipped_title"],
+    ]
+    assert rows[3][3] == "One" and rows[5][3] == "About the Author"
+    # the same table when nothing was written (an identical re-import)
+    assert [line for line in run_import(project, book(tmp_path), "vol01", capsys).splitlines()
+            if " | " in line] == [" | ".join(r) for r in rows]  # fmt: skip
+
+
+def test_past_the_boundary_the_sections_are_shown_without_titles(project, tmp_path, capsys):
+    out = run_import(project, book(tmp_path), "vol05", capsys)
+    rows = [line.split(" | ") for line in out.splitlines() if " | " in line]
+    assert rows[0] == ["section", "kept", "reason"]
+    assert ["03", "yes", "chapter"] in rows
+    assert "About the Author" not in out and "One" not in out

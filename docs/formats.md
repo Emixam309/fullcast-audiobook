@@ -72,7 +72,9 @@ the table of contents: cover, title page), `toc_page`, `not_linear` (outside the
 order). Every entry of the table of contents is listed: as the section it starts, or with the reason
 it starts none: `same_place_as` (the next entry starts at the same place and holds the text),
 `anchor_not_found` (its text stayed in the section before), `file_not_in_spine`, and
-`not_linear` / `toc_page` for an entry inside a file read whole. Edit `kept` freely. `fullcast import` never overwrites this file or a chapter text
+`not_linear` / `toc_page` for an entry inside a file read whole. `fullcast import` prints
+the same list as a table, every time (`section | kept | reason | title`; past `read_up_to`
+without the titles). Edit `kept` freely. `fullcast import` never overwrites this file or a chapter text
 that differs from what it would write, unless you pass `--force`; an identical re-import
 writes nothing.
 

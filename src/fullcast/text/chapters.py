@@ -228,8 +228,21 @@ def _run_import(args: argparse.Namespace) -> int:
             ),
         )
     )
+    for line in sections_table(project, args.volume):
+        print(line)
     print("Check the kept sections in that file before annotating.")
     return 0
+
+
+def sections_table(project: Project, volume: str) -> list[str]:
+    """Every section of ``chapters.toml``: number, kept or not, reason, and its title up to
+    ``read_up_to`` (past it, no title: the rest is numbers and reason codes)."""
+    titled = not project.is_restricted(volume)
+    rows = [["section", "kept", "reason", *(["title"] if titled else [])]]
+    for entry in load_chapters(project, volume):
+        row = [entry.number, "yes" if entry.kept else "no", entry.reason]
+        rows.append(row + ([entry.title] if titled else []))
+    return [" | ".join(row) for row in rows]
 
 
 def register(subparsers: Any) -> None:

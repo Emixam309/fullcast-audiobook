@@ -11,11 +11,12 @@ cache, so generating the volume later reuses it. Of the lines of a voice and a r
 the first is skipped (often a short call) and the one of middle length among the others is
 taken; a speech tag read with its carrier is taken only when there is nothing else.
 
-A reference that no line of the volume uses (no line of its emotion, none sent to it by a
-fallback) reads one of the voice's real lines of another emotion: the line a fallback
-written in cast.json would send to it first, else the longest within the usual length (3
-words or more, one take at most). ``listen.txt`` says the line is annotated with another
-emotion and why it was chosen. That take is the audition's only: no plan reads a line so.
+A reference that no line of the volume reads with (no line of its emotion, none sent to it
+by a fallback, its lines all shouted) reads one of the voice's real lines: the line a
+fallback written in cast.json would send to it first, else the longest within the usual
+length (3 words or more, one take at most). ``listen.txt`` says that no line reads with it,
+the line's own annotation, and why it was chosen. That take is the audition's only: no plan
+reads a line so.
 
 Only voices not approved yet, by default (``--all``, ``--voices``). Lines that cannot be cast
 (no reference for an emotion, a missing file) are left out and listed with what to do; no
@@ -66,8 +67,8 @@ class Example:
     lines: int  # lines of this voice read with this key in the volume
     families: list[str]
     fallback: bool
-    # set when no line of the voice has this key: the emotion the line read is annotated
-    # with (``borrowed``), and why that line was chosen (``why``)
+    # set when no line of the voice reads with this key: the line's own annotation (family,
+    # register; ``borrowed``), and why that line was chosen (``why``)
     borrowed: str | None = None
     why: str = ""
 
@@ -312,7 +313,8 @@ def _borrowed(
         return Example(
             voice=name, key=key, take=take, line=f"{annotation.chapter}/{segment.id}",
             text=take.original, lines=0, families=[segment.family], fallback=False,
-            borrowed=segment.family, why=why,
+            borrowed=segment.family + (f", {segment.register}" if segment.register else ""),
+            why=why,
         )  # fmt: skip
     return None
 
@@ -493,7 +495,7 @@ def listing_lines(result: AuditionResult, folders: dict[str, str]) -> list[str]:
         )
         if example.borrowed is not None:
             lines.append(
-                f"    no line of {example.voice} is annotated {example.key} in this volume: "
+                f"    no line of {example.voice} reads with {example.key} in this volume: "
                 f"this example is a line annotated {example.borrowed}, read with this "
                 f"reference; {example.why}"
             )

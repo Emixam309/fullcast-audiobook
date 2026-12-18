@@ -963,7 +963,7 @@ def _comparable(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             float(event["start_seconds"])
         except (KeyError, TypeError, ValueError):
             continue  # an older event, without the times the estimate needs
-        if takes >= ESTIMATE_MIN_TAKES and seconds > 0 and audio > 0:
+        if takes + 1 >= ESTIMATE_MIN_TAKES and seconds > 0 and audio > 0:  # + the first
             found.append(event)
     return found
 
@@ -988,7 +988,7 @@ def _estimate(ctx: _Run, audio: float) -> str:
     )
     start = statistics.median(float(e["start_seconds"]) for e in runs)
     minutes = (start + audio / speed) / 60
-    takes = sum(int(e["steady_takes"]) for e in runs)
+    takes = sum(int(e["steady_takes"]) + 1 for e in runs)  # made: the first one too
     return (
         f"about {minutes:.0f} min of generation: an engine start of about {start:.0f} s, then "
         f"{audio / 60:.1f} min of audio at {speed:.2f} s of audio per second, measured on "

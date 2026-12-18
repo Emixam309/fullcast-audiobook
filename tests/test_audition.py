@@ -152,7 +152,7 @@ def test_the_listing_says_the_example_is_of_another_emotion_and_why(tmp_path):
     ]  # fmt: skip
     listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
     for key in ("calm", "anger"):
-        assert re.search(rf"no line of Brann is annotated {key} in this volume: this example "
+        assert re.search(rf"no line of Brann reads with {key} in this volume: this example "
                          r"is a line annotated joy, read with this reference", listing)  # fmt: skip
     assert "the longest of his lines" not in listing  # no guessed pronoun
     assert "the longest line of this voice within one take" in listing
@@ -194,6 +194,24 @@ def test_a_borrowed_example_prefers_the_line_a_fallback_sends_to_its_reference(t
     result = run_audition(project, "vol01", ["Brann"], session=Engine(project, tmp_path).session)
     listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
     assert "the fallback written in cast.json for worry sends it to this reference" in listing
+
+
+def test_a_reference_unused_because_its_lines_are_shouted_is_said_truly(tmp_path):
+    # Ilse's only anger line is shouted: it reads with register:shout, so no line reads
+    # with her anger reference. The note says so, and names the line's real annotation
+    project = english_work(tmp_path, voices=UNAPPROVED)
+    write_chapter(
+        project,
+        quote("0001", 1, "We leave at dawn, all of us, and nobody stays behind."),
+        quote("0002", 2, "Get out of my orchard now!", family="anger", register="shout"),
+    )
+    engine = Engine(project, tmp_path)
+    result = run_audition(project, "vol01", ["Ilse"], session=engine.session)
+    listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
+    (note,) = [x for x in listing.splitlines() if "reads with anger" in x]
+    assert "no line of Ilse reads with anger in this volume" in note
+    assert "annotated anger" not in note or "anger, shout" in note
+    assert "is annotated anger" not in listing  # never the false "no line is annotated anger"
 
 
 def test_check_and_generate_still_refuse_a_line_with_no_reference(tmp_path):
