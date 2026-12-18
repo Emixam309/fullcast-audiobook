@@ -246,6 +246,11 @@ FRENCH_AUDIT = AuditWords(
         frozenset({"et", "est"}),
         frozenset({"a", "à"}),
     ),
+    number_joiners=frozenset({"et"}),
+    # the old check's list of sounds in front of a line, "eh bien" included
+    interjections=frozenset(
+        "hein hmm hum euh oh ah eh hé ho ha tch hihihi mmh hm bah ben et hey heu bien".split()
+    ),
 )
 
 

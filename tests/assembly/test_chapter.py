@@ -65,7 +65,8 @@ def test_the_timeline_holds_keys_ids_and_instants_but_no_text(tmp_path):
     body = path.read_text(encoding="utf-8")
     for take in plan:
         assert take.text not in body and take.voice not in body
-    assert chapters.Timeline.read(path) == audio.timeline
+    assert chapters.read_chapter(audio.path) == audio.timeline
+    assert not hasattr(chapters.Timeline, "read")  # one way to read a timeline: with its audio
 
 
 def test_a_missing_take_is_refused_with_its_key_never_a_silent_gap(tmp_path):
@@ -221,3 +222,15 @@ def test_a_take_made_again_with_the_same_size_and_time_is_measured_again(tmp_pat
     entry = audio.timeline.takes[0]
     samples = wav.read_range(audio.path, entry.start_sample, entry.end_sample)
     assert integrated_loudness(samples, RATE) == pytest.approx(TAKE_LOUDNESS_LUFS, abs=0.1)
+
+
+def test_audio_changed_without_changing_its_length_is_seen(tmp_path):
+    # the crash test changes the length: the time alone must be enough
+    import os
+
+    project, plan = made(tmp_path)
+    audio = assemble_chapter(plan, project.root)
+    stat = audio.path.stat()
+    os.utime(audio.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    with pytest.raises(chapters.AssemblyError, match="do not match"):
+        chapters.read_chapter(audio.path)

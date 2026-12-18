@@ -156,8 +156,9 @@ class WavWriter:
     """Writes a mono float WAV file piece by piece, never holding it whole: samples go to
     ``<path>.part``, the header sizes are filled in at the end, then the file is renamed
     (``rename=False``: left complete as ``.part``, for the caller to rename). On any error,
-    the end included, nothing is left behind. Longer than ``MAX_SAMPLES`` (``planned``, or as
-    written) is refused."""
+    the end included, nothing is left behind. Longer than ``MAX_SAMPLES`` is refused, before
+    anything is written when ``planned`` (the number of samples to come) says so; more
+    samples than ``planned`` are refused too."""
 
     def __init__(
         self, path: Path, rate: int, *, planned: int | None = None, rename: bool = True
@@ -167,6 +168,7 @@ class WavWriter:
         self.path = Path(path)
         self.rate = rate
         self.count = 0
+        self.planned = planned
         self.rename = rename
         self.part = self.path.with_name(self.path.name + ".part")
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +178,8 @@ class WavWriter:
     def _grow(self, count: int) -> None:
         if self.count + count > MAX_SAMPLES:
             raise ValueError(f"{self.path}: too long for one WAV file")
+        if self.planned is not None and self.count + count > self.planned:
+            raise ValueError(f"{self.path}: more samples than planned ({self.planned})")
         self.count += count
 
     def write(self, samples: Any) -> None:

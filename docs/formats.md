@@ -420,10 +420,12 @@ both sides; one file per extract (`001-tag.wav`, `002-below_threshold+changed.wa
 - `changed`: a take that is not the one offered at the same place the last time extracts were
   written (a retake, a take made again), whose pause changed, or that follows a removed take.
 
-Neighbouring places are merged up to 30 s; a longer run gives several extracts. A first
-assembly, or one where more than 20 takes changed, has no `changed` extracts: the chapter is
-new and is to be listened to whole (`whole_chapter`, and a line on screen); tags and takes
-under the threshold are still offered.
+Neighbouring places are merged up to 30 s; a longer run gives several extracts (one take
+longer than that alone is given whole with its margins). A first assembly, or one whose
+changed places would together take half the chapter or more to hear, has no `changed`
+extracts: the chapter is new and is to be listened to whole (`whole_chapter`, and a line on
+screen); tags and takes under the threshold are still offered. If writing the extracts fails,
+none is left, and the changes stay to be offered next time.
 
 `relisten.json`: `{"whole_chapter": true, "extracts": [{"file", "kinds", "segment_ids",
 "start", "end"}, ...]}`. `listened.json` records what was last offered; it is replaced only
@@ -438,10 +440,16 @@ transcription). The screen shows counts. The details go to `build/audit/<vol>.js
 `build/private/` past `read_up_to`: each line to retake with its findings, the warnings,
 counts per word and per voice, and the place of each finding in the assembled chapter when the
 chapter is assembled (`in_chapter`, seconds). A finding has a `kind` (`replaced`, `swallowed`,
-`doubtful`), the `expected` and `heard` words, Whisper's `probability` and a `weight`; a take
-whose findings weigh 2 or more is a line to retake. Each finding is listed once. Not findings:
-respelled words (`lexicon.tsv`) heard as any of their forms, accents aside; numbers said in
-words and heard as digits, and homophones, when the language gives them (French does);
+`doubtful`, `extra_start`: words heard before the first word expected), the `expected` and `heard` words, Whisper's `probability` and a `weight`; a take
+whose findings weigh 2 or more is a line to retake. Each finding is listed once; a take heard
+at several places (the same line in two chapters) is audited once and lists them all in
+`places`, and its retake serves all of them. `by_word`, `by_kind` and `by_voice` count the
+findings that weigh. `chapters_without_places` lists the chapters whose audio and timeline do
+not match (an interrupted assembly): their findings have no `in_chapter`, and the screen says
+to assemble them again. Not findings:
+respelled words (`lexicon.tsv`) heard as any of their forms, accents aside; number words heard
+as digits (the other words of the span still judged), homophones, and interjections heard in
+front of a line, when the language gives them (French does);
 otherwise digits heard for words are warnings that never weigh. `--retake` asks a retake of
 every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
 (the audit is incomplete), 0 otherwise.

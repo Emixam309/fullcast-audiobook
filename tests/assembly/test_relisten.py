@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from fullcast.assembly import relisten
 from fullcast.assembly.chapter import assemble_chapter
 from fullcast.engine import wav
@@ -129,8 +131,7 @@ def test_neighbouring_flagged_takes_give_several_extracts_each_under_the_cap(tmp
     assert covered == {f"{i:04d}" for i in range(1, 13)}
 
 
-def test_a_chapter_where_everything_changed_is_listened_to_whole(tmp_path, monkeypatch):
-    monkeypatch.setattr(relisten, "CHANGED_LIMIT", 3)
+def test_a_chapter_where_everything_changed_is_listened_to_whole(tmp_path):
     project, plan = made(tmp_path, seconds=3.0)
     assemble_chapter(plan, project.root)
     for take in plan:  # every take made again: new audio under the same keys
@@ -161,7 +162,8 @@ def _assembled_without_extracts(project, plan):
     return audio.timeline, audio.path, states, relisten.folder_for(project.root, plan)
 
 
-def test_changes_made_without_extracts_are_offered_at_the_next_assembly(tmp_path):
+def test_changes_made_without_extracts_are_offered_at_the_next_assembly(tmp_path, monkeypatch):
+    monkeypatch.setattr(relisten, "WHOLE_SHARE", 1.0)  # a short chapter: two changes are half
     project, plan = made(tmp_path, seconds=3.0)
     assemble_chapter(plan, project.root)
     request_retake(project, "vol01", "01", "0002")
@@ -195,3 +197,76 @@ def test_a_take_made_again_under_the_same_key_is_changed(tmp_path):
     store(project.root, plan.takes[1].key, tone(3.0, 0.3))
     audio = assemble_chapter(plan, project.root)
     assert [e["segment_ids"] for e in index_of(audio) if "changed" in e["kinds"]] == [["0002"]]
+
+
+SLOW = 8000  # a low rate keeps the long chapters below quick to build
+
+
+def long_chapter(tmp_path, count, seconds):
+    project = english_work(tmp_path)
+    segments = tuple(narr(f"{i:04d}", i, f"Line number {i} of the long chapter.")
+                     for i in range(1, count + 1))  # fmt: skip
+    plan = plan_of(project, *segments)
+    sound = tone(seconds, rate=SLOW)
+    for take in plan:
+        store(project.root, take.key, sound, rate=SLOW)
+    assemble_chapter(plan, project.root)
+    return project, plan
+
+
+def test_many_small_retakes_in_a_long_chapter_still_give_extracts(tmp_path):
+    # an absolute limit of 20 changed takes said "listen to it whole" for 21 retakes of 376
+    project, plan = long_chapter(tmp_path, 100, 6.0)
+    other = tone(6.0, 0.3, rate=SLOW)
+    for take in plan.takes[::4]:  # 25 takes made again, far apart
+        store(project.root, take.key, other, rate=SLOW)
+    audio = assemble_chapter(plan, project.root)
+    assert not audio.relisten.whole
+    assert sum("changed" in e.kinds for e in audio.relisten.extracts) == 25
+
+
+def test_a_chapter_mostly_changed_is_listened_to_whole(tmp_path):
+    project, plan = long_chapter(tmp_path, 12, 3.0)
+    other = tone(3.0, 0.3, rate=SLOW)
+    for take in plan.takes[:9]:
+        store(project.root, take.key, other, rate=SLOW)
+    audio = assemble_chapter(plan, project.root)
+    assert audio.relisten.whole and audio.extracts == ()
+
+
+def test_one_take_longer_than_the_cap_is_given_whole_with_its_margins(tmp_path):
+    # the one exception to the cap: the take itself is longer
+    project = english_work(tmp_path)
+    plan = plan_of(project, narr("0001", 0, "Short."), narr("0002", 1, "Long."),
+                   narr("0003", 2, "Short again."))  # fmt: skip
+    seconds = relisten.MAX_EXTRACT_SECONDS + 2
+    for take, length, score in zip(plan, (1.0, seconds, 1.0), (1.0, 0.5, 1.0), strict=True):
+        store(project.root, take.key, tone(length, rate=SLOW), rate=SLOW, score=score)
+    audio = assemble_chapter(plan, project.root)
+    (path,) = audio.extracts
+    assert wav.info(path)[1] == round((seconds + 2 * relisten.MARGIN_SECONDS) * SLOW)
+
+
+def test_a_failure_while_writing_extracts_leaves_none_and_keeps_the_changes(tmp_path, monkeypatch):
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    folder = relisten.folder_for(project.root, plan)
+    listened = (folder / "listened.json").read_text(encoding="utf-8")
+    store(project.root, plan.takes[1].key, tone(3.0, 0.3))
+    calls = []
+    real = wav.WavWriter.__exit__
+
+    def fail_second(self, kind, error, trace):
+        calls.append(1)
+        if len(calls) == 3 and kind is None:  # the chapter, one extract, then the second
+            real(self, RuntimeError, RuntimeError("disk"), None)
+            raise RuntimeError("disk")
+        return real(self, kind, error, trace)
+
+    monkeypatch.setattr(wav.WavWriter, "__exit__", fail_second)
+    with pytest.raises(RuntimeError):
+        assemble_chapter(plan, project.root)
+    monkeypatch.undo()
+    assert not list(folder.glob("*.wav")) and not (folder / "relisten.json").exists()
+    assert (folder / "listened.json").read_text(encoding="utf-8") == listened
+    assert [p for p in folder.parent.iterdir() if p.name != folder.name] == []
