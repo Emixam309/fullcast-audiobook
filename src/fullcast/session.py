@@ -215,6 +215,9 @@ class WorkerSession:
         self.timings = timings or Timings()
         self.events = EventLog(project)
         self.stopped = False
+        # seconds spent waiting, not working: a pause, a game, the GPU lock taken (back);
+        # a caller timing the work leaves them out (``engine.generate.make_takes``)
+        self.idle_seconds = 0.0
         # a label of the caller's step (``produce.generate``), put before the op in the status
         self.stage: str | None = None
         self.max_sequences = self.settings.max_sequences
@@ -673,10 +676,11 @@ class WorkerSession:
             if games:
                 self._wait_for_games()
             self._status("waiting_gpu", force=True)
-            taken = self.lock.acquire(
-                should_abort=lambda: read_control(self.project) == "stop",
-                on_wait=lambda: self.events.emit("gpu_wait", volume=self.volume),
-            )
+            with self._idle():
+                taken = self.lock.acquire(
+                    should_abort=lambda: read_control(self.project) == "stop",
+                    on_wait=lambda: self.events.emit("gpu_wait", volume=self.volume),
+                )
             if not taken:
                 self._stop()
             if games and self._find_games(self.project.gpu.games):
@@ -845,11 +849,21 @@ class WorkerSession:
             self._release()
             self._wait_while_paused()
 
+    @contextmanager
+    def _idle(self) -> Iterator[None]:
+        """Count the time of the block as waiting (``idle_seconds``), however it ends."""
+        started = self._clock()
+        try:
+            yield
+        finally:
+            self.idle_seconds += self._clock() - started
+
     def _wait_while_paused(self) -> None:
         self.events.emit("paused", volume=self.volume)
         self._status("paused", force=True)
-        while (command := read_control(self.project)) == "pause":
-            self._sleep(self.timings.control_poll)
+        with self._idle():
+            while (command := read_control(self.project)) == "pause":
+                self._sleep(self.timings.control_poll)
         if command == "stop":
             self._stop()
         self.events.emit("resumed", volume=self.volume)
@@ -858,6 +872,10 @@ class WorkerSession:
         games = self._find_games(self.project.gpu.games)
         if not games:
             return
+        with self._idle():
+            self._wait_out_games(games)
+
+    def _wait_out_games(self, games: list[str]) -> None:
         self.events.emit(
             "game_pause", volume=self.volume, count=len(games), details={"programs": games}
         )

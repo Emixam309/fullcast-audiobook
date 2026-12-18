@@ -942,8 +942,9 @@ def _dry_run(ctx: _Run, steps: list[str]) -> Outcome:
 
 # The time estimate of --dry-run. It rests only on earlier generations of the volume's own
 # kind (fullcast generate or produce, never an audition) of at least ESTIMATE_MIN_TAKES takes,
-# timed from their first take made: the wait for the GPU and the engine start are not
-# generation time. Without one, a range is said from DEFAULT_SPEEDS, which bracket what the
+# timed from their first take made, less the session's idle time (pauses, games, the GPU
+# taken back): the wait for the GPU, a pause and the engine start are not generation
+# time. Without one, a range is said from DEFAULT_SPEEDS, which bracket what the
 # engine made on one machine (about 1.8 s of audio per second at full pace, 0.7 counting
 # its start), and ENGINE_START_SECONDS (about 40 s measured to the first take).
 ESTIMATE_MIN_TAKES = 10
@@ -993,7 +994,7 @@ def _estimate(ctx: _Run, audio: float) -> str:
         f"about {minutes:.0f} min of generation: an engine start of about {start:.0f} s, then "
         f"{audio / 60:.1f} min of audio at {speed:.2f} s of audio per second, measured on "
         f"{len(runs)} earlier generation(s) of this project ({takes} takes, timed from their "
-        "first take; the GPU wait and the engine start left out); any GPU wait not counted"
+        "first take, their pauses and GPU waits left out); any GPU wait not counted"
     )
 
 

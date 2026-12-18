@@ -311,3 +311,99 @@ def test_the_session_gets_every_reference_and_voice_of_the_volume_from_the_start
     given = {Path(path).name for path, _ in kwargs["references"]}
     assert {"calm.wav", "anger.wav", "tense.wav", "spell.wav"} <= given
     assert len(kwargs["references"]) == 12
+
+
+# -- the pace the estimate rests on ------------------------------------------------------------
+
+
+class Scripted:
+    """A session whose takes come one second apart on a fake clock, with idle time (a pause,
+    a game, the GPU taken back) added as the session itself counts it."""
+
+    def __init__(self, clock, idle_before=0.0, idle_at=None, idle=0.0):
+        self.clock = clock
+        self.idle_seconds = 0.0
+        self.idle_before, self.idle_at, self.idle = idle_before, idle_at, idle
+
+    def __call__(self, project, volume, outside=()):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def hold_gpu(self):
+        pass
+
+    def wait(self, seconds):
+        self.clock.now += seconds
+        self.idle_seconds += seconds
+
+    def synthesize(self, takes, **kwargs):
+        from fullcast.quality.verdict import Verdict
+        from fullcast.session import ItemResult
+        from fullcast.worker.protocol import TakeOutput
+
+        self.wait(self.idle_before)
+        self.clock.now += 40.0  # the engine start
+        for n, take in enumerate(takes):
+            if n == self.idle_at:
+                self.wait(self.idle)
+            self.clock.now += 1.0
+            output = TakeOutput(output=take.output, duration_s=2.0, sample_rate=24000,
+                                verdict=Verdict(1.0), attempts=1)  # fmt: skip
+            yield ItemResult(take.id, take, output)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def twelve_lines(tmp_path):
+    project = english_work(tmp_path)
+    write_chapter(project, *(narr(f"{n:04d}", n, f"Line number {n} of the orchard story.")
+                             for n in range(1, 13)))  # fmt: skip
+    return project
+
+
+def paced(tmp_path, **idle):
+    from fullcast.engine.generate import make_takes
+
+    project = twelve_lines(tmp_path)
+    clock = Clock()
+    takes = [t for plan in plan_volume(project, "vol01") for t in plan]
+    make_takes(project, "vol01", takes, plan_takes=takes, session=Scripted(clock, **idle),
+               clock=clock)  # fmt: skip
+    (end,) = [e for e in read_events(project) if e["kind"] == "generate_end"]
+    return project, end
+
+
+def dry_run_estimate(project):
+    from fullcast import produce
+
+    write_chapter(project, narr("0001", 1, "Rain came over the hills by noon."), chapter="02")
+    lines = []
+    produce.produce(project, "vol01", produce.Options(dry_run=True), out=lines.append)
+    return [line for line in lines if "of generation" in line]
+
+
+def test_the_pace_leaves_out_a_pause_in_the_middle_of_the_run(tmp_path):
+    _, plain = paced(tmp_path / "plain")
+    project, paused = paced(tmp_path / "paused", idle_at=5, idle=3600.0)
+    for end in (plain, paused):
+        assert (end["start_seconds"], end["steady_seconds"]) == (41.0, 11.0)
+        assert (end["steady_audio_seconds"], end["steady_takes"]) == (22.0, 11)
+    assert paused["idle_seconds"] == 3600.0 and plain["idle_seconds"] == 0.0
+    # the estimate does not move: the hour of pause is no generation
+    assert dry_run_estimate(project) == dry_run_estimate(paced(tmp_path / "again")[0])
+
+
+def test_the_pace_leaves_out_a_wait_before_the_first_take(tmp_path):
+    _, end = paced(tmp_path, idle_before=600.0)
+    assert end["start_seconds"] == 41.0 and end["idle_seconds"] == 600.0

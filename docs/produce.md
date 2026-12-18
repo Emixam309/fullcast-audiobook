@@ -108,7 +108,10 @@ activity line, and `fullcast status --json` gives `"running": false` (`true` whi
   takes are to make, their minutes of audio, and about how long the generation would take,
   with what that rests on. The estimate rests only on earlier generations of this project by
   `fullcast generate` or `produce` of 10 takes or more, timed from their first take made: an
-  engine start (the median of theirs) plus the audio at their pace. An audition, a run of
+  engine start (the median of theirs) plus the audio at their pace. Their times leave out
+  what the worker session spent waiting: a pause (`build/control.json`), a game, and the GPU
+  taken back after either (the run's `generate_end` event gives it as `idle_seconds`); the
+  engine start again after such a pause, about 40 s, stays counted. An audition, a run of
   fewer takes, or a run made before `fullcast` recorded these times does not count: the wait
   for the GPU and the engine start would weigh as if they were generation (an audition of 2
   takes, 330 s of it waiting for the GPU, once made 2 min of audio look like 172 min).
