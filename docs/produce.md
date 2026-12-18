@@ -135,7 +135,12 @@ Options are command options or `project.toml` keys, never environment variables.
 
 ## The report
 
-At the end: each step's time, or that it was skipped; the takes kept below the threshold,
+At the end: each step's working time, or that it was skipped, with its waiting time apart
+when it waited (`generate: 120.4 s of work, 229.0 s waiting (GPU lock, pause or game)`): the
+wait for the GPU lock while another job holds it, a pause (`build/control.json`) and a game
+are not the step's work. The state file (`build/produce/<vol>.json`, `seconds` and
+`waited_seconds` of each step) and the `produce_step` events keep the two the same way. The
+engine start after such a wait stays in the working time. Then the takes kept below the threshold,
 with their segment ids by chapter (their extracts are in `build/relisten/<vol>/`); the lines
 read with a fallback written in `cast.json`, by voice. Past `read_up_to`, the screen, the state file, the status and the
 events hold numbers, step names and paths only; voice names and anything else from the book

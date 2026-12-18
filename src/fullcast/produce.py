@@ -122,8 +122,9 @@ class Progress:
 class StepReport:
     name: str
     ran: bool
-    seconds: float | None = None
+    seconds: float | None = None  # working time: the wait below left out
     note: str = ""
+    waited: float = 0.0  # waiting for the GPU lock, a pause or a game
 
 
 @dataclass
@@ -177,7 +178,7 @@ class _Run:
         self.project = project
         self.volume = volume
         self.options = options
-        self.open_session = open_session
+        self._open_session = open_session
         self.out = out
         self.clock = clock
         self.sleep = sleep
@@ -191,6 +192,23 @@ class _Run:
         self.book: Path | None = None
         self.library: Path | None = None
         self._memo: dict[str, Any] = {}
+        # every worker session opened, and produce's own pauses: their waiting time is left
+        # out of the step times (``waited``)
+        self._sessions: list[Any] = []
+        self._paused = 0.0
+
+    @contextlib.contextmanager
+    def open_session(self, project: Project, volume: str, outside: Iterable[Any] = ()) -> Any:
+        """A worker session, kept to read its waiting time (``idle_seconds``) later."""
+        with self._open_session(project, volume, outside=outside) as session:
+            self._sessions.append(session)
+            yield session
+
+    def waited(self) -> float:
+        """Seconds spent waiting so far: the sessions' idle time (the GPU lock, a pause, a
+        game) and produce's own pauses between chapters."""
+        idle = sum(float(getattr(s, "idle_seconds", 0.0) or 0.0) for s in self._sessions)
+        return idle + self._paused
 
     def fp(self, step: str) -> str | None:
         """The fingerprint of ``step`` now (cached until files change)."""
@@ -266,8 +284,12 @@ class _Run:
             self.worker.release_gpu()
             self.events.emit("paused", volume=self.volume)
             self.status("paused")
-            while (command := read_control(self.project)) == "pause":
-                self.sleep(PAUSE_POLL)
+            paused = self.clock()
+            try:
+                while (command := read_control(self.project)) == "pause":
+                    self.sleep(PAUSE_POLL)
+            finally:
+                self._paused += self.clock() - paused
             self.events.emit("resumed", volume=self.volume)
         if command == "stop":
             self.status("stopped")
@@ -834,17 +856,21 @@ def _chain(ctx: _Run, steps: list[str]) -> Outcome:
                 ctx.state.save()
             ctx.status("running", index)
             ctx.set_stage()
+            waited_before = ctx.waited()
             started = ctx.clock()
             try:
                 RUNNERS[name](ctx)
             finally:
                 ctx.files_changed()
-            seconds = ctx.clock() - started
-            outcome.steps.append(StepReport(name, True, seconds))
+            # the wait for the GPU lock, a pause or a game is not the step's work
+            waited = max(ctx.waited() - waited_before, 0.0)
+            seconds = max(ctx.clock() - started - waited, 0.0)
+            outcome.steps.append(StepReport(name, True, seconds, waited=waited))
             ctx.events.emit("produce_step", volume=volume, step=Label(name), ran=True,
-                            seconds=round(seconds, 1))  # fmt: skip
+                            seconds=round(seconds, 1),
+                            waited_seconds=round(waited, 1))  # fmt: skip
             if not options.partial:
-                ctx.state.record(name, ctx.fp(name), seconds)
+                ctx.state.record(name, ctx.fp(name), seconds, waited)
                 ctx.state.save()
     except BaseException as error:
         from fullcast.session import StopRequested
@@ -874,7 +900,10 @@ def _report(ctx: _Run, outcome: Outcome) -> None:
 
     ctx.out(f"{ctx.volume}: report")
     for step in outcome.steps:
-        if step.ran:
+        if step.ran and step.waited >= 0.05:
+            ctx.out(f"  {step.name}: {step.seconds:.1f} s of work, {step.waited:.1f} s waiting "
+                    "(GPU lock, pause or game)")  # fmt: skip
+        elif step.ran:
             ctx.out(f"  {step.name}: {step.seconds:.1f} s")
         else:
             ctx.out(f"  {step.name}: skipped (inputs unchanged)")

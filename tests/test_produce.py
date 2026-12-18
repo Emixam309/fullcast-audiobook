@@ -838,3 +838,35 @@ def test_the_report_lists_the_takes_below_the_threshold(work, engine):
     assert "2 take(s) kept below the threshold" in text
     first = next(t for t in plan_volume(work, "vol01")[0] if t.key == line.key)
     assert f"vol01/01: {first.segment_ids[0]}" in text
+
+
+def test_a_step_time_leaves_out_the_wait_for_the_gpu(work, engine):
+    """A retake step once showed 349 s for one 8.5 s take: the wait for the GPU lock was
+    counted as the step's work. The report gives the working time and the wait apart."""
+    from contextlib import contextmanager
+
+    now = [0.0]
+
+    @contextmanager
+    def session(project, volume, outside=()):
+        with engine.session(project, volume, outside=outside) as opened:
+            # the session waited 300 s for the GPU lock before its first take
+            opened.idle_seconds += 300.0
+            now[0] += 300.0
+            yield opened
+
+    lines = []
+    outcome = produce.produce(work, "vol01", produce.Options(), session=session,
+                              out=lines.append, sleep=lambda s: None,
+                              clock=lambda: now[0])  # fmt: skip
+    generate = next(s for s in outcome.steps if s.name == "generate")
+    # the real session adds its own instants of waiting for the lock of the test
+    assert generate.seconds == 0.0 and generate.waited == pytest.approx(300.0, abs=0.04)
+    text = "\n".join(lines)
+    assert "generate: 0.0 s of work, 300.0 s waiting (GPU lock, pause or game)" in text
+    event = next(e for e in read_events(work)
+                 if e["kind"] == "produce_step" and e.get("step") == "generate")  # fmt: skip
+    assert event["seconds"] == 0.0 and event["waited_seconds"] == 300.0
+    state = json.loads((work.root / "build" / "produce" / "vol01.json").read_text("utf-8"))
+    assert state["steps"]["generate"]["seconds"] == 0.0
+    assert state["steps"]["generate"]["waited_seconds"] == 300.0
