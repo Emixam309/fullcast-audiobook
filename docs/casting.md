@@ -241,10 +241,32 @@ in the worker) and waits for the GPU like any other job.
 4. The cut file is transcribed again: Whisper's text of it is its transcript (`.txt` next
    to it), so the text always matches the audio. Its checks are stored next to it
    (`<name>.check.json`, with the file's hash).
-5. `--as-is` keeps the file whole: it is refused unless its last word ends a sentence and its
-   last 20 ms are under -35 dB (a reference cut in the middle of a word is refused). It still
+5. `--as-is` keeps the file whole: it is refused unless its last 20 ms are under -35 dB (a
+   reference cut in the middle of a word is refused) and it ends on a sentence (below). It still
    writes a new file (one channel, float WAV) and a new transcript: a reference that existed
    before is then a new reference, and every line made with it is made again.
+
+**Whether a reference ends on a sentence** is decided from the audio and the words, never
+from a punctuation mark of Whisper's alone: Whisper may write a clean clip with no
+punctuation and no capital at all. The end must be a word that ends in a real silence (the
+engine continues the end of its reference, so it must not end on a sound): the last 20 ms
+under -35 dB, not more than 25 dB above the room tone (table below), and, for a cut made by
+the tool, the last word heard in the cut file the one chosen. Then:
+
+- When a sentence end is written at the end (by Whisper, or in the text given with
+  `--text`, its own final punctuation), that is the end: a cut point as in step 2, or, for
+  `--as-is`, the silent last 20 ms.
+- When none is written, the silence decides alone and must be longer: a pause of 0.30 s
+  after the word (every frame under -35 dB in the window searched; the last 0.30 s of the
+  file under -35 dB for `--as-is`). A pause inside a sentence often lasts 0.12 to 0.25 s:
+  0.30 s is a choice, not a measure on a corpus, so such a reference gets the warning
+  `end_unmarked`; listen to its end. A window in which Whisper wrote no sentence end at all
+  is searched on its pauses of 0.30 s alone (no capital needed at the start). The
+  transcript written then ends on the language's full stop, added after Whisper's text (a
+  trailing comma, semicolon or colon dropped): the engine reads the transcript before each
+  line.
+- A first word in lowercase refuses an `--as-is` file only when Whisper wrote its
+  punctuation (its case then means something); otherwise it is a warning.
 
 The reference is written as `voices/<voice>/<key>.wav`, or `voices/<voice>/volNN/<key>.wav`
 for a `--volume` one (`--file`, relative to the project, to choose): a reference for a
@@ -292,7 +314,7 @@ so the dB values do not depend on how loud the recording was made.
 | end of the file (last 20 ms) | above -35 dB (cut on a sound) | above -45 dB |
 | end of the file against the room tone (10th percentile of its pauses) | more than 25 dB above it and above -45 dB (a word cut short, even on a quiet consonant Whisper still writes whole) | the room tone cannot be measured (less than 0.2 s of pauses) |
 | end of the file on digital silence | | yes (the end is judged where the sound stops) |
-| words heard in the cut file end a sentence | no: refused | |
+| a sentence end written at the end | in a text given (`--text`): no, refused | Whisper's text: no (`end_unmarked`; the end judged on 0.30 s of silence) |
 | last word heard in the cut file is the last word chosen | no: refused (the cut took part of it) | |
 | first word lowercase | | yes |
 | the two halves' speaker embeddings | | cosine distance over 0.60 |

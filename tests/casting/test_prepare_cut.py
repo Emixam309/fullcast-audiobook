@@ -129,7 +129,10 @@ def test_a_given_window_limits_the_words():
 
 
 def test_timbre_only_cuts_on_silence_alone():
-    words, levels = recording("one two three four five six seven", "eight nine ten eleven")
+    # no sentence end written, pauses of 0.2 s: too short to stand for a sentence end
+    # (UNMARKED_SILENCE), long enough for a timbre-only cut
+    words, levels = recording("one two three four five six seven", "eight nine ten eleven",
+                              pause=0.2, tail=0.2)  # fmt: skip
     plain = choose_cut(words, levels, EN, longest=True)
     assert "no_end" in [r.code for r in plain.refusals]
     timbre = choose_cut(words, levels, EN, longest=True, timbre_only=True)
@@ -194,10 +197,12 @@ def test_room_tone_at_the_end_raises_nothing():
 
 
 def test_a_reference_cut_in_a_quiet_consonant_is_refused_by_its_text():
+    # the missing full stop alone no longer refuses (Whisper may drop it on a clean clip):
+    # the last word heard, not the one chosen, does
     words, _ = sentence(LONG + " One two thre", 0.1)
-    errors, _ = final(words, 7.6)
-    codes = [f.code for f in errors]
-    assert "no_sentence_end" in codes and "last_word_changed" in codes
+    errors, warnings = final(words, 7.6)
+    assert [f.code for f in errors] == ["last_word_changed"]
+    assert "end_unmarked" in [f.code for f in warnings]
 
 
 @pytest.mark.parametrize(
@@ -369,3 +374,45 @@ def test_no_start_says_the_silence_a_window_must_open_on(monkeypatch):
     cut = choose_cut(words, loud_start, EN, longest=True)
     assert [r.code for r in cut.refusals] == ["no_start"]
     assert "0.20 s of silence" in cut.refusals[0].message
+
+
+# -- the end decided from the audio and the words, not from Whisper's punctuation ------------
+
+PLAIN = "one two three four five six seven eight nine ten eleven twelve"  # no mark, no capital
+
+
+def test_a_clip_heard_without_punctuation_ends_on_the_silence_after_its_last_word():
+    # Whisper wrote a clean clip with no punctuation and no capital at all: the add refused
+    # it ("no_end"), though its last word ended in a real silence
+    words, levels = recording(PLAIN, PLAIN, tail=0.6)
+    assert choose_cut(words, levels, EN, whole=True).refusals == ()
+
+
+def test_without_a_sentence_end_written_a_short_silence_is_no_end():
+    # the same clip cut 0.1 s after its last word: no written sentence end, and too little
+    # silence to stand for one
+    words, levels = recording(PLAIN, PLAIN, tail=0.1)
+    (refusal,) = choose_cut(words, levels, EN, whole=True).refusals
+    assert refusal.code == "no_end" and "0.30 s" in refusal.message
+
+
+def test_the_trailing_silence_is_measured_on_the_levels():
+    words, levels = recording(PLAIN, tail=0.6)
+    assert levels.trailing_silence == pytest.approx(0.6, abs=FRAME)
+    assert Levels(FRAME, (QUIET, LOUD), 2 * FRAME).trailing_silence == 0.0
+
+
+def test_a_window_heard_without_punctuation_is_cut_at_its_long_pauses():
+    # a pause of 0.2 s inside a sentence is no end; the 0.6 s between sentences are
+    words, levels = recording(*[PLAIN] * 6, pause=0.6)
+    cut = choose_cut(words, levels, EN)
+    assert cut.refusals == ()
+    assert words[cut.last].text.strip() == "twelve" and words[cut.first].text.strip() == "one"
+    inside, levels = recording("one two three four five six", "seven eight nine ten", pause=0.2)
+    assert inside[choose_cut(inside, levels, EN).last].text.strip() == "ten"  # not "six"
+
+
+def test_a_cut_heard_without_its_full_stop_is_a_warning_not_a_refusal():
+    words, _ = sentence(PLAIN + " " + PLAIN, 0.1)
+    errors, warnings = final(words, 11.2, expected="twelve")
+    assert errors == [] and "end_unmarked" in [f.code for f in warnings]

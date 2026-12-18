@@ -17,6 +17,13 @@ tool this one replaces, where each was learnt by listening:
   wanted (no measure says a longer reference is better); longer is a warning.
 - ``LOUD_END_DB`` and ``QUIET_END_DB``: the last 20 ms above -35 dB is a cut on a sound
   (refused); above -45 dB the end is not quite silent (warning; the old palette measure).
+- ``UNMARKED_SILENCE``: Whisper may write a clean clip with no punctuation at all (a trial
+  on speech corpora: 21 refusals of 22 came from that alone). Where no sentence end is
+  written (neither by Whisper nor in a text given), the end is judged on the audio alone:
+  0.30 s of silence at least after the last word (every frame under -35 dB), longer than
+  the 0.12 s that marks a written sentence end, since a pause inside a sentence often
+  lasts 0.12 to 0.25 s. A choice, not a measure on a corpus: such an end is a warning
+  (``end_unmarked``), listened to.
 
 Levels are measured on the audio brought to the engine's loudness (-22 LUFS), so the dB
 values above keep the meaning they had on the old tool's broadcast extracts (about -23 LUFS).
@@ -61,6 +68,7 @@ PROPOSAL_MAX_SECONDS = 20.0
 MAX_TRIES = 4  # candidates looked at when the checks refuse the ones before
 LOUD_END_DB = -35.0
 QUIET_END_DB = -45.0
+UNMARKED_SILENCE = 0.30
 # The end of a reference against the room tone of the file (the 10th percentile of its
 # pauses: frames under SILENCE_DB, digital silence left out). Cuts 30 and 60 ms before the end of a
 # sentence's last word (a quiet final consonant) ended at -38 and -43 dB, 55 to 59 dB above
@@ -106,6 +114,17 @@ class Levels:
         (a file padded with zeros is judged where its audio ends)."""
         heard = [v for v in self.db if v > DIGITAL_SILENCE_DB]
         return heard[-1] if heard else None
+
+    @property
+    def trailing_silence(self) -> float:
+        """Seconds of silence at the end: the last frames under ``SILENCE_DB`` in a row
+        (digital silence included)."""
+        count = 0
+        for value in reversed(self.db):
+            if value >= SILENCE_DB:
+                break
+            count += 1
+        return count * self.frame
 
     @property
     def padded(self) -> bool:
@@ -174,6 +193,16 @@ def ends_sentence(text: str, language: Language) -> bool:
     return len(pieces) > 1 and pieces[-1] == _PROBE
 
 
+def with_full_stop(text: str, language: Language) -> str:
+    """Whisper's ``text`` of a reference whose end the audio decided: when it ends on no
+    sentence end, a trailing comma, semicolon or colon is dropped and the language's full
+    stop added (the engine reads the transcript before every line; ``cast check`` wants it
+    to end a sentence)."""
+    if not text or ends_sentence(text, language):
+        return text
+    return text.rstrip(" ,;:、") + language.full_stop
+
+
 def _starts_low(word: Word) -> bool:
     first = word.text.strip()[:1]
     return first.islower()
@@ -183,8 +212,9 @@ def _next_start(words: Sequence[Word], index: int, seconds: float) -> float:
     return words[index + 1].start if index + 1 < len(words) else seconds
 
 
-def _end_point(words, index, levels, language, timbre_only, whole) -> bool:
-    """Whether the recording may be cut right after word ``index``."""
+def _end_point(words, index, levels, language, timbre_only, whole, gap=END_GAP) -> bool:
+    """Whether the recording may be cut right after word ``index`` (``timbre_only``: on
+    silence alone, at least ``gap`` seconds before the next word)."""
     word = words[index]
     if not timbre_only:
         if not ends_sentence(words_text(words[: index + 1], language), language):
@@ -200,9 +230,10 @@ def _end_point(words, index, levels, language, timbre_only, whole) -> bool:
         # a file already cut: Whisper's word ends are often early, so the sound after the
         # last word may still hold its tail; the end itself (the old 20 ms) must be silent
         return levels.tail is not None and levels.tail < SILENCE_DB
-    if following - word.end < END_GAP:
+    if following - word.end < gap:
         return False
-    level = levels.rms(word.end + AFTER_END[0], min(word.end + AFTER_END[1], following))
+    after = max(AFTER_END[1], gap)  # a longer pause asked is measured over its length
+    level = levels.rms(word.end + AFTER_END[0], min(word.end + after, following))
     return level is not None and level < SILENCE_DB
 
 
@@ -251,6 +282,7 @@ def choose_cut(
     whole: bool = False,
     timbre_only: bool = False,
     rank: int = 0,
+    text: str | None = None,
 ) -> Cut:
     """Where to cut a recording (``words``: what Whisper heard in it, with times).
 
@@ -261,6 +293,12 @@ def choose_cut(
     the tool, earliest first; else the longest; the shortest when none fits).
     ``timbre_only``: the text does not count (cut on silence alone). ``rank``: the next
     candidates in order of preference, when the checks refused the ones before.
+    ``text``: the transcript given by the owner: its own punctuation says where the
+    sentence ends, and the window is cut on silence alone (the text is the window's).
+
+    Where no sentence end is written, neither by Whisper in the window nor in ``text``,
+    the end is decided by the audio alone: a pause of ``UNMARKED_SILENCE`` after the last
+    word (silence-only search in a window; the silence at the end of a whole file).
     """
     seconds = levels.seconds
     limit = seconds if end is None else min(end, seconds)
@@ -271,28 +309,47 @@ def choose_cut(
         first, last = 0, len(words) - 1
         refusals = []
         reasons = []
-        if not timbre_only and not ends_sentence(words_text(words, language), language):
-            reasons.append("the words heard do not end on a sentence end")
+        heard_text = words_text(words, language)
+        marked = ends_sentence(heard_text if text is None else text, language)
         if levels.tail is None or levels.tail >= SILENCE_DB:
             tail = "none" if levels.tail is None else f"{levels.tail:.0f} dB"
             reasons.append(f"the last 20 ms are not silent ({tail}, -35 dB at most)")
+        elif not timbre_only and not marked and levels.trailing_silence < UNMARKED_SILENCE:
+            reasons.append(
+                f"no sentence end is written, and the silence after the last word lasts "
+                f"{levels.trailing_silence:.2f} s, under the {UNMARKED_SILENCE:.2f} s that "
+                "stand for one"
+            )
         if reasons:
             refusals.append(Finding(
                 "no_end",
                 "the recording does not end cleanly (cut in the middle of a word or a "
                 "sentence?): " + "; ".join(reasons),
             ))  # fmt: skip
-        if not timbre_only and _starts_low(words[0]):
+        # a lowercase start means something only in a text with its punctuation
+        if not timbre_only and text is None and marked and _starts_low(words[0]):
             refusals.append(Finding("starts_mid_sentence", "the first word heard is lowercase"))
-        text = words_text(words, language)
+        text = heard_text
         if seconds < MIN_SECONDS:
             refusals.append(Finding("too_short", f"{seconds:.1f} s, under {MIN_SECONDS:.0f} s"))
         return Cut(first, last, 0.0, seconds, text, refusals=tuple(refusals))
-    ends = {i for i in inside if _end_point(words, i, levels, language, timbre_only, whole=False)}
-    starts = [i for i in inside if _start_point(words, i, ends, timbre_only, start, levels)]
+    gap = END_GAP
+    silence_only = timbre_only or text is not None
+    if not silence_only and not any(
+        ends_sentence(words_text(words[: i + 1], language), language) for i in inside
+    ):
+        # Whisper wrote no sentence end in the window: cut at the long pauses only
+        silence_only, gap = True, UNMARKED_SILENCE
+    ends = {i for i in inside if _end_point(words, i, levels, language, silence_only, False, gap)}
+    starts = [i for i in inside if _start_point(words, i, ends, silence_only, start, levels)]
     if not ends:
+        what = (
+            f"no pause of {gap:.2f} s of silence after a word"
+            if silence_only and not timbre_only
+            else "no sentence end followed by real silence"
+        )
         return Cut(inside[0], inside[-1], start, limit, words_text(words, language), refusals=(
-            Finding("no_end", "no sentence end followed by real silence in the window"),
+            Finding("no_end", f"{what} in the window"),
         ))  # fmt: skip
     candidates = []
     for first in starts:
@@ -376,11 +433,14 @@ def final_findings(
     halves_distance: float | None,
     timbre_only: bool = False,
     text: str | None = None,
+    given: bool = False,
 ) -> tuple[list[Finding], list[Finding]]:
     """Errors and warnings of a reference as cut: ``heard`` is what Whisper hears in the cut
     file itself, ``levels`` its levels, ``halves_distance`` the cosine distance between the speaker
     embeddings of its two halves; ``expected_last``: the last word chosen before cutting;
-    ``text``: Whisper's own text of the file (the words joined, when not given)."""
+    ``text``: Whisper's own text of the file (the words joined, when not given), or the
+    owner's text (``given``: then it must end on a sentence end; Whisper's text without one
+    is only a warning, ``end_unmarked``, the end having been judged on the audio)."""
     errors: list[Finding] = []
     warnings: list[Finding] = []
     seconds = levels.seconds
@@ -408,9 +468,16 @@ def final_findings(
         if not text:
             errors.append(Finding("nothing_heard", "no word heard in the reference"))
         else:
-            if not ends_sentence(text, language):
+            if not ends_sentence(text, language) and given:
                 errors.append(Finding(
-                    "no_sentence_end", "the words heard do not end on a sentence end"
+                    "no_sentence_end", "the text given does not end on a sentence end"
+                ))  # fmt: skip
+            elif not ends_sentence(text, language):
+                warnings.append(Finding(
+                    "end_unmarked",
+                    "Whisper wrote no sentence end at the end of the reference: the end was "
+                    "judged on the silence after the last word, and a full stop added to the "
+                    "transcript; listen to the end, or give the text (--text)",
                 ))  # fmt: skip
             if expected_last is not None:
                 said = language.tokens(text)[-1:]
@@ -421,7 +488,8 @@ def final_findings(
                         "the last word heard in the cut file is not the last word chosen: "
                         "the cut took part of it",
                     ))  # fmt: skip
-            if _starts_low(heard[0]) if heard else False:
+            low = text[:1].islower() if given else (_starts_low(heard[0]) if heard else False)
+            if low:
                 warnings.append(Finding(
                     "starts_mid_sentence", "the first word heard is lowercase"
                 ))  # fmt: skip
@@ -748,7 +816,7 @@ def add_reference(
         if errors:  # every window tried was refused: the first one's reasons are told
             details = {"heard": first_heard, "windows tried": len(refused)}
             raise _refused(refused[0], details, project, volume)
-        text = None if timbre_only else whisper_text
+        text = None if timbre_only else with_full_stop(whisper_text, language)
         replaced = final.exists() or (
             previous is not None
             and not same_file(root, previous, relative)

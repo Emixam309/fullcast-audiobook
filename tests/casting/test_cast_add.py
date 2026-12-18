@@ -1102,3 +1102,26 @@ def test_when_only_cast_json_cannot_be_put_back_no_copy_is_promised(project, tmp
     assert line.startswith("cast.json: ") and "voices/" not in line
     assert ".old" not in line and "rename" not in line and "approve" in line
     assert "the key before" not in error.value.details  # the key plays the same file
+
+
+# -- task 17f: the end of a reference, a known transcript -------------------------------------
+
+PLAIN = "one two three four five six seven eight nine ten eleven twelve"
+
+
+def unpunctuated(tmp_path, name="plain.json", tail=0.6):
+    """A clean clip of two sentences that Whisper writes with no mark and no capital."""
+    return write_recording(tmp_path / name, **spoken(PLAIN, PLAIN, tail=tail))
+
+
+def test_a_clean_clip_heard_without_punctuation_is_added_and_checks_clean(
+    project, tmp_path, sessions, capsys
+):
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           session=sessions)  # fmt: skip
+    # the end was judged on the silence; the transcript ends on a full stop for the engine
+    assert result.text.endswith("twelve.") and "end_unmarked" in [w.code for w in result.warnings]
+    one_line(project)
+    code, out = checked(project, capsys)
+    assert code == 0, out
+    assert "references: 0 problem(s)" in out and "transcript_no_sentence_end" not in out
