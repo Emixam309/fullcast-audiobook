@@ -1125,3 +1125,120 @@ def test_a_clean_clip_heard_without_punctuation_is_added_and_checks_clean(
     code, out = checked(project, capsys)
     assert code == 0, out
     assert "references: 0 problem(s)" in out and "transcript_no_sentence_end" not in out
+
+
+KNOWN = f"{PLAIN.capitalize()}, {PLAIN}!"  # the owner's spelling and punctuation
+
+
+def test_a_known_text_that_matches_the_audio_is_written_as_given(project, tmp_path, sessions):
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           text=KNOWN, session=sessions)  # fmt: skip
+    assert result.text == KNOWN
+    assert result.path.with_suffix(".txt").read_text(encoding="utf-8") == KNOWN
+    assert "end_unmarked" not in [w.code for w in result.warnings]
+    transcript = reference_record(result.path)["transcript"]
+    assert transcript["source"] == "given" and transcript["verified_score"] >= 0.9
+
+
+def test_a_known_text_in_a_window_is_cut_on_silence(project, tmp_path, sessions):
+    raw = write_recording(tmp_path / "w.json", **spoken(PLAIN, PLAIN, tail=1.0))
+    result = add_reference(project, "Ilse", "calm", raw, text=KNOWN, session=sessions)
+    assert result.text == KNOWN and result.errors == []
+
+
+def test_a_known_text_that_does_not_match_is_refused_with_both_texts(project, tmp_path,
+                                                                     sessions):  # fmt: skip
+    wrong = "Seven lambs went over the hill and none of them came back home that night."
+    with pytest.raises(PrepareError) as error:
+        add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True, text=wrong,
+                      session=sessions)  # fmt: skip
+    assert error.value.codes == ["text_mismatch"]
+    details = error.value.details
+    assert details["text given"] == wrong and details["heard"].startswith("one two")
+    assert not (project.root / "voices" / "ilse" / "calm.wav").exists()
+
+
+def test_a_known_text_without_its_final_punctuation_is_refused_before_any_work(
+    project, tmp_path, sessions
+):
+    with pytest.raises(PrepareError) as error:
+        add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                      text=PLAIN, session=sessions)  # fmt: skip
+    assert error.value.codes == ["text_no_sentence_end"] and sessions.made == []
+
+
+def test_the_cli_takes_a_text_file_and_never_a_transcript_beside_the_recording(
+    project, tmp_path, sessions, monkeypatch, capsys
+):
+    monkeypatch.setattr(prepare, "default_session", lambda: sessions)
+    raw = unpunctuated(tmp_path)
+    beside = raw.with_suffix(".txt")
+    beside.write_text("\ufeff" + KNOWN + "\n", encoding="utf-8")
+    root = str(project.root)
+    assert cli.main(["cast", "add", "Ilse", "calm", str(raw), "--as-is", "--project", root]) == 0
+    out = capsys.readouterr().out
+    # proposed, not taken: Whisper's words were written
+    assert "--text-file" in out and str(beside) in out
+    assert (project.root / "voices/ilse/calm.txt").read_text(encoding="utf-8") != KNOWN
+    code = cli.main(["cast", "add", "Ilse", "joy", str(raw), "--as-is", "--text-file",
+                     str(beside), "--project", root])  # fmt: skip
+    assert code == 0
+    assert (project.root / "voices/ilse/joy.txt").read_text(encoding="utf-8") == KNOWN
+
+
+# -- a transcript edited after the add ----------------------------------------------------------
+
+
+def test_a_transcript_edited_after_the_add_is_to_verify_again(project, tmp_path, sessions,
+                                                              capsys):  # fmt: skip
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           text=KNOWN, session=sessions)  # fmt: skip
+    one_line(project)
+    txt = result.path.with_suffix(".txt")
+    txt.write_text(KNOWN + "\n", encoding="utf-8")  # an editor's newline is no change
+    code, out = checked(project, capsys)
+    assert "transcript_changed" not in out
+    txt.write_text("One two three, four.", encoding="utf-8")
+    code, out = checked(project, capsys)
+    assert code == 0 and "transcript_changed_since_add" in out
+    assert "--text-file voices/ilse/calm.txt" in out and "--as-is" in out
+
+
+def test_a_record_written_before_transcripts_were_recorded_raises_no_warning(
+    project, tmp_path, sessions, capsys
+):
+    result = add_reference(project, "Ilse", "calm", minute(tmp_path), session=sessions)
+    record_file = result.path.with_name("calm.check.json")
+    record = json.loads(record_file.read_text(encoding="utf-8"))
+    del record["transcript"]  # as cast add wrote it before
+    record_file.write_text(json.dumps(record), encoding="utf-8")
+    one_line(project)
+    result.path.with_suffix(".txt").write_text("Edited by hand.", encoding="utf-8")
+    code, out = checked(project, capsys)
+    assert code == 0 and "0 problem(s), 0 warning(s)" in out
+
+
+@pytest.mark.parametrize("volume", [None, "vol01"])
+def test_the_command_told_verifies_the_edited_transcript_in_place(
+    project, tmp_path, sessions, monkeypatch, capsys, volume
+):
+    import re
+    import shlex
+
+    monkeypatch.setattr(prepare, "default_session", lambda: sessions)
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           volume=volume, session=sessions)  # fmt: skip
+    one_line(project)
+    edited = f"{PLAIN.capitalize()}. {PLAIN.capitalize()}."
+    result.path.with_suffix(".txt").write_text(edited, encoding="utf-8")
+    code, out = checked(project, capsys)
+    command = re.search(r"`(fullcast cast add [^`]*)`", out).group(1)
+    assert ("--volume vol01" in command) == (volume is not None)
+    assert "run from the project folder" in out
+    monkeypatch.chdir(project.root)
+    assert cli.main(shlex.split(command)[1:] + ["--project", str(project.root)]) == 0
+    capsys.readouterr()
+    assert result.path.with_suffix(".txt").read_text(encoding="utf-8") == edited
+    assert reference_record(result.path)["transcript"]["source"] == "given"
+    code, out = checked(project, capsys)
+    assert "transcript_changed" not in out and "0 problem(s), 0 warning(s)" in out

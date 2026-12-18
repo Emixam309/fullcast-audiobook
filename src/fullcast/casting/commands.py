@@ -216,19 +216,52 @@ LIMITS = (
 )
 
 
+def read_text_file(path: Path) -> str:
+    """The text of a ``--text-file`` (UTF-8, a byte order mark allowed)."""
+    from fullcast.casting.prepare import PrepareError
+
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise PrepareError(
+            "cannot read the text file {path} as UTF-8 text", path=path, codes=["text_file"]
+        ) from error
+
+
+def _sidecar_note(project: Project, volume: str | None, audio: Path) -> str | None:
+    """A transcript next to the recording is proposed, never taken silently."""
+    beside = audio.with_suffix(".txt")
+    if not beside.is_file():
+        return None
+    message = (
+        "note: a transcript lies next to the recording; it was not used (the words heard "
+        "were written). To have it checked against the audio and written as it is, add the "
+        "reference again with --text-file"
+    )
+    if volume is None:  # shown as the rest of the add's output is
+        return f"{message}: {beside}"
+    return spoilers.redact(project, volume, message, {"transcript found": str(beside)})
+
+
 def _run_add(args: argparse.Namespace) -> int:
     from fullcast.casting import prepare
 
     project = _project(args)
+    text = args.text
+    if args.text_file is not None:
+        text = read_text_file(Path(args.text_file))
     result = prepare.add_reference(
         project, args.voice, args.key, Path(args.audio), start=args.start, end=args.end,
         whole=args.as_is, volume=args.volume, target=args.file,
-        session=prepare.default_session(),
+        session=prepare.default_session(), text=text,
     )  # fmt: skip
     state = "replaced: listen to it again" if result.replaced else "new"
     details: dict[str, Any] = {}
     if result.text is not None:
         details["text"] = result.text
+        details["transcript"] = (
+            "given, and verified against the words heard" if result.given else "heard (Whisper)"
+        )
     for warning in result.warnings:
         details[f"warning {warning.code}"] = warning.message
     where = result.path.relative_to(project.root).as_posix()
@@ -248,6 +281,8 @@ def _run_add(args: argparse.Namespace) -> int:
             "<name>.old, could not be removed: remove them by hand. " + prepare.KEPT_COPY_RULE,
             {"files": ", ".join(result.leftovers)}, count=len(result.leftovers),
         ))  # fmt: skip
+    if text is None and (note := _sidecar_note(project, args.volume, Path(args.audio))):
+        print(note)
     print(LIMITS)
     volume = args.volume or "<vol>"
     print(
@@ -304,6 +339,11 @@ def register(subparsers: Any) -> None:
     )
     add.add_argument("--volume", help="write the reference in this volume's block")
     add.add_argument("--file", help="where to write it, relative to the project")
+    known = add.add_mutually_exclusive_group()
+    known.add_argument(
+        "--text", help="the transcript, known (checked against the words heard, written as given)"
+    )
+    known.add_argument("--text-file", help="the same, read from a UTF-8 text file")
     add.set_defaults(handler=_run_add)
     approve = steps.add_parser(
         "approve", help="approve a voice you listened to (records the date and the content)"
