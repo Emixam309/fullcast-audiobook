@@ -785,7 +785,7 @@ def add_reference(
             final.parent.mkdir(parents=True, exist_ok=True)
             if text is not None:
                 staged.append((_part(transcript, text), transcript))
-            record_text = json.dumps(record, indent=2) + "\n"
+            record_text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
             staged.append((_part(record_path(final), record_text), record_path(final)))
             edit_cast(project, write)  # checked: a refused change writes no file
             kept = _swap(staged, existed)

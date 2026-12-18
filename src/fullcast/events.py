@@ -305,7 +305,7 @@ def format_status(data: Mapping[str, Any]) -> str:
 def _run_status(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
     data = collect_status(project, args.volume)
-    print(json.dumps(data, indent=2) if args.json else format_status(data))
+    print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_status(data))
     return 0
 
 
