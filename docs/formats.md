@@ -25,6 +25,14 @@ Files of one volume (`vol03`, chapter `07`):
 | `covers/vol03.jpg` (or `.jpeg`, `.png`) | you, optional | the volume's cover, put in its m4b (section 12) |
 | `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
+| `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
+
+**The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
+read; past it, everything shown holds numbers and paths only and the details go to
+`build/private/`. Ask the owner how far they have read; never assume it. If they have read
+none of the book, write `read_up_to = "vol00"`: every volume is then past the boundary. Leave
+the line out only if they have read every volume, including those to come: without it,
+nothing is hidden.
 
 ## 1. Chapter text (`text/<vol>/CC.txt`)
 

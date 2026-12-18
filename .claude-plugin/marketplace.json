@@ -1,0 +1,14 @@
+{
+  "name": "fullcast-audiobook",
+  "description": "The fullcast plugin: full-cast audiobooks from novels.",
+  "owner": {
+    "name": "fullcast-audiobook"
+  },
+  "plugins": [
+    {
+      "name": "fullcast",
+      "source": "./",
+      "description": "Lead a full-cast audiobook from an EPUB to an m4b with the fullcast tool."
+    }
+  ]
+}

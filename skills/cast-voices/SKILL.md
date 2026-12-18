@@ -1,0 +1,98 @@
+---
+name: cast-voices
+description: Use when a fullcast volume has voices or emotions without a reference recording, when `fullcast cast check` or `fullcast check` reports missing voices, references, fallbacks or approvals, or when the owner brings recordings for a character, the narrator, or an emotion.
+---
+
+# Cast the voices
+
+The voice model hears a character, and the emotion of a line, only through a short reference
+recording. Casting gives each voice of a volume a reference for every emotion its lines use,
+lets the owner hear them, and records the owner's approval. `fullcast` cuts, transcribes,
+checks and plays; the owner listens and decides. Details: `${CLAUDE_PLUGIN_ROOT}/docs/casting.md`.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `cast add` and `audition` need
+Docker, the GPU and the engine image.
+
+## Steps
+
+1. `fullcast cast check <vol>`: what the volume still needs, by kind (`voice`, `family`,
+   `ref_file`, `transcript`, `approval`...), voice and key, with the number of lines.
+2. **Who is main, who narrates.** (For a volume past `read_up_to`, see the spoiler boundary
+   below: no names.) In `characters.json`, propose which characters are `main`
+   (many lines, central to the story) and which one is the `narrator` character if the book is
+   told in the first person; write them once the owner agrees. Main voices and the narrator
+   need the owner's approval after listening; minor characters do not.
+3. **Recordings.** Ask the owner where the recordings come from, and remind them to use only
+   voices they have the rights to. A good reference: in the book's language, one speaker, no
+   music or echo, about 8 s of whole sentences, played in the emotion wanted. For a minor
+   character with few lines, a voice of its own or a borrowed one (`same_as` in `cast.json`):
+   choose yourself only if the owner left it to you, and tell them which.
+4. `fullcast cast add <voice> <key> <audio>` for each reference, one per emotion key the lines
+   use (`calm`, `anger`, a nuance, `register:shout`); `--from`/`--to` (seconds) to pick a
+   passage. Read its output: a refusal says why and what to try; pass its warnings on to the
+   owner. Never take `--as-is` to get past a refusal.
+5. `fullcast cast check <vol>` again until only `approval` needs are left, or needs the owner
+   must settle (below).
+6. `fullcast audition <vol>`: one folder per voice under `build/audition/<vol>/`, a reference
+   file and an example line per key, and `listen.txt`. Tell the owner which files to hear;
+   say which examples are marked under the quality threshold.
+7. `fullcast cast approve <voice>` for each voice the owner approves, after they listened, in
+   their words ("Lina is fine"). A voice they reject goes back to step 3 or 4.
+8. Done when `fullcast cast check <vol>` reports nothing.
+
+## No silent fallback
+
+A line whose emotion has no reference is not cast. Tell the owner, per voice: the missing
+key, how many lines, and the options: another recording for that key (`cast add`), or a
+fallback written in `cast.json` (`"fallbacks": {"fear": "worry"}`, to a key the voice has).
+Write the fallback only after the owner chose that one, for that voice. Never fall back on
+your own: not to `calm`, not to a neighbour emotion, not to the narrator or another voice,
+and not by editing the annotation's emotions to fit the references you have.
+
+## Approval
+
+The owner's approval after listening is what lets `fullcast produce` start for a main voice
+or the narrator, and nothing replaces it: not the checks passing, not a deadline, not "the
+owner said to make it work". Never write `"approved": true` in `cast.json` yourself, and run
+`fullcast cast approve` only for a voice the owner approved after hearing it. If the owner is
+away, prepare everything else (references, audition, the list of what waits for them) and
+stop. A changed reference (`cast add` again) withdraws its approval: the voice is heard and
+approved again.
+
+## Where the user decides
+
+- The owner decides which characters are `main` and who is the narrator character (past the
+  boundary: from numbers only, below).
+- Where recordings come from, and every voice of a main character or the narrator.
+- Each missing reference reported by `fullcast cast check <vol>`: a new recording, or a
+  fallback in `cast.json` with the owner's agreement.
+- Approval: `fullcast cast approve <voice>` only after the owner listened and said yes.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. For a later volume,
+voice and character names are story: what the owner sees is numbers and paths only. `fullcast`
+already shows counts there (`cast check`, `cast show`) and writes the names under
+`build/private/`; read that file when you need them, never repeat them.
+
+**New voices past the boundary.** Before an audition the tool has no anonymous name for a voice
+(only `fullcast audition` gives one, and only to a voice that has a reference). So number them
+yourself: in `build/private/<vol>-new-voices.md`, write each voice the volume needs that has no
+reference yet, in order of first appearance, as `new-01`, `new-02`... with its real name and
+its number of lines. Show the owner only the labels and the number of lines of each (and how
+many chapters it speaks in). Never tell them its name, its role, its relation to other
+characters, or what the character does. The owner decides, from those numbers, which ones are
+`main`, and gives for each a recording or a standing rule (for example: borrow an existing
+voice of the cast, written as `same_as` in `cast.json`). Never set `main`, a recording or a
+borrowed voice yourself; write what the owner decided with the file tools (Write or Edit of
+`characters.json` and `cast.json` may show the name; that is accepted). A command line that
+names the character would show it: put such a command in a file under `build/private/` and run
+that file; for `cast add`, with `--volume <vol>`, so that its output stays private too
+(`fullcast cast add <voice> <key> <audio> --volume <vol>`).
+
+**Listening and approval.** `fullcast audition <vol>` then names the folders anonymously
+(`voice-03`); note in the private file which `new-` label each became, ask for approvals by
+that audition name, and approve with `fullcast cast approve voice-03 --audition <vol>`.
+
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.

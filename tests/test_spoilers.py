@@ -40,6 +40,22 @@ def test_is_restricted(read_up_to, volume, expected):
     assert is_restricted(read_up_to, volume) is expected
 
 
+def test_read_up_to_vol00_restricts_every_volume_of_a_book_not_read(tmp_path):
+    # the owner has read none of the book: `read_up_to = "vol00"` (the skills and formats.md
+    # say so), never the line left out, which would restrict nothing
+    from fullcast.project import Project, write_new_project
+
+    root = tmp_path / "work"
+    write_new_project(root, title="Unread", language="en", author="")
+    config = root / "project.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace('# read_up_to = "vol03"', 'read_up_to = "vol00"'), "utf-8")
+    project = Project.load(root)
+    assert project.read_up_to == "vol00"
+    for volume in ("vol01", "vol02", "vol14", "vol100"):
+        assert is_restricted(project.read_up_to, volume), volume
+
+
 def test_redact_restricted_volume_hides_details_and_writes_private_file(project):
     out = redact(project, "vol03", "{n} takes below threshold", SECRET, n=4)
     assert SECRET not in out

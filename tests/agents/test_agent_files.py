@@ -5,14 +5,21 @@ points to the shared guide, and names only ``fullcast`` commands, steps and opti
 real parser has: renaming a command breaks this test until the agents follow.
 """
 
-import argparse
 import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 from fullcast.cli import build_parser
+from plugin_text import (
+    JAPANESE,
+    PRIVATE_PATH,
+    command_problem,
+    commands_in,
+    flat,
+    front_matter,
+    plugin_paths,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENTS = ROOT / "agents"
@@ -25,7 +32,9 @@ EXPECTED = {
     "volume-reviewer": "opus",
 }
 # Front-matter keys Claude Code reads for a plugin agent (unknown keys are silently ignored,
-# and hooks, mcpServers, permissionMode are ignored for plugin agents).
+# and hooks, mcpServers, permissionMode are ignored for plugin agents). `effort` (low, medium,
+# high, xhigh, max) is listed by the sub-agents page of the Claude Code documentation and is
+# not among the keys ignored for plugin agents.
 ALLOWED_KEYS = {
     "name",
     "description",
@@ -41,15 +50,6 @@ ALLOWED_KEYS = {
     "isolation",
 }
 REQUIRED_KEYS = {"name", "description", "tools", "model"}
-
-
-def front_matter(path: Path) -> tuple[dict, str]:
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
-    assert match, f"{path.name}: no front matter"
-    meta = yaml.safe_load(match.group(1))
-    assert isinstance(meta, dict), f"{path.name}: front matter is not a mapping"
-    return meta, match.group(2)
 
 
 def agent_files() -> list[Path]:
@@ -125,10 +125,6 @@ def test_the_volume_reviewer_adds_speakers_left_unknown():
     assert "unknown_voice" in text and "characters.json" in text
 
 
-def flat(text: str) -> str:
-    return " ".join(text.split())
-
-
 # One definition of a point-of-view passage, word for word in the guide and the summarizer:
 # a summary that calls a third-person passage a point of view misleads the annotator.
 POV_DEFINITION = (
@@ -193,51 +189,20 @@ def test_guide_and_formats_exist():
 
 def test_documents_named_from_the_plugin_root_exist():
     for path in agent_files():
-        for relative in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", path.read_text("utf-8")):
-            assert (ROOT / relative.rstrip(".")).exists(), f"{path.name}: {relative}"
+        for relative in plugin_paths(path.read_text("utf-8")):
+            assert (ROOT / relative).exists(), f"{path.name}: {relative}"
+
+
+def test_the_volume_reviewer_launches_the_chapter_reviewer_by_its_plugin_name():
+    # A plugin's agents are namespaced under the plugin name (fullcast:chapter-reviewer); a
+    # subagent launches another by that scoped name. The plugin name is in plugin.json.
+    text = (AGENTS / "volume-reviewer.md").read_text(encoding="utf-8")
+    assert "`fullcast:chapter-reviewer`" in text
+    meta, _ = front_matter(AGENTS / "volume-reviewer.md")
+    assert "Agent" in [tool.strip() for tool in meta["tools"].split(",")]
 
 
 # --- fullcast commands named in the agents and the guide -------------------------------
-
-
-def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
-    for action in parser._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return dict(action.choices)
-    return {}
-
-
-def _options(parser: argparse.ArgumentParser) -> set[str]:
-    return {opt for action in parser._actions for opt in action.option_strings}
-
-
-def command_problem(words: list[str], parser: argparse.ArgumentParser) -> str | None:
-    """Why ``fullcast <words>`` names no real command, step or option; None if it does."""
-    current = parser
-    for word in words:
-        if word.startswith("-"):
-            option = word.split("=", 1)[0]
-            if option not in _options(current):
-                return f"unknown option {option}"
-            continue
-        choices = _subcommands(current)
-        if choices:
-            if word not in choices:
-                return f"unknown command {word}"
-            current = choices[word]
-    if _subcommands(current):
-        return "a command without its step"
-    return None
-
-
-def commands_in(text: str) -> list[list[str]]:
-    """Every ``fullcast ...`` written in a code span or a code block."""
-    spans = re.findall(r"```.*?```|`[^`\n]+`", text, re.S)
-    found = []
-    for span in spans:
-        for match in re.finditer(r"(?<![\w/.-])fullcast((?: +[^\s`|;&]+)*)", span):
-            found.append(match.group(1).split())
-    return [words for words in found if words]
 
 
 def test_command_check_catches_made_up_names():
@@ -278,17 +243,12 @@ def test_the_volume_reviewer_applies_through_the_tool():
 
 # --- general rules only ----------------------------------------------------------------
 
-# Japanese kana and kanji: an example in the original script of one work. Quotation marks
-# such as 「 」 are punctuation and allowed.
-_JAPANESE = re.compile(r"[぀-ヿ㐀-䶿一-鿿]")
-_PRIVATE_PATH = re.compile(r"[A-Za-z]:[\\/]|/Users/|/home/|\\\\")
-
 
 @pytest.mark.parametrize("path", [*agent_files(), GUIDE], ids=lambda p: p.name)
 def test_no_rule_proper_to_one_work(path):
     text = path.read_text(encoding="utf-8")
-    assert not _JAPANESE.search(text), "an example in a work's original script"
-    assert not _PRIVATE_PATH.search(text), "an absolute or private path"
+    assert not JAPANESE.search(text), "an example in a work's original script"
+    assert not PRIVATE_PATH.search(text), "an absolute or private path"
 
 
 def test_the_guide_covers_every_emotion_family():
