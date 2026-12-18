@@ -170,10 +170,16 @@ opens with words that are not in the line (the engine went on from the end of it
 or read something else) scored up to 1.0. They are refused from **two words, one of them
 longer than three letters**; the interjections of the language (`euh`, `hmm`, `ah`...) never
 count. One word alone, or short words only, are left: Whisper writes a hesitation in front of
-a line, or splits a first word. On the takes of the trials this refused no take accepted
-today other than ones that read an instruction aloud. `extra_start` is not judged on a speech
+a line, or splits a first word. On 939 transcripts of trials and of a real run, it refused 6
+takes the words check accepted: 4 that read an instruction aloud, 2 with words after the
+end; none of the kept takes of the real run. `extra_start` is not judged on a speech
 tag said behind its carrier (the audio in front of the tag is cut away; the tag checks judge
 what is left). Four words or more after the end are also an `end_missing`. In scripts written
 without spaces a token is a character, so these two reasons never fire there.
+
+Each side is compared as written and as said (`Language.spoken_form`), and the best pair
+counts: in French, Whisper writes `M.` for a `Monsieur` said right, and the line `M. Dupré`
+is sent as `Monsieur Dupré` ([adding a language](adding-a-language.md)); the rest of the spelling of a name (an accent
+Whisper adds) is still a difference.
 
 These rules judge new takes only: a take already kept is never judged again by an upgrade.

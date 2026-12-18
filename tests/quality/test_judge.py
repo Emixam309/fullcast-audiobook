@@ -340,7 +340,7 @@ def test_a_line_whose_carrier_never_cuts_asks_for_its_tag_alone():
 
 def test_words_before_the_line_are_judged_except_in_front_of_a_carrier():
     # in front of a speech tag's carrier they are cut away with it
-    plain = check_take(CLEAN, said("Cold menacing tone. The old lighthouse kept blinking."),
+    plain = check_take(CLEAN, said("Quiet slow voice. The old lighthouse kept blinking."),
                        Line(), EN, tracker=PITCH)  # fmt: skip
     assert "extra_start" in plain.codes
     text = '"the gate was open", said Anna.'

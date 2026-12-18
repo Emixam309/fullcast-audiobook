@@ -255,3 +255,84 @@ def test_words_close_to_throat_clearing_are_kept():
 
 def test_a_range_of_numbers_is_read_as_a_range():
     assert prepare("Entre 10~20 pages.") == "Entre 10 à 20 pages."
+
+
+# --- Courtesy and title abbreviations: read as written ("M." said as a letter) ---------------
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("M. Dupré entra.", "Monsieur Dupré entra."),
+        ("La ferme de M. Dupré.", "La ferme de Monsieur Dupré."),
+        ("M. le maire arriva.", "Monsieur le maire arriva."),
+        ("M. de Valcourt salua.", "Monsieur de Valcourt salua."),
+        ("M. l'abbé sourit.", "Monsieur l'abbé sourit."),
+        ("M. et Mme Dupré dînaient.", "Monsieur et Madame Dupré dînaient."),
+        ("MM. Dupré et Larcher signèrent.", "Messieurs Dupré et Larcher signèrent."),
+        ("MM. les jurés entrèrent.", "Messieurs les jurés entrèrent."),
+        ("Mme Dupré rit.", "Madame Dupré rit."),
+        ("Mme. Dupré rit.", "Madame Dupré rit."),
+        ("Bonsoir, Mme.", "Bonsoir, Madame."),
+        ("Mmes Dupré et Larcher.", "Mesdames Dupré et Larcher."),
+        ("Mlle Larcher chanta.", "Mademoiselle Larcher chanta."),
+        ("Les Mlles Larcher chantèrent.", "Les Mesdemoiselles Larcher chantèrent."),
+        ("Me Larcher plaida.", "Maître Larcher plaida."),
+        ("Le Dr Vasseur arriva.", "Le Docteur Vasseur arriva."),
+        ("Le Dr. Vasseur arriva.", "Le Docteur Vasseur arriva."),
+        ("Le Pr Vasseur parla.", "Le Professeur Vasseur parla."),
+        ("Mgr Duval bénit la foule.", "Monseigneur Duval bénit la foule."),
+        ("La foire de la St Martin.", "La foire de la Saint Martin."),
+        ("Ils partirent pour St-Aubin.", "Ils partirent pour Saint-Aubin."),
+        ("Le col de Ste-Odile.", "Le col de Sainte-Odile."),
+        ("« M. Dupré ! »", "« Monsieur Dupré ! »"),
+        # a one-letter word before a full stop is no initial
+        ("Il y en a. M. Dupré entra.", "Il y en a. Monsieur Dupré entra."),
+        ("À 8 h. M. Dupré entra.", "À 8 h. Monsieur Dupré entra."),
+        ("Il parla à ce M. Dupré.", "Il parla à ce Monsieur Dupré."),
+        ("M. Dupré entra.", "Monsieur Dupré entra."),
+    ],
+)
+def test_courtesy_and_title_abbreviations_are_said_in_full(text, expected):
+    assert FR.spoken_form(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "C'était signé M.",  # alone at the end of a sentence
+        "Il traça un grand M. Puis il partit.",  # a letter, then a new sentence
+        "Il traça un M. Dupré le vit.",  # a letter after an article
+        "Elle lut : M. Il comprit.",  # no name after it
+        "M. M. Dupré signa.",  # an initial
+        "J. M. Dupré signa.",  # initials
+        "Me voilà enfin.",  # the pronoun
+        "Me le diras-tu ?",
+        "Le Dr est absent.",  # no name after it
+        "Il habite au 3 St.",
+        "Il habite au 3 St. Il partit.",  # a word that starts sentences is no saint's name
+        "Monsieur Dupré entra.",  # already in full
+        "Le docteur arriva.",
+        "Hmm, mm.",  # humming, not an abbreviation
+    ],
+)
+def test_ambiguous_abbreviations_are_left_as_written(text):
+    assert FR.spoken_form(text) == text
+
+
+def test_expanding_twice_changes_nothing_more():
+    once = FR.spoken_form("M. et Mme Dupré, MM. les jurés, Me Larcher et le Dr Vasseur.")
+    assert FR.spoken_form(once) == once
+
+
+def test_abbreviations_reach_the_engine_in_full():
+    assert prepare("MM. Dupré et Larcher signèrent.") == "Messieurs Dupré et Larcher signèrent."
+    assert prepare("« Bonjour, M. Dupré. »") == '"Bonjour, Monsieur Dupré."'
+
+
+def test_other_languages_keep_their_abbreviations():
+    english = get_language("en")
+    assert english.spoken_form("Mr. Hale met Dr. Vane at St Clair.") == (
+        "Mr. Hale met Dr. Vane at St Clair."
+    )
+    assert english.prepare("M. Dupré met Mme Vane.") == "M. Dupré met Mme Vane."

@@ -38,6 +38,7 @@ there, with a test.
 | audit words (`Language.audit_words`) | `fullcast audit`: digits heard for number words are warnings that never weigh, no homophones are admitted, no interjection is forgiven in front of a line ([formats](formats.md), section 11) |
 | tags inside a quote (`Language.quote_tags`) | the draft uses the generic dash rules to find speech tags set inside a quote |
 | rules learned by ear | none: onomatopoeia, stutters and punctuation are sent as written |
+| words said otherwise than written (`Language.spoken_form`) | abbreviations are sent and compared as written: the engine reads `Mr.` as it can, and Whisper's spelling of it is compared as is |
 
 The annotating agents follow the general rules of the [annotation guide](annotation-guide.md);
 its section 9 holds the rules of each language that has some.
@@ -88,6 +89,7 @@ codes are fixed by the engine.
 
    | Member | What it changes |
    |---|---|
+   | `Language.spoken_form` | words written one way and said another, spelled as said, first in `prepare` and on both sides of the text check (Whisper's words and the line): French says `M. Dupré`, `MM.`, `Mme`, `Mlle`, `Me`, `Dr`, `Pr`, `Mgr`, `St`, `Ste` in full where they cannot be read otherwise (not `M.` alone at a sentence end, an initial, or `Me` the pronoun) |
    | `Language._before_quotes` | the line before its quotes are converted: onomatopoeia, stutters (French rewrites `T-tu` as `Tu… tu`) |
    | `Language._after_spacing` | punctuation, once the spaces before it are removed (French doubles a lone `?` so that the question rises) |
    | `Language._after_leading` | the start of the line, once dangling punctuation is removed |
@@ -98,9 +100,14 @@ codes are fixed by the engine.
    | `Language.elision_rules` | an `ElisionRules` (`fault`) for the lexicon checks |
    | `Language.audit_words` | an `AuditWords` (number words, homophones, interjections) for the audit |
 
-   `Language.prepare` calls the three underscored hooks in that order; leave `prepare` itself
-   alone. A rewrite must keep a line sayable: a line left with no letters is skipped, never
-   sent.
+   `Language.prepare` calls `spoken_form`, then the three hooks `_before_quotes`,
+   `_after_spacing` and `_after_leading` in that order; leave `prepare` itself alone. A
+   change to `spoken_form` changes the text, so the cache keys, of the lines it touches: keep
+   it to what is unambiguous, and test what it must leave alone. It never moves where a
+   long passage is cut; when a cut falls between `M.` and its name, the plan reads the end
+   of the piece with the first word of the next one, so `…de M.` is sent `…de Monsieur.`
+   (`speech.said_at_cut`). A rewrite
+   must keep a line sayable: a line left with no letters is skipped, never sent.
 3. In `registry.py`, make `_build` return your class for your code, as it does for French
    (`French(**settings) if code == "fr" else Language(**settings)`).
 4. Next to each rule, write why it exists: what the model said wrong before it.

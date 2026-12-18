@@ -8,7 +8,9 @@ For each chapter, in order:
 4. each piece is turned into the text sent (lexicon, language rules, ``pronounce=``:
    ``speech``); a speech tag is written behind the end of the line before it (``carrier``);
    for a timbre-only voice, the text never opens with a parenthesised group, which the
-   engine would obey as an instruction (``speech.without_opening_parenthesis``);
+   engine would obey as an instruction (``speech.without_opening_parenthesis``); a piece
+   cut between an abbreviation and its name is read with the next piece's first word
+   (``speech.said_at_cut``: "…de M." is said "…de Monsieur.");
 5. each take gets its pause (``pauses``), its retake number and its key (``keys``).
 
 A chapter whose lines cannot all be cast is refused as a whole, with every need listed.
@@ -31,7 +33,12 @@ from fullcast.engine.pauses import pause_before
 from fullcast.engine.retakes import Retakes
 from fullcast.engine.runs import Run, merge_runs
 from fullcast.engine.settings import PlanSettings
-from fullcast.engine.speech import chunks, speak, without_opening_parenthesis
+from fullcast.engine.speech import (
+    chunks,
+    said_at_cut,
+    speak,
+    without_opening_parenthesis,
+)
 from fullcast.engine.steps import steps_for
 from fullcast.engine.take import Plan, Skipped, Take
 from fullcast.languages import get_language
@@ -156,9 +163,13 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
         "is_shout": default_register(segment) == "shout",
     }
     out = []
-    for number, piece in enumerate(chunks(segment.text, language)):
+    pieces = chunks(segment.text, language)
+    for number, original_piece in enumerate(pieces):
         tag_text = said_carrier = ""
-        original = piece
+        original = original_piece
+        # a cut right after "M." before its name: the next piece says it is "Monsieur"
+        following = pieces[number + 1] if number + 1 < len(pieces) else ""
+        piece = said_at_cut(original_piece, following, language)
         if carrier and number == 0:
             # carrier and tag are each made ready once (lexicon, rules; the tag's own
             # pronounce= on the tag only), then joined: the cut finds exactly those words
@@ -166,7 +177,7 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
             tag_text = speak(piece, lexicon, language, segment.pronounce)
             # the carrier's words already went through the lexicon with their line
             said_carrier = language.prepare(carrier)
-            original = carriers.with_carrier(carrier, piece, language, comma)
+            original = carriers.with_carrier(carrier, original_piece, language, comma)
             if not tag_text or not said_carrier:
                 continue
             if resolution.timbre_only:

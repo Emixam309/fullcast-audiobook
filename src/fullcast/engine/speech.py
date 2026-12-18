@@ -14,6 +14,7 @@ A take with nothing sayable left after the three steps gives no take at all.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable
 
@@ -133,6 +134,27 @@ def _closing_bracket(rest: str) -> int:
                 return index
             depth -= 1
     return -1
+
+
+def said_at_cut(piece: str, following: str, language: Language) -> str:
+    """``piece`` with a word at its very end said as the next piece shows it should be.
+
+    ``chunks`` may cut a passage between an abbreviation and the name after it ("…de M." |
+    "Dupré…"): alone, the abbreviation cannot be expanded (``Language.spoken_form`` needs the
+    name) and was read as the letter. The first word of the ``following`` piece of the same
+    passage decides; only the end of ``piece`` changes, never the cut, and nothing at all
+    when the language says nothing otherwise (``spoken_form`` the same with that word)."""
+    words = following.split()
+    if not words or not language.spaced:
+        return piece
+    word = words[0]
+    alone = language.spoken_form(piece) + " " + word
+    joined = language.spoken_form(f"{piece} {word}")
+    if joined == alone or not joined.endswith(" " + word):
+        return piece
+    same = len(os.path.commonprefix([alone, joined]))
+    changed = len(alone) - len(word) - 1 - same  # characters of the end of ``piece`` replaced
+    return piece[: len(piece) - changed] + joined[same : len(joined) - len(word) - 1]
 
 
 def chunks(text: str, language: Language) -> list[str]:

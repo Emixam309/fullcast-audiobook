@@ -63,6 +63,8 @@ class Language(Protocol):
 
     def tokens(self, text: str) -> list[str]: ...
 
+    def spoken_form(self, text: str) -> str: ...
+
 
 def text_verdict(
     expected: Sequence[str], transcript: Transcript, language: Language, *, judge_start: bool = True
@@ -71,7 +73,9 @@ def text_verdict(
     then the book's text: a respelled name is written the book's way by Whisper).
 
     The language check uses ``transcript.language_probs`` when present, on lines of at least
-    three words (counted on the last of ``expected``). ``judge_start``: False for a speech tag
+    three words (counted on the last of ``expected``). Each side is compared as written and in
+    its ``Language.spoken_form`` (abbreviations said in full); the best pair counts.
+    ``judge_start``: False for a speech tag
     said behind its carrier (what comes before the tag is cut away; the tag checks judge what
     is left in front of it).
     """
@@ -79,14 +83,18 @@ def text_verdict(
         scorer = Scorer(1.0)
         scorer.note("cannot_judge", 1)
         return scorer.verdict()
-    heard = language.tokens(transcript.text)
+    # each side as written and as said: Whisper writes "M." for a "Monsieur" said right, and
+    # "M Dupré" or "M. dupré" (no expansion) still match the book's "M. Dupré" as written
+    heard_forms = _forms(transcript.text, language)
     words = getattr(language, "audit_words", None)
     spoken = words.interjections if words is not None else frozenset()
     best: Scorer | None = None
     for text in expected:
-        scorer = _score_one(language.tokens(text), heard, spoken, judge_start)
-        if best is None or scorer.score > best.score:
-            best = scorer
+        for said in _forms(text, language):
+            for heard in heard_forms:
+                scorer = _score_one(said, heard, spoken, judge_start)
+                if best is None or scorer.score > best.score:
+                    best = scorer
     assert best is not None, "expected at least one text"
     if len(language.tokens(expected[-1])) >= LANGUAGE_MIN_WORDS and transcript.language_probs:
         own = transcript.probability_of(language.code)
@@ -104,6 +112,13 @@ def text_verdict(
         if other > own + LANGUAGE_MARGIN:
             best.cap("wrong_language", other)
     return best.verdict()
+
+
+def _forms(text: str, language: Language) -> list[list[str]]:
+    """Tokens of ``text`` as written, then as said when that differs."""
+    written = language.tokens(text)
+    said = language.tokens(language.spoken_form(text))
+    return [written] if said == written else [written, said]
 
 
 def _extra(tokens: list[str], spoken: frozenset[str]) -> int:
@@ -148,7 +163,7 @@ def _score_one(
     matcher = difflib.SequenceMatcher(None, expected, heard, autojunk=False)
     opcodes = matcher.get_opcodes()
     # Words heard before the first word of the line, or after its last: the similarity counts
-    # only what is missing, so "Cold, menacing tone. Tu croyais..." passed at 0.93. A first
+    # only what is missing, so "Quiet, slow voice. Il fallait..." passed at 0.93. A first
     # word heard otherwise (a replace, not an insert) is the start check's business.
     if expected and opcodes:
         op, _, _, j1, j2 = opcodes[0]
