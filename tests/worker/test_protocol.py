@@ -100,6 +100,11 @@ def test_every_op_has_items_and_keys():
     assert set(OPS) == {"synthesize", "transcribe", "align_text", "embed", "cut_audio", "probe"}
 
 
+def test_only_the_audio_cut_needs_no_gpu():
+    # a no-GPU op runs without the GPU lock (session.py); every other op takes it
+    assert {name for name, spec in OPS.items() if not spec.gpu} == {"cut_audio"}
+
+
 def test_a_take_output_carries_the_verdict_of_the_kept_take():
     from fullcast.quality.verdict import Reason, Verdict
     from fullcast.worker.protocol import TakeOutput, from_dict, to_dict

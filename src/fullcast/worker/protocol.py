@@ -380,13 +380,16 @@ class ProbeOutput:
 
 @dataclass(frozen=True)
 class OpSpec:
-    """How one op is carried: its params and result classes and where its items are."""
+    """How one op is carried: its params and result classes, where its items are, and
+    whether it needs the GPU (``gpu`` False: the host runs it without the GPU lock, and the
+    worker loads no model for it)."""
 
     name: str
     params: type
     result: type
     items_field: str | None  # None: the request is a single item
     key: Callable[[Any], str]
+    gpu: bool = True
 
     def items(self, params: Any) -> tuple:
         if self.items_field is None:
@@ -414,7 +417,7 @@ OPS = {
         OpSpec("transcribe", TranscribeParams, Transcript, "files", _self),
         OpSpec("align_text", AlignParams, Alignment, "items", _by_id),
         OpSpec("embed", EmbedParams, Embedding, "files", _self),
-        OpSpec("cut_audio", CutParams, CutAudio, "items", _by_id),
+        OpSpec("cut_audio", CutParams, CutAudio, "items", _by_id, gpu=False),
         OpSpec("probe", ProbeParams, ProbeOutput, None, lambda _: "probe"),
     )
 }

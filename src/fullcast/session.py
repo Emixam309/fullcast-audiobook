@@ -14,6 +14,13 @@ What the session takes care of:
 
 - **One GPU job at a time.** The GPU lock (``fullcast.gpu``) is taken before the first GPU
   request and held until ``gpu_released``, a pause, or the end of the session.
+- **Ops without the GPU** (``OpSpec.gpu`` False, such as ``cut_audio``) start the
+  worker if needed but never take the lock, never wait for it, and run inside
+  ``gpu_released``; a GPU released before stays released. The worker loads no model for
+  them, so a ``loading`` phase is not given the longer ``load_timeout``, and games do not
+  pause them. Everything else holds: the stall limit, stop, pause, a clean end, events. A
+  pause during such an op frees the GPU if the session still held it from an earlier GPU
+  request, then waits like any pause; with no lock held it only waits.
 - **Results one by one.** Each method is a generator of ``ItemResult``; a crash loses only
   the items in progress. Items left unanswered are sent again after a restart.
 - **Step counts.** Takes are grouped by diffusion step count; the worker restarts its
@@ -413,7 +420,8 @@ class WorkerSession:
 
     @contextmanager
     def gpu_released(self) -> Iterator[None]:
-        """Run a block without the GPU; any GPU call inside it raises ``SessionMisuse``.
+        """Run a block without the GPU; any GPU call inside it raises ``SessionMisuse`` (an
+        op without the GPU, such as ``cut_audio``, runs).
 
         The GPU is taken again, lazily, by the next GPU call after the block.
         """
@@ -444,7 +452,7 @@ class WorkerSession:
         counts = _Counts(len(pending))
         while pending:
             self._honour_control()
-            self._ensure_gpu()
+            self._ensure_worker(gpu=spec.gpu)
             request = spec.with_items(params, list(pending.values()))
             if isinstance(request, SynthesizeParams):
                 engine = dataclasses.replace(request.engine, max_sequences=self.max_sequences)
@@ -505,7 +513,8 @@ class WorkerSession:
                     command = read_control(self.project)
                     if command != "run":
                         cancel = command
-                if cancel is None and self.project.gpu.pause_for_games and now >= next_game:
+                games = spec.gpu and self.project.gpu.pause_for_games  # a game slows no CPU op
+                if cancel is None and games and now >= next_game:
                     next_game = now + t.game_poll
                     if self._find_games(self.project.gpu.games):
                         cancel = "game"
@@ -523,7 +532,9 @@ class WorkerSession:
                     self._crashed(len(pending))
                 kind, same = message["type"], message.get("id") == request_id
                 if kind == "progress" and same:
-                    last_progress, loading = now, message.get("phase") == "loading"
+                    # an op without the GPU loads no model: its silence is never a load
+                    loading = spec.gpu and message.get("phase") == "loading"
+                    last_progress = now
                 elif kind in ("result", "item_error") and same:
                     last_progress, loading = now, False
                     key = message.get("item")
@@ -616,8 +627,11 @@ class WorkerSession:
         self._check_idle()
         self._take_lock()
 
-    def _ensure_gpu(self) -> None:
-        self._take_lock()
+    def _ensure_worker(self, *, gpu: bool = True) -> None:
+        """A running worker for the next request; with ``gpu``, the GPU lock first. An op
+        without the GPU never takes the lock, even when it was released before."""
+        if gpu:
+            self._take_lock()
         if self._drain():
             self._stop()
         worker = self._worker

@@ -5,7 +5,8 @@ end, as the tool this one replaces did in its assembly (EBU R128 integrated loud
 as ``pyloudnorm`` measures it, which ``engine.refs`` uses for references in the worker). The
 chapter itself gets no gain here: the book's one gain belongs to the final encoding.
 
-Why on the host: the worker holds the GPU lock for any request, and assembly needs no GPU. A
+Why on the host: assembly needs no GPU and no container, and the standard library is enough
+(a worker op without the GPU would still start a container, without the GPU lock). A
 measure here costs about 0.1 s per minute of audio per filter stage (two stages), and the
 result is cached per take (``assembly.chapter``), so a chapter assembled again after a few
 retakes measures only the new takes.
