@@ -135,19 +135,19 @@ def test_another_language_must_lead_by_a_margin():
 # -- words heard that are not in the line --------------------------------------------------------
 
 LINE = (
-    "Tu croyais vraiment pouvoir filer avant l'aube sans que personne dans la vallée ne "
-    "remarque rien, petite souris."
+    "Il fallait encore traverser tout le marché couvert avant que les marchands du quartier "
+    "ne ferment leurs boutiques pour la nuit."
 )
 EVENING = (
-    "Le soir tombait doucement sur la colline et les dernières lumières du village "
-    "s'éteignaient une à une."
+    "Le marchand compta ses pièces deux fois avant de refermer sa caisse et d'éteindre la "
+    "lampe de la boutique."
 )
 
 
 def test_words_heard_before_the_line_are_refused():
     # the engine went on from the end of its reference, or read an instruction aloud; the
     # first word is short, so the swallowed-start check never looked at it (accepted at 0.93)
-    verdict = text_verdict([LINE], heard(" Cold, menacing tone. " + LINE), FR)
+    verdict = text_verdict([LINE], heard(" Quiet, slow voice. " + LINE), FR)
     assert "extra_start" in verdict.codes and verdict.score == 0.6
     assert "text_mismatch" not in verdict.codes  # similar enough: accepted before
     assert dict((r.code, r.value) for r in verdict.reasons)["extra_start"] == 3
@@ -168,7 +168,7 @@ def test_short_words_alone_before_the_line_are_not_refused():
 
 def test_words_heard_after_the_line_are_refused():
     # three words after the end: the end check finds the last words among the last five heard
-    verdict = text_verdict([EVENING], heard(" " + EVENING + " C'est parti."), FR)
+    verdict = text_verdict([EVENING], heard(" " + EVENING + " Tout est prêt."), FR)
     assert "extra_end" in verdict.codes and verdict.score == 0.6
     assert "end_missing" not in verdict.codes and "text_mismatch" not in verdict.codes
 
@@ -192,3 +192,24 @@ def test_a_speech_tag_is_not_judged_on_words_before_its_carrier():
     assert "extra_start" not in verdict.codes
     judged = text_verdict([text], heard(" Pourtant tu le savais, pas ce soir, dit Odile."), FR)
     assert "extra_start" in judged.codes
+
+
+def test_an_abbreviation_said_in_full_is_not_a_mismatch_however_whisper_writes_it():
+    # sent "Monsieur", Whisper wrote "M.": the check fought the spelling
+    book = "Le lendemain, M. Dupré monta jusqu'au pré avec sa lanterne."
+    sent = FR.prepare(book)
+    assert "Monsieur Dupré" in sent
+    for written in ("M. Dupré", "Monsieur Dupré"):
+        verdict = text_verdict([sent, book], heard(" " + book.replace("M. Dupré", written)), FR)
+        assert verdict.score == 1.0, written
+
+
+def test_the_book_s_own_spelling_of_an_abbreviation_is_still_an_expected_form():
+    # the spoken form is an alternative, never a replacement: "M Dupré" (no dot) or
+    # "M. dupré" (no capital, so no expansion) matched the book's "M. Dupré" before it
+    expected = ["dit Monsieur Dupré.", "dit M. Dupré."]
+    for written in ("dit M Dupré.", "dit M. dupré."):
+        verdict = text_verdict(expected, heard(" " + written), FR)
+        assert verdict.score == 1.0, written
+    other = text_verdict(expected, heard(" dit Mr Dupré."), FR)
+    assert "end_missing" not in other.codes and abs(other.score - 2 / 3) < 1e-9

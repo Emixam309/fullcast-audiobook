@@ -100,6 +100,73 @@ def stutters(text: str) -> str:
     return text
 
 
+# --- Courtesy and title abbreviations ----------------------------------------------------------
+
+# "M. Dupré" reached the engine as "M." (read as the letter) and Whisper, which writes "M." for
+# a "Monsieur" said right, made the text check fight the spelling. Only the readings that are
+# unambiguous in running text are spelled out; the rest is left as written:
+# - before a name only (a capital then a small letter): M., MM., Me (else the pronoun "me"),
+#   Dr, Pr, Mgr, St, Ste (with or without their dot); M. and MM. also before "le", "la",
+#   "les", "de", "du", "des", "d'", "l'" ("M. le maire") and before "et Mme" ("M. et Mme");
+# - never after an initial ("J. M. Dupré", "M. M. Dupré") nor after an article or "grand",
+#   "petit", "lettre" (the letter: "il traça un grand M."), nor before a word that starts
+#   sentences ("…signé M. Puis il partit."): a name such as "Le Brun" after "M." is left too;
+# - Mme, Mmes, Mlle, Mlles: everywhere (no other reading), their dot dropped before a name.
+_NAME = r"[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ’']"
+_SENTENCE_WORDS = (
+    "il|elle|ils|elles|je|j|tu|nous|vous|on|le|la|les|l|un|une|des|ce|cet|cette|ces|c|ça|"
+    "puis|mais|et|ou|donc|or|ni|car|alors|quand|si|ne|n|qui|que|qu|quoi|oui|non|en|au|aux|du|"
+    "de|d|dans|sur|sous|pour|par|avec|sans|chez|vers|après|avant|ah|oh|eh|hé|mon|ma|mes|ton|"
+    "ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs|y|voilà|voici|comme|lorsque|parce|"
+    "pourtant|ainsi|enfin|bien|tout|toute|tous|toutes|rien|personne|plus|moi|toi|lui|eux|"
+    "cela|ceci|celui|celle|aujourd|demain|hier|ici|là"
+)
+_SPACE = r"[   ]+"
+_NOT_SENTENCE_WORD = rf"(?!{_SPACE}(?i:{_SENTENCE_WORDS})\b)"
+_BEFORE_NAME = rf"(?={_SPACE}{_NAME}){_NOT_SENTENCE_WORD}"
+_BEFORE_TITLE = (
+    rf"(?:{_BEFORE_NAME}|(?={_SPACE}(?:(?:le|la|les|de|du|des){_SPACE}\w|[dl][’']\w|"
+    rf"et{_SPACE}M(?:me|lle)s?\b)))"
+)
+# Words after which "M." is the letter, and initials ("J. ", "M. "): an initial is a capital,
+# so "Il y en a. M. Dupré" and "à 8 h. M. Dupré" are not initials.
+_LETTER_BEFORE = re.compile(
+    r"(?:\b(?i:un|une|le|la|les|des|grand|petit|gros|lettre|lettres)|\b[A-Z]\.)" + _SPACE + "$"
+)
+_ABBREVIATIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(rf"\bMM\.{_BEFORE_TITLE}"), "Messieurs"),
+    (re.compile(rf"\bM\.{_BEFORE_TITLE}"), "Monsieur"),
+    (re.compile(rf"\bMe{_BEFORE_NAME}"), "Maître"),
+    (re.compile(rf"\bDr\.?{_BEFORE_NAME}"), "Docteur"),
+    (re.compile(rf"\bPr\.?{_BEFORE_NAME}"), "Professeur"),
+    (re.compile(rf"\bMgr\.?{_BEFORE_NAME}"), "Monseigneur"),
+    (re.compile(rf"\bSte\.?(?=(?:{_SPACE}|-){_NAME}){_NOT_SENTENCE_WORD}"), "Sainte"),
+    (re.compile(rf"\bSt\.?(?=(?:{_SPACE}|-){_NAME}){_NOT_SENTENCE_WORD}"), "Saint"),
+    (re.compile(rf"\bMmes(?:\.(?={_SPACE}{_NAME}))?(?![\w’'-])"), "Mesdames"),
+    (re.compile(rf"\bMme(?:\.(?={_SPACE}{_NAME}))?(?![\w’'-])"), "Madame"),
+    (re.compile(rf"\bMlles(?:\.(?={_SPACE}{_NAME}))?(?![\w’'-])"), "Mesdemoiselles"),
+    (re.compile(rf"\bMlle(?:\.(?={_SPACE}{_NAME}))?(?![\w’'-])"), "Mademoiselle"),
+)
+
+
+def _abbreviations(text: str) -> list[tuple[int, int, str]]:
+    """The abbreviations of ``text`` to say in full: (start, end, words), in order."""
+    found: list[tuple[int, int, str]] = []
+    for pattern, words in _ABBREVIATIONS:
+        for match in pattern.finditer(text):
+            if words in ("Monsieur", "Messieurs") and _LETTER_BEFORE.search(text[: match.start()]):
+                continue
+            found.append((match.start(), match.end(), words))
+    return sorted(found)
+
+
+def abbreviations(text: str) -> str:
+    """``text`` with its courtesy and title abbreviations said in full (rules above)."""
+    for start, end, words in reversed(_abbreviations(text)):
+        text = text[:start] + words + text[end:]
+    return text
+
+
 # --- Dialogue tags: one definition for the draft (where to cut) and the checks (who speaks) ---
 
 # An inverted verb and its subject pronoun: "dit-elle", "demanda-t-il", "répondis-je".
@@ -270,6 +337,9 @@ class French(Language):
     @property
     def audit_words(self) -> AuditWords | None:
         return FRENCH_AUDIT
+
+    def spoken_form(self, text: str) -> str:
+        return abbreviations(text)
 
     def _before_quotes(self, text: str) -> str:
         text = stutters(onomatopoeia(text))

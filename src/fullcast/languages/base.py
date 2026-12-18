@@ -318,11 +318,19 @@ class Language:
 
     # --- text for the TTS -----------------------------------------------------------------------
 
+    def spoken_form(self, text: str) -> str:
+        """``text`` with what is written one way and said another way written as it is said:
+        courtesy and title abbreviations in French ("M. Dupré" -> "Monsieur Dupré"). Applied
+        first by ``prepare`` (the engine reads what is written) and to both sides of the text
+        check (Whisper writes "M." for a "Monsieur" said right). Nothing for most languages."""
+        return text
+
     def prepare(self, text: str) -> str:
         """Text to send to the TTS for one line.
 
-        Quotes become straight quotes attached to the quoted text (the model marks a short pause
-        before a quotation); a leading dialogue dash, decorations and dangling punctuation at the
+        Words said otherwise than written are spelled out first (``spoken_form``). Quotes become
+        straight quotes attached to the quoted text (the model marks a short pause before a
+        quotation); a leading dialogue dash, decorations and dangling punctuation at the
         start are removed; spaces before punctuation are removed; a trailing comma (a line cut
         before its speech tag) becomes a full stop, and a full stop of the script is added when
         the line has no final punctuation (otherwise the end is rushed or cut).
@@ -330,7 +338,7 @@ class Language:
         Returns an empty string when nothing sayable is left (for example a line made only of an
         onomatopoeia that the language removes): the caller then skips the line.
         """
-        t = unicodedata.normalize("NFC", text)
+        t = self.spoken_form(unicodedata.normalize("NFC", text))
         t = self._before_quotes(t)
         t = self._convert_quotes(t)
         t = _LEADING_DASH.sub("", t)

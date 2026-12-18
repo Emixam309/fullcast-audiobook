@@ -165,3 +165,48 @@ def test_an_opening_parenthesis_is_dropped_keeping_every_word():
     assert strip("（It snowed.） We left.", ENGLISH) == "It snowed. We left."
     # a parenthesis inside the line is left alone
     assert strip("He said (quietly) go.", ENGLISH) == "He said (quietly) go."
+
+
+def _french_work(tmp_path):
+    from fullcast.project import Project
+
+    project = english_work(tmp_path)
+    config = project.config_path
+    text = config.read_text(encoding="utf-8").replace('language = "en"', 'language = "fr"', 1)
+    config.write_text(text, encoding="utf-8")
+    return Project.load(project.root)
+
+
+RAIN = "La pluie tombait sur le port et les pêcheurs rangeaient tous leurs filets."
+SHOP = "Elle aimait tant la boutique de M. Dupré qu'elle y resta l'été, l'automne et l'hiver."
+
+
+def test_an_abbreviation_left_at_the_end_of_a_cut_is_said_in_full(tmp_path):
+    # the chunker cuts a long passage after "M." before a name; the piece "...de M." was
+    # read as the letter. The cut stays (moving it would remake the other takes of the
+    # passage); the name that opens the next piece tells the abbreviation is a title.
+    text = f"{RAIN} {RAIN} {SHOP}"
+    parts = chunks(text, FRENCH)
+    assert parts[0].endswith("la boutique de M.")  # no cut moves
+    plan = plan_of(_french_work(tmp_path), narr("0001", 0, text))
+    first, second = plan.takes
+    assert first.text.endswith("la boutique de Monsieur.")
+    assert first.original == parts[0]
+    assert second.text == "Dupré qu'elle y resta l'été, l'automne et l'hiver."
+
+
+def test_a_letter_at_the_end_of_a_cut_is_left_as_written(tmp_path):
+    letter = "Il traça au charbon sur le mur de la grange un grand M."
+    text = f"{RAIN} {RAIN} {letter} Puis il partit vers le nord sans se retourner une seule fois."
+    plan = plan_of(_french_work(tmp_path), narr("0001", 0, text))
+    assert plan.takes[0].text.endswith("un grand M.")
+
+
+def test_only_the_end_of_a_piece_is_said_otherwise_at_a_cut():
+    from fullcast.engine.speech import said_at_cut
+
+    piece = "Mme Dupré parla longtemps à M."
+    assert said_at_cut(piece, "Vasseur sourit.", FRENCH) == "Mme Dupré parla longtemps à Monsieur"
+    assert said_at_cut(piece, "Puis elle partit.", FRENCH) == piece
+    assert said_at_cut(piece, "", FRENCH) == piece
+    assert said_at_cut("He met Mr.", "Hale there.", ENGLISH) == "He met Mr."
