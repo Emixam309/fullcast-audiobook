@@ -85,6 +85,56 @@ def speak(
     return said if language.tokens(said) else ""
 
 
+# Marks that may come before a parenthesis opening a line: spaces, quotes, dialogue dashes.
+_OPENING_GROUP = re.compile(r"^([\s\"'«“„‘「『—―–-]*)[(（]")
+_GROUP_ENDS = ".!?…。！？"
+_AFTER_GROUP = ".,;:，、。；："
+
+
+def without_opening_parenthesis(text: str, language: Language) -> str:
+    """``text`` for a timbre-only voice: never opening with a parenthesised group.
+
+    Without a transcript, the engine takes a group in brackets at the very start of the text
+    (after quotes, dashes or spaces) as a style instruction: it is obeyed and never said, so
+    the sentence is missing from every take. The brackets are dropped and their words kept:
+    a group ending on its own end mark loses its closing bracket (and a stop or comma right
+    after it, which would be doubled); a group without one gets a comma for the pause the
+    bracket made (``、`` in Japanese, ``，`` in the other languages without spaces). A
+    bracket never closed is dropped alone. Brackets inside the line are left alone. A voice
+    with a transcript reads such a group aloud: its text is never passed here.
+    """
+    comma = "," if language.spaced else ("、" if language.code == "ja" else "，")
+    while match := _OPENING_GROUP.match(text):
+        lead, rest = match.group(1), text[match.end() :]
+        close = _closing_bracket(rest)
+        if close < 0:
+            text = lead + rest.lstrip()
+            continue
+        inner, after = rest[:close].strip(), rest[close + 1 :]
+        if not inner:
+            text = lead + after.lstrip()
+        elif inner[-1] in _GROUP_ENDS:
+            text = lead + inner + after.lstrip(_AFTER_GROUP)
+        elif inner[-1] in _AFTER_GROUP or after[:1] in _AFTER_GROUP or not after.strip():
+            text = lead + inner + after
+        else:
+            text = lead + inner + comma + after
+    return text
+
+
+def _closing_bracket(rest: str) -> int:
+    """Index of the bracket closing a group opened just before ``rest``; -1 if never closed."""
+    depth = 0
+    for index, char in enumerate(rest):
+        if char in "(（":
+            depth += 1
+        elif char in ")）":
+            if depth == 0:
+                return index
+            depth -= 1
+    return -1
+
+
 def chunks(text: str, language: Language) -> list[str]:
     """``text`` cut into pieces of at most ``language.max_chunk_chars`` characters, at
     sentence ends only: a passage that fits stays whole; a single sentence longer than the

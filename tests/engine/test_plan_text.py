@@ -3,7 +3,7 @@
 from fullcast.engine.speech import chunks, speak
 from fullcast.languages import get_language
 from fullcast.text.lexicon import Lexicon
-from plan_builder import english_work, narr, plan_of, quote
+from plan_builder import english_work, narr, plan_of, quote, tag
 
 ENGLISH = get_language("en")
 FRENCH = get_language("fr")
@@ -98,3 +98,70 @@ def test_a_closing_mark_before_punctuation_kept_with_the_quote_is_removed():
 
 def test_a_dialogue_dash_is_not_sent():
     assert words_of("— Bonjour.") == "Bonjour."
+
+
+# -- a timbre-only voice takes a parenthesis at the start as a style instruction --------------
+
+
+def _timbre_only(*names):
+    import json
+
+    from plan_builder import VOICES
+
+    voices = json.loads(json.dumps(VOICES))
+    for name in names:
+        voices[name]["timbre_only"] = True
+    return voices
+
+
+def test_a_timbre_only_line_opening_with_a_parenthesis_is_sent_without_it(tmp_path):
+    # without a transcript the engine obeyed "(...)" at the start as an instruction and never
+    # said it: every retake lost the sentence again
+    project = english_work(tmp_path, voices=_timbre_only("Brann"))
+    plan = plan_of(project, quote("0001", 1, '"(She never answers.) The gate creaked."', "Brann"))
+    take = plan.takes[0]
+    assert take.text == "She never answers. The gate creaked."
+    assert take.original == "(She never answers.) The gate creaked."
+
+
+def test_a_voice_with_a_transcript_keeps_its_opening_parenthesis(tmp_path):
+    # read aloud normally there: its text and key must not move
+    project = english_work(tmp_path, voices=_timbre_only("Brann"))
+    plan = plan_of(project, quote("0001", 1, '"(She never answers.) The gate creaked."', "Ilse"))
+    assert plan.takes[0].text == "(She never answers.) The gate creaked."
+
+
+def test_a_timbre_only_tag_behind_a_carrier_opening_with_a_parenthesis_is_sent_without_it(
+    tmp_path,
+):
+    project = english_work(tmp_path, voices=_timbre_only("narrator"))
+    plan = plan_of(
+        project, quote("0001", 1, '"Fine. (Not here, not now.)," '), tag("0002", 1, "said Ilse.")
+    )
+    tag_take = plan.takes[1]
+    assert tag_take.carrier == '"Not here, not now."'
+    assert tag_take.text == '"Not here, not now.", said Ilse.'
+    assert tag_take.tag_text == "said Ilse."
+
+
+def test_an_opening_parenthesis_is_dropped_keeping_every_word():
+    from fullcast.engine.speech import without_opening_parenthesis as strip
+
+    # a group ending on its own punctuation: the brackets go
+    assert strip("(It snowed.) We left.", ENGLISH) == "It snowed. We left."
+    # a group without end punctuation: the closing bracket becomes a comma (the pause)
+    assert strip("(Quietly) over here.", ENGLISH) == "Quietly, over here."
+    assert strip("(Quietly), over here.", ENGLISH) == "Quietly, over here."
+    # after an opening quote, a dash or spaces
+    assert strip('"(Quietly) over here."', ENGLISH) == '"Quietly, over here."'
+    assert strip("— (Quietly) over here.", ENGLISH) == "— Quietly, over here."
+    # two groups, or one in another, at the start: none is left at the start
+    assert strip("((Softly)) go.", ENGLISH) == "Softly, go."
+    assert strip("(Go.) (Now.) Run.", ENGLISH) == "Go. (Now.) Run."
+    # never closed: the opening bracket alone goes
+    assert strip("(Go now.", ENGLISH) == "Go now."
+    # full-width brackets, and a language without spaces
+    assert strip("（小声で）こちらへ。", get_language("ja")) == "小声で、こちらへ。"
+    assert strip("（It snowed.） We left.", ENGLISH) == "It snowed. We left."
+    # a parenthesis inside the line is left alone
+    assert strip("He said (quietly) go.", ENGLISH) == "He said (quietly) go."
