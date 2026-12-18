@@ -326,15 +326,17 @@ each reference key of the voice:
   that reference, the first is skipped and the one of middle length among the others is
   taken (a speech tag read behind its carrier only when there is nothing else).
 
-Every reference gets an example, also one that no line of the volume uses (no line of its
-emotion, none sent to it by a fallback): it then reads one of the voice's real lines of
-another emotion, the line that a fallback written in `cast.json` would send to it first,
-else the longest of 3 words or more that fits in one take. `listen.txt` says so under the
-file, for example `no line of Lina is annotated calm in this volume: this example is a line
-annotated joy, read with this reference; chosen as the longest line of this voice within
-one take, of 3 words or more`. This is an audition example only: the lines of that other
-emotion are still listed as missing, and `fullcast check` and `fullcast generate` still
-refuse them until a reference or a fallback is written.
+Every reference gets an example, also one that no line of the volume reads with (no line of
+its emotion, none sent to it by a fallback, or its lines all shouted and read with
+`register:shout`): it then reads one of the voice's real lines, annotated with another
+emotion or register: the line that a fallback written in `cast.json` would send to it
+first, else the longest of 3 words or more that fits in one take. `listen.txt` says so under
+the file, with the line's own annotation, for example `no line of Lina reads with calm in
+this volume: this example is a line annotated joy, read with this reference; chosen as the
+longest line of this voice within one take, of 3 words or more`. This is an audition
+example only: lines of an emotion without a reference are still listed as missing, and
+`fullcast check` and `fullcast generate` still refuse them until a reference or a fallback
+is written.
 
 One file per reference and per example: never one long file with announcements. The
 examples read with the reference their line uses are the volume's own takes, made like

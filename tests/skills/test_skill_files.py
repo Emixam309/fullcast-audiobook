@@ -200,6 +200,28 @@ def test_new_audiobook_asks_how_far_the_owner_read_and_covers_a_book_not_read():
     assert 'read_up_to = "vol00"' in formats
 
 
+def steps_of(text: str) -> list[str]:
+    match = re.search(r"^## Steps\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert match
+    return [flat(s) for s in re.split(r"\n(?=\d+\. )", match.group(1).strip())]
+
+
+def test_new_audiobook_shows_the_sections_in_the_message_that_reports_the_import():
+    steps = steps_of(body("new-audiobook"))
+    (step,) = [s for s in steps if "fullcast import --project" in s]
+    # one step: the table printed by the import goes in the same message, every time; the
+    # session stops only for a doubtful choice
+    assert re.search(r"same message", step) and re.search(r"\balways\b", step, re.I)
+    assert re.search(r"table[^.]*`fullcast import` prints", step)
+    assert re.search(r"doubtful[^.]*ask", step)
+    assert not [s for s in steps if s is not step and "chapters.toml" in s]
+    # past the boundary the table is still shown (the tool leaves the titles out), never
+    # replaced by a count
+    spoiler = section(body("new-audiobook"), "Spoiler boundary")
+    assert re.search(r"table[^.]*without (its |the )?titles", spoiler)
+    assert "how many sections are kept" not in spoiler
+
+
 # --- produce-volume ---------------------------------------------------------------------------
 
 

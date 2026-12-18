@@ -30,13 +30,15 @@ needed yet).
    work is recorded by a path relative to it, so the folder can move):
    `fullcast import --project <folder> <folder>/source/<book>.epub <volNN>` (the EPUB path is
    read from the current folder). Volumes are named `vol01`, `vol02`... in reading order.
-5. Show the owner the sections of `text/<volNN>/chapters.toml`: kept and left out, with their
-   reasons (titles only, up to `read_up_to`). If a choice looks doubtful (a prologue or an
-   afterword left out, a table of contents kept), ask. Edit `kept` only as the owner says.
-6. Create `characters.json` with `{"characters": []}` if it does not exist: the summarizer
+   Always put, in the same message that reports the import, the table of sections that
+   `fullcast import` prints, as it prints it: kept and left out, with their reasons (titles
+   only up to `read_up_to`). Go on without waiting unless a choice looks doubtful (a
+   prologue or an afterword left out, a table of contents kept): then ask, and edit `kept`
+   in `text/<volNN>/chapters.toml` only as the owner says.
+5. Create `characters.json` with `{"characters": []}` if it does not exist: the summarizer
    agent adds the speakers it meets. The owner later sets who is `main` and who is the
    narrator (`cast-voices`).
-7. Tell the owner which project files are theirs (below), what each is for, and that
+6. Tell the owner which project files are theirs (below), what each is for, and that
    `produce-volume` is next. If the owner asked you to go further, go on with that skill: its
    agents summarize, annotate and review the text.
 
@@ -70,7 +72,8 @@ The formats are in `${CLAUDE_PLUGIN_ROOT}/docs/formats.md` and
 `read_up_to` in `project.toml` is the last volume the owner has read. For a later volume (or
 one whose number cannot be compared with it), what the owner sees is numbers and paths only:
 your messages, your questions, and any command output you show. Do not list its chapter titles
-or read its text; tell the owner how many sections are kept and where the file is. `fullcast`
+or read its text; show the import's table, which `fullcast import` then prints without the
+titles, and where the file is. `fullcast`
 hides the details itself and writes them under `build/private/`. The agents follow the same
 rules, written in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
 
