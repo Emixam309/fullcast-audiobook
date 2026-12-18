@@ -24,7 +24,12 @@ findings of the others: an unreadable chapter, a faulty `lexicon.tsv` or a malfo
 | Voices | `cast_voice`, `cast_ref`, `cast_family`, `cast_ref_file`, `cast_transcript`, `cast_lora`, `cast_approval`, `cast_decision` (the needs of `fullcast cast check`, [casting](casting.md)), `cast_file`; `cast_stray_block` | error; warning |
 | Settled warnings | `accepted_file` (a faulty line); `accepted_unused` | error; warning |
 
-`fullcast cast check` stays: it is the voice part alone, with the same code.
+`fullcast cast check` stays: it is the voice part alone, with the same code. What it says
+about the reference recordings the volume uses (never measured, changed since `cast add`,
+the warnings found when they were made: [casting](casting.md), section 5) is not repeated
+finding by finding: `fullcast check` says in one line how many problems and warnings
+`fullcast cast check <vol>` lists there, so that the two never disagree. That line counts
+in neither total, and those problems do not stop `produce`.
 
 ## Attributions
 

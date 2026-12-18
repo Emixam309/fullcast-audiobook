@@ -216,3 +216,28 @@ def test_a_slow_lexicon_rule_is_a_warning_with_its_line(tmp_path, monkeypatch):
     clean_chapter().write(project, "vol01", "01")
     slow = [f for f in check_volume(project, "vol01").warnings if f.check == "lexicon_slow"]
     assert [f.where for f in slow] == ["lexicon.tsv line 1", "lexicon.tsv line 2"]
+
+
+def test_check_and_cast_check_agree_on_the_reference_warnings(tmp_path, capsys):
+    """``fullcast check`` said "0 warning(s)" while ``cast check`` listed warnings about the
+    reference recordings: it now gives their count and where to read them."""
+    import re
+
+    from fullcast.casting.prepare import file_sha, record_path
+
+    project = french_project(tmp_path)
+    clean_chapter().write(project, "vol01", "01")
+    ref = project.root / "voices" / "odile" / "calm.wav"
+    record = {"sha256": file_sha(ref), "errors": [],
+              "warnings": [{"code": "short", "message": "6.5 s, under 8 s"}]}  # fmt: skip
+    record_path(ref).write_text(json.dumps(record), encoding="utf-8")
+    code, cast_out = run(capsys, "cast", "check", "vol01", "--project", str(project.root))
+    found = re.search(r"references: (\d+) problem\(s\), (\d+) warning\(s\)", cast_out)
+    problems, warnings = int(found.group(1)), int(found.group(2))
+    assert warnings >= 1
+    code, out = run(capsys, "check", "vol01", "--project", str(project.root))
+    assert code == 0, out
+    assert (
+        f"vol01: the references of the volume have {problems} problem(s) and {warnings} "
+        "warning(s) in `fullcast cast check vol01`: read them there"
+    ) in out

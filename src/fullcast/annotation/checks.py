@@ -50,6 +50,9 @@ class Report:
     ran: dict[str, set[str]] = field(default_factory=dict)
     # False when chapters.toml could not be read: which chapters exist is then unknown
     chapters_known: bool = True
+    # what ``fullcast cast check`` says about the reference recordings the volume uses
+    # (problems, warnings): counted here, listed there; None when it could not be read
+    references: tuple[int, int] | None = None
 
     def add(self, finding: Finding) -> None:
         (self.errors if finding.severity == "error" else self.warnings).append(finding)
@@ -249,6 +252,15 @@ def _cast(project: Project, volume: str, annotations, report: Report) -> None:
     if result.strays:
         message = f"{len(result.strays)} exception block(s) for a volume with no text"
         report.add(Finding("cast_stray_block", "warning", "cast.json", message))
+    from fullcast.casting.cast import Cast
+    from fullcast.casting.ref_check import reference_findings
+
+    try:
+        found = reference_findings(project, annotations, Cast.load(project, volume))
+    except FullcastError:
+        return  # told by the cast's own checks above
+    problems = sum(1 for f in found if f.level == "error")
+    report.references = (problems, len(found) - problems)
 
 
 def _retakes(project: Project, volume: str, report: Report) -> None:
