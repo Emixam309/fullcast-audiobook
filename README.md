@@ -27,8 +27,10 @@ From an EPUB to an m4b, one volume at a time:
    words said wrong, and `fullcast produce` chains all of it up to the m4b, with chapters,
    tags and cover.
 
-The book's language is any of the 30 languages the speech model speaks; French has rules of
-its own, learned by ear ([languages](docs/adding-a-language.md)).
+The book's language can be any of the 30 languages the speech model speaks. Only French has
+rules of its own, learned by ear; English went through the chain with none. Japanese reached
+the m4b, but its checks are not reliable without a module
+([languages](docs/adding-a-language.md), section 3).
 
 ## Hardware
 
@@ -54,8 +56,8 @@ pinned revisions the first time they are needed. Step by step: [install](docs/in
 
 ## Demo
 
-*To be written: a public-domain French tale read from its EPUB to its m4b, and two short
-passages in English and Japanese. Not available yet.*
+*To be written: a public-domain French tale read from its EPUB to its m4b, and a short
+passage in English. Not available yet.*
 
 ## Limits
 
@@ -64,6 +66,10 @@ passages in English and Japanese. Not available yet.*
   "works" means the chain goes to the end with takes that Whisper understands; the checks'
   thresholds were tuned on French, and a run that fails too often stops on its own
   ([languages](docs/adding-a-language.md), section 2).
+- **Languages written without spaces (Japanese, Chinese...)** are checked character by
+  character: the same word in kanji or in kana counts as an error, and `cast add` refuses a
+  reference whose transcription has no final full stop. A language module would solve this;
+  none is planned ([languages](docs/adding-a-language.md), section 3).
 - **References must be in the book's language**: the model continues its reference, so a
   reference in another language gives only the timbre, with weak acting.
 - **The model hears emotion only through the reference**: a voice acts only the emotions

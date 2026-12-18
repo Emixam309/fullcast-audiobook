@@ -213,3 +213,122 @@ def test_the_book_s_own_spelling_of_an_abbreviation_is_still_an_expected_form():
         assert verdict.score == 1.0, written
     other = text_verdict(expected, heard(" dit Mr Dupré."), FR)
     assert "end_missing" not in other.codes and abs(other.score - 2 / 3) < 1e-9
+
+
+# -- numbers: the take's check forgives what the volume audit forgives ----------------------
+
+
+def test_a_number_said_in_words_and_heard_as_digits_costs_nothing_without_a_module():
+    # English has no number words here: the audit forgives any digits heard for words; the
+    # take's check did not, and refused a faithful take three times
+    verdict = text_verdict(
+        ["She counted forty sheep before dawn."],
+        heard(" She counted 40 sheep before dawn.", "en"),
+        EN,
+    )
+    assert verdict.score == 1.0 and verdict.codes == ()
+
+
+def test_a_line_ending_on_a_number_heard_as_digits_is_not_cut_short():
+    verdict = text_verdict(
+        ["The old keeper was forty."], heard(" The old keeper was 40.", "en"), EN
+    )
+    assert verdict.score == 1.0 and verdict.codes == ()
+
+
+def test_a_line_starting_on_a_number_heard_as_digits_keeps_its_start():
+    verdict = text_verdict(["Forty sheep slept there."], heard(" 40 sheep slept there.", "en"), EN)
+    assert verdict.score == 1.0 and verdict.codes == ()
+
+
+def test_a_number_said_in_words_and_heard_as_digits_costs_nothing_with_number_words():
+    verdict = text_verdict(["Il compta douze moutons."], heard(" Il compta 12 moutons."), FR)
+    assert verdict.score == 1.0 and verdict.codes == ()
+
+
+def test_digits_heard_for_a_word_that_is_no_number_still_cost_with_number_words():
+    # the audit weighs it ("les" -> "40" in a language that has number words)
+    verdict = text_verdict(["Il compta les moutons."], heard(" Il compta 40 moutons."), FR)
+    assert verdict.score < 1.0
+
+
+def test_a_real_mistake_next_to_a_number_is_still_judged():
+    text = "She counted forty sheep before dawn."
+    verdict = text_verdict([text], heard(" She counted 40 chairs before the end.", "en"), EN)
+    assert verdict.score < 1.0
+
+
+def test_lines_without_a_number_keep_the_exact_same_verdicts():
+    cases = [
+        (
+            "Les plaines du nord sont immenses et désertes.",
+            " Les plaines du nord sont immenses et",
+            FR,
+        ),
+        (
+            "Marcel avait fait le tour du jardin avant le dîner.",
+            " arcel avait fait le tour du jardin avant le dîner.",
+            FR,
+        ),
+        (
+            "Elle rangea soigneusement toutes ses affaires dans le coffre.",
+            " Elle rangea ses affaires dans le coffre.",
+            FR,
+        ),
+        ("The lamp shone over the quiet harbour.", " The lamp shone over the harbour.", EN),
+        (
+            "The lamp shone over the quiet harbour.",
+            " Well then. The lamp shone over the quiet harbour.",
+            EN,
+        ),
+        ("The lamp shone over the quiet harbour.", " The lamp shone over the quiet harbour.", EN),
+        ("He said that the end would come soon.", " He said that the lamp would come", EN),
+    ]
+    got = [
+        (v.score, v.codes)
+        for text, said, lang in cases
+        for v in [text_verdict([text], heard(said, lang.code), lang)]
+    ]
+    assert got == [  # measured before the numbers rule was shared with the audit
+        (0.5, ("end_missing",)),
+        (0.6, ("start_missing",)),
+        (0.75, ("text_mismatch", "words_missed")),
+        (0.5, ("end_missing",)),
+        (0.6, ("text_mismatch", "extra_start")),
+        (1.0, ()),
+        (0.5, ("text_mismatch", "end_missing")),
+    ]
+
+
+# -- fix round 1: the gate forgives a number said in words, nothing wider --------------------
+
+
+def _en(expected: str, said: str):
+    return text_verdict([expected], heard(said, "en"), EN)
+
+
+def test_a_wrong_number_is_not_forgiven():
+    verdict = _en("Chapter 7 begins here at dawn.", " Chapter 8 begins here at dawn.")
+    assert verdict.score < 1.0
+
+
+def test_a_whole_line_replaced_by_digits_is_not_forgiven():
+    verdict = _en("I am here.", " 12")
+    assert verdict.score < 1.0 and "text_mismatch" in verdict.codes
+
+
+def test_a_multi_word_span_replaced_by_digits_is_not_forgiven():
+    verdict = _en("Then she saw forty sheep today.", " Then 42 today.")
+    assert verdict.score < 1.0
+
+
+def test_a_line_that_is_only_a_number_is_judged_not_skipped():
+    assert _en("Forty.", " Forty.").score == 1.0
+    assert _en("Forty.", " Fourteen.").score < 1.0
+    assert _en("Forty.", " Quite a different line.").score < 1.0
+    assert _en("Forty.", " 40.").score < 1.0  # nothing left to compare: judged as written
+
+
+def test_forty_heard_as_40_inside_a_sentence_still_matches():
+    verdict = _en("The keeper was forty when she came.", " The keeper was 40 when she came.")
+    assert verdict.score == 1.0 and verdict.codes == ()

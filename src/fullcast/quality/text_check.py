@@ -1,12 +1,15 @@
 """Words heard against the text: similarity, then the defects the overall similarity misses.
 
-Standard library only. Words are compared as the language's tokens (``Language.tokens``), so the
+Words are compared as the language's tokens (``Language.tokens``), so the
 rules apply to any language; the letter counts below were tuned on French and never fire on
 scripts tokenised one character per token (Chinese, Japanese, Thai...), where only the
 similarity and the end check judge the words.
 
-Known gap: numbers are not spelled out. Whisper often writes "42" for spoken words; a span
-heard with digits is never counted as a missed word, but it still lowers the similarity.
+Numbers: Whisper often writes "42" for spoken words. A span heard with digits that the volume
+audit forgives (``quality.audit.number_excuse``) is left out of both sides before the line is
+judged, but only a short span (``NUMBER_SPAN``) said in words and heard as digits only; a
+number written in digits in the book, a line that is only a number and a whole line heard as
+digits are judged as written.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ import re
 from collections.abc import Sequence
 from typing import Protocol
 
+from fullcast.languages.base import AuditWords
+from fullcast.quality.audit import number_excuse
 from fullcast.quality.transcript import Transcript
 from fullcast.quality.verdict import THRESHOLD, Scorer, Verdict
 
@@ -92,7 +97,7 @@ def text_verdict(
     for text in expected:
         for said in _forms(text, language):
             for heard in heard_forms:
-                scorer = _score_one(said, heard, spoken, judge_start)
+                scorer = _score_one(said, heard, spoken, judge_start, words)
                 if best is None or scorer.score > best.score:
                     best = scorer
     assert best is not None, "expected at least one text"
@@ -130,10 +135,55 @@ def _extra(tokens: list[str], spoken: frozenset[str]) -> int:
     return 0
 
 
+# What the take's check forgives of the audit's rule on numbers (the audit only reports, this
+# check refuses takes, so it is narrower): a replaced span of at most this many words said
+# (with no number words for the language: at most NUMBER_SPAN_BARE) heard as digits only.
+NUMBER_SPAN = 4
+NUMBER_SPAN_BARE = 2
+
+
+def _number_span_excused(said: list[str], got: list[str], words: AuditWords | None) -> bool:
+    """Whether the replaced ``said`` heard as ``got`` is a number said in words and written
+    in digits. The audit's rule (``number_excuse``) decides it is a number difference; the
+    span must also be short, held in words (no digit on the book's side: two different
+    values are a mismatch), heard as digits only, and, where the language has number words,
+    made of number words only."""
+    limit = NUMBER_SPAN_BARE if words is None else NUMBER_SPAN
+    if not 0 < len(said) <= limit or not got or len(got) > len(said):
+        return False
+    if any(_DIGIT.search(t) for t in said) or not all(t.isdigit() for t in got):
+        return False
+    if words is not None and words.without_numbers(said) != []:
+        return False
+    return number_excuse(" ".join(said), " ".join(got), words) is not None
+
+
+def _without_excused_numbers(
+    expected: list[str], heard: list[str], words: AuditWords | None
+) -> tuple[list[str], list[str]]:
+    """``expected`` and ``heard`` without the number spans ``_number_span_excused`` forgives;
+    the same lists when there is none, or when nothing else would be left on one side (a line
+    that is only a number, or all replaced by digits, is judged as written)."""
+    if not any(_DIGIT.search(t) for t in heard):
+        return expected, heard
+    kept_expected: list[str] = []
+    kept_heard: list[str] = []
+    matcher = difflib.SequenceMatcher(None, expected, heard, autojunk=False)
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op == "replace" and _number_span_excused(expected[i1:i2], heard[j1:j2], words):
+            continue
+        kept_expected += expected[i1:i2]
+        kept_heard += heard[j1:j2]
+    if not kept_expected or not kept_heard:
+        return expected, heard
+    return kept_expected, kept_heard
+
+
 def _score_one(
     expected: list[str], heard: list[str], spoken: frozenset[str] = frozenset(),
-    judge_start: bool = True,
+    judge_start: bool = True, audit_words: AuditWords | None = None,
 ) -> Scorer:  # fmt: skip
+    expected, heard = _without_excused_numbers(expected, heard, audit_words)
     ratio = difflib.SequenceMatcher(None, expected, heard).ratio()
     scorer = Scorer(ratio)
     if ratio < THRESHOLD:

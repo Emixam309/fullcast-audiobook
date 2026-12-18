@@ -157,7 +157,7 @@ on the words (each is counted by `fullcast status`):
 
 | Reason | What it means | Score kept at most |
 |---|---|---|
-| `text_mismatch` | the words heard differ from the line; the score is their similarity | the similarity |
+| `text_mismatch` | the words heard differ from the line; the score is their similarity (a number said in words and heard as digits is left out, as in the volume audit, but only a run of at most 4 words said, 2 where the language has no number words, heard as digits only, with other words left on both sides; a number written in digits in the book, a line that is only a number and a line heard as digits are judged as written, so a wrong value always counts) | the similarity |
 | `end_missing` | the last two words are not among the last five heard (stopped early) | 0.5 |
 | `start_missing` | the first word (3 letters or more) is not among the first three heard | 0.6 |
 | `words_missed` | two words of 4 letters or more swallowed or mangled | 0.75 |
