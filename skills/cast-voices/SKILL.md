@@ -31,9 +31,22 @@ Docker, the GPU and the engine image.
 4. `fullcast cast add <voice> <key> <audio>` for each reference, one per emotion key the lines
    use (`calm`, `anger`, a nuance, `register:shout`); `--from`/`--to` (seconds) to pick a
    passage. Read its output: a refusal says why and what to try; pass its warnings on to the
-   owner. Never take `--as-is` to get past a refusal.
+   owner (`end_unmarked`: Whisper wrote no sentence end, the end was judged on the silence;
+   the owner listens to it). Never take `--as-is` to get past a refusal.
+   - **A known transcript** (a corpus that ships its sentences, a text read aloud): give it
+     with `--text-file <file>` or `--text "..."`, ending on its own final punctuation. It is
+     checked against the words heard and written as given; a text that does not match is
+     refused with both texts: show them to the owner, never edit the text to fit what
+     Whisper heard. When the output says a transcript lies next to the recording, ask the
+     owner whether it is the right one before giving it.
+   - **Many references at once:** `fullcast cast add-many <table>` (a tab-separated table:
+     `voice`, `key`, `recording`, and as needed `from`, `to`, `as_is`, `file`, `text`,
+     `text_file`) adds them in one worker session. Read its summary: each refused row says
+     why; add those again once fixed.
 5. `fullcast cast check <vol>` again until only `approval` needs are left, or needs the owner
-   must settle (below).
+   must settle (below). Never edit a reference's `.txt` by hand: `cast check` then warns
+   (`transcript_changed_since_add`) and gives the `cast add` that verifies it again against
+   the audio; run it from the project folder.
 6. `fullcast audition <vol>`: one folder per voice under `build/audition/<vol>/`, a reference
    file and an example line per key, and `listen.txt`. Tell the owner which files to hear;
    say which examples are marked under the quality threshold, and which read a line of

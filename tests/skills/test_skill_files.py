@@ -272,6 +272,16 @@ def test_cast_voices_never_approves_or_falls_back_for_the_owner():
         assert step in {tuple(w[: len(step)]) for w in commands_in(body("cast-voices"))}, step
 
 
+def test_cast_voices_gives_known_transcripts_and_adds_many_at_once():
+    text = flat(body("cast-voices"))
+    commands = {tuple(w[:3]) for w in commands_in(body("cast-voices"))}
+    assert ("cast", "add-many", "<table>") in commands
+    assert "--text-file" in text and "end_unmarked" in text
+    # a text refused is shown, never bent to what Whisper heard; a .txt by hand is verified
+    assert re.search(r"never edit the text to fit what Whisper heard", text)
+    assert "transcript_changed_since_add" in text
+
+
 def test_cast_voices_settles_new_voices_past_the_boundary_without_names():
     text = section(body("cast-voices"), "Spoiler boundary")
     # before an audition the tool has no anonymous name: the session numbers the new voices

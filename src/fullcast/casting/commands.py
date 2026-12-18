@@ -8,6 +8,7 @@ Voice names and reference file names are story information. ``check`` passes the
 from __future__ import annotations
 
 import argparse
+import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -216,18 +217,6 @@ LIMITS = (
 )
 
 
-def read_text_file(path: Path) -> str:
-    """The text of a ``--text-file`` (UTF-8, a byte order mark allowed)."""
-    from fullcast.casting.prepare import PrepareError
-
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as error:
-        raise PrepareError(
-            "cannot read the text file {path} as UTF-8 text", path=path, codes=["text_file"]
-        ) from error
-
-
 def _sidecar_note(project: Project, volume: str | None, audio: Path) -> str | None:
     """A transcript next to the recording is proposed, never taken silently."""
     beside = audio.with_suffix(".txt")
@@ -249,7 +238,7 @@ def _run_add(args: argparse.Namespace) -> int:
     project = _project(args)
     text = args.text
     if args.text_file is not None:
-        text = read_text_file(Path(args.text_file))
+        text = prepare.read_text_file(Path(args.text_file))
     result = prepare.add_reference(
         project, args.voice, args.key, Path(args.audio), start=args.start, end=args.end,
         whole=args.as_is, volume=args.volume, target=args.file,
@@ -290,6 +279,76 @@ def _run_add(args: argparse.Namespace) -> int:
         "`fullcast cast approve <voice>`" + (f" --volume {args.volume}" if args.volume else "")
     )
     return 0
+
+
+def _batch_line(project: Project, row: Any, outcome: Any, hidden: bool) -> str:
+    """One row of the summary of ``cast add-many``: what was written, or why it was not."""
+    from fullcast.casting import prepare
+
+    who = f"{row.voice} [{row.key}] (line {row.line})"
+    if isinstance(outcome, prepare.AddResult):
+        where = outcome.path.relative_to(project.root).as_posix()
+        state = "replaced: listen to it again" if outcome.replaced else "new"
+        line = f"written: {row.voice} [{row.key}]: {where}, {outcome.seconds:.2f} s ({state})"
+        if outcome.text is not None:
+            line += "; transcript " + ("given and verified" if outcome.given else "heard")
+        if outcome.warnings:
+            line += "; warnings: " + ", ".join(w.code for w in outcome.warnings)
+        if outcome.leftovers:
+            line += "; copies kept aside not removed: " + ", ".join(outcome.leftovers)
+        beside = row.recording.with_suffix(".txt")
+        if outcome.text is not None and not outcome.given and beside.is_file():
+            line += "; a transcript next to the recording was not used (text_file column)"
+        return line
+    if hidden or outcome.project is None:
+        reason = str(outcome)  # the details go with the rest, into build/private/
+        if hidden and outcome.details:
+            reason += f" | {json.dumps(outcome.details, ensure_ascii=False, default=str)}"
+    else:
+        reason = outcome.render()
+    return f"refused: {who}: {reason}"
+
+
+def _run_add_many(args: argparse.Namespace) -> int:
+    from fullcast.casting import prepare
+
+    project = _project(args)
+    rows = prepare.read_table(Path(args.table))
+    results: list[Any] = []
+    try:
+        prepare.add_references(
+            project, rows, volume=args.volume, session=prepare.default_session(), into=results
+        )
+    except BaseException:
+        # a stop, a worker failure or an add not undone ends the batch: what was done is told
+        _print_batch(project, args.volume, results, f"stopped after {len(results)} row(s) "
+                     f"of {len(rows)}: ")  # fmt: skip
+        raise
+    written = _print_batch(project, args.volume, results)
+    print(LIMITS)
+    volume = args.volume or "<vol>"
+    print(
+        f"next: listen with `fullcast audition {volume}`, then approve each voice with "
+        "`fullcast cast approve <voice>`" + (f" --volume {args.volume}" if args.volume else "")
+    )
+    return 0 if written == len(results) else 1
+
+
+def _print_batch(project: Project, volume: str | None, results: list[Any], lead: str = "") -> int:
+    """The summary of ``cast add-many``; returns the number of rows written."""
+    from fullcast.casting import prepare
+
+    written = sum(isinstance(outcome, prepare.AddResult) for _, outcome in results)
+    message = f"{lead}{written} written, {len(results) - written} refused"
+    hidden = volume is not None
+    lines = [_batch_line(project, row, outcome, hidden) for row, outcome in results]
+    if hidden:
+        # voice names and file names are story information: details, hidden past read_up_to
+        details = {f"{n + 1:03d}": line for n, line in enumerate(lines)} or None
+        print(spoilers.redact(project, volume, message, details))
+    else:
+        print("\n".join([message] + [f"  {line}" for line in lines]))
+    return written
 
 
 def _run_approve(args: argparse.Namespace) -> int:
@@ -345,6 +404,17 @@ def register(subparsers: Any) -> None:
     )
     known.add_argument("--text-file", help="the same, read from a UTF-8 text file")
     add.set_defaults(handler=_run_add)
+    many = steps.add_parser(
+        "add-many",
+        help="add the references of a table in one worker session, each as cast add would",
+    )
+    many.add_argument(
+        "table",
+        help="UTF-8, tab-separated, a header row: voice, key, recording, and as needed from, "
+        "to, as_is, file, text, text_file (paths relative to the table)",
+    )
+    many.add_argument("--volume", help="write every reference in this volume's block")
+    many.set_defaults(handler=_run_add_many)
     approve = steps.add_parser(
         "approve", help="approve a voice you listened to (records the date and the content)"
     )
@@ -363,5 +433,5 @@ def register(subparsers: Any) -> None:
     show.add_argument("voice", nargs="?", help="one voice only")
     show.add_argument("--volume", help="with the exceptions of this volume")
     show.set_defaults(handler=_run_show)
-    for step in (add, approve, check, show):
+    for step in (add, many, approve, check, show):
         step.add_argument("--project", help="project folder (default: search upwards from here)")

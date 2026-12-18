@@ -266,7 +266,9 @@ threshold (0.9, `src/fullcast/quality/text_check.py`):
   details: correct the text, or the window so that it holds this text and only it. Whisper
   mishearing words (two of four letters or more) refuses a right text too: give a window
   where it is heard well, or another recording.
-- A text that matches is written as given, its spelling and punctuation yours; the record
+- A text that matches is written as given, its spelling and punctuation yours (its line
+  breaks and runs of spaces made single spaces: a file of one sentence per line is one
+  transcript); the record
   says it was given and verified (`"transcript": {"source": "given", "verified_score": ...}`),
   not heard.
 - A `.txt` of the same name next to the recording is never taken silently: the add, run
@@ -283,9 +285,11 @@ the tool, the last word heard in the cut file the one chosen. Then:
 - When a sentence end is written at the end (by Whisper, or in the text given with
   `--text`, its own final punctuation), that is the end: a cut point as in step 2, or, for
   `--as-is`, the silent last 20 ms.
-- When none is written, the silence decides alone and must be longer: a pause of 0.30 s
-  after the word (every frame under -35 dB in the window searched; the last 0.30 s of the
-  file under -35 dB for `--as-is`). A pause inside a sentence often lasts 0.12 to 0.25 s:
+- When none is written, the silence decides alone and must be longer. For `--as-is`: the
+  last 0.30 s of the file, every 20 ms frame under -35 dB (measured on the levels, not on
+  Whisper's word times, which end early). In a window searched: 0.30 s at least from the end
+  of the word to the next word (Whisper's times), and the mean level from 0.03 to 0.30 s
+  after the word under -35 dB. A pause inside a sentence often lasts 0.12 to 0.25 s:
   0.30 s is a choice, not a measure on a corpus, so such a reference gets the warning
   `end_unmarked`; listen to its end. A window in which Whisper wrote no sentence end at all
   is searched on its pauses of 0.30 s alone (no capital needed at the start). The
@@ -369,6 +373,36 @@ approvals treat them as one, and `cast check <vol>` reports them among the voice
 volume's lines, in the shared part and the volume's block (`two_spellings`).
 
 A timbre-only voice is cut on silence alone (no sentence rule, no transcript written).
+
+### `fullcast cast add-many <table> [--volume V]`
+
+Adds several references in one session of the worker: each `cast add` starts the engine
+worker (12 to 21 s on the machine of a trial that made 45 of them), this starts it once.
+The table is a UTF-8 text file, tab-separated, with a header row naming its columns; blank
+lines and lines starting with `#` are skipped:
+
+```text
+voice	key	recording	as_is	text_file
+narrator	calm	narrator/calm.flac	yes	narrator/calm.txt
+Ilse	anger	ilse/take-03.wav
+```
+
+`voice`, `key` and `recording` are needed; `from`, `to` (seconds), `as_is` (yes or no),
+`file`, and `text` or `text_file` are the options of `cast add`, row by row. Paths are
+relative to the table's folder (`file`, to the project, as `--file`); `--volume` applies to
+every row. The table is refused whole, before any work, when a row cannot be read or when
+two rows write one reference (a voice and key, or a file).
+
+Each row is checked and written as a single `cast add` writes it, with the same guarantees:
+a refusal of one row (its checks, a missing recording, a text that does not match) is kept
+as its result and the next row goes on. A row whose add could not be undone
+(`not_restored`), a stop asked in `build/control.json`, or a worker that failed ends the
+command there, after a summary of the rows done (`stopped after N row(s) of M: ...`); a
+command killed in the middle leaves every row before it written and the row
+it was on as a single killed `cast add` leaves it. The summary lists each row, written (its
+file, length, where its transcript came from, its warnings) or refused (its line in the
+table and the reason); exit code 1 when a row was refused. Past `read_up_to` (with
+`--volume`), the rows go to `build/private/`, the screen keeps the counts.
 
 ### `fullcast audition <vol> [--all] [--voices A,B] [--out DIR]`
 

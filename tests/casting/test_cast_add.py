@@ -1242,3 +1242,38 @@ def test_the_command_told_verifies_the_edited_transcript_in_place(
     assert reference_record(result.path)["transcript"]["source"] == "given"
     code, out = checked(project, capsys)
     assert "transcript_changed" not in out and "0 problem(s), 0 warning(s)" in out
+
+
+def test_a_known_text_keeps_the_whole_recording_not_the_proposal(project, tmp_path, sessions):
+    # three sentences (about 17 s): the proposal alone would keep the two nearest above 8 s
+    raw = write_recording(tmp_path / "three.json", **spoken(PLAIN, PLAIN, PLAIN, tail=1.0))
+    three = f"{PLAIN.capitalize()}. {PLAIN.capitalize()}. {PLAIN.capitalize()}."
+    result = add_reference(project, "Ilse", "calm", raw, text=three, session=sessions)
+    assert result.text == three and result.seconds > 15.0
+
+
+def test_the_command_told_for_a_borrowed_voice_names_the_lender(project, tmp_path, sessions,
+                                                                capsys):  # fmt: skip
+    import re
+
+    from cast_builder import seg, write_annotation
+
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           session=sessions)  # fmt: skip
+    data = cast_json(project)
+    data["voices"]["Twin"] = {"same_as": "Ilse"}
+    write_cast(project, data)
+    chars = {"characters": [{"name": "Twin", "voices": "Twin"}]}
+    (project.root / "characters.json").write_text(json.dumps(chars), encoding="utf-8")
+    write_annotation(project, "vol01", "01", seg("0001", voice="Twin"))
+    result.path.with_suffix(".txt").write_text("One two, three.", encoding="utf-8")
+    code, out = checked(project, capsys)
+    command = re.search(r"`(fullcast cast add [^`]*)`", out).group(1)
+    assert command.startswith("fullcast cast add Ilse calm ")
+
+
+def test_a_known_text_on_several_lines_is_one_transcript(project, tmp_path, sessions):
+    lines = f"{PLAIN.capitalize()}.\n{PLAIN.capitalize()}.\n"
+    result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
+                           text=lines, session=sessions)  # fmt: skip
+    assert result.text == f"{PLAIN.capitalize()}. {PLAIN.capitalize()}."
