@@ -67,6 +67,8 @@ from fullcast.worker.protocol import (
     PROTOCOL_VERSION,
     AlignItem,
     AlignParams,
+    CutItem,
+    CutParams,
     EmbedParams,
     EngineConfig,
     OpSpec,
@@ -367,6 +369,22 @@ class WorkerSession:
         yield from missing
         if names:
             yield from self._run("embed", EmbedParams(tuple(names)), sources)
+
+    def cut_audio(self, items: Iterable[CutItem]) -> Iterator[ItemResult]:
+        """Write windows of recordings as mono WAV files inside the project (results carry
+        ``CutAudio``). Sources may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        if converted:
+            yield from self._run("cut_audio", CutParams(tuple(converted)), sources)
 
     def probe(
         self, megabytes: int = 256, use_gpu: bool = True, seconds: float = 0.0

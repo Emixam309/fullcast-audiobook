@@ -166,6 +166,12 @@ def embed(ctx: RequestContext, params: Any) -> None:
     checks.embed(ctx, params)
 
 
+def cut_audio(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import audio_cut
+
+    audio_cut.cut_audio(ctx, params)
+
+
 _BACKENDS: list[Any] = []  # the engine image, set up once per worker
 
 
@@ -186,6 +192,7 @@ def default_handlers() -> dict[str, Handler]:
         "transcribe": transcribe,
         "align_text": not_implemented,
         "embed": embed,
+        "cut_audio": cut_audio,
         "probe": probe,
     }
 

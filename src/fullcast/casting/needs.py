@@ -13,6 +13,7 @@ from pathlib import Path
 
 from fullcast.annotation.model import Annotation, Segment, strip_marks
 from fullcast.casting.cast import Cast
+from fullcast.casting.cast_file import Voice
 from fullcast.casting.errors import CastingError
 from fullcast.casting.resolve import Resolution, resolve
 
@@ -117,6 +118,18 @@ def _lora_problem(path: Path) -> str | None:
 APPROVAL_HINT = "this volume's block in cast.json changed the recordings: approve it there"
 
 
+def _approval_hint(voice: Voice) -> str:
+    if voice.approval_stale:
+        day = (voice.approval or {}).get("date", "?")
+        return (
+            f"changed since its approval on {day}: {', '.join(voice.approval_stale)}; listen "
+            "again (fullcast audition) and run fullcast cast approve"
+        )
+    if voice.block_changed:
+        return APPROVAL_HINT
+    return "listen (fullcast audition), then run fullcast cast approve"
+
+
 CASE_HINT = "the letter case differs from the file on disk"
 
 
@@ -171,8 +184,8 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
                 and cast.requires_approval(requested)
                 and not cast.voices[requested].approved
             ):
-                hint = APPROVAL_HINT if cast.voices[requested].block_changed else ""
-                note("approval", requested, None, ident, segment.text, hint)
+                note("approval", requested, None, ident, segment.text,
+                     _approval_hint(cast.voices[requested]))  # fmt: skip
             try:
                 resolution = resolve(segment, cast)
             except CastingError as error:

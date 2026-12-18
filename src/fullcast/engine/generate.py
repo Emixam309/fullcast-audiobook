@@ -189,6 +189,26 @@ def generate(
                 project=project, count=len(unknown),
             )  # fmt: skip
         takes = [t for t in takes if t.voice in wanted]
+    every = [t for plan in plans for t in plan]
+    return make_takes(
+        project, volume, takes, plan_takes=every, session=session, clock=clock, summary=summary
+    )
+
+
+def make_takes(
+    project: Project,
+    volume: str,
+    takes: list[Take],
+    *,
+    plan_takes: list[Take],
+    session: SessionFactory | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    summary: Summary | None = None,
+) -> Summary:
+    """Make the takes of ``takes`` not stored yet, in one worker session (steps 2 to 4 of
+    the module docstring). ``plan_takes``: every take of the volume's plan, whose references
+    and LoRAs the session is given from the start. Used by ``generate`` and by
+    ``fullcast audition`` (a few lines of the volume): one way to make a take."""
     summary = summary if summary is not None else Summary()
     summary.planned = len({t.key for t in takes})
     todo = cache.missing_takes(project.root, takes)
@@ -197,7 +217,7 @@ def generate(
         return summary
     settings = PlanSettings.for_volume(project, volume)
     language = get_language(project.language)
-    files = _volume_files(project, volume, [t for plan in plans for t in plan])
+    files = _volume_files(project, volume, plan_takes)
     events = EventLog(project)
     safety = SafetyStop()
     events.emit("generate_start", volume=volume, takes=len(todo))

@@ -105,7 +105,14 @@ A voice has:
   (for a character whose recordings are in a language the model cannot transcribe).
 - `approved`: `true` once you have listened to the voice and accept it. Required for the
   `narrator` voice and for the voices of `main` characters and of the narrating character;
-  not for minor characters.
+  not for minor characters. Write it with `fullcast cast approve` (section 6), which adds
+  `approval`: the date and a digest of what you approved.
+- `approval`: written by `fullcast cast approve`, only next to `"approved": true`: `date`
+  (`YYYY-MM-DD`), `refs` (key -> digest of the reference's audio, transcript and timbre-only
+  flag) and `lora` (digest of the LoRA, or null). When what the voice plays no longer matches
+  it (a reference changed, its transcript, its LoRA, a key added or removed), the voice is
+  unapproved and `cast check` names the keys that changed. An `"approved": true` written
+  by hand, without `approval`, holds as before, unchecked.
 - `same_as`: borrow another voice entirely (a minor character with few lines). The entry may
   only add `approved`, its own: the lender's approval was given for another character. The
   voice borrowed must not itself borrow.
@@ -121,8 +128,12 @@ of a voice must also approve that voice, and every voice borrowing it, with
 need when the voice requires one). A block that changes only `fallbacks` keeps the shared
 approvals. Volumes are matched by
 number: `vol5` and `vol05` name one volume, and two blocks for one volume are refused. Exceptions apply to that volume only; there are no copies of
-the cast per volume. To change a reference, give the new recording a new file name, so that
-generated lines made with the old one are not mistaken for new ones.
+the cast per volume. A reference may be changed in place, under the same file name: takes
+are keyed by the content of the reference and its transcript, so lines made with the old
+one are made again. The change cancels the voice's approval only when `fullcast cast
+approve` recorded it (section 6): a file replaced by hand under an approval written by hand
+(`"approved": true` alone) stays approved, unseen; `cast check` lists such approvals.
+`fullcast cast add` withdraws every approval of what it changes, recorded or not.
 
 ## 3. `nuances.tsv`
 
@@ -185,3 +196,159 @@ Voice and character names and reference file names are story information. Past
 the `narrator`, or when it reads a line in a volume you have read; the others are counted.
 `cast show --volume <vol>` includes that volume's exceptions, and hides everything for a
 volume past `read_up_to`.
+
+`cast check` also reports on the reference recordings the volume uses, from what
+`fullcast cast add` measured (section 6): a reference never measured, or changed since, is a
+warning (references made before, or by hand, are all "never measured": listen to them;
+measuring one means making it again with `cast add`, which makes its lines again); the
+errors and warnings found when it was made are repeated; a transcript that does
+not end on a sentence end (of the project's language) is an error, since the model continues
+the end of its reference at the start of every take. Errors make the exit code 1.
+
+## 6. Making references and hearing the voices
+
+### `fullcast cast add <voice> <key> <audio> [--from S] [--to S] [--as-is] [--volume V] [--file F]`
+
+Makes the reference `key` of `voice` from a recording (any format the engine image reads:
+WAV, FLAC, OGG, MP3) and writes it in `cast.json` (the shared part, or the block of `--volume`;
+a new voice is created). It needs the engine image (Whisper and the speaker embeddings run
+in the worker) and waits for the GPU like any other job.
+
+1. The window `--from`-`--to` (seconds; the whole file by default) is read as one channel and
+   transcribed, with word times.
+2. A cut point is a sentence end (the project language's own rules) followed by at least
+   0.12 s before the next word, the sound from 0.03 to 0.15 s after the word staying under
+   -35 dB. A start is the first word after such a point, or the window's first word when it
+   does not start lowercase and the window opens on 0.12 s of sound under -35 dB (a window
+   with a cut point but no such start is refused, `no_start`: move `--from` into a pause
+   before a sentence). That start
+   is a level test, Whisper's word times being unreliable there: it cannot tell a pause from
+   the closure of a doubled consonant (100 to 200 ms of silence inside a word), so listen to
+   the start of every reference.
+3. Without `--from`/`--to` the tool proposes the window itself: of the runs of whole
+   sentences between two such points that last at most 20 s, the one nearest above 8 s
+   (about 8 s is wanted; earliest on a tie), else the longest one; when every run is
+   longer than 20 s, the shortest. With them, the longest run inside the window. The cut falls 0.10 s after the last word (or half way
+   to the next one), with a 40 ms fade out; a start after a pause gets a 15 ms fade in.
+4. The cut file is transcribed again: Whisper's text of it is its transcript (`.txt` next
+   to it), so the text always matches the audio. Its checks are stored next to it
+   (`<name>.check.json`, with the file's hash).
+5. `--as-is` keeps the file whole: it is refused unless its last word ends a sentence and its
+   last 20 ms are under -35 dB (a reference cut in the middle of a word is refused). It still
+   writes a new file (one channel, float WAV) and a new transcript: a reference that existed
+   before is then a new reference, and every line made with it is made again.
+
+The reference is written as `voices/<voice>/<key>.wav`, or `voices/<voice>/volNN/<key>.wav`
+for a `--volume` one (`--file`, relative to the project, to choose): a reference for a
+volume never replaces a file another part plays. A file that is already the reference of
+another voice, key or volume is refused (two voice names may give one file name). Every
+approval of every part that plays the file written is withdrawn, recorded or written by
+hand: the voice's and those of the voices borrowing it (`same_as`); a block that overrides
+the key, or makes the voice borrow another one, keeps its approval.
+
+`cast add` is all or nothing, and an approval never stays over a recording nobody heard.
+`cast.json` is checked before any work; the new files are staged next to their targets
+(`<name>.part`), `cast.json` changed, then the old files moved aside (`<name>.old`) and the new
+ones put in place. A refusal, or a failure at any of these steps, leaves the project as it
+was: the old files are moved back, and `cast.json` put back once every file is back. When a
+file cannot be put back (held open by another program, say), the error `not_restored` lists
+each thing that is not as before with the way back: a new file in the place of an old one
+kept as `<name>.old` (rename the copy over it), an old file missing and kept as `<name>.old`
+(rename it back), a new file that could not be removed where there was none (it has no
+copy: remove it), or `cast.json` itself when it alone could not be put back (its earlier
+text is not kept as a file). In all these cases `cast.json` keeps the change: it names the
+new reference and the approvals of every voice that plays it stay withdrawn; if the key
+played another file before, or did not exist, the error says so and going back means
+writing that in `cast.json` by hand. To go on instead, remove the copies, if any, and run the
+command again. Either way, listen to the voice and approve it again. A command killed in
+the middle leaves the same state without the message.
+
+Once every file is in place the add has succeeded: an old copy that cannot be removed is
+only noted. A copy kept aside is never overwritten: while a `<name>.old` of one of its three
+files exists, its file in place or not, `cast add` refuses to write that reference before any
+work. The tool cannot tell the two cases apart, you can: remove the copy if the add that left
+it said the reference was written; put it back in place of its file if that add failed or was
+interrupted. A leftover `.part` of the files to write is removed at the start. A window refused by the checks,
+proposed or inside `--from`/`--to`, is followed by the next candidate that ends elsewhere
+(four candidates at most). A window with a negative start, an end not
+after its start, or an end beyond the recording is refused. Past `read_up_to` (with
+`--volume`), the file and the words heard are written to `build/private/` only. The output
+ends with what the checks cannot see: listen to the end of every reference.
+Levels are measured on the audio brought to the engine's loudness (-22 LUFS),
+so the dB values do not depend on how loud the recording was made.
+
+| Check | Refused | Warning |
+|---|---|---|
+| length | under 5 s | under 8 s, or over 20 s |
+| no cut point, a start in the middle of a sentence | yes | |
+| end of the file (last 20 ms) | above -35 dB (cut on a sound) | above -45 dB |
+| end of the file against the room tone (10th percentile of its pauses) | more than 25 dB above it and above -45 dB (a word cut short, even on a quiet consonant Whisper still writes whole) | the room tone cannot be measured (less than 0.2 s of pauses) |
+| end of the file on digital silence | | yes (the end is judged where the sound stops) |
+| words heard in the cut file end a sentence | no: refused | |
+| last word heard in the cut file is the last word chosen | no: refused (the cut took part of it) | |
+| first word lowercase | | yes |
+| the two halves' speaker embeddings | | cosine distance over 0.60 |
+
+What the checks cannot see: a second voice that speaks only briefly, or that speaks in both
+halves; music or noise under the voice (only the pause after the cut is measured); echo
+beyond that pause; a word cut where the sound is already down to the room tone; an
+emotion that does not come through. The halves distance is a warning, not a refusal: on 40
+references of a real cast, the halves of one reference measured over 0.60 once (39 of 40
+under it), and halves of two different voices measured under 0.60 in 5 pairs of 40. Listen
+to every reference (`fullcast audition`).
+
+The end against the room tone was set on the real try: cuts 30 and 60 ms before the end of a
+sentence's last word ended at -38 and -43 dB, 55 to 59 dB above the room tone, while Whisper
+still wrote the word and its full stop. Measured as `cast add --as-is` measures, on 297
+references of an older cast: 50 end above -35 dB; of the 46 ending between -45 and -35 dB, 32
+are refused by the room-tone rule and 14 kept (their pauses are noisy, so the end is near
+the room tone); the 9 that the older tool's control listed as ending on a sound are all
+refused. A refused end tells you to end at an earlier sentence (`--to`) or to take another
+recording.
+
+Two paths of `cast.json` that name one file (`voices/ilse/calm.wav` and
+`voices/Ilse/calm.wav` on a disk that folds case) are one reference: `cast add` and its
+approvals treat them as one, and `cast check <vol>` reports them among the voices of the
+volume's lines, in the shared part and the volume's block (`two_spellings`).
+
+A timbre-only voice is cut on silence alone (no sentence rule, no transcript written).
+
+### `fullcast audition <vol> [--all] [--voices A,B] [--out DIR]`
+
+Writes one folder per voice the volume needs (default `build/audition/<vol>/`), holding for
+each reference key its lines use:
+
+- `<key>.reference.wav`: the reference as the engine hears it (one channel, loudness evened
+  out, 0.4 s of silence after it);
+- `<key>.example.wav`: one real line of the volume read with it. Of the voice's lines with
+  that reference, the first is skipped and the one of middle length among the others is
+  taken (a speech tag read behind its carrier only when there is nothing else).
+
+One file per reference and per example: never one long file with announcements. The
+examples are the volume's own takes, made like `fullcast generate` makes them and kept in
+the take cache: generating the volume later reuses them. The whole audition runs in one
+worker session.
+
+By default only the voices not approved yet are heard; `--all` hears every voice of the
+volume, `--voices` the ones named. Lines that cannot be cast (no reference for an emotion,
+a missing file) are left out and listed with what to do: add a reference
+(`fullcast cast add`) or write a fallback in `cast.json`. The tool never picks a fallback.
+`listen.txt` in the folder lists each file, the line read, how many lines use each
+reference, the examples kept under the quality threshold (a poor take says little about the
+voice: hear it knowing that), and ends with the `fullcast cast approve` commands; the same is
+printed. Exit code 1 when an example could not be made.
+
+Past `read_up_to`, folder and file names are anonymous (`voice-01/ref-01.example.wav`),
+nothing about the lines is printed, and the list, the names and the approve commands are in
+`build/private/audition-<vol>.json`.
+
+### `fullcast cast approve <voice> [--volume V] [--audition V]`
+
+Writes `"approved": true` and its `approval` record (the date and a digest of every
+reference and of the LoRA) for the voice: in the shared part, or in the block of `--volume`.
+A volume's block that changes the voice's recordings needs its own approval (section 2):
+`cast approve` without `--volume` names those volumes. Approving is never refused, but it
+says which references were not heard in their current content (no audition made, or the
+reference changed since). `--audition V` reads an anonymous name (`voice-03`) from the
+audition of volume `V`, so a voice past `read_up_to` can be approved without its name being
+shown.

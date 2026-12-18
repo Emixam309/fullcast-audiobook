@@ -78,6 +78,9 @@ class Cast:
         voices = build_voices(Reader(path, project, None), shared)
         if number in blocks:
             voices = _with_block(project, path, shared, blocks[number], volume)
+        from fullcast.casting.approval import apply_records
+
+        voices = apply_records(project, voices)  # an approval whose content changed is gone
         return cls(
             project=project,
             volume=volume,

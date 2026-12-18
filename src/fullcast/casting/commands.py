@@ -112,7 +112,27 @@ def _run_check(args: argparse.Namespace) -> int:
             lines=sum(fallbacks.values()),
         )
     )
-    return 1 if needs else 0
+    from fullcast.casting.ref_check import reference_findings
+
+    found = reference_findings(project, annotations, Cast.load(project, args.volume))
+    errors = sum(1 for f in found if f.level == "error")
+    print(
+        spoilers.redact(
+            project,
+            args.volume,
+            "{volume}: references: {errors} problem(s), {warnings} warning(s)",
+            {
+                f"{n + 1:03d}": f"{f.level} {f.finding.code}: {f.voice} [{f.key}] {f.path}: "
+                f"{f.finding.message}"
+                for n, f in enumerate(found)
+            }
+            or None,
+            volume=Path(args.volume),
+            errors=errors,
+            warnings=len(found) - errors,
+        )
+    )
+    return 1 if needs or errors else 0
 
 
 def _visible_voices(project: Project, volume: str | None, cast: Cast) -> set[str] | None:
@@ -187,10 +207,115 @@ def _run_show(args: argparse.Namespace) -> int:
     return 0
 
 
+# What the checks of cast add cannot see (measured on the real try of the tool: docs/casting.md)
+LIMITS = (
+    "not checked: a second voice speaking briefly or in both halves (the halves check only "
+    "warns), music or noise under the voice, echo, a word cut where the sound is already "
+    "down to the room tone (a quiet consonant that Whisper still writes whole); listen to "
+    "the end of the reference before approving it"
+)
+
+
+def _run_add(args: argparse.Namespace) -> int:
+    from fullcast.casting import prepare
+
+    project = _project(args)
+    result = prepare.add_reference(
+        project, args.voice, args.key, Path(args.audio), start=args.start, end=args.end,
+        whole=args.as_is, volume=args.volume, target=args.file,
+        session=prepare.default_session(),
+    )  # fmt: skip
+    state = "replaced: listen to it again" if result.replaced else "new"
+    details: dict[str, Any] = {}
+    if result.text is not None:
+        details["text"] = result.text
+    for warning in result.warnings:
+        details[f"warning {warning.code}"] = warning.message
+    where = result.path.relative_to(project.root).as_posix()
+    message = (
+        f"reference written: {result.seconds:.2f} s, from {result.source_start:.2f} s to "
+        f"{result.source_end:.2f} s of the recording ({state})"
+    )
+    if args.volume is not None:
+        # the file name holds the voice's name: a detail, hidden past read_up_to
+        print(spoilers.redact(project, args.volume, message, {"file": where, **details}))
+    else:
+        print("\n".join([f"{where}: {message}"] + [f"  {k}: {v}" for k, v in details.items()]))
+    if result.leftovers:
+        print(spoilers.redact(
+            project, args.volume,
+            "note: the reference is written, but {count} file(s) it replaced, kept aside as "
+            "<name>.old, could not be removed: remove them by hand. " + prepare.KEPT_COPY_RULE,
+            {"files": ", ".join(result.leftovers)}, count=len(result.leftovers),
+        ))  # fmt: skip
+    print(LIMITS)
+    volume = args.volume or "<vol>"
+    print(
+        f"next: listen with `fullcast audition {volume}`, then approve the voice with "
+        "`fullcast cast approve <voice>`" + (f" --volume {args.volume}" if args.volume else "")
+    )
+    return 0
+
+
+def _run_approve(args: argparse.Namespace) -> int:
+    from fullcast.casting import approval, audition
+
+    project = _project(args)
+    name = audition.voice_for_label(project, args.audition, args.voice)
+    done = approval.approve_voice(project, name, args.volume)
+    part = f"the block of {args.volume}" if args.volume else "the shared part"
+    details: dict[str, Any] = {"voice": name, "references": ", ".join(done.keys)}
+    if done.unheard:
+        details["not listened to"] = ", ".join(f"{k} ({why})" for k, why in done.unheard)
+    if done.blocks_to_approve:
+        details["approve it there too with --volume"] = ", ".join(done.blocks_to_approve)
+    message = (
+        f"approved on {done.date} in {part}: {len(done.keys)} reference(s), "
+        f"{len(done.unheard)} not listened to in their current content, "
+        f"{len(done.blocks_to_approve)} volume block(s) changing its recordings"
+    )
+    if args.volume is not None:
+        hidden = project.is_restricted(args.volume)
+    else:
+        visible = _visible_voices(project, None, Cast.load(project, None))
+        hidden = visible is not None and name not in visible
+    if hidden:
+        where = spoilers.write_private(project, args.volume, {"message": message, **details})
+        print(f"{message} [details: {where}]")
+    else:
+        print("\n".join([message] + [f"  {k}: {v}" for k, v in details.items()]))
+    return 0
+
+
 def register(subparsers: Any) -> None:
     """Register ``fullcast cast``."""
     parser = subparsers.add_parser("cast", help="check or show the voices and their references")
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
+    add = steps.add_parser(
+        "add", help="make a reference of a voice from a recording (cut, transcribed, checked)"
+    )
+    add.add_argument("voice", help="the voice of cast.json (created when new)")
+    add.add_argument("key", help="the reference key: an emotion, a nuance or register:<name>")
+    add.add_argument("audio", help="the recording (any format the engine image reads)")
+    add.add_argument("--from", dest="start", type=float, help="start of the window, in seconds")
+    add.add_argument("--to", dest="end", type=float, help="end of the window, in seconds")
+    add.add_argument(
+        "--as-is", action="store_true", help="keep the file whole (refused unless it ends cleanly)"
+    )
+    add.add_argument("--volume", help="write the reference in this volume's block")
+    add.add_argument("--file", help="where to write it, relative to the project")
+    add.set_defaults(handler=_run_add)
+    approve = steps.add_parser(
+        "approve", help="approve a voice you listened to (records the date and the content)"
+    )
+    approve.add_argument(
+        "voice", help="the voice, or its anonymous name (voice-03) from an audition past read_up_to"
+    )
+    approve.add_argument("--volume", help="approve it in this volume's block")
+    approve.add_argument(
+        "--audition", metavar="VOLUME", help="read an anonymous voice name from this audition"
+    )
+    approve.set_defaults(handler=_run_approve)
     check = steps.add_parser("check", help="what a volume still needs before generation")
     check.add_argument("volume", help="a volume such as vol03")
     check.set_defaults(handler=_run_check)
@@ -198,5 +323,5 @@ def register(subparsers: Any) -> None:
     show.add_argument("voice", nargs="?", help="one voice only")
     show.add_argument("--volume", help="with the exceptions of this volume")
     show.set_defaults(handler=_run_show)
-    for step in (check, show):
+    for step in (add, approve, check, show):
         step.add_argument("--project", help="project folder (default: search upwards from here)")

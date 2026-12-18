@@ -20,6 +20,7 @@ import fullcast
 from fullcast import __version__, events, project, spoilers
 from fullcast.annotation import check_command
 from fullcast.annotation import commands as annotate
+from fullcast.casting import audition
 from fullcast.casting import commands as casting
 from fullcast.engine import commands as planning
 from fullcast.engine import generate as generation
@@ -32,6 +33,7 @@ COMMAND_MODULES = (
     chapters,
     annotate,
     casting,
+    audition,
     check_command,
     planning,
     generation,
