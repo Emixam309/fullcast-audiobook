@@ -49,8 +49,9 @@ Ops and the step count
 ``synthesize`` (``SynthesizeParams`` -> ``TakeOutput``), ``transcribe`` (``TranscribeParams``
 -> ``Transcript``), ``align_text`` (``AlignParams`` -> ``Alignment``), ``embed``
 (``EmbedParams`` -> ``Embedding``), ``cut_audio`` (``CutParams`` -> ``CutAudio``, no GPU: a
-window of a recording for a voice reference), and ``probe`` (``ProbeParams`` -> ``ProbeOutput``), a
-diagnostic that holds a small buffer on the GPU until ``release``.
+window of a recording for a voice reference), ``encode_m4b`` (``EncodeParams`` -> ``Encoded``,
+no GPU: the chapters of a volume as one m4b, with ffmpeg), and ``probe`` (``ProbeParams`` ->
+``ProbeOutput``), a diagnostic that holds a small buffer on the GPU until ``release``.
 
 A synthesis engine is built for one diffusion step count. Each ``synthesize`` request carries
 one ``EngineConfig``; the worker restarts its engine when the config differs from the running
@@ -366,6 +367,64 @@ class CutAudio:
 
 
 @dataclass(frozen=True)
+class ChapterMark:
+    """A chapter of the book: its title and where it is, in milliseconds (``end`` excluded)."""
+
+    title: str
+    start_ms: int
+    end_ms: int
+
+
+@dataclass(frozen=True)
+class MetaTag:
+    """One metadata tag of the book (``title``, ``album``, ``artist``...)."""
+
+    key: str
+    value: str
+
+
+@dataclass(frozen=True)
+class EncodeItem:
+    """A book: the chapter WAVs end to end, ``gap`` seconds of silence between two, encoded
+    as one AAC m4b with its chapters, tags and cover. The whole is brought to ``loudness``
+    LUFS (integrated, measured first), its sample peaks kept under ``peak`` dB minus 0.5 dB.
+
+    ``output`` (written as given, any name: the muxer is named, not guessed from it) and
+    ``work`` (a folder for the encoder's lists, removed afterwards) must be inside the
+    project. ``language``: the ISO 639-2 code of the audio track ("" : none).
+    """
+
+    id: str
+    inputs: tuple[str, ...]
+    output: str
+    work: str
+    chapters: tuple[ChapterMark, ...]
+    tags: tuple[MetaTag, ...] = ()
+    cover: str | None = None
+    language: str = ""
+    gap: float = 2.0
+    loudness: float = -16.0
+    peak: float = -1.5
+    bitrate_k: int = 96
+
+
+@dataclass(frozen=True)
+class EncodeParams:
+    items: tuple[EncodeItem, ...]
+
+
+@dataclass(frozen=True)
+class Encoded:
+    """What was written: its length, size, the loudness measured and the gain applied."""
+
+    output: str
+    seconds: float
+    size: int
+    measured_lufs: float
+    gain_db: float
+
+
+@dataclass(frozen=True)
 class ProbeParams:
     megabytes: int = 256
     gpu: bool = True
@@ -418,6 +477,7 @@ OPS = {
         OpSpec("align_text", AlignParams, Alignment, "items", _by_id),
         OpSpec("embed", EmbedParams, Embedding, "files", _self),
         OpSpec("cut_audio", CutParams, CutAudio, "items", _by_id, gpu=False),
+        OpSpec("encode_m4b", EncodeParams, Encoded, "items", _by_id, gpu=False),
         OpSpec("probe", ProbeParams, ProbeOutput, None, lambda _: "probe"),
     )
 }

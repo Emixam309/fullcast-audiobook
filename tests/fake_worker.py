@@ -38,6 +38,7 @@ from fullcast.worker.protocol import (
     Alignment,
     CutAudio,
     Embedding,
+    Encoded,
     TakeOutput,
     Transcript,
     to_dict,
@@ -157,7 +158,20 @@ def make_result(ctx, op: str, item, large: bool):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"RIFF")
         return CutAudio(item.output, 1.0, 48000, 1, 0.02, (-20.0, -60.0))
+    if op == "encode_m4b":
+        return fake_encode(ctx, item)
     return Embedding(vector=(0.25, 0.5))
+
+
+def fake_encode(ctx, item) -> Encoded:
+    """No ffmpeg here: the output holds what it was asked to encode, as JSON, so a test can
+    read its chapters and tags back."""
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(to_dict(item), ensure_ascii=False).encode("utf-8")
+    path.write_bytes(body)
+    seconds = item.chapters[-1].end_ms / 1000 if item.chapters else 0.0
+    return Encoded(item.output, seconds, len(body), -22.0, 6.0)
 
 
 if __name__ == "__main__":

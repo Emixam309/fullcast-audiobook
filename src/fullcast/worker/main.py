@@ -172,6 +172,12 @@ def cut_audio(ctx: RequestContext, params: Any) -> None:
     audio_cut.cut_audio(ctx, params)
 
 
+def encode_m4b(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import m4b_encode
+
+    m4b_encode.encode_m4b(ctx, params)
+
+
 _BACKENDS: list[Any] = []  # the engine image, set up once per worker
 
 
@@ -193,6 +199,7 @@ def default_handlers() -> dict[str, Handler]:
         "align_text": not_implemented,
         "embed": embed,
         "cut_audio": cut_audio,
+        "encode_m4b": encode_m4b,
         "probe": probe,
     }
 
