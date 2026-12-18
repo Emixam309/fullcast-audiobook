@@ -39,8 +39,9 @@ COMMAND_MODULES = (
 
 # chapter assembly and the volume audit
 from fullcast.assembly import commands as assembly  # noqa: E402
+from fullcast.quality import audit_command  # noqa: E402
 
-COMMAND_MODULES += (assembly,)
+COMMAND_MODULES += (assembly, audit_command)
 
 
 def build_parser() -> argparse.ArgumentParser:

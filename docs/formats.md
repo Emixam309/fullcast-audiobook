@@ -1,4 +1,4 @@
-# File formats: chapter texts and annotations
+# File formats: chapter texts, annotations and assembled chapters
 
 This page is complete on its own: an annotator who reads it can turn a draft into valid
 decisions. Every example is invented.
@@ -16,6 +16,9 @@ Files of one volume (`vol03`, chapter `07`):
 | `characters.json`, `cast.json`, `nuances.tsv` | you | who speaks, which recordings carry each voice: see [casting](casting.md) |
 | `lexicon.tsv` | you | respellings for the voice, applied just before synthesis: see [checks](checks.md) |
 | `checks_accepted.tsv` | you | warnings of `fullcast check` you have settled: see [checks](checks.md) |
+| `build/chapters/vol03/07.wav`, `07.timeline.json` | `fullcast assemble` | the chapter, and where each take is in it (section 9) |
+| `build/relisten/vol03/07/` | `fullcast assemble` | short extracts to hear again (section 10) |
+| `build/audit/vol03.json` | `fullcast audit` | words said wrong across the volume (section 11) |
 
 ## 1. Chapter text (`text/<vol>/CC.txt`)
 
@@ -357,3 +360,67 @@ unknown voice names) is shown after them for volumes you have read, and written 
   main narrator takes over again, even if a heading names them.
 - Never change the text in decisions; propose text changes as review rows.
 - When unsure, give your best decision and add `uncertain`.
+
+## 9. Assembled chapters (`build/chapters/<vol>/CC.wav`, `CC.timeline.json`)
+
+`fullcast assemble <vol> [chapters]` puts each chapter together from its stored takes, once
+every take is made. The chapter is a mono 32-bit float WAV at the takes' rate. Each take, already
+trimmed (a speech tag already cut from its carrier), is brought to -22 LUFS (peaks above 0.8
+softly limited) and follows the silence the plan gives it, cut to whole samples
+(`int(rate * pause)`). No gain is applied to the chapter as a whole.
+
+`CC.timeline.json` says where each take is. It holds hashes, segment ids and numbers only,
+never text, and is the input of the music step:
+
+```json
+{
+ "format": 1,
+ "volume": "vol03",
+ "chapter": "07",
+ "rate": 48000,
+ "audio": "07.wav",
+ "samples": 316800,
+ "seconds": 6.6,
+ "takes": [
+  {"key": "4f0c…", "segment_ids": ["0001"], "pause": 0.0, "start": 0.0, "end": 2.1,
+   "start_sample": 0, "end_sample": 100800},
+  {"key": "9a2e…", "segment_ids": ["0002", "0003"], "pause": 1.0, "start": 3.1, "end": 6.6,
+   "start_sample": 148800, "end_sample": 316800}
+ ]
+}
+```
+
+- `key`: the take's cache key (`build/takes/<key>.wav`).
+- `segment_ids`: the annotation segments read in the take, in order. Neighbours of one voice
+  merged into one take share it; a long segment cut at sentence ends gives several takes with
+  the same ids, one after the other.
+- `pause`: seconds of silence before the take (0 for the first). `start`, `end`: seconds from
+  the start of the chapter, `end` excluded. `start_sample`, `end_sample`: the same in samples,
+  exact; the seconds are rounded to the microsecond.
+
+## 10. Extracts to relisten (`build/relisten/<vol>/CC/`)
+
+After each assembly, the places worth hearing again, each with one second of the chapter on
+both sides, one file per extract (`001-tag.wav`, `002-below_threshold+changed.wav`...):
+
+- `tag`: a speech tag cut from its carrier;
+- `below_threshold`: a take kept under the threshold;
+- `changed`: a take that is not the one at the same place in the previous assembly, or whose
+  pause changed (a retake): both its junctions are in the extract. The first assembly of a
+  chapter has none.
+
+Overlapping extracts are merged. `relisten.json` lists each file with its kinds, segment ids,
+start and end in the chapter. File names hold a number and the kinds only. The folder is
+emptied at each assembly.
+
+## 11. Audit of a volume (`fullcast audit <vol>`)
+
+Words said wrong across a volume, from the transcripts stored with the takes (no new
+transcription). The screen shows counts. The details go to `build/audit/<vol>.json`, or to
+`build/private/` past `read_up_to`: each line to retake with its findings, the warnings,
+counts per word and per voice, and the place of each finding in the assembled chapter when the
+chapter is assembled (`in_chapter`, seconds). A finding has a `kind` (`replaced`, `swallowed`,
+`doubtful`), the `expected` and `heard` words, Whisper's `probability` and a `weight`; a take
+whose findings weigh 2 or more is a line to retake. Respelled words (`lexicon.tsv`) heard as
+any of their forms, accents aside, are not findings. `--retake` asks a retake of every line
+found (`retakes/<vol>.json`).
