@@ -2,6 +2,7 @@
 
 import json
 
+from fullcast.assembly import relisten
 from fullcast.assembly.chapter import assemble_chapter
 from fullcast.engine import wav
 from fullcast.engine.plan import build_plan
@@ -28,17 +29,19 @@ def made(tmp_path, seconds=2.0):
 
 def index_of(audio):
     folder = audio.extracts[0].parent if audio.extracts else None
-    return json.loads((folder / "relisten.json").read_text(encoding="utf-8")) if folder else []
+    if folder is None:
+        return []
+    return json.loads((folder / "relisten.json").read_text(encoding="utf-8"))["extracts"]
 
 
 def test_a_speech_tag_is_given_with_a_margin_around_it(tmp_path):
     project, plan = made(tmp_path)
     audio = assemble_chapter(plan, project.root)
     assert [p.name for p in audio.extracts] == ["001-tag.wav"]
-    tag_take = audio.timeline.takes[3]
+    tag_take, following = audio.timeline.takes[3], audio.timeline.takes[4]
     rate, count = wav.info(audio.extracts[0])
-    # the pause before the tag, the tag, and one second on both sides
-    expected = tag_take.end_sample - tag_take.start_sample + tag_take.pause_samples + 2 * RATE
+    # the pause before the tag, the tag, the pause after it, and one second on both sides
+    expected = following.start_sample - tag_take.start_sample + tag_take.pause_samples + 2 * RATE
     assert rate == RATE and count == expected
     assert index_of(audio)[0]["segment_ids"] == ["0004"]
 
@@ -51,14 +54,17 @@ def test_a_take_kept_under_the_threshold_is_given_alone(tmp_path):
     assert names == ["001-below_threshold.wav", "002-tag.wav"]
 
 
-def test_the_first_assembly_has_no_changed_places(tmp_path):
+def test_the_first_assembly_has_no_changed_places_and_is_listened_to_whole(tmp_path):
     project, plan = made(tmp_path)
     audio = assemble_chapter(plan, project.root)
     assert all("changed" not in p.name for p in audio.extracts)
+    assert audio.relisten.whole
+    data = json.loads((audio.extracts[0].parent / "relisten.json").read_text("utf-8"))
+    assert data["whole_chapter"] is True
 
 
 def test_after_a_retake_only_the_new_take_and_its_junctions_are_given(tmp_path):
-    project, plan = made(tmp_path)
+    project, plan = made(tmp_path, seconds=3.0)
     assemble_chapter(plan, project.root)
     request_retake(project, "vol01", "01", "0002")
     again = build_plan(project, "vol01", "01")
@@ -69,8 +75,9 @@ def test_after_a_retake_only_the_new_take_and_its_junctions_are_given(tmp_path):
     take = audio.timeline.takes[1]
     entry = index_of(audio)[0]
     assert entry["segment_ids"] == ["0002"]
-    # both junctions of the new take are in the extract
-    assert entry["start"] < take.start - take.pause and entry["end"] > take.end
+    # both junctions of the new take are in the extract, with the start of the next take
+    following = audio.timeline.takes[2]
+    assert entry["start"] < take.start - take.pause and entry["end"] > following.start
 
 
 def test_overlapping_extracts_are_one_file_and_old_extracts_are_removed(tmp_path):
@@ -91,3 +98,100 @@ def test_extract_names_say_nothing_of_the_story(tmp_path):
     for take in plan:
         assert take.text not in body and take.voice not in body
         assert all(take.voice not in p.name for p in audio.extracts)
+
+
+def test_a_pause_changed_before_a_take_is_given_again(tmp_path):
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    longer = narr("0005", 3, SEGMENTS[4].text, pause_before=2.5)
+    again = plan_of(project, *SEGMENTS[:4], longer, SEGMENTS[5])
+    assert [t.key for t in again] == [t.key for t in plan]  # the same takes
+    audio = assemble_chapter(again, project.root)
+    # the tag's extract reaches the take after it: one extract for both
+    assert [p.name for p in audio.extracts] == ["001-tag+changed.wav"]
+    assert index_of(audio)[0]["segment_ids"] == ["0004", "0005"]
+
+
+MANY = tuple(narr(f"{i:04d}", i, f"Line number {i} of the long chapter.") for i in range(1, 13))
+
+
+def test_neighbouring_flagged_takes_give_several_extracts_each_under_the_cap(tmp_path):
+    # merged without limit, a chapter where everything is flagged was one extract of 1 GB
+    project = english_work(tmp_path)
+    plan = plan_of(project, *MANY)
+    for take in plan:
+        store(project.root, take.key, tone(4.0), score=0.5)
+    audio = assemble_chapter(plan, project.root)
+    assert len(audio.extracts) > 1
+    cap = relisten.MAX_EXTRACT_SECONDS * RATE
+    assert all(wav.info(p)[1] <= cap for p in audio.extracts)
+    covered = {i for e in index_of(audio) for i in e["segment_ids"]}
+    assert covered == {f"{i:04d}" for i in range(1, 13)}
+
+
+def test_a_chapter_where_everything_changed_is_listened_to_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(relisten, "CHANGED_LIMIT", 3)
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    for take in plan:  # every take made again: new audio under the same keys
+        store(project.root, take.key, tone(3.0, 0.2))
+    audio = assemble_chapter(plan, project.root)
+    assert audio.relisten.whole
+    assert [p.name for p in audio.extracts] == ["001-tag.wav"]  # tags are still offered
+
+
+def test_extracts_are_copied_block_by_block(tmp_path, monkeypatch):
+    project, plan = made(tmp_path)
+    store(project.root, plan.takes[0].key, tone(2.0), score=0.5)
+    assembled = _assembled_without_extracts(project, plan)
+    monkeypatch.setattr(wav, "BLOCK", 1000)
+    sizes = []
+    real = wav.WavWriter.write
+    monkeypatch.setattr(wav.WavWriter, "write",
+                        lambda self, s: sizes.append(len(s)) or real(self, s))  # fmt: skip
+    result = relisten.write_extracts(plan, *assembled)
+    assert len(result.paths) == 2 and sizes and max(sizes) <= 1000
+
+
+def _assembled_without_extracts(project, plan):
+    from fullcast.assembly.chapter import read_take_states
+
+    audio = assemble_chapter(plan, project.root, relisten=False)
+    states = read_take_states(plan, project.root)
+    return audio.timeline, audio.path, states, relisten.folder_for(project.root, plan)
+
+
+def test_changes_made_without_extracts_are_offered_at_the_next_assembly(tmp_path):
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    request_retake(project, "vol01", "01", "0002")
+    first = build_plan(project, "vol01", "01")
+    store(project.root, first.takes[1].key, tone(2.5))
+    quiet = assemble_chapter(first, project.root, relisten=False)
+    folder = relisten.folder_for(project.root, first)
+    # the extracts of the assembly before are not left as if current
+    assert quiet.extracts == () and not list(folder.glob("*.wav"))
+    assert not (folder / "relisten.json").exists()
+    request_retake(project, "vol01", "01", "0006")
+    second = build_plan(project, "vol01", "01")
+    store(project.root, second.takes[5].key, tone(2.5))
+    audio = assemble_chapter(second, project.root)
+    changed = [e["segment_ids"] for e in index_of(audio) if "changed" in e["kinds"]]
+    assert changed == [["0002"], ["0006"]]
+
+
+def test_a_removed_take_flags_the_junction_it_leaves(tmp_path):
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    shorter = plan_of(project, *SEGMENTS[:1], *SEGMENTS[2:])
+    audio = assemble_chapter(shorter, project.root)
+    changed = [e["segment_ids"] for e in index_of(audio) if "changed" in e["kinds"]]
+    assert changed == [["0003"]] or changed == [["0003", "0004"]]
+
+
+def test_a_take_made_again_under_the_same_key_is_changed(tmp_path):
+    project, plan = made(tmp_path, seconds=3.0)
+    assemble_chapter(plan, project.root)
+    store(project.root, plan.takes[1].key, tone(3.0, 0.3))
+    audio = assemble_chapter(plan, project.root)
+    assert [e["segment_ids"] for e in index_of(audio) if "changed" in e["kinds"]] == [["0002"]]
