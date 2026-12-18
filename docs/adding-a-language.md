@@ -1,0 +1,127 @@
+# Languages: what works with no module, and how to add one
+
+The voice engine speaks 30 languages. `fullcast` takes a book in any of them from the EPUB to
+the m4b without writing code: you set `language` under `[project]` in `project.toml` to its
+ISO 639-1 code (`en`, `ja`, `ru`...). A code outside the list is refused with the list. The
+codes are those of `LANGUAGES` in `src/fullcast/languages/registry.py`.
+
+Every language gets the **common base** (`src/fullcast/languages/base.py`). A **language
+module** adds rules learned by listening to that language. Only French has one so far
+(`src/fullcast/languages/fr.py`).
+
+## 1. The common base: what every language gets
+
+| What | How |
+|---|---|
+| comparing what Whisper heard with the text | casefolded and Unicode-normalised tokens on every letter, mark and digit of any script; marks stay with their letter (without them Hindi or Thai lose their vowels); digits of any script become ASCII digits; Arabic and Hebrew optional vowel marks are dropped (Whisper never writes them) |
+| words or characters | one token per word, or one per character in scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) and one per syllable block in Korean (Whisper spaces Korean its own way) |
+| the language heard | the project's language is given to Whisper; a take heard as another language, by more than 0.05 of probability and on a line of 3 tokens or more, is refused (`wrong_language`); close neighbours that Whisper confuses (Russian and Ukrainian, Hindi and Urdu...) are not counted against each other |
+| length of one take | about 10 s of speech: 220 characters for alphabetic scripts (measured for French, reused unmeasured for the others); for the others an estimate of the same duration (160 for Arabic, Hebrew and the Brahmic scripts, 90 for Korean, 80 for Japanese, 55 for Chinese) |
+| sentence ends and quotes | the end marks of each script (`。`, `！`, `؟`, `।`, `။`, `។`...), CJK marks ending a sentence with no space after them; quotes of each script (`«»`, `“”`, `„“`, `「」`, `『』`) and their direction per language (German, Danish, Russian, Swedish, Finnish); a sentence does not end before a lowercase letter |
+| text sent to the engine | quotes made straight; a leading dialogue dash, decorations (stars, notes, a trailing tilde) and dangling punctuation removed; a final full stop of the script added when the line has none; Spanish and Portuguese speech tags between em dashes kept out of the voice |
+| syllables (minimum and maximum duration of a take) | a rough count per script: vowel groups in alphabets, one per Han character, kana or Hangul block, per consonant in Brahmic scripts |
+| sections of the EPUB left out | whole titles of front and back matter (`Contents`, `Copyright`, `About the author`...), in English for every book and in the book's language where the words are known |
+
+Some settings are plain data in `registry.py`, outside any module: the script family of each
+language (`_FAMILY`, which gives the length of a take), the languages written without spaces
+(`_UNSPACED`), the full stop of the script (`_FULL_STOP`), the section titles to leave out
+(`_SKIP_TITLES`), the direction of quotes (`_QUOTES`) and the word read for a range between two
+numbers, `10~20` (`_RANGE_WORD`). A missing section title or range word is a one-line change
+there, with a test.
+
+### What is skipped without a module
+
+| Without | What happens |
+|---|---|
+| dialogue tag rules (`Language.speech_tags`) | the attribution checks of `fullcast check` are skipped, and the report says so ([checks](checks.md)) |
+| elision rules (`Language.elision_rules`) | the lexicon check of elisions is skipped, and the report says so |
+| audit words (`Language.audit_words`) | `fullcast audit`: digits heard for number words are warnings that never weigh, no homophones are admitted, no interjection is forgiven in front of a line ([formats](formats.md), section 11) |
+| tags inside a quote (`Language.quote_tags`) | the draft uses the generic dash rules to find speech tags set inside a quote |
+| rules learned by ear | none: onomatopoeia, stutters and punctuation are sent as written |
+
+The annotating agents follow the general rules of the [annotation guide](annotation-guide.md);
+its section 9 holds the rules of each language that has some.
+
+## 2. The guard: a run that cannot work stops
+
+The thresholds of the quality checks were tuned on French only. So that a language they do
+not suit costs minutes and not a night of GPU, `fullcast generate` (and `produce`) stops a
+run (`SafetyStop` in `src/fullcast/quality/verdict.py`):
+
+- when more than 30 of the last 50 counted lines failed, at any point of the run (60 %; on
+  French volumes the worst run of 50 lines held 20 failures);
+- or when one voice failed 8 of its first 10 counted lines (a bad reference is the most
+  common cause; the worst seen on French was 6).
+
+A line fails when its kept take is still refused after all its seeds. Not counted: lines of
+fewer than 3 tokens (interjections, which Whisper hears poorly; in a script written without
+spaces a token is a character, so 3 characters), speech tags, and takes that cannot be judged.
+The message gives the refusal codes behind the stop (`wrong_language`, `text_mismatch`...);
+the voice is in the error's details, never in the message, for the spoiler boundary. These
+numbers were set from the logs of an earlier tool on French volumes.
+
+## 3. Announced limits
+
+- **References in the book's language.** The engine continues its reference: a reference in
+  another language gives the timbre only, and the acting is weak.
+- **"Works" means the chain goes to the end** with takes that Whisper understands. The
+  quality of the acting has been judged by ear for French only.
+- **Lao, Burmese and Khmer: words not judged.** Whisper transcribes them too poorly; their
+  takes are noted `cannot_judge`, are not refused on their words and do not count for the
+  guard. Only the other checks (length, silence, sound) apply.
+- **Take lengths outside alphabetic scripts are estimates**, not measurements: a take that
+  drifts at its end in such a language calls for a shorter length (`CHARS_PER_SECOND` in
+  `base.py`).
+- **What has been tried, as of December 2026:** French text on the engine. This is how far
+  the trials went, not a limit of the tool: short passages in English and Japanese, with no
+  module, are the next trials planned, and this page will say how they went.
+
+## 4. Writing a language module
+
+A module is a subclass of `Language` that overrides only what its language needs, and one
+line in `registry.py` that builds it for its code. There is no discovery of modules: the 30
+codes are fixed by the engine.
+
+1. Create `src/fullcast/languages/<code>.py` with a frozen dataclass subclass of `Language`
+   (see `French` at the end of `fr.py`).
+2. Override the hooks you need:
+
+   | Member | What it changes |
+   |---|---|
+   | `Language._before_quotes` | the line before its quotes are converted: onomatopoeia, stutters (French rewrites `T-tu` as `Tu… tu`) |
+   | `Language._after_spacing` | punctuation, once the spaces before it are removed (French doubles a lone `?` so that the question rises) |
+   | `Language._after_leading` | the start of the line, once dangling punctuation is removed |
+   | `Language._needs_final_stop` | which marks end a line without a full stop being added |
+   | `Language.syllables` | the syllable count, when the script's rough count is not enough |
+   | `Language.quote_tags` | speech tags set inside a quote, for the draft |
+   | `Language.speech_tags` | a `SpeechTagRules` (`parse`, `agreements`, `strip_article`, `is_relative`) for the attribution checks |
+   | `Language.elision_rules` | an `ElisionRules` (`fault`) for the lexicon checks |
+   | `Language.audit_words` | an `AuditWords` (number words, homophones, interjections) for the audit |
+
+   `Language.prepare` calls the three underscored hooks in that order; leave `prepare` itself
+   alone. A rewrite must keep a line sayable: a line left with no letters is skipped, never
+   sent.
+3. In `registry.py`, make `_build` return your class for your code, as it does for French
+   (`French(**settings) if code == "fr" else Language(**settings)`).
+4. Next to each rule, write why it exists: what the model said wrong before it.
+
+**Only rules heard.** A rule enters a module when listening showed the model saying something
+wrong and the rule fixed it, on more than one line. A rule for one book, one name or one
+character belongs to that work's `lexicon.tsv` or `listening.md`, not to the language.
+
+## 5. Testing it
+
+Tests run without a GPU (`uv run pytest`):
+
+- `tests/languages/test_language_base.py` holds one invented sentence per language in its
+  own script (`OWN_SCRIPT`) and checks the base on all 30: add yours there if the language has
+  a new script or a new mark.
+- Write `tests/languages/test_<language>.py` with **one test per rule**, named after what the
+  model did wrong (`test_hum_alone_at_the_start_is_thinking_and_becomes_hmm`), on invented
+  sentences only, never a book's text. Test that the rule leaves alone what it must not
+  touch (French: `peut-être` is not a stutter).
+- If the module gives `speech_tags`, `elision_rules` or `audit_words`, test each like
+  `tests/languages/test_french_tags.py`.
+- Then try it for real on a short passage: `fullcast plan` counts the takes without a GPU,
+  `fullcast generate` makes them and `fullcast audit` lists the words Whisper heard wrong.
+  Listen before you trust it.

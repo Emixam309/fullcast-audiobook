@@ -3,8 +3,8 @@ without a LoRA, check them with Whisper and print a JSON report.
 
 Runs inside the engine image, for example:
 
-    docker run --rm --gpus all -v fullcast-models:/models -v "$PWD/data:/data" fullcast-engine \\
-        python /opt/fullcast/smoke_test.py --reference /data/ref.wav \\
+    docker run --rm --gpus all -v fullcast-models:/models -v "$PWD/data:/data" \\
+        fullcast-engine:dev python /opt/fullcast/smoke_test.py --reference /data/ref.wav \\
         --transcript-file /data/ref.txt --lora /data/lora --output-dir /data/out
 
 Exit status: 0 when every generated sentence is transcribed close enough to its text, 1 otherwise.

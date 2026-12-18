@@ -229,7 +229,8 @@ in the worker) and waits for the GPU like any other job.
    sentences between two such points that last at most 20 s, the one nearest above 8 s
    (about 8 s is wanted; earliest on a tie), else the longest one; when every run is
    longer than 20 s, the shortest. With them, the longest run inside the window. The cut falls 0.10 s after the last word (or half way
-   to the next one), with a 40 ms fade out; a start after a pause gets a 15 ms fade in.
+   to the next one), with a 40 ms fade out; a start after a pause falls half way into it (at
+   most 0.15 s before the word) and gets a 15 ms fade in.
 4. The cut file is transcribed again: Whisper's text of it is its transcript (`.txt` next
    to it), so the text always matches the audio. Its checks are stored next to it
    (`<name>.check.json`, with the file's hash).
@@ -319,7 +320,8 @@ Writes one folder per voice the volume needs (default `build/audition/<vol>/`), 
 each reference key its lines use:
 
 - `<key>.reference.wav`: the reference as the engine hears it (one channel, loudness evened
-  out, 0.4 s of silence after it);
+  out to -22 LUFS, peaks above 0.8 rounded by a soft limiter, 0.4 s of silence after it),
+  or the original file when the worker has not prepared it, which `listen.txt` says;
 - `<key>.example.wav`: one real line of the volume read with it. Of the voice's lines with
   that reference, the first is skipped and the one of middle length among the others is
   taken (a speech tag read behind its carrier only when there is nothing else).
