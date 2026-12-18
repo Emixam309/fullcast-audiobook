@@ -226,6 +226,16 @@ def test_produce_volume_resumes_from_what_exists():
     ):
         assert needed in text, needed
     assert re.search(r"never (start again|delete)", text)
+    # a lock left by a killed run is cleared by produce itself: no pid to check by hand
+    assert re.search(r"`build/produce/<vol>\.lock`[^.]*cleared by `produce` itself", text)
+    assert not re.search(r"remove (that|this) (one )?file|check the pid", text, re.I)
+
+
+def test_produce_doc_has_no_lock_to_remove_by_hand():
+    text = flat((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"))
+    assert "remove it by hand" not in text
+    assert re.search(r"killed[^.]*cleared", text)
+    assert re.search(r"another machine", text)
 
 
 # --- cast-voices ------------------------------------------------------------------------------
