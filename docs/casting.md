@@ -317,7 +317,7 @@ A timbre-only voice is cut on silence alone (no sentence rule, no transcript wri
 ### `fullcast audition <vol> [--all] [--voices A,B] [--out DIR]`
 
 Writes one folder per voice the volume needs (default `build/audition/<vol>/`), holding for
-each reference key its lines use:
+each reference key of the voice:
 
 - `<key>.reference.wav`: the reference as the engine hears it (one channel, loudness evened
   out to -22 LUFS, peaks above 0.8 rounded by a soft limiter, 0.4 s of silence after it),
@@ -326,10 +326,20 @@ each reference key its lines use:
   that reference, the first is skipped and the one of middle length among the others is
   taken (a speech tag read behind its carrier only when there is nothing else).
 
+Every reference gets an example, also one that no line of the volume uses (no line of its
+emotion, none sent to it by a fallback): it then reads one of the voice's real lines of
+another emotion, the line that a fallback written in `cast.json` would send to it first,
+else the longest of 3 words or more that fits in one take. `listen.txt` says so under the
+file, for example `no line of Lina is annotated calm in this volume: this example is a line
+annotated joy, read with this reference; chosen as the longest line of this voice within
+one take, of 3 words or more`. This is an audition example only: the lines of that other
+emotion are still listed as missing, and `fullcast check` and `fullcast generate` still
+refuse them until a reference or a fallback is written.
+
 One file per reference and per example: never one long file with announcements. The
-examples are the volume's own takes, made like `fullcast generate` makes them and kept in
-the take cache: generating the volume later reuses them. The whole audition runs in one
-worker session.
+examples read with the reference their line uses are the volume's own takes, made like
+`fullcast generate` makes them and kept in the take cache: generating the volume later
+reuses them. The whole audition runs in one worker session.
 
 By default only the voices not approved yet are heard; `--all` hears every voice of the
 volume, `--voices` the ones named. Lines that cannot be cast (no reference for an emotion,

@@ -1,9 +1,9 @@
 """``fullcast audition <vol>``: hear the voices of a volume before it is generated.
 
-One folder per voice, and in it, for each reference the volume's lines of that voice use:
-the reference as the engine hears it (``<key>.reference.wav``: mono, loudness evened out,
-silence added) and one real line of the volume read with it (``<key>.example.wav``). One
-file per reference and per example, never one long file with announcements.
+One folder per voice, and in it, for each reference of that voice: the reference as the
+engine hears it (``<key>.reference.wav``: mono, loudness evened out, silence added) and one
+real line of the volume read with it (``<key>.example.wav``). One file per reference and per
+example, never one long file with announcements.
 
 The example is a line of the volume's own plan: the take the book will use, made by the
 same path as ``fullcast generate`` (``engine.generate.make_takes``) and kept in the take
@@ -11,9 +11,15 @@ cache, so generating the volume later reuses it. Of the lines of a voice and a r
 the first is skipped (often a short call) and the one of middle length among the others is
 taken; a speech tag read with its carrier is taken only when there is nothing else.
 
+A reference that no line of the volume uses (no line of its emotion, none sent to it by a
+fallback) reads one of the voice's real lines of another emotion: the line a fallback
+written in cast.json would send to it first, else the longest within the usual length (3
+words or more, one take at most). ``listen.txt`` says the line is annotated with another
+emotion and why it was chosen. That take is the audition's only: no plan reads a line so.
+
 Only voices not approved yet, by default (``--all``, ``--voices``). Lines that cannot be cast
 (no reference for an emotion, a missing file) are left out and listed with what to do; no
-fallback is ever chosen here. Past ``read_up_to`` folder and file names are anonymous
+fallback is ever chosen for them. Past ``read_up_to`` folder and file names are anonymous
 (``voice-01/ref-01.example.wav``); names, lines and the approve commands go to
 ``build/private/``.
 """
@@ -60,6 +66,10 @@ class Example:
     lines: int  # lines of this voice read with this key in the volume
     families: list[str]
     fallback: bool
+    # set when no line of the voice has this key: the emotion the line read is annotated
+    # with (``borrowed``), and why that line was chosen (``why``)
+    borrowed: str | None = None
+    why: str = ""
 
 
 @dataclass
@@ -214,7 +224,97 @@ def plan_audition(
             )
         )  # fmt: skip
     every_take = [t for plan in plans for t in plan.takes]
+    for name in chosen:
+        found = real.entry(name)
+        for key in sorted(found[1].refs) if found else ():
+            if (name, key) in groups:
+                continue
+            example = _borrowed(name, key, annotations, requested, context, listening)
+            if example is not None:
+                examples.append(example)
+                every_take.append(example.take)
+    examples.sort(key=lambda e: (chosen.index(e.voice), e.key))
     return AuditionPlan(chosen, examples, missing, every_take)
+
+
+def _within_bounds(text: str, language: Any) -> bool:
+    """The usual length of a line: enough words to be judged, one take at most."""
+    from fullcast.quality.text_check import LANGUAGE_MIN_WORDS
+
+    words = len(language.tokens(text))
+    return words >= LANGUAGE_MIN_WORDS and len(text.strip()) <= language.max_chunk_chars
+
+
+def _borrowed(
+    name: str,
+    key: str,
+    annotations: list[Any],
+    requested: dict[tuple[str, str], str],
+    context: Any,
+    listening: Cast,
+) -> Example | None:
+    """The example of a reference no line of ``name`` uses: one of the voice's real lines
+    of another emotion read with it. The line a written fallback would send to this
+    reference first, else the longest within the usual length (``_within_bounds``), else
+    the nearest to it. An audition example only: nothing else reads a line this way."""
+    from fullcast.casting.resolve import candidates
+    from fullcast.engine.plan import plan_chapter
+    from fullcast.quality.text_check import LANGUAGE_MIN_WORDS
+
+    language = context.language
+    voice = listening.entry(name)[1]  # type: ignore[index]
+    pool: list[tuple[int, Any, Segment, str]] = []  # (fallback rank, annotation, segment, why)
+    for annotation in annotations:
+        for segment in annotation.segments:
+            if requested.get((annotation.chapter, segment.id)) != name:
+                continue
+            if segment.kind in ("break", "silent") or segment.ignore or not segment.family:
+                continue
+            keys = candidates(segment, listening.nuances)
+            sent = [k for k in keys if voice.fallbacks.get(k) == key]
+            why = (f"chosen because the fallback written in cast.json for {sent[0]} sends it "
+                   "to this reference" if sent else "")  # fmt: skip
+            rank = keys.index(sent[0]) if sent else len(keys) + 1
+            pool.append((rank, annotation, segment, why))
+    if not pool:
+        return None
+    best_rank = min(p[0] for p in pool)
+    pool = [p for p in pool if p[0] == best_rank]
+    least = f"{LANGUAGE_MIN_WORDS} words or more"
+    length = {
+        0: f"chosen as the longest line of this voice within one take, of {least}",
+        1: "chosen as the shortest line of this voice (none fits in one take)",
+        2: f"chosen as the longest line of this voice (none has {least})",
+    }
+
+    def order(item: tuple[int, Any, Segment, str]) -> tuple[int, int]:
+        text = item[2].text.strip()
+        if _within_bounds(text, language):
+            return (0, -len(text))  # the longest within bounds
+        if len(text) > language.max_chunk_chars:
+            return (1, len(text))  # else the shortest over one take
+        return (2, -len(text))  # else the longest under the words needed
+
+    for item in sorted(pool, key=order):
+        _rank, annotation, segment, why = item
+        why = why or length[order(item)[0]]
+        forced = dataclasses.replace(segment, ref=key)
+        if not _castable(forced, listening):
+            return None  # the reference itself cannot be read: listed among the needs
+        one = dataclasses.replace(annotation, segments=(forced,))
+        try:
+            takes = plan_chapter(one, context, merge=False).takes
+        except FullcastError:
+            continue
+        if not takes:
+            continue
+        take = takes[0]
+        return Example(
+            voice=name, key=key, take=take, line=f"{annotation.chapter}/{segment.id}",
+            text=take.original, lines=0, families=[segment.family], fallback=False,
+            borrowed=segment.family, why=why,
+        )  # fmt: skip
+    return None
 
 
 def _labels_path(project: Any, volume: str) -> Path:
@@ -391,6 +491,12 @@ def listing_lines(result: AuditionResult, folders: dict[str, str]) -> list[str]:
             f"{example.lines} line(s), {', '.join(example.families)} | {example.line}: "
             f"{example.text}"
         )
+        if example.borrowed is not None:
+            lines.append(
+                f"    no line of {example.voice} is annotated {example.key} in this volume: "
+                f"this example is a line annotated {example.borrowed}, read with this "
+                f"reference; {example.why}"
+            )
     for need in result.missing:
         what = f"{need.kind} {need.voice or '-'}" + (f" [{need.key}]" if need.key else "")
         todo = need.hint or "add a reference (fullcast cast add) or write a fallback in cast.json"
