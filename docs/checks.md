@@ -49,9 +49,12 @@ A character's gender is `gender` in `characters.json` (`m`, `f`) if given; `any`
 character in disguise out of these checks. Otherwise it is learned from the pronoun tags after
 the character's lines, in every volume of the project: at least 3 tags, 80 % of them one way.
 
-A verb of perception set like a tag (*entendis-je*, "I heard") is not a tag: the words
-are someone else's; nor is an inverted verb that is not speech (*sembla-t-il*, *paraît-il*,
-*fallait-il*, "it seemed"). These checks need the dialogue tag rules of the language. French has them; for any other
+For these checks, a verb of perception set like a tag (*entendis-je*, "I heard") does not
+name the speaker: the words are someone else's, heard by the teller. Nor does an inverted verb
+that is not speech (*sembla-t-il*, *paraît-il*, *fallait-il*, "it seemed"). Nothing is checked
+against such a piece, even when it carries the `tag` mark (see the
+[annotation guide](annotation-guide.md), section 5). These checks need the dialogue tag rules
+of the language. French has them; for any other
 language they are skipped and the report says so (`note: attribution checks: language en
 has no speech tag rules`).
 
