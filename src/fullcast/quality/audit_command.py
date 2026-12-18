@@ -4,6 +4,9 @@ The screen shows counts only. The details (each line to retake with its words, t
 counts per word and per voice, the place of each in the assembled chapter when there is one)
 go to ``build/audit/<vol>.json``, or to ``build/private/`` past ``read_up_to``.
 ``--retake`` asks a retake of every line found (``retakes/<vol>.json``).
+
+Exit code 0 when every take of the volume was audited; 1 when takes are not made (the audit
+is incomplete: what was audited is still reported and written).
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +105,13 @@ def _run(args: argparse.Namespace) -> int:
         asked = ask_retakes(project, report)
         where = spoilers.public_path(project, Retakes.path_for(project, args.volume))
         print(f"{asked} retake(s) asked in {where}")
+    if report.not_made:
+        print(
+            f"error: {report.not_made} take(s) not made: the audit is incomplete; "
+            "run fullcast generate, then audit again",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

@@ -145,6 +145,26 @@ class ElisionRules:
 
 
 @dataclass(frozen=True)
+class AuditWords:
+    """What the volume audit (``quality.audit``) must know of a language's words.
+
+    - ``number_words``: numbers written in words; a span starting with one and heard as
+      digits is the same number, not a word said wrong.
+    - ``homophones``: groups of words (as tokens joined by spaces) said alike; one heard for
+      another of its group is Whisper's spelling.
+    """
+
+    number_words: frozenset[str]
+    homophones: tuple[frozenset[str], ...] = ()
+
+    def is_number(self, tokens: list[str]) -> bool:
+        return bool(tokens) and tokens[0] in self.number_words
+
+    def same_sound(self, said: str, heard: str) -> bool:
+        return any(said in group and heard in group for group in self.homophones)
+
+
+@dataclass(frozen=True)
 class Language:
     """Text rules of one language. Get one with ``fullcast.languages.get_language(code)``.
 
@@ -182,6 +202,12 @@ class Language:
     @property
     def elision_rules(self) -> ElisionRules | None:
         """Elision rules for the lexicon checks; None: that check is skipped."""
+        return None
+
+    @property
+    def audit_words(self) -> AuditWords | None:
+        """Number words and homophones for the volume audit; None: digits heard for words
+        are warnings that do not weigh, and no homophones are admitted."""
         return None
 
     @property

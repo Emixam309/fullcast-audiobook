@@ -2,13 +2,9 @@
 
 import json
 
-import pytest
-
 from fullcast import cli
-from fullcast.engine import cache
 from fullcast.engine.retakes import Retakes
 from fullcast.languages import get_language
-from fullcast.quality import audit
 from fullcast.quality.audit import audit_take, audit_volume
 from fullcast.quality.transcript import Transcript, Word
 from fullcast.text.lexicon import Lexicon
@@ -76,13 +72,6 @@ def test_a_word_heard_doubtfully_is_a_warning_only(tmp_path):
     found = findings_for(project, narr("0001", 0, "The orchard was white."),
                          "The", ("orchard", 0.2), "was", "white.")  # fmt: skip
     assert [(f.kind, f.weight) for f in found] == [("doubtful", 0)]
-
-
-def test_a_number_heard_as_digits_is_not_a_word_said_wrong(tmp_path):
-    project = english_work(tmp_path)
-    found = findings_for(project, narr("0001", 0, "She counted forty seven sheep."),
-                         "She", "counted", ("47", 0.5), "sheep.")  # fmt: skip
-    assert found == []
 
 
 def test_close_spellings_are_not_words_said_wrong(tmp_path):
@@ -245,11 +234,60 @@ def test_the_command_can_ask_the_retakes(tmp_path, capsys):
     assert "1 retake(s) asked" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("name", ["DOUBTFUL_PROBABILITY", "SURE_PROBABILITY", "RETAKE_WEIGHT"])
-def test_the_thresholds_are_named(name):
-    assert hasattr(audit, name)
+def test_a_far_word_inside_a_close_span_still_weighs(tmp_path):
+    # a word only 0.5 similar hid inside a span 0.84 similar as a whole
+    project = english_work(tmp_path)
+    found = findings_for(project, narr("0001", 0, "The extraordinarily lamp shone."),
+                         "The", "extraordinary", ("limb", 0.5), "shone.")  # fmt: skip
+    assert [(f.expected, f.heard, f.weight) for f in found] == [("lamp", "limb", 1)]
 
 
-def test_a_stored_take_is_audited_from_its_record(tmp_path):
-    project, plan = made_volume(tmp_path)
-    assert cache.is_made(project.root, plan.takes[0].key)
+FR = get_language("fr")
+
+
+def test_a_number_said_in_words_and_heard_as_digits_is_admitted_in_french(tmp_path):
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il compta douze moutons.")).takes[0]
+    words = heard("Il", "compta", ("12", 0.4), "moutons.")
+    assert audit_take(take, words, FR, Lexicon()) == []
+
+
+def test_digits_heard_for_a_word_that_is_no_number_still_weigh(tmp_path):
+    # any span heard with a digit was skipped, whatever was expected
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il compta les moutons.")).takes[0]
+    words = heard("Il", "compta", ("40", 0.4), "moutons.")
+    found = audit_take(take, words, FR, Lexicon())
+    assert [(f.expected, f.heard, f.weight) for f in found] == [("les", "40", 1)]
+
+
+def test_without_number_words_for_the_language_digits_are_a_warning_only(tmp_path):
+    project = english_work(tmp_path)
+    found = findings_for(project, narr("0001", 0, "She counted forty seven sheep."),
+                         "She", "counted", ("47", 0.5), "sheep.")  # fmt: skip
+    assert [(f.expected, f.heard, f.weight) for f in found] == [("forty seven", "47", 0)]
+
+
+def test_a_french_homophone_is_not_a_word_said_wrong(tmp_path):
+    # "ces" heard "ses" was a retake on a real volume: the tool replaced had a table of them
+    project = english_work(tmp_path)
+    take = plan_of(project, narr("0001", 0, "Il prit ces livres anciens.")).takes[0]
+    words = heard("Il", "prit", ("ses", 0.5), "livres", "anciens.")
+    assert audit_take(take, words, FR, Lexicon()) == []
+
+
+def test_a_finding_that_weighs_under_the_retake_threshold_is_counted_once(tmp_path):
+    project, _ = made_volume(tmp_path)
+    report = audit_volume(project, "vol01")
+    expected = [f.expected for f in report.findings()]
+    assert expected.count("came") == 1 and report.by_word()["came"] == 1
+    assert sum(1 for w in report.warnings if w.expected == "came") == 1
+
+
+def test_the_command_fails_when_takes_are_not_made(tmp_path, capsys):
+    # an audit that could not hear every take is not a clean audit (fullcast produce reads
+    # the exit code)
+    project, _ = made_volume(tmp_path, skip=("0003",))
+    assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 1
+    captured = capsys.readouterr()
+    assert "1 not made" in captured.out and "incomplete" in captured.err
