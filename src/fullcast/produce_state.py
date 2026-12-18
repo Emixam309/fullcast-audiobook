@@ -70,15 +70,22 @@ class State:
     def forget(self, step: str) -> None:
         self.steps.pop(step, None)
 
-    def record(self, step: str, fingerprint: str | None, seconds: float | None) -> None:
+    def record(
+        self, step: str, fingerprint: str | None, seconds: float | None, waited: float = 0.0
+    ) -> None:
+        """``seconds``: the step's working time; ``waited``: its wait for the GPU lock, a
+        pause or a game, kept apart. None keeps the times recorded before."""
         if fingerprint is None:
             self.steps.pop(step, None)
             return
         entry: dict[str, Any] = {"fingerprint": fingerprint}
         if seconds is not None:
             entry["seconds"] = round(seconds, 1)
-        elif "seconds" in self.steps.get(step, {}):
-            entry["seconds"] = self.steps[step]["seconds"]
+            entry["waited_seconds"] = round(waited, 1)
+        else:
+            for name in ("seconds", "waited_seconds"):
+                if name in self.steps.get(step, {}):
+                    entry[name] = self.steps[step][name]
         self.steps[step] = entry
 
     def chapter(self, chapter: str) -> dict[str, Any]:
