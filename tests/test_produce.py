@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from check_builder import Chapter, clean_chapter, french_project
+from check_builder import clean_chapter, french_project
 from fullcast import cli, produce
 from fullcast.assembly import m4b
 from fullcast.engine import cache
@@ -305,12 +305,78 @@ def test_dry_run_counts_and_starts_nothing(work, engine):
     assert "nothing would run" in "\n".join(lines)
 
 
-def test_dry_run_estimates_the_time_from_earlier_generations(work, engine):
-    run(work, engine, until="generate")
-    Chapter().narration("Chapitre trois").narration("Il pleuvait.").write(work, "vol01", "03")
+def write_events(work, *events):
+    path = work.events_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        for event in events:
+            handle.write(json.dumps({"ts": "2026-12-18T19:00:00.000+00:00", **event}) + "\n")
+
+
+def estimate(lines):
+    return [line for line in lines if "of generation" in line or "no comparable" in line]
+
+
+def test_dry_run_estimate_ignores_an_audition_of_two_takes(work, engine):
+    # the trial's history before its first produce: three short setup sessions, then an
+    # audition of 2 takes whose 392.9 s count 330 s of waiting for the GPU and the engine
+    # start; at 4.8 s of audio in 392.9 s, 2.1 min of audio was announced as 172 min
+    setup = [{"kind": k, "volume": "vol00"} for k in ("session_start", "worker_start",
+             "worker_ready", "gpu_acquired", "session_end")] * 3  # fmt: skip
+    write_events(
+        work, *setup,
+        {"kind": "generate_start", "volume": "vol01", "takes": 2},
+        {"kind": "session_start", "volume": "vol01"},
+        {"kind": "gpu_wait", "volume": "vol01"},
+        {"kind": "gpu_acquired", "volume": "vol01"},
+        {"kind": "worker_start", "volume": "vol01", "max_sequences": 6},
+        {"kind": "worker_ready", "volume": "vol01", "seconds": 0.5},
+        {"kind": "take_kept", "volume": "vol01", "attempts": 1, "score": 1.0, "accepted": True},
+        {"kind": "take_kept", "volume": "vol01", "attempts": 1, "score": 1.0, "accepted": True},
+        {"kind": "session_end", "volume": "vol01", "stopped": False},
+        {"kind": "generate_end", "volume": "vol01", "made": 2, "errors": 0, "seconds": 392.9,
+         "audio_seconds": 4.8},
+    )  # fmt: skip
     lines = []
     run(work, engine, lines, dry_run=True)
-    assert "about" in "\n".join(lines) and "of generation" in "\n".join(lines)
+    (said,) = estimate(lines)
+    # no precise figure from a history that is not comparable: a stated range instead
+    assert "no comparable earlier generation" in said and "between" in said
+    assert "s of audio per second" in said and "engine start" in said
+    assert "at the speed of earlier runs" not in "\n".join(lines)
+
+
+def test_an_audition_of_the_new_format_is_not_comparable_either(work, engine):
+    write_events(work, {"kind": "generate_end", "volume": "vol01", "made": 2, "errors": 0,
+                        "seconds": 62.0, "audio_seconds": 4.8, "command": "audition",
+                        "start_seconds": 46.0, "steady_seconds": 14.4,
+                        "steady_audio_seconds": 2.4, "steady_takes": 1})  # fmt: skip
+    lines = []
+    run(work, engine, lines, dry_run=True)
+    assert "no comparable earlier generation" in estimate(lines)[0]
+
+
+def test_dry_run_estimates_the_time_from_comparable_generations(work, engine):
+    # 60 s of audio made at 2 s of audio per second once the engine ran, after a 40 s start
+    write_events(work, {"kind": "generate_end", "volume": "vol01", "made": 31, "errors": 0,
+                        "seconds": 300.0, "audio_seconds": 62.0, "command": "generate",
+                        "start_seconds": 40.0, "steady_seconds": 30.0,
+                        "steady_audio_seconds": 60.0, "steady_takes": 30})  # fmt: skip
+    lines = []
+    run(work, engine, lines, dry_run=True)
+    (said,) = estimate(lines)
+    assert "2.00 s of audio per second" in said and "engine start of about 40 s" in said
+    assert "1 earlier generation(s) of this project (30 takes" in said
+    assert "GPU wait" in said
+
+
+def test_a_generation_records_what_the_estimate_needs(work, engine):
+    run(work, engine, until="generate")
+    (end,) = [e for e in read_events(work) if e["kind"] == "generate_end"]
+    assert end["command"] == "generate"
+    assert end["steady_takes"] == end["made"] - 1
+    for name in ("start_seconds", "steady_seconds", "steady_audio_seconds"):
+        assert isinstance(end[name], float | int) and end[name] >= 0, name
 
 
 # -- refusals ------------------------------------------------------------------------------
