@@ -82,8 +82,9 @@ numbers were set from the logs of an earlier tool on French volumes.
       variant or a homophone.
     - The limits that count "words" (the length of a speech tag, the carrier placed before a
       tag) count characters in a script without spaces.
-    - `fullcast cast add` refuses a reference whose transcription has no final full stop,
-      which Whisper often leaves out in Japanese.
+    - Whisper often leaves out the final full stop in Japanese: `fullcast cast add` then
+      judges the end of a reference on 0.30 s of silence and warns (`end_unmarked`), or
+      takes the text given with `--text`.
   - A language module is where this would be solved (a tokeniser that reads kana, the
     readings of the kanji, the sentence ends). None of it is planned: no module is being
     written for Japanese.

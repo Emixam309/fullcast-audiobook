@@ -67,8 +67,9 @@ passage in English. Not available yet.*
   thresholds were tuned on French, and a run that fails too often stops on its own
   ([languages](docs/adding-a-language.md), section 2).
 - **Languages written without spaces (Japanese, Chinese...)** are checked character by
-  character: the same word in kanji or in kana counts as an error, and `cast add` refuses a
-  reference whose transcription has no final full stop. A language module would solve this;
+  character: the same word in kanji or in kana counts as an error, and `cast add` judges the
+  end of a reference whose transcription has no final full stop on its silence alone (a
+  warning; or give the text with `--text`). A language module would solve this;
   none is planned ([languages](docs/adding-a-language.md), section 3).
 - **References must be in the book's language**: the model continues its reference, so a
   reference in another language gives only the timbre, with weak acting.

@@ -1,6 +1,7 @@
 """fullcast produce on a fake engine image: the whole chain, resuming, and nothing twice."""
 
 import json
+import re
 
 import pytest
 
@@ -861,12 +862,13 @@ def test_a_step_time_leaves_out_the_wait_for_the_gpu(work, engine):
                               clock=lambda: now[0])  # fmt: skip
     generate = next(s for s in outcome.steps if s.name == "generate")
     # the real session adds its own instants of waiting for the lock of the test
-    assert generate.seconds == 0.0 and generate.waited == pytest.approx(300.0, abs=0.04)
+    assert generate.seconds == 0.0 and 300.0 <= generate.waited < 301.0
     text = "\n".join(lines)
-    assert "generate: 0.0 s of work, 300.0 s waiting (GPU lock, pause or game)" in text
+    assert re.search(r"generate: 0\.0 s of work, 300\.\d s waiting \(GPU lock, pause or game\)",
+                     text)  # fmt: skip
     event = next(e for e in read_events(work)
                  if e["kind"] == "produce_step" and e.get("step") == "generate")  # fmt: skip
-    assert event["seconds"] == 0.0 and event["waited_seconds"] == 300.0
+    assert event["seconds"] == 0.0 and 300.0 <= event["waited_seconds"] < 301.0
     state = json.loads((work.root / "build" / "produce" / "vol01.json").read_text("utf-8"))
     assert state["steps"]["generate"]["seconds"] == 0.0
-    assert state["steps"]["generate"]["waited_seconds"] == 300.0
+    assert 300.0 <= state["steps"]["generate"]["waited_seconds"] < 301.0

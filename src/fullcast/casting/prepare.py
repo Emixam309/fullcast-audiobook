@@ -20,8 +20,10 @@ tool this one replaces, where each was learnt by listening:
 - ``UNMARKED_SILENCE``: Whisper may write a clean clip with no punctuation at all (a trial
   on speech corpora: 21 refusals of 22 came from that alone). Where no sentence end is
   written (neither by Whisper nor in a text given), the end is judged on the audio alone:
-  0.30 s of silence at least after the last word (every frame under -35 dB), longer than
-  the 0.12 s that marks a written sentence end, since a pause inside a sentence often
+  0.30 s of silence at least after the last word (a whole file: its last 0.30 s, every
+  frame under -35 dB, ``Levels.trailing_silence``; a window searched: 0.30 s from the word's
+  end to the next word, the mean level from 0.03 to 0.30 s after it under -35 dB), longer
+  than the 0.12 s that marks a written sentence end, since a pause inside a sentence often
   lasts 0.12 to 0.25 s. A choice, not a measure on a corpus: such an end is a warning
   (``end_unmarked``), listened to.
 
@@ -587,9 +589,11 @@ def transcript_sha(text: str) -> str:
 
 
 def given_text(text: str, language: Language) -> str:
-    """A transcript given by the owner, stripped; refused before any work when it is empty
-    or does not end on a sentence end of ``language`` (its own final punctuation)."""
-    text = text.lstrip("﻿").strip()
+    """A transcript given by the owner, its spaces and line breaks made single spaces (a
+    corpus file of one sentence per line is one transcript); refused before any work when
+    it is empty or does not end on a sentence end of ``language`` (its own final
+    punctuation)."""
+    text = re.sub(r"\s+", " ", text.lstrip("﻿")).strip()
     if not text:
         raise PrepareError("the text given is empty", codes=["text_empty"])
     if not ends_sentence(text, language):
@@ -810,7 +814,8 @@ def add_reference(
             ends_refused: set[int] = set()
             # a text given is the window's: one cut only, on silence
             for rank in range(1 if whole or owner_text is not None else MAX_TRIES):
-                cut = choose_cut(heard.words, levels, language, longest=given, whole=whole,
+                cut = choose_cut(heard.words, levels, language,
+                                 longest=given or owner_text is not None, whole=whole,
                                  timbre_only=timbre_only, rank=rank, text=owner_text)  # fmt: skip
                 if cut.refusals:
                     if rank == 0:
@@ -1121,3 +1126,152 @@ def _leftovers(targets: list[Path], project: Any, volume: str | None) -> None:
     _kept_copies(targets, project, volume)
     for target in targets:
         target.with_name(target.name + ".part").unlink(missing_ok=True)
+
+
+# -- cast add-many ---------------------------------------------------------------------------
+
+# The table of ``fullcast cast add-many``: UTF-8, tab-separated, a header row naming its
+# columns; blank lines and lines starting with # are skipped. Paths are relative to the
+# table's folder (``file``: to the project, as ``--file``).
+TABLE_COLUMNS = ("voice", "key", "recording")
+TABLE_OPTIONAL = ("from", "to", "as_is", "file", "text", "text_file")
+_YES = frozenset({"yes", "y", "true", "1", "x"})
+_NO = frozenset({"", "no", "n", "false", "0"})
+
+
+@dataclass(frozen=True)
+class TableRow:
+    """One reference of a table: the arguments of one ``cast add`` (``line``: its line)."""
+
+    line: int
+    voice: str
+    key: str
+    recording: Path
+    start: float | None = None
+    end: float | None = None
+    whole: bool = False
+    target: str | None = None
+    text: str | None = None
+    text_file: Path | None = None
+
+
+def read_text_file(path: Path) -> str:
+    """The text of a ``--text-file`` (UTF-8, a byte order mark allowed)."""
+    try:
+        return Path(path).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise PrepareError(
+            "cannot read the text file {path} as UTF-8 text", path=Path(path), codes=["text_file"]
+        ) from error
+
+
+def _table_error(message: str, path: Path, details: Any = None, **params: Any) -> PrepareError:
+    return PrepareError(message, details, codes=["table"], path=path, **params)
+
+
+def read_table(path: Path) -> list[TableRow]:
+    """The rows of a table of references; refused whole (``table``) when a row cannot be
+    read, or when two rows write one reference (a voice and key, or a ``file``)."""
+    path = Path(path)
+    try:
+        content = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise _table_error("cannot read the table {path} as UTF-8 text", path) from error
+    lines = [(n, line) for n, line in enumerate(content.splitlines(), 1)
+             if line.strip() and not line.lstrip().startswith("#")]  # fmt: skip
+    if not lines:
+        raise _table_error("the table {path} is empty: a header row is needed", path)
+    header = [cell.strip().lower() for cell in lines[0][1].split("\t")]
+    missing = [c for c in TABLE_COLUMNS if c not in header]
+    unknown = [c for c in header if c not in TABLE_COLUMNS + TABLE_OPTIONAL]
+    if missing or unknown or len(set(header)) != len(header):
+        raise _table_error(
+            "the header of the table {path} must name, separated by tabs, the columns "
+            + ", ".join(TABLE_COLUMNS) + " (and, as needed, " + ", ".join(TABLE_OPTIONAL)
+            + "), each once",
+            path, {"missing": ", ".join(missing), "unknown": ", ".join(unknown)},
+        )  # fmt: skip
+    folder = path.parent
+    rows: list[TableRow] = []
+    for number, line in lines[1:]:
+        cells = [cell.strip() for cell in line.split("\t")]
+        if len(cells) > len(header):
+            raise _table_error("line {line} of {path} has more cells than the header", path,
+                               line=number)  # fmt: skip
+        row = dict(zip(header, cells + [""] * (len(header) - len(cells)), strict=True))
+        try:
+            times = [float(row[c]) if row.get(c) else None for c in ("from", "to")]
+        except ValueError:
+            raise _table_error("line {line} of {path}: from and to are seconds", path,
+                               line=number) from None  # fmt: skip
+        as_is = row.get("as_is", "").lower()
+        if as_is not in _YES | _NO:
+            raise _table_error("line {line} of {path}: as_is is yes or no", path, line=number)
+        if not (row["voice"] and row["key"] and row["recording"]):
+            raise _table_error("line {line} of {path}: voice, key and recording are needed",
+                               path, line=number)  # fmt: skip
+        if row.get("text") and row.get("text_file"):
+            raise _table_error("line {line} of {path}: text or text_file, not both", path,
+                               line=number)  # fmt: skip
+        rows.append(TableRow(
+            number, row["voice"], row["key"], (folder / row["recording"]).resolve(),
+            times[0], times[1], as_is in _YES, row.get("file") or None,
+            row.get("text") or None,
+            (folder / row["text_file"]).resolve() if row.get("text_file") else None,
+        ))  # fmt: skip
+    seen: dict[Any, int] = {}
+    for row in rows:
+        for mark in ((row.voice, row.key), ("file", row.target)):
+            if mark[1] is None:
+                continue
+            if mark in seen:
+                raise _table_error(
+                    "lines {first} and {line} of {path} write the same reference (a voice "
+                    "and key, or a file): one row each", path, first=seen[mark], line=row.line,
+                )  # fmt: skip
+            seen[mark] = row.line
+    return rows
+
+
+def add_references(
+    project: Any,
+    rows: Sequence[TableRow],
+    *,
+    volume: str | None = None,
+    session: SessionFactory | None = None,
+    into: list[tuple[TableRow, AddResult | FullcastError]] | None = None,
+) -> list[tuple[TableRow, AddResult | FullcastError]]:
+    """Add each row as ``add_reference`` would, in one worker session (every recording given
+    to it at its start: a path first seen later would restart the worker). Each row is
+    checked and written on its own, with the guarantees of a single add: a refusal of one
+    (``PrepareError``, ``CastingError``) is kept as its result and the next row goes on. An
+    add that could not be undone (``not_restored``), a stop asked, or a worker that failed
+    ends the batch: the rows before it stay written. ``into``: the list the results are
+    appended to as they come (the caller still has them when the batch ends that way)."""
+    import contextlib
+
+    from fullcast.casting.errors import CastingError
+
+    results: list[tuple[TableRow, AddResult | FullcastError]] = [] if into is None else into
+    outside = list(dict.fromkeys(r.recording for r in rows if r.recording.is_file()))
+    factory = session or default_session()
+    with factory(project, volume or NO_VOLUME, outside=outside) as worker:
+
+        def shared(*_args: Any, **_kwargs: Any) -> Any:
+            return contextlib.nullcontext(worker)
+
+        for row in rows:
+            try:
+                text = row.text if row.text_file is None else read_text_file(row.text_file)
+                result = add_reference(
+                    project, row.voice, row.key, row.recording, start=row.start, end=row.end,
+                    whole=row.whole, volume=volume, target=row.target, session=shared,
+                    text=text,
+                )  # fmt: skip
+            except (PrepareError, CastingError) as error:
+                if "not_restored" in getattr(error, "codes", ()):
+                    raise
+                results.append((row, error))
+                continue
+            results.append((row, result))
+    return results
