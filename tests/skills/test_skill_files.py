@@ -1,0 +1,294 @@
+"""The Claude Code skills of the plugin (``skills/<name>/SKILL.md``) and the setup page they share.
+
+Each skill has valid front matter, sends the session to the one setup page, states the spoiler
+boundary, names the stops where the owner decides (the table of steps of the design), and names
+only ``fullcast`` commands, steps and options that the real parser has.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from fullcast.cli import build_parser
+from plugin_text import (
+    JAPANESE,
+    PRIVATE_PATH,
+    command_problem,
+    commands_in,
+    flat,
+    front_matter,
+    plugin_paths,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+SKILLS = ROOT / "skills"
+SETUP = ROOT / "docs" / "setup.md"
+NAMES = ["new-audiobook", "cast-voices", "produce-volume", "listening-feedback"]
+# SKILL.md front-matter keys Claude Code reads (an unknown key is silently ignored).
+ALLOWED_KEYS = {
+    "name",
+    "description",
+    "when_to_use",
+    "argument-hint",
+    "allowed-tools",
+    "disable-model-invocation",
+    "user-invocable",
+}
+
+
+def skill(name: str) -> Path:
+    return SKILLS / name / "SKILL.md"
+
+
+def body(name: str) -> str:
+    return front_matter(skill(name))[1]
+
+
+def section(text: str, title: str) -> str:
+    match = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert match, f"no '## {title}' section"
+    return flat(match.group(1))
+
+
+def test_every_skill_exists_and_no_other():
+    assert sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")) == sorted(NAMES)
+    assert sorted(p.name for p in SKILLS.iterdir()) == sorted(NAMES)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_front_matter(name):
+    meta, text = front_matter(skill(name))
+    assert set(meta) <= ALLOWED_KEYS, sorted(set(meta) - ALLOWED_KEYS)
+    assert meta["name"] == name
+    description = meta["description"]
+    assert isinstance(description, str)
+    # when to load the skill, not a summary of its steps
+    assert description.startswith("Use when"), name
+    assert len(description) <= 1024
+    assert text.strip()
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_sends_the_session_to_the_one_setup_page(name):
+    text = body(name)
+    assert "${CLAUDE_PLUGIN_ROOT}/docs/setup.md" in text
+    # the page is read with the plugin folder in hand: the skill gives it, resolved
+    assert re.search(r"plugin folder is `\$\{CLAUDE_PLUGIN_ROOT\}`", flat(text))
+
+
+def test_setup_page_checks_the_tool_docker_and_the_engine_image():
+    text = flat(SETUP.read_text(encoding="utf-8"))
+    for needed in (
+        "fullcast --version",
+        "uv tool install",
+        "plugin.json",
+        "docker version",
+        "nvidia-smi",
+        "docker image inspect",
+        "docker build",
+        "fullcast-engine:dev",
+    ):
+        assert needed in text, needed
+    # installing or building changes the owner's machine: asked, never done silently
+    assert re.search(r"[Aa]sk the (owner|user)", text)
+
+
+@pytest.mark.parametrize("path", [*(skill(n) for n in NAMES), SETUP], ids=lambda p: p.parent.name)
+def test_names_only_real_commands(path):
+    parser = build_parser()
+    commands = commands_in(path.read_text(encoding="utf-8"))
+    problems = [
+        (" ".join(words), problem)
+        for words in commands
+        if (problem := command_problem(words, parser))
+    ]
+    assert not problems
+
+
+@pytest.mark.parametrize("path", [*(skill(n) for n in NAMES), SETUP], ids=lambda p: p.parent.name)
+def test_documents_named_from_the_plugin_root_exist(path):
+    for relative in plugin_paths(path.read_text(encoding="utf-8")):
+        assert (ROOT / relative).exists(), relative
+
+
+@pytest.mark.parametrize("path", [*(skill(n) for n in NAMES), SETUP], ids=lambda p: p.parent.name)
+def test_no_rule_proper_to_one_work(path):
+    text = path.read_text(encoding="utf-8")
+    assert not JAPANESE.search(text), "an example in a work's original script"
+    assert not PRIVATE_PATH.search(text), "an absolute or private path"
+
+
+# --- spoiler boundary -----------------------------------------------------------------------
+
+SPOILER_RULES = {
+    "where the boundary is": r"`read_up_to` in `project\.toml`",
+    "what the owner sees past it": r"numbers and paths only",
+    "details go to a private file": r"build/private/",
+    "the agents' own rules": r"annotation-guide\.md",
+}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_states_the_spoiler_boundary(name):
+    text = section(body(name), "Spoiler boundary")
+    missing = [rule for rule, pattern in SPOILER_RULES.items() if not re.search(pattern, text)]
+    assert not missing
+
+
+# --- the stops of the design's table of steps -----------------------------------------------
+
+# skill -> each stop of the table: a pattern that one bullet of its "Where the user decides"
+# must match, and that bullet must also say the owner decides (a word of DECIDES), so that a
+# passing mention of a file or a word is not taken for a stop.
+STOPS = {
+    "new-audiobook": {
+        "sections to keep, if in doubt": r"`text/<vol>/chapters\.toml`.*kept",
+        "the spoiler boundary": r"`read_up_to`.*never (guessed|assumed)",
+    },
+    "produce-volume": {
+        "translation questions of the review": (
+            r"questions in `annotations/<vol>/volume_review\.md`"
+        ),
+        "errors of the checks": r"errors and warnings of `fullcast check <vol>`",
+        "missing references: casting": r"`cast-voices` skill and its stops",
+        "the estimate before the long run": r"`fullcast produce <vol> --dry-run`.*yes",
+        "takes under the threshold, reported": r"takes under the threshold.*reported",
+    },
+    "cast-voices": {
+        "missing references": r"missing reference reported by `fullcast cast check <vol>`",
+        "a fallback only with the owner's agreement": r"fallback in `cast\.json` with the owner's",
+        "the owner's approval after listening": r"`fullcast cast approve <voice>` only after",
+        "who is a main character": r"which characters are `main`",
+    },
+    "listening-feedback": {
+        "a rule of the work is the owner's": r"`decisions\.md`.*owner's words",
+        "a change of the repository is the owner's": r"entry of `proposals\.md`",
+        "redoing volumes already made": r"(re-review|made again)",
+    },
+}
+DECIDES = re.compile(r"\b(owner|asked|ask|yes|approv\w*|agree\w*|decid\w*|says?)\b", re.I)
+
+
+def bullets(text: str) -> list[str]:
+    return [flat(b) for b in re.split(r"\n- ", "\n" + text.strip()) if b.strip()]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_names_the_stops_where_the_user_decides(name):
+    match = re.search(r"^## Where the user decides\n(.*?)(?=^## |\Z)", body(name), re.S | re.M)
+    assert match
+    items = bullets(match.group(1))
+    missing = [
+        stop
+        for stop, pattern in STOPS[name].items()
+        if not any(re.search(pattern, item) and DECIDES.search(item) for item in items)
+    ]
+    assert not missing
+
+
+# --- new-audiobook ----------------------------------------------------------------------------
+
+
+def test_new_audiobook_asks_how_far_the_owner_read_and_covers_a_book_not_read():
+    text = flat(body("new-audiobook"))
+    # asked, never assumed; none read -> vol00 (spoilers.is_restricted then hides every volume)
+    assert re.search(r"[Aa]sk[^.]*how far", text)
+    assert 'read_up_to = "vol00"' in text
+    assert re.search(r"every volume, including those to come", text)
+    formats = flat((ROOT / "docs" / "formats.md").read_text(encoding="utf-8"))
+    assert 'read_up_to = "vol00"' in formats
+
+
+# --- produce-volume ---------------------------------------------------------------------------
+
+
+def test_produce_volume_launches_the_plugin_agents_in_parallel():
+    text = flat(body("produce-volume"))
+    for agent in ("summarizer", "annotator", "volume-reviewer"):
+        assert f"`fullcast:{agent}`" in text, agent
+    assert "in parallel" in text
+    # the session leads; it never does an agent's work itself
+    assert re.search(r"never (write|annotate)[^.]*yourself", text, re.I)
+
+
+def test_produce_volume_resumes_from_what_exists():
+    text = section(body("produce-volume"), "Resuming after a cut")
+    for needed in (
+        "fullcast status",
+        "fullcast produce <vol> --dry-run",
+        "build/produce/<vol>.lock",
+        "_summary.md",
+        "volume_summary.md",
+        "_decisions.tsv",
+        "_review_notes.md",
+        "volume_review.md",
+    ):
+        assert needed in text, needed
+    assert re.search(r"never (start again|delete)", text)
+
+
+# --- cast-voices ------------------------------------------------------------------------------
+
+
+def test_cast_voices_never_approves_or_falls_back_for_the_owner():
+    text = flat(body("cast-voices"))
+    assert "nothing replaces" in text
+    assert re.search(r"never write `\"approved\": true`", text, re.I)
+    assert re.search(r"never fall back on your own", text, re.I)
+    for step in (("cast", "add"), ("cast", "check"), ("audition",), ("cast", "approve")):
+        assert step in {tuple(w[: len(step)]) for w in commands_in(body("cast-voices"))}, step
+
+
+def test_cast_voices_settles_new_voices_past_the_boundary_without_names():
+    text = section(body("cast-voices"), "Spoiler boundary")
+    # before an audition the tool has no anonymous name: the session numbers the new voices
+    # in a private file, shows numbers only, and the owner decides
+    assert "`build/private/<vol>-new-voices.md`" in text
+    assert "`new-01`" in text
+    assert re.search(r"number of lines", text)
+    assert re.search(r"never (set|decide)[^.]*yourself", text, re.I)
+    for secret in ("name", "role", "relation", "what the character does"):
+        assert secret in text, secret
+    # the audition's own anonymous names (voice-03) take over for listening and approval
+    assert "`fullcast cast approve voice-03 --audition <vol>`" in text
+    # a command line naming the character would show the name: run it from a private file
+    assert re.search(r"command[^.]*file under `build/private/`", text)
+
+
+# --- listening-feedback re-review -------------------------------------------------------------
+
+
+def test_listening_feedback_re_reviews_by_naming_every_chapter_after_asking():
+    text = flat(body("listening-feedback"))
+    # the volume reviewer reviews again only the chapters its caller names
+    assert "`<vol> <CC> <CC>...`" in text
+    assert re.search(r"[Aa]sk the owner before re-reviewing", text)
+    assert re.search(r"remakes only", text)
+
+
+# --- listening-feedback -----------------------------------------------------------------------
+
+LEVELS = {
+    "one-off defect": (r"`fullcast produce <vol> --retake", r"_review\.tsv"),
+    "rule of the work": (r"`decisions\.md`", r"`listening\.md`", r"`lexicon\.tsv`"),
+    "rule of the language": (r"`src/fullcast/languages/",),
+    "rule of the engine": (r"`src/fullcast/engine/",),
+}
+
+
+def test_listening_feedback_names_the_four_levels_and_their_places():
+    text = section(body("listening-feedback"), "The four levels")
+    for level, places in LEVELS.items():
+        assert level in text.lower(), level
+        for place in places:
+            assert re.search(place, text), (level, place)
+    # a language or engine rule is a proposed change, never a silent edit of the plugin
+    assert "`proposals.md`" in text
+    assert re.search(r"never edit[^.]*installed plugin", text)
+
+
+def test_listening_feedback_has_one_example_per_level():
+    text = section(body("listening-feedback"), "Examples")
+    for level in LEVELS:
+        assert re.search(rf"\*\*{re.escape(level)}", text, re.I), level

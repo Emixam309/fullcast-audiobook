@@ -1,0 +1,100 @@
+---
+name: produce-volume
+description: Use when the owner wants a volume of a fullcast work made into an audiobook (summaries, annotation, review, checks, generation, m4b), or to finish or resume a volume after a cut, a crash, a reboot or an earlier session that stopped in the middle.
+---
+
+# Produce a volume
+
+You lead one volume from its imported text to its m4b. The plugin's agents do the reading
+(summaries, annotation, review), `fullcast` does everything mechanical (checks, takes, retakes,
+assembly, m4b), the owner decides at the stops below. You launch, check what came back, and
+tell the owner where things stand. Never write a summary, an annotation or a review yourself.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (Docker and the image are needed from
+casting on). Then look at where the volume stands (next section) and start there: a volume is
+often half done.
+
+## Resuming after a cut
+
+Whatever happened before (a crash, a reboot, a session that ran out), find the state from what
+exists, never from memory, and never start again: never delete `build/`, the takes, the
+annotations or the review files, and never pass `--force` to get past a refusal.
+
+1. `fullcast status --project <folder> <vol>`: the command at work, if any, and the last step.
+   If a command is still at work, wait for it or ask the owner; never start a second one.
+2. Look at the files of the volume and start at the first line of this table that applies:
+
+| What exists | Next |
+|---|---|
+| a kept chapter of `text/<vol>/chapters.toml` without `annotations/<vol>/<CC>_summary.md` | step 1 for those chapters |
+| no `annotations/<vol>/volume_summary.md` | step 1, volume summary |
+| a kept chapter without `<CC>.json`, or whose `fullcast annotate validate <vol> <CC>` shows an error other than `unknown_voice` | step 2 for those chapters (a `<CC>_decisions.tsv` left behind: try `fullcast annotate apply <vol> <CC>` first; if it refuses, the annotator finishes it) |
+| no `volume_review.md`, or chapters without `<CC>_review_notes.md` | step 3 (the volume reviewer skips chapters already reviewed) |
+| questions in `volume_review.md` not answered: the review rows they name are still `proposed` in `<CC>_review.tsv` | step 3, the owner's answers |
+| anything else | `fullcast produce <vol> --dry-run`: it says from which step a run starts and how many takes are left |
+
+3. `build/produce/<vol>.lock` with no command at work in `fullcast status` and no `fullcast`
+   process running is left by a run killed outright: remove that one file, nothing else.
+   A stop left in `build/control.json` is cleared by `produce` itself.
+4. Generation cut in the middle: run the same `fullcast produce <vol>` again. Takes already
+   made are kept, steps whose inputs did not change are skipped, and the retake pass never
+   asks a line twice.
+
+## Steps
+
+Launch every agent with the prompt it states (`<vol> <CC>` or `<vol>`) plus the work folder,
+and tell it the full path of `fullcast` if it is not on the PATH (setup). Agents of one step
+run in parallel: launch them all in one message.
+
+1. **Summaries.** One `fullcast:summarizer` per kept chapter without a summary, in parallel;
+   then one more with `<vol>` alone, for the volume summary (it adds new speakers to
+   `characters.json`).
+2. **Annotation.** One `fullcast:annotator` per kept chapter without a valid `<CC>.json`, in
+   parallel. Each applies and validates its own chapter.
+3. **Review.** One `fullcast:volume-reviewer` with `<vol>`: it launches a
+   `fullcast:chapter-reviewer` per chapter in parallel, arbitrates, applies and writes
+   `annotations/<vol>/volume_review.md`. If it says it could not launch agents, launch the
+   chapter reviewers it lists yourself, in parallel, then the volume reviewer again. Then put
+   its questions to the owner (stop). Apply the answers: set the rows `accepted` or
+   `rejected`, run `fullcast annotate review <vol> <CC>` and
+   `fullcast annotate validate <vol> <CC>`; an answer meant to last goes into `decisions.md`
+   in the owner's words; terms go into `lexicon.tsv` only with the owner's yes.
+4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
+   come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
+   are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see
+   `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`).
+5. **Voices.** `fullcast cast check <vol>`. Anything missing: follow the `cast-voices` skill,
+   with its own stops (references, fallbacks, the owner's approval after listening).
+6. **Generation to m4b.** `fullcast produce <vol> --dry-run`, and tell the owner the takes, the
+   minutes of audio and the time it estimates; wait for the owner's yes. Then
+   `fullcast produce <vol>`, in the
+   background: it runs for hours and holds the GPU. Follow it with
+   `fullcast status --project <folder> <vol>`; on an error it prints the step and the command
+   to resume (see the previous section). See `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`.
+7. **Report.** From the end of `produce`: the m4b path (and the copy in `output_dir`), each
+   step's time, the takes kept under the threshold with their segment ids by chapter and their
+   extracts in `build/relisten/<vol>/`, the lines read with a fallback. Ask the owner to
+   listen; their remarks go through the `listening-feedback` skill.
+
+## Where the user decides
+
+- The owner answers the questions in `annotations/<vol>/volume_review.md`, and decides what
+  goes into `decisions.md` and `lexicon.tsv`.
+- The errors and warnings of `fullcast check <vol>`: errors are fixed before generation;
+  warnings are settled by the owner.
+- Missing voices, references and approvals: the `cast-voices` skill and its stops.
+- Before the long run: the owner reads the estimate of `fullcast produce <vol> --dry-run` and
+  says yes; wait for that yes.
+- At the end: the takes under the threshold and the extracts to hear are reported to the owner,
+  never hidden.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. For a later volume, all
+the owner sees is numbers and paths only: your messages, your questions, the prompts you give
+the agents, and the command output you show. The agents then ask no question; they decide with
+the guide and write the details under `build/private/`, and so do the `fullcast` commands:
+pass on counts and paths, never their contents. The agents' rules are in
+`${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2. Never read a volume after the one
+being produced.

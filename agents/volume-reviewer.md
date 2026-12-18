@@ -59,8 +59,9 @@ review:
   reviewed again without being asked;
 - any other chapter needs a review.
 
-Launch this plugin's `chapter-reviewer` agent for each chapter that needs one, all in one
-message so that they run in parallel, with the prompt `<vol> <CC>` plus the project folder.
+Launch this plugin's chapter reviewer (agent type `fullcast:chapter-reviewer`: a plugin's
+agents are named after the plugin) for each chapter that needs one, all in one message so that
+they run in parallel, with the prompt `<vol> <CC>` plus the project folder.
 If you cannot launch agents, list the chapters to review in your final message and stop. A
 reviewer that fails or returns nothing is launched once more; after that, the chapter is noted
 as not reviewed.

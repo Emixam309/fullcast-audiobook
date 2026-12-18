@@ -1,0 +1,79 @@
+# Setup: the `fullcast` command, Docker and the engine image
+
+The plugin's skills and agents run the command `fullcast` by name. This page is the one place
+that says how a session makes sure it works. A skill sends you here with the **plugin folder**
+(the folder that holds this `docs/` folder); below it is written `<plugin folder>`. Do these
+checks once per session, before the first `fullcast` command. Write paths with forward
+slashes, in quotes when they hold spaces. To run a program by a quoted path, Bash (Git Bash on
+Windows) takes `"<path>/fullcast" --version`; PowerShell needs the call operator:
+`& "<path>/fullcast" --version`.
+
+Installing a program or building an image changes the owner's machine: ask the owner first,
+say what it does, and wait for a yes. Never do it silently, and never work around a refusal.
+
+## 1. The `fullcast` command
+
+```
+fullcast --version
+```
+
+Compare the number with `"version"` in `<plugin folder>/.claude-plugin/plugin.json`.
+
+| What you see | What to do |
+|---|---|
+| the same version | nothing |
+| command not found | ask the owner, then install it (below) |
+| another version (the plugin was updated) | tell the owner, then install it again (below) |
+
+Install, from the plugin folder (needs `uv`, the Python package manager from Astral; without
+it, ask the owner to install uv first):
+
+```
+uv tool install --reinstall "<plugin folder>"
+```
+
+This installs the `fullcast` command for the owner's account, with light dependencies only
+(the voice engine runs in Docker, never on the host). `--reinstall` replaces an earlier copy.
+While the plugin version ends in `.dev0`, a changed plugin keeps the same number: after the
+owner updates the plugin, install again even if the numbers match.
+
+If `fullcast --version` still says "not found" after the install, the folder of installed
+tools is not on the PATH of this shell (usual on Windows). `uv tool dir --bin` prints that
+folder. Tell the owner: `uv tool update-shell` adds it for good (their choice: it changes
+their PATH), then a new session finds `fullcast`. Until then, call it by its full path (in
+Bash `"<that folder>/fullcast" --version`, in PowerShell `& "<that folder>/fullcast" --version`)
+and give that full path to every agent you launch.
+
+## 2. Docker, the GPU and the engine image
+
+Only the commands that make sound need these: `fullcast cast add`, `fullcast audition`,
+`fullcast generate`, `fullcast produce` (its m4b step too). Text work,
+annotation and checks do not: if Docker is missing, say so and go on with the text.
+
+1. `docker version`: the server part must answer. If not, ask the owner to start Docker
+   (Docker Desktop on Windows). Do not start or configure it yourself.
+2. `nvidia-smi`: an NVIDIA GPU must be listed. `fullcast` waits on its own for other GPU jobs
+   (one GPU job at a time on the machine): never run two `fullcast` commands that make sound
+   at once.
+3. The engine image: its name is `image` under `[gpu]` in the work's `project.toml`, by
+   default `fullcast-engine:dev`. Check it with `docker image inspect fullcast-engine:dev`
+   (or the name set there). If it is missing, explain to the owner that it is built once from
+   the plugin, takes a long time and about 30 GB of disk, and needs their yes:
+
+   ```
+   docker build -t fullcast-engine:dev "<plugin folder>/docker"
+   ```
+
+   Models are downloaded on first use into a Docker volume (or `[gpu] model_cache`), not into
+   the image. On Linux the worker runs as the calling user and a new `fullcast-models` volume
+   is owned by root: set `model_cache` under `[gpu]` to a folder of the owner's there (Linux
+   is not tested on real hardware).
+
+`fullcast` starts and stops its own containers. Never run `docker exec` or `docker run` for
+it, and never stop, remove or change a container it did not start.
+
+## 3. Where the work lives
+
+Every `fullcast` command takes the work folder with `--project <folder>`, or finds it by
+searching upwards from the current folder. Pass `--project` when in doubt, and give the work
+folder to every agent you launch.

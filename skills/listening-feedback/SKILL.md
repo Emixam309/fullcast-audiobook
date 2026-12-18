@@ -1,0 +1,98 @@
+---
+name: listening-feedback
+description: Use when the owner reports something heard in a fullcast audiobook or audition (a word said wrong, a cut or mumbled line, a wrong voice or tone, a sound the voice cannot make, takes that drift), or asks to fix, remember or make a rule from a listening remark.
+---
+
+# Sort a listening remark
+
+Each remark is fixed at the level it belongs to, and written where that level lives: one line,
+this work, every book in a language, or the engine for every book. A remark fixed at the wrong
+level either comes back (a rule treated as one line) or spreads where it does not belong (one
+line turned into a rule). The owner's words are the rule: write them, do not widen them.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command.
+
+## The four levels
+
+Ask of each remark: is it wrong in this line only? in any line of this work? in any book of
+this language? in any book at all? The first yes is its level. A remark that mixes two levels
+is split.
+
+| Level | Sounds like | Where it goes |
+|---|---|---|
+| **One-off defect** | one line: a word cut, mumbled, a glitch, a wrong voice or tone in that line, a word said wrong there only | same text, new take: `fullcast produce <vol> --retake <CC>/<id>`. A wrong voice, emotion or text of that line: a row of `annotations/<vol>/<CC>_review.tsv` (format: `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`, section 6; status `accepted`), then `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` (it remakes that take). A word to say differently in that line only: `pronounce=<written>><spoken>` on its line of `<CC>_decisions.tsv`, then `fullcast annotate apply --force <vol> <CC>` (a deliberate rebuild from the decisions; it drops the review changes, which the next command puts back), `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` |
+| **Rule of the work** | this book or series, whatever the line: how a name is said, who says "you" how to whom, how a character is played | a name's sound: `lexicon.tsv`; a settled choice the agents must apply: `decisions.md`; how the work is read: `listening.md`; a voice or reference: the `cast-voices` skill; an engine setting for this work only: `[engine]` in `project.toml` |
+| **Rule of the language** | every book in this language: an interjection, a punctuation, a way of writing a sound the voice cannot make | a proposed change of the repository's language module, `src/fullcast/languages/<code>.py`, written in `proposals.md` |
+| **Rule of the engine** | every voice and every language: long takes drift, ends cut, a setting too low | a proposed change of the repository's engine, `src/fullcast/engine/` (settings in `src/fullcast/engine/settings.py`), written in `proposals.md` |
+
+A rule of the work is applied in the project, with the owner's words. A rule of the language or
+of the engine is a proposed change of the repository: never edit the installed plugin's files
+(they are replaced at each update and untested), and never apply it silently. Write it in
+`proposals.md` at the root of the work folder:
+
+```
+## <date> <language|engine>: <the rule in one line>
+- Heard: <volume, segment ids, what the owner heard>
+- Change proposed: <file of the repository and what changes>
+- How to check it: <a test, and what to listen to>
+- Meanwhile in this work: <a work-level stopgap the owner agreed to, or none>
+```
+
+Then tell the owner it is for the fullcast repository. If they keep a clone of it and ask you
+to, make the change there, with a test, as that repository asks.
+
+## Applying
+
+- **Find the line.** The extracts in `build/relisten/<vol>/<CC>/` and
+  `build/chapters/<vol>/<CC>.timeline.json` give segment ids; or read
+  `annotations/<vol>/<CC>.json` in parts with the file-reading tool.
+- **After a rule of the work**, lines already made keep the old reading until they are made
+  again: `fullcast produce <vol> --dry-run` shows what a change remakes; run
+  `fullcast produce <vol>` for the volumes the owner wants redone.
+- **A rule about annotation** (address, who speaks, a tone) also concerns the lines already
+  annotated. Re-reviewing them costs agent time and can remake audio: ask the owner before
+  re-reviewing earlier volumes, and say what a yes redoes (the review of the chapters named,
+  then `fullcast produce <vol>`, which remakes only the takes whose line changed, their chapters
+  and the book). With a yes, write the rule in `decisions.md` first, then launch the
+  `fullcast:volume-reviewer` agent per volume with `<vol> <CC> <CC>...` naming every chapter
+  (it reviews again only the chapters its caller names; with `<vol>` alone it skips chapters
+  already reviewed) and the new rule in the prompt. For a few known lines, review rows are
+  enough.
+- **A remark for "every book of the series"** goes into every work folder of the series, if
+  the series is split into several.
+- **A one-off that comes back** in several lines is a rule: ask the owner.
+
+## Examples
+
+Invented remarks, one per level:
+
+- **One-off defect.** "Chapter 07, the line where Ilse calls the guard: the last word is cut."
+  Find its id (`0042`), then `fullcast produce vol03 --retake 07/0042`.
+- **Rule of the work.** "Brann is said 'Brane'; it should rhyme with 'gran'." A line in
+  `lexicon.tsv` (`\bBrann\b`, a tab, a spelling tried by ear), then `fullcast check vol03` and
+  `fullcast produce vol03`.
+- **Rule of the language.** "In French, 'Pfff' is read letter by letter, in every book." An
+  entry in `proposals.md` naming `src/fullcast/languages/fr.py` (its interjection rules);
+  meanwhile, if the owner agrees, a `lexicon.tsv` line in this work.
+- **Rule of the engine.** "Any take over about 15 s speeds up and goes flat, whatever the
+  voice." An entry in `proposals.md` naming `src/fullcast/engine/` (how text is cut into
+  takes), with the segment ids heard.
+
+## Where the user decides
+
+- The level, when it is not clear: ask "only here, in this whole work, or in every book?".
+- Every rule written in `decisions.md`, `listening.md`, `lexicon.tsv` or `project.toml`: the
+  owner's words, never widened.
+- The owner agrees to every entry of `proposals.md` and any stopgap in the work.
+- The owner decides whether earlier volumes are re-reviewed and whether volumes already made
+  are made again.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. Past it, the owner
+listens to anonymous files and what you show is numbers and paths only: segment ids, chapter
+numbers, file paths; details from `fullcast` are under `build/private/`, never repeated.
+Nothing about a later volume goes into `decisions.md`, `listening.md` or `proposals.md` beyond
+ids and counts. The agents' rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`,
+section 2.

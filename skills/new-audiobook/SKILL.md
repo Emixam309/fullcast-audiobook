@@ -1,0 +1,81 @@
+---
+name: new-audiobook
+description: Use when the owner wants to start a full-cast audiobook from a book (an EPUB) with fullcast, or to add a new volume of a series to an existing fullcast work folder.
+---
+
+# Start an audiobook
+
+A work is one folder per book or series: `fullcast new` creates it, `fullcast import` turns an
+EPUB into chapter texts. You run the commands and fill only what the owner tells you; the
+owner decides what is theirs to decide. This skill ends when the text of a volume is ready;
+`produce-volume` takes it from there.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command (Docker is not
+needed yet).
+
+## Steps
+
+1. **Ask** (one message): the work folder, the title, the author, the language of the book
+   (`fullcast new --help` lists the codes), and how far the owner has read this work: the
+   last volume read, or none (the spoiler boundary). Ask even when the conversation seems to
+   say it; never assume.
+2. `fullcast new <folder> --title "<title>" --language <code> --author "<author>"`.
+   An existing work: skip this step and check it with `fullcast status --project <folder>`.
+3. Write the boundary under `[project]` in `project.toml` (the line is there, commented):
+   `read_up_to = "vol03"` for the last volume read; `read_up_to = "vol00"` if the owner has
+   read none of it (every volume is then hidden). Leave it out only if the owner has read
+   every volume, including those to come.
+4. Copy the EPUB into the work's `source/` folder, then import that copy (a book inside the
+   work is recorded by a path relative to it, so the folder can move):
+   `fullcast import --project <folder> <folder>/source/<book>.epub <volNN>` (the EPUB path is
+   read from the current folder). Volumes are named `vol01`, `vol02`... in reading order.
+5. Show the owner the sections of `text/<volNN>/chapters.toml`: kept and left out, with their
+   reasons (titles only, up to `read_up_to`). If a choice looks doubtful (a prologue or an
+   afterword left out, a table of contents kept), ask. Edit `kept` only as the owner says.
+6. Create `characters.json` with `{"characters": []}` if it does not exist: the summarizer
+   agent adds the speakers it meets. The owner later sets who is `main` and who is the
+   narrator (`cast-voices`).
+7. Tell the owner which project files are theirs (below), what each is for, and that
+   `produce-volume` is next. If the owner asked you to go further, go on with that skill: its
+   agents summarize, annotate and review the text.
+
+## The owner's files
+
+Explain them once; fill one only with the owner's own words.
+
+| File | For |
+|---|---|
+| `decisions.md` | choices settled once (how a name is written, who says "you" how): the agents apply them and never ask again |
+| `listening.md` | rules drawn from listening to this work (the `listening-feedback` skill writes them) |
+| `lexicon.tsv` | respellings so the voice says a name right (see `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`) |
+| `nuances.tsv`, `cast.json`, `characters.json` | the voices: see the `cast-voices` skill |
+| `source/<vol>/<CC>_<lang>.txt` | optional: the original or another translation of a chapter, for the reviewers |
+| `covers/<vol>.jpg` | optional: the volume's cover, put in its m4b |
+| `project.toml` | `read_up_to`; `output_dir` to copy each finished m4b to a library; engine and GPU settings |
+
+The formats are in `${CLAUDE_PLUGIN_ROOT}/docs/formats.md` and
+`${CLAUDE_PLUGIN_ROOT}/docs/casting.md`.
+
+## Where the user decides
+
+- The work folder, title, author, language and `read_up_to` (how far the owner has read): asked,
+  never guessed.
+- The sections to keep: show `text/<vol>/chapters.toml` (kept or not, and why) and ask when a
+  choice is in doubt.
+- Everything written in `decisions.md`, `listening.md` and `lexicon.tsv`: the owner's words.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. For a later volume (or
+one whose number cannot be compared with it), what the owner sees is numbers and paths only:
+your messages, your questions, and any command output you show. Do not list its chapter titles
+or read its text; tell the owner how many sections are kept and where the file is. `fullcast`
+hides the details itself and writes them under `build/private/`. The agents follow the same
+rules, written in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+
+## Never
+
+- Summarize, annotate or review the text yourself: that is the plugin's agents' work, led by
+  `produce-volume`.
+- Fill `decisions.md`, `lexicon.tsv` or `cast.json` from your own reading of the book.
