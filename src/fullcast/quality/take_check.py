@@ -85,7 +85,7 @@ def check_take(
     """Verdict on one raw take (before cuts) and its transcript."""
     tracker = tracker or signal.LibrosaPitch()
     expected = [take.text] if take.original == take.text else [take.text, take.original]
-    words = text_verdict(expected, transcript, language)
+    words = text_verdict(expected, transcript, language, judge_start=not take.carrier)
     scorer = Scorer(words.score)
     scorer.reasons = list(words.reasons)
     level = signal.cut_end(audio)

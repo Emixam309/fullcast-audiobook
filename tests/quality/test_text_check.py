@@ -130,3 +130,65 @@ def test_another_language_must_lead_by_a_margin():
     text = "Bonne chance à vous tous."
     verdict = text_verdict([text], heard(" Bonne chance à vous tous.", en=0.47, fr=0.45), FR)
     assert "wrong_language" not in verdict.codes
+
+
+# -- words heard that are not in the line --------------------------------------------------------
+
+LINE = (
+    "Tu croyais vraiment pouvoir filer avant l'aube sans que personne dans la vallée ne "
+    "remarque rien, petite souris."
+)
+EVENING = (
+    "Le soir tombait doucement sur la colline et les dernières lumières du village "
+    "s'éteignaient une à une."
+)
+
+
+def test_words_heard_before_the_line_are_refused():
+    # the engine went on from the end of its reference, or read an instruction aloud; the
+    # first word is short, so the swallowed-start check never looked at it (accepted at 0.93)
+    verdict = text_verdict([LINE], heard(" Cold, menacing tone. " + LINE), FR)
+    assert "extra_start" in verdict.codes and verdict.score == 0.6
+    assert "text_mismatch" not in verdict.codes  # similar enough: accepted before
+    assert dict((r.code, r.value) for r in verdict.reasons)["extra_start"] == 3
+
+
+def test_a_hesitation_or_one_word_before_the_line_is_not_refused():
+    # Whisper writes a breath or a hesitation in front of a line, or splits a first word
+    for start in (" Euh, ", " Hmm, ah, ", " Si ", " Oh, je "):
+        verdict = text_verdict([LINE], heard(start + LINE), FR)
+        assert "extra_start" not in verdict.codes and verdict.accepted, start
+
+
+def test_short_words_alone_before_the_line_are_not_refused():
+    # two words, none longer than three letters: Whisper's split or a stammer, not a sentence
+    verdict = text_verdict([LINE], heard(" Et la, " + LINE), FR)
+    assert "extra_start" not in verdict.codes
+
+
+def test_words_heard_after_the_line_are_refused():
+    # three words after the end: the end check finds the last words among the last five heard
+    verdict = text_verdict([EVENING], heard(" " + EVENING + " C'est parti."), FR)
+    assert "extra_end" in verdict.codes and verdict.score == 0.6
+    assert "end_missing" not in verdict.codes and "text_mismatch" not in verdict.codes
+
+
+def test_four_words_after_the_line_are_already_an_end_missing():
+    verdict = text_verdict([EVENING], heard(" " + EVENING + " Et puis plus rien."), FR)
+    assert "end_missing" in verdict.codes
+
+
+def test_one_word_after_the_line_is_not_refused():
+    verdict = text_verdict([EVENING], heard(" " + EVENING + " Voilà."), FR)
+    assert "extra_end" not in verdict.codes and verdict.accepted
+
+
+def test_a_speech_tag_is_not_judged_on_words_before_its_carrier():
+    # the audio before the tag is cut away; what is left in front of the cut tag is judged
+    # by the tag checks (tag_residue)
+    text = '"pas ce soir.", dit Odile.'
+    verdict = text_verdict([text], heard(" Pourtant tu le savais, pas ce soir, dit Odile."), FR,
+                           judge_start=False)  # fmt: skip
+    assert "extra_start" not in verdict.codes
+    judged = text_verdict([text], heard(" Pourtant tu le savais, pas ce soir, dit Odile."), FR)
+    assert "extra_start" in judged.codes
