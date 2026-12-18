@@ -112,7 +112,25 @@ def _report_unexpected(error: Exception, args: argparse.Namespace) -> int:
     return 1
 
 
+def configure_streams() -> None:
+    """Make stdout and stderr write UTF-8 whatever the console code page is.
+
+    A redirected stream on Windows uses a legacy code page: a Japanese title or an emoji then
+    raised ``UnicodeEncodeError`` (stdout) or came out as ``\\uXXXX`` escapes (stderr). A
+    character the stream cannot take becomes ``?``, it never raises. Set once, here.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:  # a replaced stream (a test, a host) keeps its own encoding
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):  # closed, or no longer reconfigurable
+            pass
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    configure_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
