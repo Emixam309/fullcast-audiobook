@@ -1,0 +1,98 @@
+"""One odd line in a file under ``build/`` never makes a route answer 500.
+
+Each field of each file the read models read (the event log, the status, the control file,
+a volume's production state) is given in turn a value of every odd shape, for a volume
+read (vol01) and a restricted one (vol03; the shared project reads up to vol02). The routes
+answer 200, the odd value cleaned or dropped; for the restricted volume, none of an odd
+string comes back.
+"""
+
+import json
+
+import pytest
+from ui_client import call
+
+LONG = "Zq" * 50_000  # a very long string, never a word the code owns
+
+
+def nested(depth: int = 50):
+    value = {"deep": "Zq-nested-secret"}
+    for _ in range(depth):
+        value = {"deep": [value]}
+    return value
+
+
+ODD = {
+    "list": ["Zq-list-secret", 1],
+    "dict": {"Zq-key-secret": "Zq-value-secret"},
+    "number": 12345.5,
+    "boolean": True,
+    "null": None,
+    "long": LONG,
+    "nested": nested(),
+}
+SECRETS = ("Zq-list-secret", "Zq-key-secret", "Zq-value-secret", "Zq-nested-secret", LONG)
+
+TS = "2026-12-19T10:00:00.000+00:00"
+EVENT = {"ts": TS, "kind": "take_refused", "reason": "too_long", "attempts": 2, "accepted": True,
+         "step": "generate", "details": {"line": "x"}}  # fmt: skip
+STATUS = {"state": "running", "step": "produce.generate", "done": 1, "total": 9, "retakes": 0,
+          "errors": 0, "updated_at": TS, "guard": "clear"}  # fmt: skip
+STEP = {"fingerprint": "abc", "seconds": 1.5, "waited_seconds": 0.0}
+
+CASES = (
+    [("events", field) for field in [*EVENT, "volume"]]
+    + [("status", field) for field in [*STATUS, "volume"]]
+    + [("control", "command"), ("control", "whole")]
+    + [("state", field) for field in ("format", "steps", "chapters", "auto_retaken", "audit_file",
+                                      "check", "fingerprint", "seconds", "whole")]
+)  # fmt: skip
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data) + "\n", encoding="utf-8")
+
+
+def plant(project, target, field, odd, volume):
+    (project.root / "text" / volume).mkdir(parents=True, exist_ok=True)
+    if target == "events":
+        good = {**EVENT, "volume": volume}
+        project.events_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [good, {**good, field: odd}, good]
+        project.events_path.write_text(
+            "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8"
+        )
+    elif target == "status":
+        write(project.status_path, {**STATUS, "volume": volume, field: odd})
+    elif target == "control":
+        write(project.control_path, odd if field == "whole" else {"command": odd})
+    else:
+        path = project.root / "build" / "produce" / f"{volume}.json"
+        body = {"format": 2, "steps": {"check": dict(STEP), "m4b": dict(STEP)}, "chapters": {},
+                "auto_retaken": [], "audit_file": None}  # fmt: skip
+        if field == "whole":
+            body = odd
+        elif field in body:
+            body[field] = odd
+        elif field == "check":
+            body["steps"]["check"] = odd
+        else:
+            body["steps"]["check"][field] = odd
+        write(path, body)
+
+
+@pytest.mark.parametrize("volume", ["vol01", "vol03"])
+@pytest.mark.parametrize("shape", list(ODD))
+@pytest.mark.parametrize("target, field", CASES)
+def test_an_odd_value_never_breaks_a_route(server, project, target, field, shape, volume):
+    plant(project, target, field, ODD[shape], volume)
+    for path in ("/api/overview", "/api/events", "/api/events?since=0"):
+        answer = call(server, path)
+        assert answer.status == 200, (path, answer.body[:200])
+        data = answer.json()
+        if volume == "vol03":
+            text = answer.body.decode("utf-8")
+            for secret in SECRETS:
+                assert secret not in text, (path, secret[:20])
+        assert data is not None

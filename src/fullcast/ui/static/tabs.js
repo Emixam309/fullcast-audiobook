@@ -1,0 +1,59 @@
+// The registry of the page's tabs and of the data the polling loop fetches.
+//
+// A tab module (static/<name>.js, imported by app.js) calls:
+//   registerTab("takes", render, { badge })   render(panel, state): fill or update the panel
+//                                              (emptyState / leaveEmptyState below)
+//                                              badge(state): a number shown on the tab, or null
+//   registerSource("requests", fetch)         fetch(api, previous): the new value of
+//                                              state.requests, on every turn of the loop
+// The five tabs exist from the start with an empty state; registering a tab of the same name
+// replaces its render and keeps its place. render runs after each turn of the loop while its
+// tab is shown, and when the tab is opened: it updates the panel in place (a player that is
+// playing must not be rebuilt).
+
+import { t } from "./strings.js";
+
+const tabs = [];
+const sources = new Map();
+
+export function registerTab(name, render, options = {}) {
+  const tab = { name, render, badge: options.badge ?? null };
+  const index = tabs.findIndex((item) => item.name === name);
+  if (index >= 0) tabs[index] = tab;
+  else tabs.push(tab);
+}
+
+export function registerSource(key, fetch) {
+  sources.set(key, fetch);
+}
+
+export function listTabs() {
+  return [...tabs];
+}
+
+export function listSources() {
+  return [...sources.entries()];
+}
+
+// The words of a tab with nothing to show yet: what will appear there. A render that has
+// real content to show calls leaveEmptyState(panel) first (or emptyState would believe the
+// sentence is still there and never write it again).
+export function emptyState(panel, key) {
+  if (panel.dataset.empty === key) return;
+  const text = document.createElement("p");
+  text.className = "empty";
+  text.textContent = t(key);
+  panel.replaceChildren(text);
+  panel.dataset.empty = key;
+}
+
+// Clear the empty-state sentence, if the panel shows one; the panel is then the render's.
+export function leaveEmptyState(panel) {
+  if (!panel.dataset.empty) return;
+  panel.replaceChildren();
+  delete panel.dataset.empty;
+}
+
+for (const name of ["followup", "requests", "takes", "voices", "guard"]) {
+  registerTab(name, (panel) => emptyState(panel, `empty.${name}`));
+}

@@ -60,6 +60,11 @@ from fullcast import gpu_activity  # noqa: E402
 
 COMMAND_MODULES += (gpu_activity,)
 
+# the local page
+from fullcast.ui import command as ui  # noqa: E402
+
+COMMAND_MODULES += (ui,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

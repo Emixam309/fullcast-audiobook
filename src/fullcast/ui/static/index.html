@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>fullcast</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-line">
+    <h1 id="work-title" data-i18n="app.title"></h1>
+    <div id="connection" class="connection" role="status" aria-live="polite">
+      <span id="connection-text" data-i18n="connection.connecting"></span>
+      <button type="button" id="retry" class="retry" data-i18n="connection.retry" hidden></button>
+    </div>
+  </div>
+  <div id="tablist" class="tablist" role="tablist" data-i18n-label="tabs.label"></div>
+</header>
+<main id="panels" class="panels"></main>
+</body>
+</html>
