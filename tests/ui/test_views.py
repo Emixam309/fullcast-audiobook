@@ -378,3 +378,50 @@ def test_a_kind_that_is_not_a_string_is_unknown(project, kind, volume):
     append_raw(project, {"ts": TS, "kind": kind, "volume": volume})
     (event,) = views.events(project)["events"]
     assert event["kind"] == "unknown"
+
+
+# -- the log read once per poll, from where it stopped ------------------------------------
+
+
+def test_a_growing_log_is_read_from_where_it_stopped(project):
+    make_volumes(project, "vol01")
+    log = EventLog(project)
+    for _ in range(200):
+        log.emit("take_kept", volume="vol01", attempts=2, accepted=True)
+    cache = views.event_cache(project)
+    views.overview(project)
+    views.volume_detail(project, "vol01")
+    first = cache.bytes_read
+    assert first == project.events_path.stat().st_size  # read once, whole, for both views
+    size = project.events_path.stat().st_size
+    log.emit("take_kept", volume="vol01", attempts=1, accepted=False)
+    data = views.overview(project)
+    views.volume_detail(project, "vol01")
+    added = project.events_path.stat().st_size - size
+    assert cache.bytes_read - first == added  # only the new line, not the log again
+    assert data["volumes"][0]["takes"]["lines"] == 201
+    assert data["events"]["count"] == 201
+
+
+def test_a_log_replaced_by_a_shorter_one_is_read_again(project):
+    make_volumes(project, "vol01")
+    log = EventLog(project)
+    for _ in range(5):
+        log.emit("take_kept", volume="vol01", attempts=2, accepted=True)
+    assert views.overview(project)["events"]["count"] == 5
+    project.events_path.write_text("", encoding="utf-8")
+    log.emit("take_kept", volume="vol01", attempts=2, accepted=True)
+    assert views.overview(project)["events"]["count"] == 1
+
+
+def test_a_line_still_being_written_is_counted_once_complete(project):
+    make_volumes(project, "vol01")
+    EventLog(project).emit("take_kept", volume="vol01", attempts=2, accepted=True)
+    line = json.dumps({"ts": "2026-12-19T10:00:00+00:00", "kind": "take_kept",
+                       "volume": "vol01", "attempts": 1, "accepted": True})  # fmt: skip
+    with project.events_path.open("a", encoding="utf-8") as handle:
+        handle.write(line[:20])
+    assert views.overview(project)["events"]["count"] == 1
+    with project.events_path.open("a", encoding="utf-8") as handle:
+        handle.write(line[20:] + "\n")
+    assert views.overview(project)["events"]["count"] == 2

@@ -30,6 +30,9 @@ ODD = {
     "null": None,
     "long": LONG,
     "nested": nested(),
+    # Python's JSON reader takes these two words: a file under build/ may hold them
+    "infinity": float("inf"),
+    "nan": float("nan"),
 }
 SECRETS = ("Zq-list-secret", "Zq-key-secret", "Zq-value-secret", "Zq-nested-secret", LONG)
 
@@ -46,7 +49,12 @@ CASES = (
     + [("control", "command"), ("control", "whole")]
     + [("state", field) for field in ("format", "steps", "chapters", "auto_retaken", "audit_file",
                                       "check", "fingerprint", "seconds", "whole")]
+    + [("state", "below"), ("plan", "whole"), ("plan", "chapters"), ("plan", "takes")]
 )  # fmt: skip
+
+
+def refuse(word):
+    raise AssertionError(f"{word} is not JSON: a browser cannot read the answer")
 
 
 def write(path, data):
@@ -67,6 +75,16 @@ def plant(project, target, field, odd, volume):
         write(project.status_path, {**STATUS, "volume": volume, field: odd})
     elif target == "control":
         write(project.control_path, odd if field == "whole" else {"command": odd})
+    elif target == "plan":
+        path = project.root / "build" / "produce" / f"{volume}.plan.json"
+        body = {"format": 2, "chapters": [{"chapter": "01", "takes": [["k1", ["0001"], 0.0]]}]}
+        if field == "whole":
+            body = odd
+        elif field == "chapters":
+            body["chapters"] = odd
+        else:
+            body["chapters"][0]["takes"] = odd
+        write(path, body)
     else:
         path = project.root / "build" / "produce" / f"{volume}.json"
         body = {"format": 2, "steps": {"check": dict(STEP), "m4b": dict(STEP)}, "chapters": {},
@@ -75,6 +93,8 @@ def plant(project, target, field, odd, volume):
             body = odd
         elif field in body:
             body[field] = odd
+        elif field == "below":
+            body["chapters"] = {"01": {"below": odd}}
         elif field == "check":
             body["steps"]["check"] = odd
         else:
@@ -87,10 +107,14 @@ def plant(project, target, field, odd, volume):
 @pytest.mark.parametrize("target, field", CASES)
 def test_an_odd_value_never_breaks_a_route(server, project, target, field, shape, volume):
     plant(project, target, field, ODD[shape], volume)
-    for path in ("/api/overview", "/api/events", "/api/events?since=0"):
+    routes = ("/api/overview", "/api/events", "/api/events?since=0", f"/api/volumes/{volume}",
+              "/api/gpu", "/api/gpu?live=1")  # fmt: skip
+    for path in routes:
         answer = call(server, path)
         assert answer.status == 200, (path, answer.body[:200])
-        data = answer.json()
+        data = json.loads(answer.body.decode("utf-8"), parse_constant=refuse)  # strict JSON
+        if path.startswith("/api/volumes/"):
+            assert data["restricted"] is (volume == "vol03")  # vol03 really is restricted
         if volume == "vol03":
             text = answer.body.decode("utf-8")
             for secret in SECRETS:

@@ -6,8 +6,7 @@ listen to takes and voices. It needs nothing more than the tool: the server is w
 Python's standard library, and the page is plain HTML, CSS and JavaScript that come with the
 tool. The page loads nothing from the internet.
 
-This page describes how to start it and how it is protected. The tabs are described as they
-are added.
+This page describes how to start it, how it is protected, and its tabs as they are added.
 
 ## Starting it
 
@@ -27,6 +26,53 @@ The page has five tabs: Follow-up, Requests, Takes, Voices and Guard. It asks th
 news every two seconds while it is shown, pauses while it is hidden, and says when the server
 no longer answers. Its strings are in English and in French, chosen from your browser's
 language; light or dark follows your system's setting.
+
+## Follow-up
+
+The page opens on this tab. Each volume at work, or with news in the last three days, has a
+block: its state as the production reports it (at work, waiting for the GPU, paused, paused
+by the guard, stopped, finished), the step it is on, the takes made out of those to make in
+this generation and in the volume's whole plan, the tries per take, its working and waiting
+time, an estimate of the time left at the pace of the generation so far (once ten takes are
+made), and the takes kept below the threshold: their number, and for a volume you have read
+their chapter, line and voice. A finished volume shows its steps with their times and where
+its book is.
+
+Each block offers only the actions that apply to the state the production reports:
+
+- **At work:** Pause and Stop; **paused:** Resume and Stop. They write the work's control file,
+  read by the production between steps, chapters and takes (see [produce](produce.md)). The
+  block shows what the production then reports, not the button pressed: a pause shows once
+  the production has paused.
+- **Stopped before the end:** Continue the production, which picks up where it stopped (the
+  steps done and the takes made are kept). **Finished:** Run the production again, which redoes
+  only the steps whose inputs changed since. **Never run:** Start the production. Each runs
+  `fullcast produce <vol>`, the whole chain, as you would type it, on its own and without a
+  window: closing the page or stopping `fullcast ui` does not stop it. Its output goes to
+  `build/jobs/` ([formats](formats.md), section 16). A second start while a production of the
+  volume runs is refused, with the volume lock's message when that lock is what refuses it. A
+  pause or a stop left in the control file by a run that ended is cleared first.
+- While a generation runs, its progress; once finished, the volume's totals and where its book
+  is. The takes kept below the threshold are folded under a line that says how many.
+- Another volume of the work can be started from the section under the blocks.
+- **The journal** tells the course of each production (steps, the GPU taken and released,
+  pauses and why, errors, the end), the tries of the takes folded into one line per stretch
+  ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest
+  last; it keeps your place unless you are at its bottom.
+
+For a volume past `read_up_to`, the block holds numbers and fixed words only; you may still
+start, pause and stop it.
+
+## Guard
+
+The machine's GPU guard (see [produce](produce.md)): its switch for every work of this user
+(on, off, or never set, in which case a work whose `project.toml` has `[gpu] pause_for_games =
+true` is still guarded), what it sees now (which programs use the GPU and how much, our
+engine apart), the thresholds in force, the GPU lock and the jobs waiting for it, and the
+history of the guard's pauses. While a production of the work runs, the page shows what that
+production's own guard read; otherwise, and only while this tab is shown, the server reads the
+GPU itself, once per interval at most, and not while another job holds the GPU lock. When the
+guard cannot see the GPU, the tab says why.
 
 ## Security
 

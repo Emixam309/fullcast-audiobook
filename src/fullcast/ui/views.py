@@ -24,14 +24,20 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
+import threading
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fullcast import events as event_log
-from fullcast.produce_state import STATE_DIR, State
+from fullcast.produce import STEPS
+from fullcast.produce_state import STATE_DIR, STATE_FORMAT, State
 from fullcast.project import Project
 from fullcast.quality.report import summarize_takes
-from fullcast.spoilers import is_hidden, is_label, volume_number
+from fullcast.spoilers import Label, is_hidden, is_label, public_path, volume_number
 from fullcast.ui.vocabulary import EVENT_KINDS, is_fixed_key, is_fixed_value
 
 EVENTS_LIMIT = 500  # events in one answer at most
@@ -75,13 +81,15 @@ def counts_only(value: Any, where: str = "value", *, fields: Iterable[str] = ())
     return value
 
 
-def fixed_only(value: Any) -> Any:
+def fixed_only(value: Any, *, fields: Iterable[str] = ()) -> Any:
     """A cleaned copy of data read from disk: a string the code does not own becomes
-    ``unknown``, a field it does not own is left out (``counts_only`` then passes)."""
+    ``unknown``, a field it does not own (``fields``: the view's own names) is left out, a
+    number that is not finite becomes None (``counts_only`` then passes)."""
+    extra = frozenset(fields)
     if isinstance(value, Mapping):
-        return {k: fixed_only(v) for k, v in value.items() if is_fixed_key(k)}
+        return {k: fixed_only(v, fields=extra) for k, v in value.items() if is_fixed_key(k, extra)}
     if isinstance(value, list | tuple):
-        return [fixed_only(item) for item in value]
+        return [fixed_only(item, fields=extra) for item in value]
     if _is_number(value) or _is_timestamp(value) or is_fixed_value(value):
         return value
     return None if isinstance(value, float) else event_log.UNKNOWN
@@ -127,8 +135,6 @@ def _volume_facts(
     project: Project, volume: str, activity: dict[str, Any] | None, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Numbers and step names only: the same for a restricted volume."""
-    from fullcast.produce import STEPS
-
     try:  # any JSON value may stand in the file; State.load trusts its shape
         recorded = State.load(project.root, volume).steps
     except (TypeError, ValueError, AttributeError):
@@ -157,28 +163,358 @@ def _volume_facts(
 
 def overview(project: Project) -> dict[str, Any]:
     """The work, the current activity and each volume's state (``fullcast status``'s read
-    path, plus the steps each volume has done)."""
-    data = event_log.collect_status(project)
-    status = data["status"]
-    status_volume = status["volume"] if status else None
-    all_events = event_log.read_events(project)
+    path, plus the steps each volume has done). The log is read through ``event_cache``:
+    once, and then only what was added."""
+    status = event_log.read_status(project)
+    shown = None
+    if status is not None:
+        shown = {**asdict(status), "running": event_log._still_running(project, status)}
+    status_volume = status.volume if status else None
+    all_events = event_cache(project).read()
+    by_volume: dict[str, list[dict[str, Any]]] = {}
+    for event in all_events:
+        volume = event.get("volume")
+        if isinstance(volume, str):
+            by_volume.setdefault(volume, []).append(event)
     volumes = []
     for name in _known_volumes(project, status_volume):
-        activity = status if status and status_volume == name else None
-        own = [e for e in all_events if e.get("volume") == name]
+        activity = shown if shown and status_volume == name else None
+        own = by_volume.get(name, [])
 
         def facts(name: str = name, activity: Any = activity, own: Any = own) -> dict[str, Any]:
             return _volume_facts(project, name, activity, own)
 
         volumes.append(volume_view(project, name, readable=facts, restricted=facts))
     return {
-        "project": data["project"],
-        "control": data["control"],
+        "project": {
+            "title": project.title,
+            "author": project.author,
+            "language": project.language,
+            "read_up_to": project.read_up_to,
+        },
+        "control": event_log.read_control(project),
         # read back from build/: cleaned, then checked
-        "status": counts_only(fixed_only(status), "status"),
-        "events": counts_only(fixed_only(data["events"]), "events"),
+        "status": counts_only(fixed_only(shown), "status"),
+        "events": counts_only(fixed_only(event_log._event_summary(all_events)), "events"),
         "volumes": volumes,
     }
+
+
+# -- one volume in detail (the Follow-up tab) ---------------------------------------------
+
+# the field names of ``volume_detail`` beyond ``vocabulary.FIELDS``
+DETAIL_FIELDS = (
+    "control", "state_file", "steps", "working_seconds", "waiting_seconds", "run", "started_at",
+    "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "finished", "book",
+    "copied", "job", "at_work", "generating",
+)  # fmt: skip
+STALE_STATUS = 600.0  # seconds: a status of a command whose run cannot be told alive
+_CHAPTER = re.compile(r"[0-9]{1,4}")  # a chapter key as lot 1 writes it (``CC``)
+STATE_NONE, STATE_OK, STATE_UNREADABLE = Label("none"), Label("ok"), Label("unreadable")
+
+
+class _FileMemo:
+    """A value computed from a file, kept while the file's size and time do not change."""
+
+    def __init__(self) -> None:
+        self._memo: dict[str, tuple[Any, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, path: Path, compute: Callable[[Path], Any]) -> Any:
+        try:
+            found = path.stat()
+            stamp: Any = (found.st_size, found.st_mtime_ns, found.st_ino)
+        except OSError:
+            stamp = None
+        key = str(path)
+        with self._lock:
+            kept = self._memo.get(key)
+            if kept is not None and kept[0] == stamp:
+                return kept[1]
+        value = compute(path) if stamp is not None else None
+        with self._lock:
+            if len(self._memo) > 512:
+                self._memo.clear()
+            self._memo[key] = (stamp, value)
+        return value
+
+
+_files = _FileMemo()
+
+
+def at_work(status: event_log.Status | None, running: bool | None) -> bool:
+    """Whether the command that wrote ``status`` is at work now: an active state and its
+    lock held, or, for a command whose lock cannot be told, a status updated lately."""
+    from fullcast.produce import ACTIVE_STATES
+
+    if status is None or status.state not in ACTIVE_STATES or running is False:
+        return False
+    if running is True:
+        return True
+    updated = _when(status.updated_at)
+    return updated is not None and (datetime.now(UTC) - updated).total_seconds() < STALE_STATUS
+
+
+def _finite(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _read_state(project: Project, volume: str) -> tuple[Label, dict[str, Any], dict[str, Any]]:
+    """The production state file as it is: none, ok or unreadable, its steps and chapters."""
+    path = project.root / STATE_DIR / f"{volume}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return STATE_NONE, {}, {}
+    except (OSError, ValueError):
+        return STATE_UNREADABLE, {}, {}
+    if not isinstance(data, dict) or data.get("format") != STATE_FORMAT:
+        return STATE_UNREADABLE, {}, {}
+    steps, chapters = data.get("steps", {}), data.get("chapters", {})
+    if not isinstance(steps, dict) or not isinstance(chapters, dict):
+        return STATE_UNREADABLE, {}, {}
+    return STATE_OK, steps, chapters
+
+
+def _planned_keys(path: Path) -> int | None:
+    """The takes of a recorded plan (``build/produce/<vol>.plan.json``), or None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        keys = {take[0] for chapter in data["chapters"] for take in chapter["takes"]}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    return len(keys) if all(isinstance(k, str) for k in keys) else None
+
+
+def _segments(path: Path) -> dict[str, tuple[str, str | None]]:
+    """Each segment of an annotation: its text and its voice (empty when unreadable)."""
+    from fullcast.annotation.model import load_annotation
+
+    try:
+        annotation = load_annotation(path)
+    except Exception:  # noqa: BLE001 - a broken annotation only hides its lines here
+        return {}
+    return {s.id: (s.text, s.voice) for s in annotation.segments}
+
+
+def _when(value: object) -> datetime | None:
+    if not _is_timestamp(value):
+        return None
+    try:
+        found = datetime.fromisoformat(value)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def _last_index(events: list[dict[str, Any]], kind: str) -> int | None:
+    for index in range(len(events) - 1, -1, -1):
+        if events[index].get("kind") == kind:
+            return index
+    return None
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _takes(run: list[dict[str, Any]], planned: int | None) -> tuple[dict[str, Any], float | None]:
+    """The takes of the last generation of this run, and the time it still needs at its
+    pace so far (None until ``ESTIMATE_MIN_TAKES`` takes are made, or once it ended)."""
+    from fullcast.produce import ESTIMATE_MIN_TAKES
+
+    summary = summarize_takes(run) or {}
+    start = _last_index(run, "generate_start")
+    after = run[start + 1 :] if start is not None else []
+    to_make = _count(run[start].get("takes")) if start is not None else None
+    kept = [e for e in after if e.get("kind") == "take_kept"]
+    failed = sum(1 for e in after if e.get("kind") == "take_failed")
+    ended = any(e.get("kind") == "generate_end" for e in after)
+    takes = {
+        "generating": start is not None and not ended,
+        "planned": planned, "to_make": to_make, "made": len(kept), "failed": failed,
+        "mean_attempts": summary.get("mean_attempts"),
+        "below_threshold": summary.get("below_threshold", 0),
+        "refusals": summary.get("refusals", {}),
+    }  # fmt: skip
+    estimate = None
+    times = [t for t in (_when(e.get("ts")) for e in kept) if t is not None]
+    if not ended and to_make is not None and len(times) >= ESTIMATE_MIN_TAKES:
+        span = (times[-1] - times[0]).total_seconds()
+        left = to_make - len(kept) - failed
+        if span > 0 and left > 0:
+            estimate = round(left * span / (len(times) - 1), 1)
+    return takes, estimate
+
+
+def _run(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The events of the last production of the volume (all of them when it never ran)."""
+    start = _last_index(events, "produce_start")
+    run = events[start:] if start is not None else events
+    end = _last_index(run, "produce_end") if start is not None else None
+    ending = run[end] if end is not None else {}
+    ok = ending.get("ok") if isinstance(ending.get("ok"), bool) else None
+    info = {
+        "started_at": events[start].get("ts") if start is not None else None,
+        "ended_at": ending.get("ts") if end is not None else None,
+        "ok": ok if end is not None else None,
+        "step": ending.get("step") if end is not None else None,
+    }
+    return run, info
+
+
+def volume_detail(
+    project: Project, volume: str, job: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Where a volume's production stands (the Follow-up tab): its state, its steps and
+    their times, its takes, the estimate, the takes kept below the threshold (a list with
+    the text and the voice only for a volume read), its book, the job the page started.
+    ``job``: ``{"running", "code", "log"}`` of that job, or None."""
+    from fullcast.assembly import m4b
+
+    status = event_log.read_status(project)
+    activity = None
+    working = False
+    if status is not None and status.volume == volume:
+        running = event_log._still_running(project, status)
+        activity = {**asdict(status), "running": running}
+        working = at_work(status, running)
+    state_file, recorded, chapters = _read_state(project, volume)
+    steps = []
+    for name in STEPS:
+        entry = recorded.get(name)
+        if isinstance(entry, dict) and entry.get("fingerprint"):
+            steps.append({"step": name, "seconds": _finite(entry.get("seconds")),
+                          "waited_seconds": _finite(entry.get("waited_seconds"))})  # fmt: skip
+    planned = _files.get(project.root / STATE_DIR / f"{volume}.plan.json", _planned_keys)
+    run, info = _run(volume_events(project, volume))
+    takes, estimate = _takes(run, planned)
+    below: list[tuple[str, str]] = []
+    for chapter, record in chapters.items():
+        ids = record.get("below") if isinstance(record, dict) else None
+        if isinstance(chapter, str) and _CHAPTER.fullmatch(chapter) and isinstance(ids, list):
+            below.extend((chapter, i) for i in ids if isinstance(i, str))
+    done = {s["step"] for s in steps}
+    book = m4b.book_path(project, volume)
+    library = m4b.library_path(project, volume)
+    facts = fixed_only({
+        "activity": activity,
+        "at_work": working,
+        "control": event_log.read_control(project),
+        "state_file": state_file,
+        "steps": steps,
+        "working_seconds": round(sum(s["seconds"] or 0.0 for s in steps), 1),
+        "waiting_seconds": round(sum(s["waited_seconds"] or 0.0 for s in steps), 1),
+        "run": info,
+        "takes": takes,
+        "estimate_seconds": estimate,
+        "finished": info["ok"] is True or "m4b" in done,
+        "job": {"running": job["running"], "code": job["code"]} if job else None,
+    }, fields=DETAIL_FIELDS)  # fmt: skip
+    made, copied = book.is_file(), bool(library and library.is_file())
+
+    def readable() -> dict[str, Any]:
+        lines = []
+        for chapter, segment in below:
+            path = project.annotations_dir / volume / f"{chapter}.json"
+            found = _files.get(path, _segments)
+            text, voice = (found or {}).get(segment, (None, None))
+            lines.append({"chapter": chapter, "segment": segment, "text": text, "voice": voice})
+        return {
+            **facts,
+            "below": {"count": len(below), "lines": lines},
+            "book": {
+                "made": made,
+                "path": public_path(project, book),
+                "copied": copied,
+                "library": str(library) if copied else None,
+            },  # fmt: skip
+            "job": {**facts["job"], "log": public_path(project, Path(job["log"]))}
+            if job and facts["job"]
+            else facts["job"],
+        }
+
+    def restricted() -> dict[str, Any]:
+        return {**facts, "below": {"count": len(below)},
+                "book": {"made": made, "copied": copied}}  # fmt: skip
+
+    return volume_view(project, volume, readable, restricted, fields=DETAIL_FIELDS)
+
+
+# -- the event log, read once and then from where it stopped ------------------------------
+
+
+class EventCache:
+    """The records of ``build/events.jsonl``, kept between polls: each call reads only the
+    lines added since the last one (``bytes_read`` counts what was read, for the tests). A
+    log that got shorter, or another file put in its place, is read again from the start;
+    a line still being written waits for the next call."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.bytes_read = 0
+        self._offset = 0
+        self._identity: tuple[int, int] | None = None
+        self._records: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def read(self) -> list[dict[str, Any]]:
+        """Every readable record, oldest first (a corrupt line is skipped). The list is
+        shared: callers do not change it."""
+        with self._lock:
+            try:
+                found = self.path.stat()
+            except OSError:
+                self._offset, self._identity, self._records = 0, None, []
+                return self._records
+            identity = (found.st_dev, found.st_ino)
+            if found.st_size < self._offset or identity != self._identity:
+                self._offset, self._records = 0, []
+            self._identity = identity
+            if found.st_size > self._offset:
+                self._read_from(self._offset, found.st_size)
+            return self._records
+
+    def _read_from(self, start: int, size: int) -> None:
+        try:
+            with open(self.path, "rb") as handle:
+                handle.seek(start)
+                raw = handle.read(size - start)
+        except OSError:
+            return
+        self.bytes_read += len(raw)
+        end = raw.rfind(b"\n")
+        if end < 0:
+            self.bytes_read -= len(raw)  # read again once the line is complete
+            return
+        complete, self._offset = raw[: end + 1], start + end + 1
+        self.bytes_read -= len(raw) - len(complete)
+        for line in complete.split(b"\n")[:-1]:
+            try:
+                record = json.loads(line.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                self._records.append(record)
+
+
+_caches: dict[str, EventCache] = {}
+_caches_lock = threading.Lock()
+
+
+def event_cache(project: Project) -> EventCache:
+    """The cache of this work's log, shared by every route of the server."""
+    key = str(Path(project.events_path).resolve())
+    with _caches_lock:
+        if key not in _caches:
+            _caches[key] = EventCache(Path(project.events_path))
+        return _caches[key]
+
+
+def volume_events(project: Project, volume: str) -> list[dict[str, Any]]:
+    return [e for e in event_cache(project).read() if e.get("volume") == volume]
 
 
 # -- the event log ------------------------------------------------------------------------

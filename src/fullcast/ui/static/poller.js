@@ -52,6 +52,12 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
       return run();
     },
     pause: cancel,
+    // a new session key: the loop starts again even after a refusal stopped it
+    restart() {
+      stopped = false;
+      delay = base;
+      return run();
+    },
     stop() {
       stopped = true;
       cancel();

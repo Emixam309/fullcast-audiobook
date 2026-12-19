@@ -10,25 +10,33 @@ const TIMEOUT_MS = 10000;
 let token = null;
 
 export class ApiError extends Error {
-  // status 0: the server did not answer
-  constructor(status, code) {
+  // status 0: the server did not answer; serverMessage: a message the server gave as well
+  // (shown as text), or null
+  constructor(status, code, serverMessage = null) {
     super(code);
     this.status = status;
     this.code = code;
+    this.serverMessage = serverMessage;
   }
 }
 
-export function initToken() {
+// The key in the fragment of the address (#token=...), if any: kept for this tab, replacing
+// any key kept before, and removed from the address bar at once.
+function takeFromFragment() {
   const found = /(?:^|[#&])token=([A-Za-z0-9_-]+)/.exec(location.hash);
-  if (found) {
-    token = found[1];
-    try {
-      sessionStorage.setItem(STORAGE_KEY, token);
-    } catch {
-      // storage refused: the key stays in memory for this page
-    }
-    history.replaceState(null, "", location.pathname + location.search);
-  } else {
+  if (!found) return false;
+  token = found[1];
+  try {
+    sessionStorage.setItem(STORAGE_KEY, token);
+  } catch {
+    // storage refused: the key stays in memory for this page
+  }
+  history.replaceState(null, "", location.pathname + location.search);
+  return true;
+}
+
+export function initToken() {
+  if (!takeFromFragment()) {
     try {
       token = sessionStorage.getItem(STORAGE_KEY);
     } catch {
@@ -36,6 +44,15 @@ export function initToken() {
     }
   }
   return token !== null;
+}
+
+// Opening the address of a new server run in a tab that shows the page already changes only
+// the fragment: the page is not reloaded. The new key then wins, and `changed` runs (the
+// page polls at once).
+export function watchToken(changed) {
+  addEventListener("hashchange", () => {
+    if (takeFromFragment()) changed();
+  });
 }
 
 async function call(method, path, { params, body } = {}) {
@@ -66,7 +83,10 @@ async function call(method, path, { params, body } = {}) {
   } catch {
     data = null;
   }
-  if (!response.ok) throw new ApiError(response.status, data?.error ?? "error");
+  if (!response.ok) {
+    const message = typeof data?.message === "string" ? data.message : null;
+    throw new ApiError(response.status, data?.error ?? "error", message);
+  }
   return data;
 }
 

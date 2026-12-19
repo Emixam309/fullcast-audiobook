@@ -15,7 +15,8 @@ from fullcast.ui.routing import ROUTER
 from fullcast.ui.server import static_files
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css"}
+EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
+            "sources.js", "journal.js", "follow.js", "guard.js"}  # fmt: skip
 TABS = ["followup", "requests", "takes", "voices", "guard"]
 
 
@@ -172,7 +173,7 @@ def test_the_count_on_a_tab_is_read_as_a_sentence(static):
     app = static["app.js"]
     assert "aria-label" not in app.split("function renderBadges", 1)[1].split("\n}\n", 1)[0]
     assert "visually-hidden" in app and "visually-hidden" in static["style.css"]
-    assert 't("tab.badge", { count })' in app
+    assert 'tn("tab.badge", count)' in app  # its plural forms (fix round 1)
 
 
 def test_an_empty_state_can_be_left(static):
@@ -205,3 +206,123 @@ def test_the_built_wheel_holds_the_page(tmp_path):
     names = set(zipfile.ZipFile(wheel).namelist())
     for name in EXPECTED:
         assert f"fullcast/ui/static/{name}" in names, name
+
+
+# -- the Follow-up and Guard tabs ----------------------------------------------------------
+
+
+def test_no_tab_runs_its_own_timer(static):
+    for name in ("follow.js", "guard.js", "journal.js", "sources.js"):
+        text = code_of(static[name])
+        assert "setTimeout" not in text and "setInterval" not in text, name
+    assert "registerSource(" in static["follow.js"] and "registerSource(" in static["guard.js"]
+
+
+def test_the_tabs_are_imported_by_the_shell_after_the_sources(static):
+    app = static["app.js"]
+    order = [app.index(f'import "./{name}";') for name in ("sources.js", "follow.js", "guard.js")]
+    assert order == sorted(order)
+
+
+def test_every_event_kind_has_a_sentence_in_the_journal(static):
+    from fullcast.ui.vocabulary import EVENT_KINDS
+
+    strings = string_table(static)["en"]
+    for kind in sorted(EVENT_KINDS) + ["unknown"]:
+        assert any(key == f"journal.{kind}" or key.startswith(f"journal.{kind}.")
+                   for key in strings), kind  # fmt: skip
+
+
+def test_each_reason_the_guard_cannot_see_has_a_sentence(static):
+    import ast
+
+    from fullcast import gpu_activity
+
+    source = Path(gpu_activity.__file__).read_text(encoding="utf-8")
+    reasons = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+            name = getattr(node.func, "attr", getattr(node.func, "id", None))
+            if name in ("cannot_see", "ProbeBlind") and isinstance(node.args[0].value, str):
+                reasons.add(node.args[0].value)
+    assert {"no_counters", "no_probe", "probe_failed"} <= reasons
+    for language, strings in string_table(static).items():
+        for reason in reasons:
+            assert f"guard.blind.{reason}" in strings, (language, reason)
+
+
+def test_each_refusal_of_the_new_routes_has_a_sentence(static):
+    from fullcast.ui import follow
+
+    strings = string_table(static)["en"]
+    for code in follow.ERROR_CODES:
+        assert f"error.{code}" in strings, code
+
+
+def test_the_book_of_a_restricted_volume_is_named_as_lot_1_names_it(static, project):
+    from fullcast.assembly import m4b
+    from fullcast.spoilers import public_path
+
+    for language, strings in string_table(static).items():
+        assert "build/m4b/{volume}.m4b" in strings["follow.book.at_restricted"], language
+    assert public_path(project, m4b.book_path(project, "vol07")) == "build/m4b/vol07.m4b"
+
+
+def test_machine_text_is_never_read_as_html(static):
+    for name in ("follow.js", "guard.js", "journal.js"):
+        assert "textContent" in static[name] or name == "journal.js"
+        assert "innerHTML" not in static[name]
+
+
+# -- fix round 1: plurals, words for codes ------------------------------------------------
+
+PLURAL_FORMS = ("zero", "one", "two", "few", "many", "other")
+# placeholders that hold a count: only in plural forms (a phrase "{count} take" chosen by
+# Intl.PluralRules), never in a sentence of its own
+COUNTS = ("count", "made", "total", "takes", "errors", "failed", "planned", "attempts", "left",
+          "readings", "refused")  # fmt: skip
+
+
+def test_no_plural_is_written_with_parentheses(static):
+    for language, strings in string_table(static).items():
+        for key, text in strings.items():
+            assert not re.search(r"\((s|e?s|aux|x)\)", text), (language, key, text)
+
+
+def test_every_count_goes_through_plural_forms(static):
+    for language, strings in string_table(static).items():
+        bases = set()
+        for key, text in strings.items():
+            base, _, form = key.rpartition(".")
+            if form in PLURAL_FORMS:
+                bases.add(base)
+                assert "{count}" in text, (language, key)
+                continue
+            for name in COUNTS:
+                assert "{" + name + "}" not in text, (language, key, name)
+        assert bases, "no plural form at all"
+        for base in bases:
+            assert f"{base}.one" in strings and f"{base}.other" in strings, (language, base)
+
+
+def test_every_step_and_refusal_code_of_lot_1_has_words(static):
+    from fullcast.produce import STEPS
+    from fullcast.quality.verdict import REASONS
+
+    for language, strings in string_table(static).items():
+        for step in STEPS:  # in English a step's word may be its code ("check")
+            assert strings.get(f"step.{step}", "").strip(), (language, step)
+        for code in REASONS:
+            assert strings.get(f"refusal.{code}", code) not in ("", code), (language, code)
+        assert "step.start" in strings and "voice.narrator" in strings, language
+        for reason in ("pause", "stop", "game"):
+            assert f"cancel.{reason}" in strings, (language, reason)
+
+
+def test_the_fixed_sentence_of_a_refused_start_gives_no_advice_on_a_lock_file(static):
+    for language, strings in string_table(static).items():
+        assert ".lock" not in strings["error.already_running"], language
+        assert (
+            "console" in strings["error.start_failed"]
+            and "build/jobs/" in strings["error.start_failed"]
+        ), language

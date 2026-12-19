@@ -188,6 +188,215 @@ h1 {
   margin: 2rem 0;
 }
 
+/* -- the Follow-up and Guard tabs ------------------------------------------------------ */
+
+h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.volume-block,
+.start,
+.journal-section,
+.guard-section {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  padding: 1rem 1.25rem;
+  margin: 0 0 1rem;
+}
+
+.volume-name {
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.volume-state,
+.switch-state,
+.reading-state {
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.warning,
+.action-error {
+  color: var(--warn);
+  font-weight: 600;
+  margin: 0.5rem 0;
+}
+
+.action-said,
+.hint {
+  color: var(--muted);
+  margin: 0.5rem 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+progress {
+  width: 12rem;
+  max-width: 100%;
+  accent-color: var(--accent);
+}
+
+.below {
+  margin: 0.5rem 0;
+}
+
+.below > summary,
+.line-more > summary {
+  cursor: pointer;
+}
+
+.below-list li {
+  margin: 0.25rem 0;
+}
+
+.line-more > p {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.journal-lines .tries {
+  color: var(--muted);
+}
+
+.below-list {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.where,
+.when,
+.voice {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-text {
+  overflow-wrap: anywhere;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.action,
+select {
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  color: var(--text);
+  padding: 0.25rem 0.75rem;
+}
+
+.action {
+  cursor: pointer;
+}
+
+.action:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.action-stop {
+  color: var(--warn);
+}
+
+table {
+  border-collapse: collapse;
+  margin: 0.25rem 0 0.5rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.125rem 1rem 0.125rem 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+thead th {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.journal {
+  max-height: 24rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.journal-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+}
+
+.journal-lines li {
+  padding: 0.125rem 0;
+}
+
+.switch {
+  border: none;
+  display: flex;
+  gap: 1.5rem;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  cursor: pointer;
+}
+
+.rule {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 720px) {
   .top {
     padding: 0.5rem 0.75rem 0;

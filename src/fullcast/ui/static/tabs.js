@@ -4,8 +4,11 @@
 //   registerTab("takes", render, { badge })   render(panel, state): fill or update the panel
 //                                              (emptyState / leaveEmptyState below)
 //                                              badge(state): a number shown on the tab, or null
-//   registerSource("requests", fetch)         fetch(api, previous): the new value of
-//                                              state.requests, on every turn of the loop
+//   registerSource("requests", fetch)         fetch(api, previous, state): the new value of
+//                                              state.requests, on every turn of the loop, in
+//                                              the order registered (sources.js first)
+//   shownTab()                                the name of the tab shown: a source that is
+//                                              costly fetches only while its tab is shown
 // The five tabs exist from the start with an empty state; registering a tab of the same name
 // replaces its render and keeps its place. render runs after each turn of the loop while its
 // tab is shown, and when the tab is opened: it updates the panel in place (a player that is
@@ -15,6 +18,7 @@ import { t } from "./strings.js";
 
 const tabs = [];
 const sources = new Map();
+let shown = null;
 
 export function registerTab(name, render, options = {}) {
   const tab = { name, render, badge: options.badge ?? null };
@@ -25,6 +29,14 @@ export function registerTab(name, render, options = {}) {
 
 export function registerSource(key, fetch) {
   sources.set(key, fetch);
+}
+
+export function setShownTab(name) {
+  shown = name;
+}
+
+export function shownTab() {
+  return shown;
 }
 
 export function listTabs() {

@@ -1,0 +1,535 @@
+// The Follow-up tab, the page's home: one block per volume that runs or ran recently (its
+// state as the production reports it, the actions that apply to that state, its progress
+// or, once finished, its totals and its book, the takes kept below the threshold folded
+// away), a way to start another volume, then the journal of the work, folded by default.
+// Everything is built once and updated in place; the journal only ever appends lines (a
+// folded line of tries is updated in place, never written again).
+
+import { api, ApiError } from "./api.js";
+import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
+  word } from "./journal.js";
+import { format, t, tn } from "./strings.js";
+import { leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
+
+const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
+const JOURNAL_LINES = 500;
+const SHORT_LINE = 140; // characters of a line kept below the threshold shown folded
+
+const startedHere = new Set(); // volumes started from this page: followed whatever their age
+
+function followed(overview) {
+  const now = Date.now();
+  return (overview?.volumes ?? [])
+    .filter((volume) => {
+      const last = Date.parse(volume.events?.last_at ?? "");
+      return volume.activity || startedHere.has(volume.volume) || now - last < RECENT_MS;
+    })
+    .map((volume) => volume.volume);
+}
+
+// Each followed volume in detail, only while this tab is shown.
+registerSource("volumes", async (client, previous, state) => {
+  if (shownTab() !== "followup") return previous ?? null;
+  const found = {};
+  for (const name of followed(state.overview)) {
+    try {
+      found[name] = await client.get(`/api/volumes/${name}`);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    }
+  }
+  return found;
+});
+
+// -- small builders -----------------------------------------------------------------------
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setText(node, text) {
+  const value = text ?? "";
+  if (node.textContent !== value) node.textContent = value;
+  node.hidden = value === "";
+}
+
+// A refusal in words: the server's own message when it gave one (a volume read), the
+// sentence of its code otherwise.
+function errorText(error) {
+  if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
+  const code = error instanceof ApiError ? error.code : "unreachable";
+  const key = `error.${code}`;
+  const text = t(key);
+  return text === key ? t("error.generic", { code }) : text;
+}
+
+function stepName(step) {
+  if (!step) return null;
+  const base = String(step).replace(/^produce\.?/, "").split(":")[0];
+  return word(t, "step", base || "start");
+}
+
+function voiceName(voice) {
+  if (!voice) return "";
+  return voice === "narrator" ? t("voice.narrator") : voice;
+}
+
+// A definition list of [label key, value] rows: only rows with a value exist.
+function updateFacts(list, rows) {
+  const shown = rows.filter(([, value]) => value !== null && value !== undefined && value !== "");
+  const key = shown.map(([label]) => label).join("|");
+  if (list.dataset.rows !== key) {
+    list.dataset.rows = key;
+    list.replaceChildren(...shown.flatMap(([label]) => [element("dt", null, t(label)),
+      element("dd")]));
+  }
+  shown.forEach(([, value], index) => {
+    const detail = list.children[index * 2 + 1];
+    if (typeof value === "string") {
+      if (detail.textContent !== value) detail.textContent = value;
+    } else if (detail.firstChild !== value) {
+      detail.replaceChildren(value);
+    }
+  });
+}
+
+// -- one volume ---------------------------------------------------------------------------
+
+function stateText(data) {
+  const activity = data.activity;
+  if (activity && (data.at_work || !["running", "waiting_gpu", "paused", "paused_game"]
+    .includes(activity.state))) {
+    const text = t(`state.${activity.state}`);
+    return text === `state.${activity.state}` ? t("state.unknown") : text;
+  }
+  if (data.finished) return t("follow.state.finished");
+  if (data.run?.ok === false || activity) return t("follow.state.ended");
+  if (data.steps?.length) return t("follow.state.resting");
+  return t("follow.state.never");
+}
+
+// What can be done in the state the production reports, and the line that says what the
+// start button will do.
+function actions(data) {
+  const jobRunning = data.job?.running === true;
+  if (data.at_work) {
+    const state = data.activity?.state;
+    const paused = state === "paused" || data.control === "pause";
+    if (data.control === "stop") return { shown: [] };
+    return { shown: paused ? ["run", "stop"] : ["pause", "stop"] };
+  }
+  if (jobRunning) return { shown: [] };
+  if (data.finished) return { shown: ["produce"], label: "follow.action.again", hint: "follow.hint.again" };
+  if (data.steps?.length || data.run?.started_at) {
+    return { shown: ["produce"], label: "follow.action.continue", hint: "follow.hint.continue" };
+  }
+  return { shown: ["produce"], label: "follow.action.start", hint: "follow.hint.start" };
+}
+
+function progressNode(block, takes) {
+  const made = takes.made ?? 0;
+  const goal = takes.to_make;
+  if (!block.progress) {
+    block.progress = element("span", "progress-line");
+    block.bar = element("progress");
+    block.bar.setAttribute("aria-hidden", "true"); // the text beside it says the same
+    block.barText = element("span");
+    block.progress.append(block.bar, block.barText);
+  }
+  block.bar.max = Math.max(goal, 1);
+  block.bar.value = Math.min(made, goal);
+  let text = t("follow.takes.progress", { made_text: tn("count.takes_made", made),
+    goal: format.number(goal) });
+  if (takes.failed) text += ` ${tn("count.takes_failed", takes.failed)}.`;
+  setText(block.barText, text);
+  block.barText.hidden = false;
+  return block.progress;
+}
+
+function buildBlock(name) {
+  const block = { name, busy: false };
+  const root = element("article", "volume-block");
+  const heading = element("h2", "volume-name");
+  heading.id = `follow-${name}`;
+  root.setAttribute("aria-labelledby", heading.id);
+  block.tag = element("span", "tag", t("follow.restricted"));
+  block.tag.hidden = true;
+  heading.append(element("span", null, name), " ", block.tag);
+  block.state = element("p", "volume-state");
+  block.warning = element("p", "warning");
+  block.warning.hidden = true;
+
+  const controls = element("div", "controls");
+  block.buttons = {};
+  for (const [action, key] of [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
+    ["stop", "follow.action.stop"], ["produce", "follow.action.start"]]) {
+    const button = element("button", `action action-${action}`, t(key));
+    button.type = "button";
+    button.hidden = true;
+    button.addEventListener("click", () => act(block, action));
+    controls.append(button);
+    block.buttons[action] = button;
+  }
+  block.hint = element("p", "hint");
+  block.said = element("p", "action-said");
+  block.said.setAttribute("role", "status");
+  block.error = element("p", "action-error");
+  block.error.setAttribute("role", "alert");
+  block.hint.hidden = block.said.hidden = block.error.hidden = true;
+
+  block.facts = element("dl", "facts");
+
+  block.below = element("details", "below");
+  block.belowSummary = element("summary");
+  block.belowWhere = element("p", "hint");
+  block.belowList = element("ul", "below-list");
+  block.below.append(block.belowSummary, block.belowWhere, block.belowList);
+  block.below.hidden = true;
+
+  block.report = element("section", "report");
+  const reportTitle = element("h3", null, t("follow.steps.title"));
+  block.stepsTable = element("table", "steps");
+  const head = element("tr");
+  for (const key of ["follow.steps.step", "follow.steps.work", "follow.steps.wait"]) {
+    const cell = element("th", null, t(key));
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const thead = element("thead");
+  thead.append(head);
+  block.stepsBody = element("tbody");
+  block.stepsTable.append(element("caption", "visually-hidden", t("follow.steps.title")), thead,
+    block.stepsBody);
+  block.log = element("p", "job-log");
+  block.report.append(reportTitle, block.stepsTable, block.log);
+  block.report.hidden = true;
+
+  root.append(heading, block.state, block.warning, controls, block.hint, block.said, block.error,
+    block.facts, block.below, block.report);
+  block.root = root;
+  return block;
+}
+
+async function act(block, action) {
+  if (block.busy) return;
+  block.busy = true;
+  for (const button of Object.values(block.buttons)) button.disabled = true;
+  setText(block.error, "");
+  setText(block.said, "");
+  try {
+    if (action === "produce") {
+      await api.post(`/api/volumes/${block.name}/produce`, {});
+      startedHere.add(block.name);
+      setText(block.said, t("follow.said.produce"));
+    } else {
+      await api.post(`/api/volumes/${block.name}/control`, { command: action });
+      setText(block.said, t(`follow.said.${action}`));
+    }
+  } catch (error) {
+    setText(block.error, errorText(error));
+  } finally {
+    block.busy = false;
+    for (const button of Object.values(block.buttons)) button.disabled = false;
+  }
+}
+
+function belowLine(line) {
+  const item = element("li");
+  const where = element("span", "where", `${line.chapter}/${line.segment}`);
+  const voice = element("span", "voice", voiceName(line.voice));
+  const text = line.text ?? t("follow.below.no_text");
+  if (text.length <= SHORT_LINE) {
+    item.append(where, " ", voice, " ", element("span", "line-text", text));
+    return item;
+  }
+  // a long line: its start, the rest on demand
+  const more = element("details", "line-more");
+  const summary = element("summary");
+  summary.append(where, " ", voice, " ",
+    element("span", "line-text", `${text.slice(0, SHORT_LINE).trimEnd()}\u2026`));
+  more.append(summary, element("p", "line-text", text));
+  item.append(more);
+  return item;
+}
+
+function updateBlock(block, data) {
+  block.tag.hidden = !data.restricted;
+  setText(block.state, stateText(data));
+  const activity = data.activity;
+  const warnings = [];
+  if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
+  if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
+    .includes(activity.state)) {
+    warnings.push(t("follow.warning.not_running"));
+  }
+  if (data.at_work && activity?.guard === "blind") warnings.push(t("follow.warning.guard_blind"));
+  setText(block.warning, warnings.join(" "));
+
+  const offer = actions(data);
+  for (const [action, button] of Object.entries(block.buttons)) {
+    button.hidden = !offer.shown.includes(action);
+  }
+  if (offer.label) block.buttons.produce.textContent = t(offer.label);
+  setText(block.hint, offer.hint ? t(offer.hint) : "");
+
+  const takes = data.takes ?? {};
+  const running = data.at_work && takes.generating && typeof takes.to_make === "number";
+  const tries = takes.mean_attempts;
+  const below = data.below?.count || takes.below_threshold || 0;
+  const book = data.book ?? {};
+  let bookText = null;
+  if (book.made) {
+    bookText = data.restricted ? t("follow.book.at_restricted", { volume: data.volume })
+      : t("follow.book.at", { path: book.path });
+    if (book.copied) {
+      bookText += ` ${book.library ? t("follow.book.library", { path: book.library })
+        : t("follow.book.copied")}`;
+    }
+  }
+  updateFacts(block.facts, [
+    ["follow.fact.step", data.at_work ? stepName(activity?.step) : null],
+    ["follow.fact.takes", running ? progressNode(block, takes) : null],
+    ["follow.fact.planned", typeof takes.planned === "number"
+      ? counted(t, format, "count.takes_planned", takes.planned) : null],
+    ["follow.fact.below", below ? tn("count.below", below) : null],
+    ["follow.fact.tries", typeof tries === "number" ? format.number(tries) : null],
+    ["follow.fact.working", data.working_seconds ? format.duration(data.working_seconds) : null],
+    ["follow.fact.waiting", data.waiting_seconds ? format.duration(data.waiting_seconds) : null],
+    ["follow.fact.estimate", running && typeof data.estimate_seconds === "number"
+      ? t("follow.estimate", { time: format.duration(data.estimate_seconds) }) : null],
+    ["follow.fact.book", bookText],
+  ]);
+
+  const lines = data.below?.lines ?? [];
+  const count = data.below?.count ?? 0;
+  block.below.hidden = count === 0;
+  setText(block.belowSummary, count ? tn("count.below", count) : "");
+  block.belowSummary.hidden = false;
+  setText(block.belowWhere, count ? t("follow.below.where", { volume: data.volume }) : "");
+  const key = JSON.stringify(lines);
+  if (block.belowKey !== key) {
+    block.belowKey = key;
+    block.belowList.replaceChildren(...lines.map(belowLine));
+  }
+  block.belowList.hidden = lines.length === 0;
+
+  const steps = data.steps ?? [];
+  const stepsKey = JSON.stringify(steps);
+  if (block.stepsKey !== stepsKey) {
+    block.stepsKey = stepsKey;
+    block.stepsBody.replaceChildren(...steps.map((step) => {
+      const row = element("tr");
+      const name = element("th", null, stepName(`produce.${step.step}`));
+      name.scope = "row";
+      row.append(name,
+        element("td", null, step.seconds === null ? "" : format.duration(step.seconds)),
+        element("td", null, step.waited_seconds ? format.duration(step.waited_seconds) : ""));
+      return row;
+    }));
+  }
+  let jobText = "";
+  if (data.job) {
+    jobText = data.job.running ? t("follow.job.running")
+      : t("follow.job.ended", { code: data.job.code ?? "?" });
+    if (data.job.log) jobText += ` ${t("follow.job.log", { path: data.job.log })}`;
+  }
+  setText(block.log, jobText);
+  block.stepsTable.hidden = steps.length === 0;
+  block.report.hidden = steps.length === 0 && !jobText;
+}
+
+// -- the tab ------------------------------------------------------------------------------
+
+let page = null;
+let journalView = { epoch: 0, last: 0 };
+let fold = createFold();
+const foldLines = new Map(); // id -> the <li> of a folded line, updated in place
+
+function buildPage(panel) {
+  leaveEmptyState(panel);
+  page = { blocks: new Map() };
+  page.volumes = element("div", "volumes");
+  page.nothing = element("p", "empty", t("empty.followup"));
+  page.loading = element("p", "empty", t("follow.loading"));
+
+  page.start = element("section", "start");
+  const startTitle = element("h2", null, t("follow.start.title"));
+  startTitle.id = "follow-start-title";
+  page.start.setAttribute("aria-labelledby", startTitle.id);
+  const label = element("label", null, t("follow.start.label"));
+  page.select = element("select");
+  page.select.id = "follow-start-volume";
+  label.htmlFor = page.select.id;
+  page.startButton = element("button", "action", t("follow.action.start"));
+  page.startButton.type = "button";
+  page.startSaid = element("p", "action-said");
+  page.startSaid.setAttribute("role", "status");
+  page.startError = element("p", "action-error");
+  page.startError.setAttribute("role", "alert");
+  page.startSaid.hidden = page.startError.hidden = true;
+  page.startButton.addEventListener("click", startChosen);
+  const row = element("div", "controls");
+  row.append(label, page.select, page.startButton);
+  page.start.append(startTitle, element("p", "hint", t("follow.start.hint")), row,
+    page.startSaid, page.startError);
+
+  const journal = element("section", "journal-section");
+  const journalTitle = element("h2", null, t("follow.journal.title"));
+  journalTitle.id = "follow-journal-title";
+  journal.setAttribute("aria-labelledby", journalTitle.id);
+  const toggle = element("label", "choice");
+  page.showAll = element("input");
+  page.showAll.type = "checkbox";
+  page.showAll.addEventListener("change", () => {
+    page.folded.hidden = page.showAll.checked;
+    page.full.hidden = !page.showAll.checked;
+    page.journalBox.scrollTop = page.journalBox.scrollHeight;
+  });
+  toggle.append(page.showAll, " ", t("follow.journal.all"));
+  page.journalBox = element("div", "journal");
+  page.journalBox.tabIndex = 0;
+  page.journalBox.setAttribute("aria-labelledby", journalTitle.id);
+  page.folded = element("ol", "journal-lines");
+  page.full = element("ol", "journal-lines");
+  page.full.hidden = true;
+  page.journalEmpty = element("p", "empty", t("follow.journal.empty"));
+  page.journalBox.append(page.folded, page.full);
+  journal.append(journalTitle, toggle, page.journalEmpty, page.journalBox);
+
+  panel.replaceChildren(page.volumes, page.start, journal);
+}
+
+async function startChosen() {
+  const name = page.select.value;
+  if (!name || page.startBusy) return;
+  page.startBusy = true;
+  page.startButton.disabled = true;
+  setText(page.startError, "");
+  setText(page.startSaid, "");
+  try {
+    await api.post(`/api/volumes/${name}/produce`, {});
+    startedHere.add(name);
+    setText(page.startSaid, t("follow.said.produce"));
+  } catch (error) {
+    setText(page.startError, errorText(error));
+  } finally {
+    page.startBusy = false;
+    page.startButton.disabled = false;
+  }
+}
+
+// The other volumes (those without a block): one place to start any of them.
+function updateStart(overview, shown) {
+  const names = (overview?.volumes ?? []).map((volume) => volume.volume)
+    .filter((name) => !shown.includes(name));
+  page.start.hidden = names.length === 0;
+  const key = names.join(",");
+  if (page.startKey === key) return;
+  page.startKey = key;
+  const chosen = page.select.value;
+  page.select.replaceChildren(...names.map((name) => element("option", null, name)));
+  if (names.includes(chosen)) page.select.value = chosen;
+}
+
+function lineOf(when, volume, text) {
+  const item = element("li");
+  const stamp = element("time", "when", format.time(when));
+  if (when) stamp.dateTime = when;
+  item.append(stamp, " ", element("span", "where", volume ?? ""), " ",
+    element("span", "line-text", text));
+  return item;
+}
+
+function updateFoldLine(entry) {
+  const item = foldLines.get(entry.id);
+  const text = item.querySelector(".line-text");
+  const sentence = describeFold(entry, t, format);
+  if (text.textContent !== sentence) text.textContent = sentence;
+  const stamp = item.querySelector("time");
+  stamp.textContent = format.time(entry.ts);
+  if (entry.ts) stamp.dateTime = entry.ts;
+}
+
+function trim(list, box, stick) {
+  while (list.childElementCount > JOURNAL_LINES) {
+    const before = box.scrollHeight;
+    list.firstElementChild.remove();
+    if (!stick) box.scrollTop -= before - box.scrollHeight; // the line read stays in place
+  }
+}
+
+function updateJournal(state) {
+  const box = page.journalBox;
+  const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
+  journalView = update.view;
+  if (!update.clear && update.add.length === 0) return;
+  const stick = isAtBottom(box);
+  if (update.clear) {
+    page.folded.replaceChildren();
+    page.full.replaceChildren();
+    fold = createFold();
+    foldLines.clear();
+  }
+  page.full.append(...update.add.map((event) =>
+    lineOf(event.ts, event.volume, describe(event, t, format))));
+  const folded = foldAdd(fold, update.add);
+  for (const entry of folded.append) {
+    if (entry.type === "event") {
+      page.folded.append(lineOf(entry.event.ts, entry.volume, describe(entry.event, t, format)));
+    } else {
+      const item = lineOf(entry.ts, entry.volume, "");
+      item.className = "tries";
+      foldLines.set(entry.id, item);
+      page.folded.append(item);
+      updateFoldLine(entry);
+    }
+  }
+  for (const entry of folded.update) {
+    if (foldLines.get(entry.id)?.isConnected) updateFoldLine(entry);
+  }
+  trim(page.full, box, stick);
+  trim(page.folded, box, stick);
+  if (stick) box.scrollTop = box.scrollHeight;
+  page.journalEmpty.hidden = page.full.childElementCount > 0;
+}
+
+function render(panel, state) {
+  if (!page || !panel.contains(page.volumes)) buildPage(panel);
+  const details = state.volumes;
+  const names = details ? Object.keys(details) : [];
+  for (const [name, block] of page.blocks) {
+    if (!names.includes(name)) {
+      block.root.remove();
+      page.blocks.delete(name);
+    }
+  }
+  let previous = null;
+  for (const name of names) {
+    let block = page.blocks.get(name);
+    if (!block) {
+      block = buildBlock(name);
+      page.blocks.set(name, block);
+    }
+    const wanted = previous ? previous.nextSibling : page.volumes.firstChild;
+    if (block.root !== wanted) page.volumes.insertBefore(block.root, wanted);
+    updateBlock(block, details[name]);
+    previous = block.root;
+  }
+  const waiting = details === null || details === undefined;
+  if (waiting !== page.loading.isConnected) {
+    if (waiting) page.volumes.append(page.loading);
+    else page.loading.remove();
+  }
+  const nothing = !waiting && names.length === 0;
+  if (nothing !== page.nothing.isConnected) {
+    if (nothing) page.volumes.append(page.nothing);
+    else page.nothing.remove();
+  }
+  updateStart(state.overview, names);
+  updateJournal(state);
+}
+
+registerTab("followup", render);
