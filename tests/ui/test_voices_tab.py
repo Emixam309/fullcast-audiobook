@@ -1,0 +1,261 @@
+"""The Voices tab run under plain ``node`` (skipped without it), on the views the real server
+gives for the work of ``voices_builder``, with the Takes tab's stand-in for the document and a
+stand-in for ``fetch``.
+
+What it walks through: the voices in the order of the cast with their state in words; the list
+as one stop of the Tab key, the arrows moving the focus; no player before a voice is opened,
+then one per reference and audition file of that voice only; a refusal that needs a remark and
+is confirmed on the page; an approval confirmed on the page; an audition of the voice with its
+cost; a voice that cannot be approved is not offered approval; another voice opened lets the
+first one's players go; arriving from a request opens its voice and names the request; a
+restricted volume as counts only.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+
+import pytest
+from test_takes_tab import DRIVER as TAKES_DRIVER
+from ui_client import TOKEN, call
+from voices_builder import audition_files, work
+
+from fullcast.review.requests import RequestStore
+from fullcast.ui.server import make_server, static_files
+
+DOM = TAKES_DRIVER.split("const answers =", 1)[0]
+
+DRIVER = (
+    DOM
+    + r"""
+const answers = JSON.parse(readFileSync("answers.json", "utf-8"));
+const calls = [];
+globalThis.fetch = async (url, options) => {
+  const path = new URL(url).pathname;
+  const body = options.body ? JSON.parse(options.body) : null;
+  calls.push({ method: options.method, path, body });
+  let status = 200;
+  let data = answers[path] ? structuredClone(answers[path]) : { error: "not_found" };
+  if (!answers[path] && options.method === "GET") status = 404;
+  if (path.endsWith("/approve")) data = { approved: true, date: "2026-12-18", part: "shared",
+    unheard: ["anger"], blocks: [], answered: 1, volume: "vol01", restricted: false };
+  if (path.endsWith("/refuse")) { status = 201; data = { id: "r1", answered: 0 }; }
+  if (path.endsWith("/audition")) { status = 202; data = { started: true }; }
+  return { ok: status < 400, status, json: async () => data };
+};
+async function settle() {
+  for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
+}
+
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./voices.mjs");
+tabs.setShownTab("voices");
+const source = tabs.listSources().find(([key]) => key === "voices")[1];
+const tab = tabs.listTabs().find((item) => item.name === "voices");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false },
+  { volume: "vol03", restricted: true }] } };
+const panel = new El("section");
+document.body.append(panel);
+const turn = async () => {
+  state.voices = await source(api, state.voices, state);
+  tab.render(panel, state);
+  await settle();
+};
+const seen = {};
+await turn();
+const all = () => panel.all();
+const byClass = (name) => all().filter((n) => n.classList.contains(name));
+const items = () => byClass("voice-item");
+const audios = () => all().filter((n) => n.tagName === "AUDIO");
+const buttonsIn = (node) => node.all().filter((n) => n.tagName === "BUTTON");
+const strings = JSON.parse(readFileSync("strings.json", "utf-8"));
+const named = (text) => all().find((n) => n.tagName === "BUTTON" && n.textContent === text
+  && !n.hidden);
+
+seen.items = items().map((n) => n.textContent);
+seen.stops = items().map((n) => n.tabIndex);
+seen.audiosClosed = audios().length;
+seen.badge = tab.badge(state);
+
+// the arrows move the focus along the list, one stop of the Tab key
+items()[0].focus();
+const moved = byClass("voice-items")[0].fire("keydown", items()[0], { key: "ArrowDown" });
+seen.arrow = { taken: moved.defaultPrevented, focused: document.activeElement === items()[1],
+  stops: items().map((n) => n.tabIndex) };
+
+// a voice opened: its references and audition files have players, no other voice has one
+byClass("voice-items")[0].fire("click", items()[1]);
+await settle();
+const detail = byClass("voice-detail")[0];
+seen.open = { title: detail.children[0].textContent, state: byClass("voice-state")[0].textContent,
+  audios: audios().length, preload: [...new Set(audios().map((a) => a.preload))],
+  transcript: byClass("voice-transcript").map((n) => n.textContent),
+  findings: byClass("voice-findings")[0].children.map((n) => n.textContent),
+  focused: document.activeElement === detail.children[0],
+  pressed: items().map((n) => n.getAttribute("aria-pressed")) };
+
+// a refusal needs a remark, and is confirmed on the page
+const remark = all().find((n) => n.tagName === "TEXTAREA");
+const before = calls.length;
+named(strings["voices.refuse"]).fire("click");
+seen.refuseEmpty = { error: byClass("action-error").map((n) => n.textContent).filter(Boolean),
+  posted: calls.length - before, confirm: !byClass("confirm").at(-1).hidden };
+remark.value = "Zq too sleepy <b>here</b>.";
+named(strings["voices.refuse"]).fire("click");
+const confirm = detail.all().find((n) => n.classList.contains("confirm")
+  && n.parentElement.classList.contains("remark-form"));
+seen.refuseConfirm = { shown: !confirm.hidden, text: confirm.children[0].textContent,
+  yesFocused: document.activeElement === confirm.children[1] };
+confirm.fire("keydown", confirm, { key: "Escape" });
+seen.escaped = { hidden: confirm.hidden, posted: calls.length - before };
+named(strings["voices.refuse"]).fire("click");
+confirm.children[1].fire("click");
+await settle();
+seen.refused = calls.slice(before).filter((c) => c.method === "POST")
+  .map((c) => [c.path, c.body]);
+seen.refusedSaid = byClass("action-said").map((n) => n.textContent).filter(Boolean);
+
+// an approval, confirmed on the page
+const posts = calls.length;
+named(strings["voices.approve"]).fire("click");
+seen.approveConfirm = !confirm.hidden && confirm.children[0].textContent;
+confirm.children[1].fire("click");
+await settle();
+seen.approved = calls.slice(posts).filter((c) => c.method === "POST")
+  .map((c) => [c.path, c.body]);
+seen.approvedSaid = byClass("action-said").map((n) => n.textContent).filter(Boolean);
+
+// an audition of this voice: confirmed, with what it costs
+const auditionBox = byClass("voices-audition").at(-1);
+buttonsIn(auditionBox)[0].fire("click");
+await settle();
+seen.cost = auditionBox.children[1].children[0].textContent;
+const auditions = calls.length;
+buttonsIn(auditionBox)[1].fire("click");
+await settle();
+seen.audition = calls.slice(auditions).filter((c) => c.method === "POST")
+  .map((c) => [c.path, c.body]);
+
+// another voice: the first one's players are let go
+const firstAudio = audios()[0];
+await firstAudio.play();
+byClass("voice-items")[0].fire("click", items()[2]);
+await settle();
+seen.other = { title: byClass("voice-detail")[0].children[0].textContent,
+  audios: audios().length, firstStopped: firstAudio.paused && firstAudio.src === "" };
+
+// a voice whose reference cannot be heard: approval is not offered
+const path = "/api/volumes/vol01/voices";
+const ilse = answers[path].voices[1];
+ilse.state = "blocked";
+ilse.blocked = [{ code: "ref_missing", key: "anger" }];
+byClass("voice-items")[0].fire("click", items()[1]);
+await turn();
+seen.blocked = { approveShown: Boolean(named(strings["voices.approve"])),
+  why: byClass("voice-detail")[0].all().map((n) => n.textContent)
+    .filter((x) => x.startsWith("Approval is not offered")) };
+
+// arriving from a request: its voice opened, the request named
+state.focus = { voices: { voice: "Brann", volume: "vol01", request: answers.request } };
+await turn();
+seen.arrived = { title: byClass("voice-detail")[0].children[0].textContent,
+  note: byClass("voice-detail")[0].all().map((n) => n.textContent)
+    .filter((x) => x.includes("waits for this decision")) };
+
+// a restricted volume: counts only, nothing of the read volume left
+const select = all().find((n) => n.tagName === "SELECT");
+select.value = "vol03";
+select.fire("change");
+await settle();
+seen.restricted = { text: panel.textContent, audios: audios().length,
+  table: !all().find((n) => n.tagName === "TABLE").hidden };
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+@pytest.fixture
+def voices_server(tmp_path):
+    project = work(tmp_path)
+    running = make_server(project, port=0, token=TOKEN).start()
+    try:
+        yield project, running
+    finally:
+        running.stop()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Voices tab")
+def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server):
+    project, server = voices_server
+    audition_files(project)
+    request = RequestStore(project).create({"kind": "voice", "title": "Zq approve Brann?",
+                                            "volume": "vol01", "voice": "Brann",
+                                            "items": []})  # fmt: skip
+    answers = {}
+    for path in ("/api/volumes/vol01/voices", "/api/volumes/vol03/voices"):
+        answer = call(server, path)
+        assert answer.status == 200, answer.body[:200]
+        answers[path] = answer.json()
+    answers["/api/gpu"] = {"project_guarded": True}
+    answers["request"] = request
+    (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+    table = static_files()["strings.js"].decode("utf-8")
+    body = table.split("/* strings:begin */", 1)[1].split("/* strings:end */", 1)[0]
+    strings = json.loads(body.strip().removeprefix("const STRINGS =").strip().removesuffix(";"))
+    (tmp_path / "strings.json").write_text(json.dumps(strings["en"]), encoding="utf-8")
+    for name, data in static_files().items():
+        if name.endswith(".js"):
+            text = re.sub(r'from "\./([a-z_-]+)\.js"', r'from "./\1.mjs"', data.decode("utf-8"))
+            (tmp_path / f"{name[:-3]}.mjs").write_text(text, encoding="utf-8")
+    (tmp_path / "driver.mjs").write_text(DRIVER, encoding="utf-8")
+    result = subprocess.run(["node", "driver.mjs"], cwd=tmp_path, capture_output=True,
+                            text=True, encoding="utf-8", timeout=60)  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout)
+    voices = answers["/api/volumes/vol01/voices"]["voices"]
+    ilse = voices[1]
+    assert seen["items"] == [
+        "narrator \u2013 approved \u2013 2 lines",
+        "Ilse \u2013 to approve \u2013 its approval is needed \u2013 3 lines",
+        "Brann \u2013 to approve \u2013 1 line",
+    ]
+    assert seen["stops"] == [0, -1, -1]  # one stop of the Tab key
+    assert seen["audiosClosed"] == 0  # no player before a voice is opened
+    assert seen["badge"] == 1  # one voice whose approval is needed
+    assert seen["arrow"] == {"taken": True, "focused": True, "stops": [-1, 0, -1]}
+    opened = seen["open"]
+    assert opened["title"] == "Ilse" and opened["state"].startswith("Not approved yet.")
+    assert opened["audios"] == 2 + 4  # two references, a reference and an example per key
+    assert opened["preload"] == ["none"]
+    assert (
+        "Transcript (the words of the recording): Zq words of the calm reference."
+        in (opened["transcript"])
+    )
+    assert any("emotion fear" in f for f in opened["findings"])
+    assert opened["focused"] is True and opened["pressed"] == ["false", "true", "false"]
+    assert seen["refuseEmpty"]["posted"] == 0 and seen["refuseEmpty"]["confirm"] is False
+    assert any("Write a remark first" in e for e in seen["refuseEmpty"]["error"])
+    assert seen["refuseConfirm"]["shown"] is True and seen["refuseConfirm"]["yesFocused"] is True
+    assert "Refuse the voice Ilse?" in seen["refuseConfirm"]["text"]
+    assert seen["escaped"] == {"hidden": True, "posted": 0}
+    refuse_path = f"/api/volumes/vol01/voices/{ilse['id']}/refuse"
+    assert [refuse_path, {"text": "Zq too sleepy <b>here</b>."}] in seen["refused"]
+    assert any("kept for the AI" in s for s in seen["refusedSaid"])
+    assert "Approve the voice Ilse?" in seen["approveConfirm"]
+    assert seen["approved"] == [
+        [f"/api/volumes/vol01/voices/{ilse['id']}/approve", {"revision": ilse["revision"]}]
+    ]
+    assert any("Approved on 2026-12-18" in s and "anger" in s for s in seen["approvedSaid"])
+    assert "guard is on" in seen["cost"]
+    assert seen["audition"] == [["/api/volumes/vol01/audition", {"voices": [ilse["id"]]}]]
+    assert seen["other"]["title"] == "Brann" and seen["other"]["firstStopped"] is True
+    assert seen["other"]["audios"] == len(voices[2]["refs"])
+    assert seen["blocked"]["approveShown"] is False and seen["blocked"]["why"]
+    assert seen["arrived"]["title"] == "Brann"
+    assert seen["arrived"]["note"] and "Zq approve Brann?" in seen["arrived"]["note"][0]
+    restricted = seen["restricted"]
+    assert restricted["audios"] == 0 and restricted["table"] is True
+    for secret in ("Zq", "Ilse", "Brann", "narrator"):
+        assert secret not in restricted["text"], secret

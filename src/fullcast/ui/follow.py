@@ -134,6 +134,8 @@ def start_production(project: Project, volume: str, extra: tuple[str, ...] = ())
     started. A leftover pause or stop is cleared first."""
     key = f"produce:{volume}"
     with _start_lock:  # two clicks at once: one start
+        if jobs.running(project, f"audition:{volume}") is not None:
+            return Reply(409, {"error": "audition_running"})
         lock = VolumeLock(project.root, volume)
         if jobs.running(project, key) is not None:
             return Reply(409, {"error": "already_running"})  # the page's own start

@@ -740,6 +740,90 @@ thead th {
   margin-right: 0.5rem;
 }
 
+/* -- the Voices tab --------------------------------------------------------------------- */
+
+.voices-head label {
+  font-weight: 600;
+}
+
+.voices-list,
+.voice-detail {
+  margin: 1.5rem 0;
+}
+
+.voices-cast-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.voice-items {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  max-width: 48rem;
+  margin: 0.5rem 0;
+}
+
+.voice-item {
+  font: inherit;
+  text-align: left;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.voice-item.state-blocked,
+.voice-item.state-changed {
+  border-color: var(--warn);
+}
+
+.voice-item[aria-pressed="true"] {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  background: var(--surface);
+}
+
+.voice-detail {
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.voice-ref,
+.voice-example {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin: 0 0 0.75rem;
+  background: var(--surface);
+  max-width: 48rem;
+}
+
+.voice-ref h4,
+.voice-example h4 {
+  margin: 0 0 0.25rem;
+}
+
+.voice-transcript {
+  overflow-wrap: anywhere;
+}
+
+.voice-detail textarea {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  font: inherit;
+  margin: 0.25rem 0;
+}
+
+.voices-audition {
+  margin: 0.75rem 0;
+}
+
 [hidden] {
   display: none !important;
 }

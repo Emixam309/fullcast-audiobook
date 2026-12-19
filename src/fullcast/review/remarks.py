@@ -1,4 +1,7 @@
-"""Remarks left on a take in the page, and the AI marking them done.
+"""Remarks left in the page on a take or on a voice, and the AI marking them done.
+
+A remark on a take names its volume, chapter and segment; a remark on a voice (the Voices tab,
+when the owner refuses a voice) names its volume and the voice, and no chapter or segment.
 
 ``review/remarks.jsonl`` is written by the page's server only (one JSON object per line, the
 whole file replaced atomically on each remark); ``review/remarks_done.json`` by
@@ -33,7 +36,16 @@ DONE_FILE = REVIEW_DIR / "remarks_done.json"
 _VOLUME_RE = re.compile(r"vol\d+")
 _CHAPTER_RE = re.compile(r"\d{1,4}")
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+MAX_VOICE = 200  # characters of a voice name (as a voice request's ``voice``)
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 _LOCK = threading.Lock()  # the server may take two remarks at once
+
+
+def _check_text(text: object, problems: list[str]) -> None:
+    if not isinstance(text, str) or not text.strip():
+        problems.append("text: expected a non-empty text")
+    elif len(text) > MAX_TEXT:
+        problems.append(f"text: longer than {MAX_TEXT} characters")
 
 
 class RemarkLog:
@@ -79,25 +91,28 @@ class RemarkLog:
             problems.append("chapter: expected a chapter number like '07'")
         if not isinstance(segment_id, str) or not _SEGMENT_RE.fullmatch(segment_id):
             problems.append("segment_id: expected a segment id like '0012'")
-        if not isinstance(text, str) or not text.strip():
-            problems.append("text: expected a non-empty text")
-        elif len(text) > MAX_TEXT:
-            problems.append(f"text: longer than {MAX_TEXT} characters")
+        _check_text(text, problems)
+        return self._append(problems, {"volume": volume, "chapter": chapter,
+                                       "segment_id": segment_id, "text": text})  # fmt: skip
+
+    def add_voice(self, volume: str, voice: str, text: str) -> str:
+        """Record a remark on a voice of a volume (no chapter, no segment); returns its id."""
+        problems = []
+        if not isinstance(volume, str) or not _VOLUME_RE.fullmatch(volume):
+            problems.append("volume: expected a volume name like 'vol03'")
+        if (not isinstance(voice, str) or not voice.strip() or len(voice) > MAX_VOICE
+                or _CONTROL_RE.search(voice)):  # fmt: skip
+            problems.append(f"voice: expected a voice name of 1 to {MAX_VOICE} characters")
+        _check_text(text, problems)
+        return self._append(problems, {"volume": volume, "voice": voice, "text": text})
+
+    def _append(self, problems: list[str], fields: dict[str, str]) -> str:
         if problems:
             raise ReviewError("remark refused: {count} problem(s)", problems, count=len(problems))
         with _LOCK:
             records = self._records()
             remark_id = new_id([r["id"] for r in records if ID_RE.fullmatch(r["id"])])
-            records.append(
-                {
-                    "id": remark_id,
-                    "at": now_text(),
-                    "volume": volume,
-                    "chapter": chapter,
-                    "segment_id": segment_id,
-                    "text": text,
-                }
-            )
+            records.append({"id": remark_id, "at": now_text(), **fields})
             atomic_write_text(
                 self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
             )

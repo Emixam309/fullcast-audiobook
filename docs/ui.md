@@ -129,6 +129,57 @@ audio and timeline do not match, says so).
 For a volume past `read_up_to`, the tab shows its chapters as counts only (takes, length, takes
 to listen to): no text, no voice, no sound; remarks and retakes are refused there.
 
+## Voices
+
+A volume, chosen at the top, and the voices that read a line of it, in the order of `cast.json`,
+each with its state in words: approved (on which date, and whether in the shared part or in the
+volume's block), to approve (and whether the volume needs its approval: the narrator, main and
+narrating characters), changed since its approval (which references), or cannot be approved yet
+and why. The list is one stop of the Tab key; the arrow keys move from voice to voice, Enter or
+a click opens one. Lines whose character has no voice in the volume are listed above it.
+
+- **An open voice** shows its references by key, each with a player, its transcript (the words of
+  the recording, read from the `.txt` next to it), how many lines of the volume read with it,
+  whether an audition made it heard as it is now, and what `fullcast cast check` says of it
+  ([casting](casting.md), section 5: a reference never checked by `cast add`, changed since, its
+  end, its length...); then what `cast check` says of the voice itself (an emotion with no
+  reference and no fallback, an approval needed or written by hand...), the fallbacks written
+  for it in `cast.json` with the lines they read, and its audition examples: for each key, the
+  reference as the engine hears it and one line of the volume read with it
+  (`build/audition/<vol>/`, as `fullcast audition` writes them; one made with an earlier version
+  of the reference says so). Only the open voice has players: a cast of sixty voices builds no
+  other sound player, and opening another voice lets the first one's players go. Space plays or
+  pauses the sound last played, digits play the first sounds of the open voice.
+- **Approve**, confirmed on the page, is the act of `fullcast cast approve <voice>`: the same
+  function writes `"approved": true` and its record (the date and a digest of every reference,
+  transcript and LoRA) in `cast.json`, in the shared part, or in the volume's block when that
+  block changes what the voice plays (where `fullcast audition`'s approve commands write it).
+  If the references, adapter or approval scope changed after you clicked **Approve**, the
+  page asks you to listen again before confirming. The page then says which references were
+  not heard in an audition as they are now (never a
+  reason to refuse) and which other volumes' blocks need their own approval. Approval is not
+  offered for a voice whose references cannot be heard: a recording or a transcript missing, a
+  format the page cannot play, a LoRA folder without `lora_config.json`, or no reference at all.
+- **Refuse** needs a remark and is confirmed on the page: the remark is appended to
+  `review/remarks.jsonl` with the volume and the voice ([formats](formats.md), section 14), for
+  the AI to read with `fullcast remarks list`. It approves nothing and withdraws nothing.
+- **A voice request** (Requests tab) opens its voice here and says which open requests the
+  decision answers. Approving or refusing a voice answers every open `voice` request about that
+  voice and volume, with `"decision": "approved"` or `"refused"` (any sounds the request joined
+  are marked skipped; a refusal's remark is kept on the first of them). With no request open,
+  the decision is only the act itself.
+- **Audition this voice**, and above the list **Audition every voice still to approve**, run
+  `fullcast audition <vol> --voices <name>` or `fullcast audition <vol>` as the Follow-up tab
+  starts a production: detached, its output under `build/jobs/`. The confirmation says what it
+  costs: it waits for the GPU and takes it (lot 1's own lock and queue), and whether it pauses
+  for other programs, as the GPU guard stands. A second audition of the volume, or one while a
+  production of the volume runs, is refused. The page also refuses to start production or a
+  retake during its audition of that volume. Examples appear in the tab as they are written,
+  without a reload.
+
+For a volume past `read_up_to`, the tab counts its voices by state: no name, no transcript, no
+sound; approving, refusing and auditioning are refused there.
+
 ## Guard
 
 The machine's GPU guard (see [produce](produce.md)): its switch for every work of this user
@@ -165,4 +216,5 @@ computer.
   server ends the connection rather than send the rest of another file.
 - For a volume past `read_up_to` in `project.toml`, the page shows counts and fixed words
   (states, step names, refusal codes), never text or a name, and plays no sound (the same
-  rule as `fullcast status`).
+  rule as `fullcast status`); a voice's address in the page is a digest of its name, and the
+  routes that act on a voice refuse such a volume before looking the voice up.
