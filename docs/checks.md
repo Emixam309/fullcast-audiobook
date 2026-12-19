@@ -188,3 +188,60 @@ is sent as `Monsieur Dupré` ([adding a language](adding-a-language.md)); the re
 Whisper adds) is still a difference.
 
 These rules judge new takes only: a take already kept is never judged again by an upgrade.
+
+## After generation: speech tags
+
+A short narrator tag after a character's line (`said Ilse`, `dit le garde`) is generated
+behind the last four words of that line, its carrier (`"…late," said Ilse.`), because said
+alone it was mumbled; the carrier is then cut off (`src/fullcast/quality/tag_cut.py`). The
+whole take is judged on its words with the carrier (`extra_start` and `start_missing` left
+out, the kept piece starts in the middle of the take), then the cut piece is judged on its
+own.
+
+**The cut is placed in the real pause, found in the sound.** Whisper's word times only say
+where to look: from 0.15 s before the end of the carrier's last word to 0.15 s after the start
+of the tag's first word, extended to the whole pause found there. Inside, the cut goes 30 ms
+before the end of the longest run of frames at least 50 dB under the take's peak. Whisper ends
+words early (up to 0.3 s): a cut at its end of the last word kept the end of the syllable,
+then the pause, then the tag, heard as a bit of the line said by the narrator. No word check
+can hear that: it is no word. A take with no such pause of 60 ms (line and tag run together)
+is refused, never cut inside speech.
+
+The piece is then refused, each with its own reason (counted by `fullcast status`):
+
+| Reason | What it means | Score kept at most |
+|---|---|---|
+| `tag_not_found` | neither the carrier's last word nor the tag's first word was heard: nowhere to look | 0.5 |
+| `tag_no_pause` | no pause of 60 ms between carrier and tag | 0.5 |
+| `tag_line_tail` | the piece starts with a short sound dying away from the cut (at most 0.4 s, loudest in its first 40 ms), then silence, then the tag: the end of the carrier's last syllable, whatever the words heard | 0.5 |
+| `tag_abrupt_start` | within 8 dB of its peak in its first 40 ms: cut into speech | 0.5 |
+| `tag_residue` | words of the carrier heard in front of the tag | 0.5 |
+| `tag_carrier` | the whole carrier heard again in front of the tag | 0.5 |
+| `tag_first_missing` | the tag's first six letters not heard (under 0.6 similar): its first sound lost | 0.5 |
+| `tag_last_missing` | the tag's last word not heard at its end (under 0.5 similar) | 0.5 |
+| `tag_truncated` | less than 0.09 s of speech per syllable of the tag | 0.5 |
+| `tag_unheard` | the piece heard as nothing or as other words (under 0.2 similar) | 0.5 |
+
+The sound is judged on the piece as cut; the words on Whisper's transcript of the piece after
+the edge trim. In front of a tag the trim drops a short block (under 0.25 s) followed by
+0.4 s of silence even when it is voiced; in an ordinary line it keeps a voiced one (a short
+word, "No."). Otherwise the trim keeps the start the cut gave (a soft first sound stays). In a
+language Whisper transcribes poorly, the piece is judged on its sound only. A refused piece is
+never repaired: the next seed is tried, as for any refused take.
+
+**Last resort: the tag alone.** A take that gave a clean piece outranks any other, whatever
+the scores. When no seed of the line gives one (the fallback seeds included, since these
+reasons keep a take at 0.5), the tag is generated alone, with no carrier, judged as a plain
+take, and kept with the note `tag_alone`: never the least bad cut. Said alone, a tag starts
+higher, like a sentence of its own, and some voices mumble it: `fullcast audit` lists these
+takes to listen to (`N speech tag(s) spoken alone to listen to`, details under `to_listen`),
+and `fullcast generate` counts them.
+
+**Level.** In the chapter, a tag is not evened to the loudness of a take of its own, which
+lifted it about 4 dB above the narration around it: it gets the gain of the nearest take of
+its voice before it and after it in the chapter (their mean in dB). The softer level the
+engine gives a tag said behind its line is kept ([formats](formats.md), section 9).
+
+**Upgrades.** The way tags are cut is part of the cache key of tag takes only: after an
+upgrade that changes it, the next `generate` makes every tag of the volume again (about 4 % of
+the takes), and nothing else.

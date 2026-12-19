@@ -44,7 +44,9 @@ def test_each_take_is_evened_to_the_same_loudness(tmp_path):
     for take, amplitude in zip(plan, (0.01, 0.4, 0.05, 0.2), strict=True):
         store(project.root, take.key, tone(2.0, amplitude))
     audio = assemble_chapter(plan, project.root)
-    for entry in audio.timeline.takes:
+    for take, entry in zip(plan, audio.timeline.takes, strict=True):
+        if take.carrier:
+            continue  # a speech tag is levelled like the narration around it (below)
         samples = wav.read_range(audio.path, entry.start_sample, entry.end_sample)
         assert integrated_loudness(samples, RATE) == pytest.approx(TAKE_LOUDNESS_LUFS, abs=0.1)
 
@@ -234,3 +236,37 @@ def test_audio_changed_without_changing_its_length_is_seen(tmp_path):
     os.utime(audio.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     with pytest.raises(chapters.AssemblyError, match="do not match"):
         chapters.read_chapter(audio.path)
+
+
+def _loudness_of(audio, entry):
+    return integrated_loudness(wav.read_range(audio.path, entry.start_sample, entry.end_sample),
+                               RATE)  # fmt: skip
+
+
+def test_a_speech_tag_is_levelled_like_the_narration_around_it(tmp_path):
+    # the engine says a tag softly, behind its line; evened as a take of its own it came out
+    # about 4 dB above the narration around it, its natural drop gone. It gets the gain of the
+    # narrator's takes before and after it (their mean in dB): its drop is kept.
+    project = english_work(tmp_path)
+    plan = plan_of(project, *SEGMENTS)
+    assert [t.voice for t in plan] == ["narrator", "Ilse", "narrator", "narrator"]
+    assert [bool(t.carrier) for t in plan] == [False, False, True, False]
+    for take, amplitude in zip(plan, (0.01, 0.4, 0.01, 0.04), strict=True):
+        store(project.root, take.key, tone(2.0, amplitude))
+    audio = assemble_chapter(plan, project.root)
+    levels = [_loudness_of(audio, e) for e in audio.timeline.takes]
+    assert levels[0] == pytest.approx(TAKE_LOUDNESS_LUFS, abs=0.1)
+    assert levels[3] == pytest.approx(TAKE_LOUDNESS_LUFS, abs=0.1)
+    # the narrator's takes get gains 12 dB apart; the tag gets their mean: stored as loud as
+    # the first and 12 dB under the second, it ends 6 dB under the narration
+    assert levels[2] == pytest.approx(TAKE_LOUDNESS_LUFS - 6.02, abs=0.2)
+
+
+def test_a_tag_with_no_narration_of_its_voice_in_the_chapter_is_evened_alone(tmp_path):
+    project = english_work(tmp_path)
+    plan = plan_of(project, *SEGMENTS[1:3])
+    for take, amplitude in zip(plan, (0.4, 0.01), strict=True):
+        store(project.root, take.key, tone(2.0, amplitude))
+    audio = assemble_chapter(plan, project.root)
+    assert _loudness_of(audio, audio.timeline.takes[1]) == pytest.approx(TAKE_LOUDNESS_LUFS,
+                                                                           abs=0.1)  # fmt: skip

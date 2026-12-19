@@ -8,7 +8,6 @@ from fullcast.quality.signal import (
     cut_end,
     frame_db,
     goes_dull,
-    longest_gap,
     noise_onset,
     pitch,
     pitch_high,
@@ -152,12 +151,6 @@ def test_slower_scripts_get_more_time_per_character():
 
 def test_speech_length_ignores_silence_around_it():
     assert abs(speech_seconds(sound(silence(0.5), tone(1.0), silence(0.5))) - 1.0) < 0.03
-
-
-def test_longest_gap_between_line_and_tag():
-    take = sound(tone(0.8), silence(0.25), tone(0.5), silence(0.1), tone(0.6))
-    start = longest_gap(take, hop=int(0.01 * RATE))
-    assert start is not None and abs(start - 0.8) < 0.02
 
 
 # -- edge trim --------------------------------------------------------------------------------

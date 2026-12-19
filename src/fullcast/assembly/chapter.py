@@ -8,7 +8,9 @@
     build/cache/take_gains.json                   the loudness gain of each take, measured once
 
 Each take, already trimmed (a speech tag already cut from its carrier), is brought to one
-loudness (``loudness.even_take``) and written after the silence the plan gives it
+loudness (``loudness.even_take``), a speech tag with the gain of the takes of its voice around
+it (``tag_gain``: it keeps the drop of a tag said behind its line), and written after the
+silence the plan gives it
 (``Take.pause_before``), cut to whole samples as the tool replaced cut it: every instant of
 its chapters counts on ``int(rate * pause)``. Nothing else is done to the takes.
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -295,6 +298,37 @@ def read_take_states(plan: Plan, root: Path, project: Any = None) -> dict[str, T
     return states
 
 
+def tag_neighbours(plan: Plan) -> dict[int, list[int]]:
+    """For each speech tag cut from its carrier (index in ``plan``), the takes it is levelled
+    like: the nearest take of its voice before it and the nearest after it in the chapter
+    that are not tags themselves (one, or none, at the edges of the chapter)."""
+    takes = plan.takes
+    out: dict[int, list[int]] = {}
+    for index, take in enumerate(takes):
+        if not take.carrier:
+            continue
+
+        def same(i: int, voice: str = take.voice) -> bool:
+            return takes[i].voice == voice and not takes[i].carrier
+
+        before = next((i for i in range(index - 1, -1, -1) if same(i)), None)
+        after = next((i for i in range(index + 1, len(takes)) if same(i)), None)
+        out[index] = [i for i in (before, after) if i is not None]
+    return out
+
+
+def tag_gain(neighbours: list[float | None], own: float | None) -> float | None:
+    """The gain of a speech tag: the mean in dB of the gains of the takes around it
+    (``tag_neighbours``), so that it keeps the drop the engine gives a tag said behind its
+    line; its ``own`` gain when none around it has one. Evened as a take of its own, a tag came
+    out about 4 dB above the narration around it (gains of tags +0.9 to +6.3 dB, median +4.5,
+    against +0.1 to +1.0 for the other takes of the same projects)."""
+    found = [g for g in neighbours if g is not None and g > 0]
+    if not found:
+        return own
+    return math.exp(sum(math.log(g) for g in found) / len(found))
+
+
 def _refuse(plan: Plan, project: Any, message: str, **params: Any) -> AssemblyError:
     return AssemblyError(message, project=project, volume=plan.volume,
                          where=Path(plan.volume) / plan.chapter, **params)  # fmt: skip
@@ -335,18 +369,34 @@ def assemble_chapter(
                       hours=round(planned / rate / 3600, 1))  # fmt: skip
     out = Path(out) if out is not None else chapter_path(root, plan.volume, plan.chapter)
     gains = GainCache(root / GAINS_FILE)
+    measured: dict[str, float | None] = {}
+
+    def gain_of(key: str, raw: bytes | None = None) -> float | None:
+        """The take's own gain, measured once per assembly (and cached across them)."""
+        if key not in measured:
+            if raw is None:
+                raw = cache.take_audio(root, key).read_bytes()
+            samples, _ = wav.samples_from_bytes(raw, cache.take_audio(root, key))
+            measured[key] = gains.gain(key, audio_mark(raw), samples, rate)
+        return measured[key]
+
+    around = tag_neighbours(plan)
     entries: list[TimelineEntry] = []
     writer = wav.WavWriter(out, rate, planned=planned, rename=False)
     try:
         with writer:
-            for take, pause in zip(plan, pauses, strict=True):
+            for index, (take, pause) in enumerate(zip(plan, pauses, strict=True)):
                 writer.write_silence(pause)
                 start = writer.count
                 raw = cache.take_audio(root, take.key).read_bytes()
                 samples, _ = wav.samples_from_bytes(raw, cache.take_audio(root, take.key))
                 mark = audio_mark(raw)
-                writer.write(loudness.apply_gain(samples, gains.gain(take.key, mark, samples,
-                                                                     rate)))  # fmt: skip
+                own = gain_of(take.key, raw)
+                if index in around:
+                    gain = tag_gain([gain_of(plan.takes[i].key) for i in around[index]], own)
+                else:
+                    gain = own
+                writer.write(loudness.apply_gain(samples, gain))
                 entries.append(TimelineEntry(take.key, mark, take.segment_ids, pause, start,
                                              writer.count, rate))  # fmt: skip
         stat = writer.part.stat()

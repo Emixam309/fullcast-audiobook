@@ -383,7 +383,10 @@ unknown voice names) is shown after them for volumes you have read, and written 
 stored takes, once every take is made. The chapter is a mono 32-bit float WAV at the takes'
 rate. Each take, already trimmed (a speech tag already cut from its carrier), is brought to
 -22 LUFS (peaks above 0.8 softly limited) and follows the silence the plan gives it, cut to
-whole samples (`int(rate * pause)`). No gain is applied to the chapter as a whole.
+whole samples (`int(rate * pause)`). A speech tag gets instead the gain of the takes of its
+voice around it: the nearest one before it and the nearest one after it in the chapter, tags
+left out, their mean in dB (its own gain when the chapter has none): it keeps the drop of a
+tag said behind its line. No gain is applied to the chapter as a whole.
 
 Refused before anything is written: a chapter with no takes, a take not made (its key is
 listed; counted only past `read_up_to`), a take that cannot be read (cut short, malformed),
@@ -466,8 +469,11 @@ to assemble them again. Not findings:
 respelled words (`lexicon.tsv`) heard as any of their forms, accents aside; number words heard
 as digits (the other words of the span still judged), homophones, and interjections heard in
 front of a line, when the language gives them (French does);
-otherwise digits heard for words are warnings that never weigh. `--retake` asks a retake of
-every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
+otherwise digits heard for words are warnings that never weigh. `to_listen` lists the takes
+kept with a note only an ear can judge: a speech tag spoken alone, without its line, because
+no take of the line gave a clean cut (`reason`: `tag_alone`; with `chapter`, `segment_ids`,
+`places`, `key`, `voice` and `in_chapter` when assembled); the screen gives their count.
+`--retake` asks a retake of every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
 (the audit is incomplete), 0 otherwise.
 
 ## 12. The book (`build/m4b/<vol>.m4b`) and its cover (`covers/<vol>.jpg`)

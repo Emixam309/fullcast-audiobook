@@ -128,10 +128,10 @@ def test_end_of_the_line_heard_in_front_of_the_tag_is_refused():
 
 
 def test_a_tag_missing_its_first_sound_is_refused():
-    # "avoua Lina" heard "Voilina": the cut threw away the soft first sound
-    tag = Tag(tag_text="avoua Lina.")
-    assert first_word_missing(heard(("Voilina.", 0.0, 0.6)), tag, EN) is not None
-    assert first_word_missing(heard(("avoua", 0.0, 0.3), ("Lina.", 0.3, 0.6)), tag, EN) is None
+    # "avoua Anna" heard "Voilanna": the cut threw away the soft first sound
+    tag = Tag(tag_text="avoua Anna.")
+    assert first_word_missing(heard(("Voilanna.", 0.0, 0.6)), tag, EN) is not None
+    assert first_word_missing(heard(("avoua", 0.0, 0.3), ("Anna.", 0.3, 0.6)), tag, EN) is None
     # Whisper's own split of a joined tag is no missing word
     joined = Tag(tag_text="lâcha-t-elle.")
     assert first_word_missing(heard(("la", 0.0, 0.1), ("châtelle.", 0.1, 0.6)), joined, EN) is None
@@ -147,7 +147,7 @@ def test_a_tag_missing_its_last_word_is_refused():
 
 def test_each_word_refusal_has_its_own_reason():
     piece = sound(silence(0.04), tone(0.6), silence(0.04))
-    tag = Tag(tag_text="avoua Lina.")
+    tag = Tag(tag_text="avoua Anna.")
     codes = [code for code, _ in word_problems(piece, heard(("roger", 0.0, 0.3)), tag, EN)]
     assert codes == ["tag_first_missing", "tag_last_missing"]
 
@@ -214,7 +214,7 @@ def test_the_cut_falls_in_the_pause_when_whisper_ends_the_line_early():
 
 def test_the_cut_keeps_a_soft_first_sound_of_the_tag():
     # Whisper's end of the line right: the old cut skipped everything under peak - 30 dB after
-    # it, the soft first sound of the tag with it ("avoua" heard "voua")
+    # it, the soft first sound of the tag with it ("avoua" heard without its "a")
     take, attack = decaying_vowel_then_soft_tag()
     words = heard(*LINE[:3], ("open,", 0.3, 0.8), ("said", 1.36, 1.6), ("anna", 1.6, 1.86))
     assert_cut_in_the_pause(take, cut_tag(take, words, Tag(), EN), attack)

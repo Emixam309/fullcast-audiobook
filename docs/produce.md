@@ -29,6 +29,14 @@ as soon as the generation ends: the audit needs none, and the retake pass takes 
 the assembly. The m4b is encoded by a worker of its own, which never takes the GPU: another
 GPU job may run meanwhile. A pause asked between two steps waits with the GPU released.
 
+**Speech tags.** A short tag after a line (`said Ilse`) is generated behind the end of that
+line, then cut out in the real pause between them; a take that does not cut clean goes to the
+next seed, and a line that never cuts clean gets its tag said alone, listed by the audit as a
+tag to listen to. In the chapter, a tag keeps the level of the narration around it. See
+[checks](checks.md), "After generation: speech tags". An upgrade that changes how tags are cut
+makes every tag of the volume again at the next run, and no other take; each chapter holding
+a tag is then assembled again.
+
 **One retake pass per line.** The retake pass asks each line once. The lines it asked are
 noted before anything is made, in a `--chapters` or `--voices` run too, so a run stopped in
 the middle of the pass, or run again later, never asks them a second time. A line still wrong
