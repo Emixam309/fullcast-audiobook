@@ -1,0 +1,695 @@
+"""The routes of the Voices tab: the voices of a volume heard, approved or refused, and an
+audition launched.
+
+- ``GET /api/volumes/<volume>/voices``: the voices that read a line of the volume, in the order
+  of ``cast.json``, each with its state (approved, and when; to approve; changed since its
+  approval; cannot be approved yet, and why), its references by key (a sound address, the
+  transcript, how many lines of the volume read with it, whether an audition made it heard as
+  it is now, what ``cast check`` says of it), what ``cast check`` says of the voice, its
+  fallbacks written in the cast, its audition examples (``build/audition/<vol>/``), and the
+  open ``voice`` requests about it. Then the state of the audition the page started.
+- ``POST /api/volumes/<volume>/voices/<voice>/approve`` ``{}``: lot 1's own
+  ``approval.approve_voice``, the function ``fullcast cast approve`` calls (the same record:
+  the date and the digest of what the voice plays), in the part where the approval holds for
+  this volume (its block when the block changes the voice's recordings: the rule of
+  ``fullcast audition``'s approve commands). Answers the open ``voice`` requests about it.
+- ``POST /api/volumes/<volume>/voices/<voice>/refuse`` ``{"text"}``: a remark on the voice in
+  ``review/remarks.jsonl`` (``RemarkLog.add_voice``), which the AI reads with ``fullcast
+  remarks list``. It approves nothing and withdraws nothing. Answers the open requests too.
+- ``POST /api/volumes/<volume>/audition`` ``{}`` or ``{"voices": [ids]}``: starts ``fullcast
+  audition <volume> [--voices a,b]`` detached (``jobs``): every voice still to approve, or the
+  ones named. Its GPU lock and queue are lot 1's own; the page refuses a second audition of the
+  volume, or one while a production of it runs.
+
+``<voice>`` is an id (``voice_id``: the first 16 hex digits of the SHA-256 of the name): a
+voice name may hold spaces or brackets that no address segment takes.
+
+**Spoilers.** A volume past ``read_up_to`` gets counts only (``volume_view``): no name, no
+transcript, no sound. Approving, refusing and auditioning there are refused (403
+``restricted_volume``) before anything is looked up, so that nothing tells whether a voice
+exists.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import threading
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fullcast.annotation.model import NARRATOR
+from fullcast.casting import approval
+from fullcast.casting.cast import CAST_FILE, Cast
+from fullcast.casting.characters import CHARACTERS_FILE
+from fullcast.casting.errors import CastingError
+from fullcast.casting.needs import KINDS as NEED_KINDS
+from fullcast.casting.nuances import NUANCES_FILE
+from fullcast.casting.prepare import record_path, slug
+from fullcast.produce_state import VolumeLock
+from fullcast.project import Project
+from fullcast.review.remarks import RemarkLog
+from fullcast.review.requests import MAX_TEXT, RequestStore, ReviewError
+from fullcast.spoilers import FullcastError, Label
+from fullcast.ui import follow, jobs, views
+from fullcast.ui.files import AUDIO_TYPES
+from fullcast.ui.routing import ApiError, Reply, Request, route
+
+# the refusals of these routes: each has a sentence in the page's string table
+ERROR_CODES = ("unknown_volume", "unknown_voice", "bad_body", "bad_remark", "restricted_volume",
+               "cannot_approve", "voice_changed", "cast_unreadable", "already_running",
+               "audition_running",
+               "start_failed")  # fmt: skip
+STATES = ("approved", "to_approve", "changed", "blocked")
+# why a voice cannot be approved yet: one of its references cannot be heard as it would be
+BLOCK_CODES = ("no_reference", "ref_missing", "ref_not_playable", "transcript_missing", "lora")
+# what ``cast check`` says, by its codes: the needs (``needs.KINDS``), then what it reads of the
+# references (``ref_check``: its own codes and those ``cast add`` recorded); any other code is
+# ``unknown``, so that no word of lot 1's reaches the page unsaid
+REF_CODES = (
+    "not_measured", "changed_since_measured", "transcript_changed_since_add",
+    "transcript_no_sentence_end", "starts_mid_sentence", "approved_without_record",
+    "two_spellings",
+    # recorded by ``cast add`` (``prepare``)
+    "too_short", "short", "long", "loud_end", "end_not_silent", "end_above_room_tone",
+    "room_tone_unknown", "digital_silence_end", "no_sentence_end", "end_unmarked",
+    "last_word_changed", "two_voices", "nothing_heard", "text_mismatch", "no_start", "no_end",
+)  # fmt: skip
+FINDING_CODES = (*NEED_KINDS, *REF_CODES, "unknown")
+# the restricted views' own field names (``volume_view(fields=...)``)
+FIELDS = ("states", "cast", "audition", "production", "started", *STATES)
+
+_ID = re.compile(r"[0-9a-f]{16}")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# a voice name given to ``fullcast audition --voices``: no comma (the separator), no leading
+# dash (an option), no control character, no space at either end (the command strips them)
+_UNSAFE = r"\x00-\x1f\x7f\x85\u2028\u2029,"
+_ARGUMENT_NAME = re.compile(rf"[^{_UNSAFE}\s-][^{_UNSAFE}]{{0,199}}")
+MAX_TRANSCRIPT = 2000  # characters of a transcript shown
+MAX_LISTING = 4 << 20  # bytes of listen.txt read
+MAX_VOICES = 500  # voices named in one audition
+
+
+def voice_id(name: str) -> str:
+    """The voice's id in the page's addresses."""
+    return hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+
+
+# -- what the volume's voices are ------------------------------------------------------------
+
+
+@dataclass
+class RefInfo:
+    key: str
+    path: Path
+    exists: bool
+    transcript: str | None
+    lines: int
+    heard: str  # never, current, earlier: what an audition made heard of it
+    digest: str  # what it plays now (``approval.key_digest``)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class VoiceInfo:
+    revision: str
+    name: str
+    lines: int
+    required: bool
+    state: str
+    approval: dict[str, Any] | None
+    changed: list[str]
+    block: bool  # its approval for this volume goes in the volume's block
+    same_as: str | None
+    timbre_only: bool
+    refs: list[RefInfo]
+    findings: list[dict[str, Any]]
+    blocked: list[dict[str, Any]]
+    fallbacks: list[dict[str, Any]]
+
+    @property
+    def id(self) -> str:
+        return voice_id(self.name)
+
+
+@dataclass
+class Analysis:
+    voices: list[VoiceInfo] = field(default_factory=list)
+    unvoiced: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None  # the cast cannot be read: lot 1's message
+    paths: tuple[Path, ...] = ()  # the files read beyond the first stamp
+
+    def by_id(self, ident: object) -> VoiceInfo | None:
+        if not isinstance(ident, str) or not _ID.fullmatch(ident):
+            return None
+        return next((v for v in self.voices if v.id == ident), None)
+
+
+def _code(code: object) -> str:
+    return code if isinstance(code, str) and code in FINDING_CODES else "unknown"
+
+
+def _transcript(path: Path) -> str | None:
+    try:
+        text = path.read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text[:MAX_TRANSCRIPT] or None
+
+
+def _lora_ok(folder: Path | None) -> bool:
+    return folder is None or (folder / "lora_config.json").is_file()
+
+
+def analyse(project: Project, volume: str) -> Analysis:
+    """What ``cast check`` and the cast say of the voices of ``volume``; an ``Analysis`` with
+    ``error`` when the casting files or the annotations cannot be read."""
+    from fullcast.casting.commands import check_volume_cast, volume_annotations
+    from fullcast.casting.ref_check import reference_findings
+    from fullcast.casting.resolve import candidates, resolve
+
+    try:
+        annotations = volume_annotations(project, volume)
+        check = check_volume_cast(project, volume, annotations)
+        cast = Cast.load(project, volume)
+        found = reference_findings(project, annotations, cast)
+    except (FullcastError, ValueError, OSError) as error:
+        message = error.render() if isinstance(error, FullcastError) else str(error)
+        return Analysis(error=message or type(error).__name__)
+    present: list[str] = []
+    lines: Counter[str] = Counter()
+    key_lines: Counter[tuple[str, str]] = Counter()
+    through: Counter[tuple[str, str]] = Counter()  # (voice, fallback from) -> lines
+    for annotation in annotations:
+        for segment in annotation.segments:
+            if segment.kind in ("break", "silent") or segment.ignore or not segment.voice:
+                continue
+            name = cast.voice_name(segment.voice)
+            if name is None or name not in cast.voices:
+                continue
+            if name not in present:
+                present.append(name)
+            lines[name] += 1
+            try:
+                resolution = resolve(segment, cast)
+            except CastingError:
+                continue
+            key_lines[(name, resolution.key)] += 1
+            if resolution.fallback:
+                entry = cast.entry(name)
+                table = entry[1].fallbacks if entry else {}
+                source = next((k for k in candidates(segment, cast.nuances)
+                               if table.get(k) == resolution.key), None)  # fmt: skip
+                if source is not None:
+                    through[(name, source)] += 1
+    hashes = approval._hashes(project)
+    heard = approval._read_auditions(project)["voices"]
+    out = Analysis()
+    paths: list[Path] = []
+    for name in (n for n in cast.voices if n in present):  # the order of cast.json
+        voice = cast.voices[name]
+        played_name = voice.same_as or name
+        played = cast.voices[played_name]
+        content = approval.content_of(project, cast.voices, name, hashes)
+        refs = []
+        blocked: list[dict[str, Any]] = []
+        if not played.refs:
+            blocked.append({"code": "no_reference"})
+        for key in sorted(played.refs):
+            path = cast.ref_path(played.refs[key])
+            paths += [path, path.with_suffix(".txt"), record_path(path)]
+            exists = path.is_file()
+            text = None if played.timbre_only else _transcript(path.with_suffix(".txt"))
+            if not exists:
+                blocked.append({"code": "ref_missing", "key": key})
+            elif path.suffix.lower() not in AUDIO_TYPES:
+                blocked.append({"code": "ref_not_playable", "key": key})
+            if not played.timbre_only and text is None:
+                blocked.append({"code": "transcript_missing", "key": key})
+            record = heard.get(name, {}).get(key) if isinstance(heard.get(name), dict) else None
+            digest = content.refs.get(key, "missing")
+            state = "never"
+            if isinstance(record, dict):
+                state = "current" if record.get("digest") == digest else "earlier"
+            ref_findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
+                            if f.voice == played_name and f.key == key]  # fmt: skip
+            refs.append(RefInfo(key, path, exists, text, key_lines[(name, key)], state, digest,
+                                ref_findings))  # fmt: skip
+        lora = cast.lora_path(played)
+        if lora is not None:
+            paths += [lora, lora / "lora_config.json"]
+            if not _lora_ok(lora):
+                blocked.append({"code": "lora"})
+        findings = []
+        for need in check.needs:
+            own = need.voice == name and need.kind in ("ref", "family", "approval")
+            plays = need.voice == played_name and need.kind in ("ref_file", "transcript", "lora")
+            if own or plays:
+                item = {"code": need.kind, "level": "error", "count": need.count}
+                if need.key is not None:
+                    item["key"] = need.key
+                findings.append(item)
+        findings += [{"code": _code(f.finding.code), "level": f.level} for f in found
+                     if f.voice == name and not f.key]  # fmt: skip
+        fallbacks = [{"from": k, "to": v, "lines": through[(name, k)]}
+                     for k, v in sorted(played.fallbacks.items())]  # fmt: skip
+        record = voice.approval
+        block = voice.block_changed or voice.approved_in_block
+        part = "volume" if voice.approved_in_block else "shared"
+        shown = None
+        if record is not None:
+            shown = {"date": record.get("date"), "recorded": True, "part": part}
+        elif voice.approved:
+            shown = {"date": None, "recorded": False, "part": part}
+        if blocked:
+            state = "blocked"
+        elif voice.approved:
+            state = "approved"
+        elif voice.approval_stale:
+            state = "changed"
+        else:
+            state = "to_approve"
+        out.voices.append(VoiceInfo(
+            revision=content.revision(block),
+            name=name, lines=lines[name], required=cast.requires_approval(name), state=state,
+            approval=shown, changed=list(voice.approval_stale), block=block,
+            same_as=voice.same_as, timbre_only=played.timbre_only, refs=refs,
+            findings=findings, blocked=blocked, fallbacks=fallbacks,
+        ))  # fmt: skip
+    hashes.save()
+    out.unvoiced = [{"code": n.kind, "name": n.voice, "count": n.count} for n in check.needs
+                    if n.kind in ("voice", "decision")]  # fmt: skip
+    out.findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
+                    if not f.voice]  # fmt: skip
+    out.paths = tuple(paths)
+    return out
+
+
+def _stat(path: Path) -> tuple[int, int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_size, found.st_mtime_ns
+
+
+def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
+    """What ``analyse`` reads before it knows the references: the casting files, the
+    project's settings, the record of auditions and the volume's annotations."""
+    root = Path(project.root)
+    files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE, project.config_path,
+             root / approval.AUDITIONS_FILE]  # fmt: skip
+    folder = project.annotations_dir / volume
+    annotations = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    return (tuple(_stat(p) for p in files), _stat(folder),
+            tuple((p.name, _stat(p)) for p in annotations))  # fmt: skip
+
+
+_memo: dict[tuple[str, str], tuple[tuple[Any, ...], tuple[Any, ...], Analysis]] = {}
+_memo_lock = threading.Lock()
+
+
+def analysis_of(project: Project, volume: str) -> Analysis:
+    """``analyse``, kept while none of the files it read changes (by size and time): a poll
+    costs a few ``stat`` per reference, not a reading of every annotation and reference."""
+    key = (str(project.root), volume)
+    first = _first_stamp(project, volume)
+    with _memo_lock:
+        kept = _memo.get(key)
+    if kept is not None and kept[0] == first:
+        if tuple(_stat(p) for p in kept[2].paths) == kept[1]:
+            return kept[2]
+    found = analyse(project, volume)
+    second = tuple(_stat(p) for p in found.paths)
+    with _memo_lock:
+        if len(_memo) > 256:
+            _memo.clear()
+        _memo[key] = (first, second, found)
+    return found
+
+
+def forget() -> None:
+    """Drop what is kept (after a write of the page's own, so the next read is fresh)."""
+    with _memo_lock:
+        _memo.clear()
+
+
+# -- the audition folder ----------------------------------------------------------------------
+
+_HEADER = re.compile(r"([a-z0-9-]{1,200})/  (.+)")
+_ENTRY = re.compile(r"  (?! )(.+?)(?: \(a fallback written in cast\.json\))?: "
+                    r"([a-z0-9-]{1,200})\.reference\.wav")  # fmt: skip
+
+
+def audition_folder(project: Project, volume: str) -> Path:
+    return Path(project.root) / "build" / "audition" / volume
+
+
+def _listing(folder: Path) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
+    """From ``listen.txt``: the voice of each folder, the key of each file stem."""
+    voices: dict[str, str] = {}
+    keys: dict[tuple[str, str], str] = {}
+    try:
+        with open(folder / "listen.txt", "rb") as handle:
+            text = handle.read(MAX_LISTING).decode("utf-8", errors="replace")
+    except OSError:
+        return voices, keys
+    current = None
+    for line in text.split("\n"):
+        line = line.removesuffix("\r")
+        header = _HEADER.fullmatch(line)
+        if header:
+            current = header.group(1)
+            voices[current] = header.group(2)
+            continue
+        entry = _ENTRY.match(line)
+        if entry and current is not None:
+            keys[(current, entry.group(2))] = entry.group(1)
+    return voices, keys
+
+
+def examples_of(project: Project, volume: str, info: Analysis) -> dict[str, list[dict[str, Any]]]:
+    """Each voice's audition files, by key: ``{"key", "reference", "example"}`` (paths, None
+    when absent). Folders and stems as ``fullcast audition`` names them (``listen.txt``, else
+    the slug of the voice and of the key). Files are written whole by lot 1 (a ``.part`` then a
+    rename): a name that exists is a whole file."""
+    folder = audition_folder(project, volume)
+    if not folder.is_dir():
+        return {}
+    voices, keys = _listing(folder)
+    claimed = {voice: name for name, voice in voices.items()}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for voice in info.voices:
+        name = claimed.get(voice.name)
+        if name is None:
+            guess = slug(voice.name)
+            name = guess if guess not in voices else None
+        if name is None or not (folder / name).is_dir():
+            continue
+        stems = {key: stem for (where, stem), key in keys.items() if where == name}
+        found = []
+        for ref in voice.refs:
+            stem = stems.get(ref.key, slug(ref.key))
+            reference = folder / name / f"{stem}.reference.wav"
+            example = folder / name / f"{stem}.example.wav"
+            if reference.is_file() or example.is_file():
+                found.append({"key": ref.key,
+                              "reference": reference if reference.is_file() else None,
+                              "example": example if example.is_file() else None})  # fmt: skip
+        if found:
+            out[voice.name] = found
+    return out
+
+
+# -- voice requests ------------------------------------------------------------------------------
+
+
+def open_requests(project: Project, volume: str, name: str) -> list[Any]:
+    """The open ``voice`` requests about voice ``name`` of ``volume`` the page may show."""
+    store = RequestStore(project)
+    found = []
+    for request_id in store.ids():
+        try:
+            request = store.load(request_id)
+        except (ReviewError, OSError):
+            continue
+        if request.kind != "voice" or request.voice != name or request.volume != volume:
+            continue
+        if store.is_hidden(request) or store.state(request) != "open":
+            continue
+        if (store.base / request.id / "answer.json").is_file():
+            continue
+        found.append(request)
+    return found
+
+
+def answer_requests(project: Project, volume: str, name: str, decision: str,
+                    remark: str = "") -> int:  # fmt: skip
+    """Answer every open ``voice`` request about ``name`` of ``volume`` with ``decision``;
+    its items (sounds the AI joined) are skipped, the remark of a refusal kept on the first.
+    Returns how many were answered (one answered meanwhile elsewhere is left as it is)."""
+    store = RequestStore(project)
+    count = 0
+    for request in open_requests(project, volume, name):
+        items: dict[str, Any] = {item.id: {"skipped": True} for item in request.items}
+        if remark and request.items:
+            items[request.items[0].id]["remark"] = remark
+        try:
+            store.submit(request.id, {"items": items, "decision": decision})
+        except ReviewError:
+            continue
+        count += 1
+    return count
+
+
+# -- the routes -----------------------------------------------------------------------------
+
+
+def _volume(request: Request) -> str:
+    volume = request.params["volume"]
+    if not (views.is_volume_name(volume) and volume in request.project.volumes()):
+        raise ApiError(404, "unknown_volume")
+    return volume
+
+
+def _refuse_if_restricted(project: Project, volume: str) -> None:
+    if project.is_restricted(volume):
+        raise ApiError(403, "restricted_volume")
+
+
+def _production_running(project: Project, volume: str) -> bool:
+    if jobs.running(project, f"produce:{volume}") is not None:
+        return True
+    return VolumeLock(project.root, volume).holder_alive() is not False
+
+
+def _audition_job(project: Project, volume: str) -> dict[str, Any] | None:
+    job = jobs.latest(project, f"audition:{volume}")
+    if job is None:
+        return None
+    named = None
+    if "--voices" in job.args:
+        named = job.args[job.args.index("--voices") + 1].split(",")
+    return {"running": job.running(), "code": job.code(), "voices": named}
+
+
+def _sound(request: Request, path: Path | None, volume: str) -> str | None:
+    if path is None:
+        return None
+    try:
+        return request.app.media_url(path, volume=volume)
+    except ValueError:  # gone, or not a sound
+        return None
+
+
+def _voice_view(request: Request, volume: str, voice: VoiceInfo,
+                examples: list[dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
+    # an example is of the reference as it is now when the audition made it heard so
+    current = {ref.key for ref in voice.refs if ref.heard == "current"}
+    requests = open_requests(request.project, volume, voice.name)
+    return {
+        "id": voice.id,
+        "revision": voice.revision,
+        "name": voice.name,
+        "narrator": voice.name == NARRATOR,
+        "lines": voice.lines,
+        "required": voice.required,
+        "state": voice.state,
+        "approval": voice.approval,
+        "changed": voice.changed,
+        "block": voice.block,
+        "same_as": voice.same_as,
+        "timbre_only": voice.timbre_only,
+        "refs": [
+            {
+                "key": ref.key,
+                "audio": _sound(request, ref.path, volume) if ref.exists else None,
+                "transcript": ref.transcript,
+                "lines": ref.lines,
+                "heard": ref.heard,
+                "findings": ref.findings,
+            }
+            for ref in voice.refs
+        ],  # fmt: skip
+        "findings": voice.findings,
+        "blocked": voice.blocked,
+        "fallbacks": voice.fallbacks,
+        "examples": [
+            {
+                "key": e["key"],
+                "reference": _sound(request, e["reference"], volume),
+                "example": _sound(request, e["example"], volume),
+                "current": e["key"] in current,
+            }
+            for e in examples
+        ],  # fmt: skip
+        "requests": [{"id": r.id, "title": r.title} for r in requests],
+    }
+
+
+@route("GET", "/api/volumes/<volume>/voices")
+def get_voices(request: Request) -> dict[str, Any]:
+    volume = _volume(request)
+    project = request.project
+    info = analysis_of(project, volume)
+    job = _audition_job(project, volume)
+    production = _production_running(project, volume)
+
+    def restricted() -> dict[str, Any]:
+        states = Counter(v.state for v in info.voices)
+        return {"cast": Label("unreadable" if info.error else "ok"), "count": len(info.voices),
+                "states": {Label(s): states[s] for s in STATES if states[s]},
+                "audition": {"running": job["running"], "code": job["code"]} if job else None,
+                "production": production}  # fmt: skip
+
+    def readable() -> dict[str, Any]:
+        if info.error is not None:
+            return {"cast": "unreadable", "message": info.error, "voices": [], "unvoiced": [],
+                    "findings": [], "audition": job, "production": production}  # fmt: skip
+        examples = examples_of(project, volume, info)
+        shown = [_voice_view(request, volume, voice, examples.get(voice.name, []))
+                 for voice in info.voices]  # fmt: skip
+        return {"cast": "ok", "voices": shown, "unvoiced": info.unvoiced,
+                "findings": info.findings, "audition": job, "production": production}  # fmt: skip
+
+    return views.volume_view(project, volume, readable, restricted, fields=FIELDS)
+
+
+def _voice(project: Project, volume: str, ident: str) -> VoiceInfo:
+    if not _ID.fullmatch(ident):
+        raise ApiError(404, "unknown_voice")
+    info = analysis_of(project, volume)
+    if info.error is not None:
+        raise ApiError(409, "cast_unreadable")
+    voice = info.by_id(ident)
+    if voice is None:
+        raise ApiError(404, "unknown_voice")
+    return voice
+
+
+_write_lock = threading.Lock()  # one approval or refusal at a time
+
+
+@route("POST", "/api/volumes/<volume>/voices/<voice>/approve")
+def post_approve(request: Request) -> dict[str, Any]:
+    volume = _volume(request)
+    project = request.project
+    _refuse_if_restricted(project, volume)
+    body = request.body
+    if not isinstance(body, dict) or set(body) - {"revision"}:
+        raise ApiError(400, "bad_body")
+    with _write_lock:
+        voice = _voice(project, volume, request.params["voice"])
+        if "revision" in body and body["revision"] != voice.revision:
+            raise ApiError(409, "voice_changed")
+        if voice.state == "blocked":
+            raise ApiError(409, "cannot_approve")
+        # the part where an approval holds for this volume: the rule of ``fullcast audition``'s
+        # approve commands (its block when the block changes what the voice plays)
+        part = volume if voice.block else None
+        try:
+            done = approval.approve_voice(project, voice.name, part, revision=voice.revision)
+        except approval.VoiceChanged:
+            raise ApiError(409, "voice_changed") from None
+        except CastingError:
+            raise ApiError(409, "cast_unreadable") from None
+        forget()
+        answered = answer_requests(project, volume, voice.name, "approved")
+
+    def answer() -> dict[str, Any]:
+        return {"approved": True, "date": done.date, "part": "volume" if part else "shared",
+                "unheard": [key for key, _ in done.unheard], "blocks": done.blocks_to_approve,
+                "answered": answered}  # fmt: skip
+
+    return views.volume_view(project, volume, answer, dict)
+
+
+@route("POST", "/api/volumes/<volume>/voices/<voice>/refuse")
+def post_refuse(request: Request) -> Reply:
+    volume = _volume(request)
+    project = request.project
+    _refuse_if_restricted(project, volume)
+    body = request.body
+    if not isinstance(body, dict) or set(body) != {"text"} or not isinstance(body["text"], str):
+        raise ApiError(400, "bad_body")
+    text = body["text"]
+    if not text.strip() or len(text) > MAX_TEXT or _CONTROL.search(text):
+        raise ApiError(400, "bad_remark")
+    with _write_lock:
+        voice = _voice(project, volume, request.params["voice"])
+        try:
+            remark = RemarkLog(project).add_voice(volume, voice.name, text)
+        except ReviewError:
+            raise ApiError(400, "bad_remark") from None
+        answered = answer_requests(project, volume, voice.name, "refused", text)
+
+    def answer() -> dict[str, Any]:
+        return {"id": remark, "answered": answered}
+
+    return Reply(201, views.volume_view(project, volume, answer, dict))
+
+
+def _check_audition(project: Project, args: list[str]) -> None:
+    """``fullcast audition <volume> [--all] [--voices a,b]``: one volume of this work, each
+    voice named a voice of its cast and a safe argument; nothing else (never ``--out``)."""
+    if not args or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
+        raise ValueError("audition takes one volume of this work")
+    rest = list(args[1:])
+    if rest[:1] == ["--all"]:
+        rest = rest[1:]
+    if not rest:
+        return
+    if len(rest) != 2 or rest[0] != "--voices":
+        raise ValueError("audition takes at most --all and one --voices <names>")
+    try:
+        cast = Cast.load(project, args[0])
+    except FullcastError as error:
+        raise ValueError("the cast cannot be read") from error
+    for name in rest[1].split(","):
+        if name not in cast.voices:
+            raise ValueError("audition --voices names voices of the volume's cast only")
+        if name != name.strip() or not _ARGUMENT_NAME.fullmatch(name):
+            raise ValueError("this voice name cannot be given to audition --voices")
+
+
+jobs.allow("audition", _check_audition)
+
+
+@route("POST", "/api/volumes/<volume>/audition")
+def post_audition(request: Request) -> Reply:
+    volume = _volume(request)
+    project = request.project
+    _refuse_if_restricted(project, volume)
+    body = request.body
+    if not isinstance(body, dict) or set(body) - {"voices"}:
+        raise ApiError(400, "bad_body")
+    extra: tuple[str, ...] = ()
+    if "voices" in body:
+        idents = body["voices"]
+        if (not isinstance(idents, list) or not 0 < len(idents) <= MAX_VOICES
+                or not all(isinstance(i, str) for i in idents)
+                or len(set(idents)) != len(idents)):  # fmt: skip
+            raise ApiError(400, "bad_body")
+        names = [_voice(project, volume, ident).name for ident in idents]
+        extra = ("--voices", ",".join(names))
+    key = f"audition:{volume}"
+    with follow._start_lock:  # with the productions' starts: one or the other
+        if jobs.running(project, key) is not None:
+            return Reply(409, {"error": "audition_running"})
+        if _production_running(project, volume):
+            return Reply(409, {"error": "already_running"})
+        try:
+            jobs.start(project, ["audition", volume, *extra], key=key)
+        except (jobs.JobRefused, OSError) as error:
+            from fullcast.ui.server import report_internal
+
+            report_internal(project, error)
+            raise ApiError(500, "start_failed") from None
+
+    def answer() -> dict[str, Any]:
+        return {"started": True}
+
+    return Reply(202, views.volume_view(project, volume, answer, answer, fields=FIELDS))

@@ -38,6 +38,15 @@ class Content:
     refs: dict[str, str]
     lora: str | None
 
+    def revision(self, block: bool) -> str:
+        """Bind a pending confirmation to the recordings, adapter and approval scope."""
+        version = json.dumps([self.refs, self.lora, block], sort_keys=True)
+        return hashlib.sha256(version.encode()).hexdigest()
+
+
+class VoiceChanged(Exception):
+    """The pending confirmation no longer describes what would be approved."""
+
 
 def _hashes(project: Any) -> Any:
     from fullcast.engine.keys import FileHashes
@@ -122,7 +131,9 @@ def record_audition(project: Any, volume: str, name: str, key: str, cast: Any,
     content = content_of(project, cast.voices, name, hashes)
     hashes.save()
     data = _read_auditions(project)
-    entry = data["voices"].setdefault(name, {})
+    entry = data["voices"].get(name)
+    if not isinstance(entry, dict):  # an odd value read back: the record starts again
+        entry = data["voices"][name] = {}
     entry[key] = {
         "digest": content.refs.get(key, "missing"),
         "date": today or date.today().isoformat(),
@@ -161,8 +172,14 @@ def _blocks_changing(project: Any, name: str) -> list[str]:
     return out
 
 
-def approve_voice(project: Any, name: str, volume: str | None = None,
-                  today: str | None = None) -> Approved:  # fmt: skip
+def approve_voice(
+    project: Any,
+    name: str,
+    volume: str | None = None,
+    today: str | None = None,
+    *,
+    revision: str | None = None,
+) -> Approved:
     """Approve voice ``name`` (in ``volume``'s block when given): write ``approved`` and the
     record of what it plays now in cast.json. Never refused for want of an audition: the
     result says what was not heard."""
@@ -178,12 +195,15 @@ def approve_voice(project: Any, name: str, volume: str | None = None,
     hashes = _hashes(project)
     content = content_of(project, cast.voices, name, hashes)
     hashes.save()
+    if revision is not None and revision != content.revision(volume is not None):
+        raise VoiceChanged
     day = today or date.today().isoformat()
-    heard = _read_auditions(project)["voices"].get(name, {})
+    heard = _read_auditions(project)["voices"].get(name)
+    heard = heard if isinstance(heard, dict) else {}  # an odd value read back: none heard
     unheard = []
     for key, digest in content.refs.items():
         record = heard.get(key)
-        if record is None:
+        if not isinstance(record, dict):
             unheard.append((key, "no audition"))
         elif record.get("digest") != digest:
             unheard.append((key, "changed since the audition"))

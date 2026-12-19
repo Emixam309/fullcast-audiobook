@@ -44,6 +44,7 @@ AUDIO_TYPES = {
     ".flac": "audio/flac",
     ".mp3": "audio/mpeg",
     ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",  # a reference recording may be one (``fullcast cast add`` reads it)
 }
 ID_RE = re.compile(r"[A-Za-z0-9_-]{22,64}")
 MAX_ENTRIES = 20_000  # the oldest ids are forgotten past this many

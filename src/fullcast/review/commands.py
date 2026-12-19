@@ -262,19 +262,28 @@ def _seconds(text: str) -> float:
 def _run_remarks_list(args: argparse.Namespace) -> int:
     project = _project(args)
     rows = []
+    places = []
     for remark in RemarkLog(project).pending():
         row = dict(remark)
+        if "voice" in remark and "chapter" not in remark:  # a remark on a voice (Voices tab)
+            place = f"{row['volume']} voice {row['voice']}"
+        else:  # a remark on a take
+            place = f"{row['volume']} {row.get('chapter')} {row.get('segment_id')}"
         if spoilers.is_hidden(project, remark.get("volume")):
             row.pop("text", None)
+            if "voice" in row:  # a voice's name is story information too
+                row.pop("voice")
+                place = f"{row['volume']} a voice"
             row["text_file"] = spoilers.write_private(project, remark.get("volume"), remark)
         rows.append(row)
+        places.append(place)
     if args.json:
         _json(rows)
         return 0
     if not rows:
         print("no remark pending")
-    for row in rows:
-        where = f"{row['id']}  {row['volume']} {row['chapter']} {row['segment_id']}"
+    for row, place in zip(rows, places, strict=True):
+        where = f"{row['id']}  {place}"
         if "text_file" in row:
             print(f"{where}: past read_up_to, text in {row['text_file']}")
         else:
@@ -321,7 +330,9 @@ def register(subparsers: Any) -> None:
     for step in (new, listing, show, wait, close):
         step.add_argument("--project", help="project folder (default: search upwards from here)")
 
-    remarks = subparsers.add_parser("remarks", help="the remarks left on takes in the page")
+    remarks = subparsers.add_parser(
+        "remarks", help="the remarks left on takes and voices in the page"
+    )
     rsteps = remarks.add_subparsers(dest="step", metavar="<step>", required=True)
     rlist = rsteps.add_parser("list", help="the remarks not marked done, oldest first")
     rlist.add_argument("--json", action="store_true", help="machine-readable output")

@@ -124,3 +124,14 @@ def test_the_cli_approves_and_lists_what_was_not_heard(cast, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "approved" in out and "not listened to" in out and "anger" in out
+
+
+@pytest.mark.parametrize("odd", [[1], 3, "x", None, {"calm": 3}, {"calm": [1]}])
+def test_an_odd_record_of_auditions_reads_as_nothing_heard(cast, odd):
+    path = cast.root / "build" / "private" / "auditions.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"voices": {"Ilse": odd}}), encoding="utf-8")
+    done = approve_voice(cast, "Ilse", today="2026-12-18")
+    assert done.unheard == [("anger", "no audition"), ("calm", "no audition")]
+    record_audition(cast, "vol01", "Ilse", "calm", Cast.load(cast, "vol01"))
+    assert approve_voice(cast, "Ilse").unheard == [("anger", "no audition")]

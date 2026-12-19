@@ -41,7 +41,7 @@ def test_the_same_file_keeps_its_id_unless_blind(tmp_path):
 @pytest.mark.parametrize(
     "name, expected",
     [("a.wav", "audio/wav"), ("a.flac", "audio/flac"), ("a.mp3", "audio/mpeg"),
-     ("a.m4a", "audio/mp4"), ("A.WAV", "audio/wav")],
+     ("a.m4a", "audio/mp4"), ("A.WAV", "audio/wav"), ("a.ogg", "audio/ogg")],
 )  # fmt: skip
 def test_content_type_by_extension(tmp_path, name, expected):
     registry = FileRegistry([tmp_path])

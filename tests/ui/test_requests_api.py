@@ -21,7 +21,7 @@ from ui_client import TOKEN, call
 
 from fullcast import cli
 from fullcast.review.requests import RequestStore, read_json
-from fullcast.ui import requests_api
+from fullcast.ui import requests_api, voices_api
 from fullcast.ui import server as server_module
 from fullcast.ui.routing import ROUTER
 
@@ -231,7 +231,12 @@ def walk(server, rid, volumes=("vol01", "vol03")):
     server_module.load_routes()
     seen = []
     for method, pattern in ROUTER.patterns():
-        params = {"volume": volumes, "request_id": [rid], "chapter": ["01"]}
+        params = {
+            "volume": volumes,
+            "request_id": [rid],
+            "chapter": ["01"],
+            "voice": [voices_api.voice_id("Ilse"), "0123456789abcdef"],
+        }
         paths = [pattern]
         for name, values in params.items():
             paths = [p.replace(f"<{name}>", v) for p in paths for v in values]
@@ -240,7 +245,7 @@ def walk(server, rid, volumes=("vol01", "vol03")):
             if method == "GET":
                 seen.append(call(server, path))
                 seen.append(call(server, path + "?live=1&since=0"))
-            elif "/produce" in path or "/retake" in path:  # never start a production
+            elif "/produce" in path or "/retake" in path or "/audition" in path:  # never start
                 seen.append(post_json(server, path, ALL_ROUTES_BODY))
             else:
                 body = json.dumps(ALL_ROUTES_BODY).encode()
