@@ -1,0 +1,159 @@
+"""The routes of the Follow-up and Guard tabs.
+
+- ``GET /api/volumes/<volume>``: where a volume's production stands (``views.volume_detail``).
+- ``POST /api/volumes/<volume>/control`` ``{"command": "run"|"pause"|"stop"}``: writes lot 1's
+  control file (``events.write_control``), the work's own, read by whatever runs: so only
+  for the volume at work (409 ``not_running`` otherwise). The answer says what was asked;
+  what the production does about it shows in its status at the next poll.
+- ``POST /api/volumes/<volume>/produce`` ``{}``: starts ``fullcast produce <volume>``, the
+  whole chain, which resumes where an earlier run stopped (``jobs``). Refused (409
+  ``already_running``) while a job of the page for that volume runs, or while a run holds
+  the volume's lock; the child takes that lock itself too, so a race gives one production.
+- ``GET /api/gpu[?live=1]``: the Guard tab (``guard_view``).
+- ``POST /api/guard`` ``{"enabled": true|false}``: the machine's switch (``machine``).
+
+Every body is checked against a closed set; a volume past the boundary may be followed,
+controlled and started, and its answers carry counts and fixed words only.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from fullcast import events as event_log
+from fullcast import machine
+from fullcast.produce_state import VolumeLock
+from fullcast.project import Project
+from fullcast.spoilers import Label
+from fullcast.ui import guard_view, jobs, views
+from fullcast.ui.routing import ApiError, Reply, Request, route
+
+# the refusals of these routes: each has a sentence in the page's string table
+ERROR_CODES = ("unknown_volume", "bad_body", "bad_command", "not_running", "already_running",
+               "start_failed")  # fmt: skip
+CONTROL = ("run", "pause", "stop")
+ACTION_FIELDS = ("started",)
+_start_lock = threading.Lock()
+
+
+def _known(project: Project, volume: str) -> bool:
+    if not views.is_volume_name(volume):
+        return False
+    status = event_log.read_status(project)
+    return volume in views._known_volumes(project, status.volume if status else None)
+
+
+def _volume(request: Request, *, with_text: bool = False) -> str:
+    volume = request.params["volume"]
+    project = request.project
+    if with_text and not (views.is_volume_name(volume) and volume in project.volumes()):
+        raise ApiError(404, "unknown_volume")
+    if not _known(project, volume):
+        raise ApiError(404, "unknown_volume")
+    return volume
+
+
+def _body(request: Request, allowed: tuple[str, ...]) -> dict[str, Any]:
+    body = request.body
+    if not isinstance(body, dict) or set(body) - set(allowed):
+        raise ApiError(400, "bad_body")
+    return body
+
+
+def _job_of(project: Project, volume: str) -> dict[str, Any] | None:
+    job = jobs.latest(project, f"produce:{volume}")
+    if job is None:
+        return None
+    return {"running": job.running(), "code": job.code(), "log": job.log}
+
+
+@route("GET", "/api/volumes/<volume>")
+def get_volume(request: Request) -> dict[str, Any]:
+    volume = _volume(request)
+    return views.volume_detail(request.project, volume, _job_of(request.project, volume))
+
+
+@route("POST", "/api/volumes/<volume>/control")
+def post_control(request: Request) -> dict[str, Any]:
+    volume = _volume(request)
+    command = _body(request, ("command",)).get("command")
+    if not isinstance(command, str) or command not in CONTROL:
+        raise ApiError(400, "bad_command")
+    project = request.project
+    status = event_log.read_status(project)
+    running = event_log._still_running(project, status) if status is not None else None
+    if status is None or status.volume != volume or not views.at_work(status, running):
+        raise ApiError(409, "not_running")
+    event_log.write_control(project, command)
+
+    def answer() -> dict[str, Any]:
+        return {"command": Label(command)}
+
+    return views.volume_view(project, volume, answer, answer)
+
+
+def _check_produce(project: Project, args: list[str]) -> None:
+    """``fullcast produce <volume>``: one volume of this work, nothing else."""
+    if len(args) != 1 or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
+        raise ValueError("produce takes one volume of this work")
+
+
+jobs.allow("produce", _check_produce)
+
+
+def _clear_leftover_control(project: Project) -> None:
+    """A pause or a stop left in the control file when nothing of this work is at work (a
+    run that ended between the page's check and its write, or crashed while paused) would
+    stall the production started now at its first checkpoint: set it back to ``run``. Lot 1
+    clears a leftover stop itself, not a pause."""
+    if event_log.read_control(project) == "run":
+        return
+    status = event_log.read_status(project)
+    running = event_log._still_running(project, status) if status is not None else None
+    if not views.at_work(status, running):
+        event_log.write_control(project, "run")
+
+
+@route("POST", "/api/volumes/<volume>/produce")
+def post_produce(request: Request) -> Reply:
+    volume = _volume(request, with_text=True)
+    _body(request, ())
+    project = request.project
+    key = f"produce:{volume}"
+    with _start_lock:  # two clicks at once: one start
+        lock = VolumeLock(project.root, volume)
+        if jobs.running(project, key) is not None:
+            return Reply(409, {"error": "already_running"})  # the page's own start
+        if lock.holder_alive() is not False:
+            body: dict[str, Any] = {"error": "already_running"}
+            if not project.is_restricted(volume):
+                body["message"] = lock._refused(project).render()
+            return Reply(409, body)
+        _clear_leftover_control(project)
+        try:
+            jobs.start(project, ["produce", volume], key=key)
+        except (jobs.JobRefused, OSError) as error:
+            from fullcast.ui.server import report_internal
+
+            report_internal(project, error)
+            raise ApiError(500, "start_failed") from None
+
+    def answer() -> dict[str, Any]:
+        return {"started": True}
+
+    return Reply(202, views.volume_view(project, volume, answer, answer, fields=ACTION_FIELDS))
+
+
+@route("GET", "/api/gpu")
+def get_gpu(request: Request) -> dict[str, Any]:
+    return guard_view.gpu_view(request.project, live=request.query.get("live") == "1")
+
+
+@route("POST", "/api/guard")
+def post_guard(request: Request) -> dict[str, Any]:
+    enabled = _body(request, ("enabled",)).get("enabled")
+    if not isinstance(enabled, bool):
+        raise ApiError(400, "bad_body")
+    machine.set_guard(enabled)
+    return {"switch": machine.guard_enabled()}

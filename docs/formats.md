@@ -27,6 +27,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
 | `review/requests/<id>/` | `fullcast request new`, then the review page | what the AI asks the owner to hear or decide, and the answer (section 13) |
 | `review/remarks.jsonl`, `review/remarks_done.json` | the review page, then `fullcast remarks done` | remarks left on takes (section 14) |
+| `build/jobs/<job id>.log` | a command started from the local page | its output (section 16) |
 | `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
 
 **The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
@@ -729,3 +730,20 @@ Running work reads the file at each reading. It is written atomically and the ke
 does not know are kept. A missing or half-written file, or a wrong value, counts as the
 default for what cannot be read, never as an error; so does a number outside its range
 (`busy_percent: 0` would pause for ever, an interval near 0 would never rest).
+
+## 16. Commands started from the local page (`build/jobs/<job id>.log`)
+
+A command started from the [local page](ui.md) (today `fullcast produce <vol>`) runs on its
+own, detached from the page's server: closing the page or stopping `fullcast ui` does not stop
+it. What it prints, errors included, goes to `build/jobs/<job id>.log`, a plain UTF-8 text
+file whose first line is the command run, such as:
+
+```
+$ fullcast produce vol03 --project C:\Books\my-work
+```
+
+The job id is the start's date and time in UTC and six random hexadecimal digits
+(`20261219-101500-3fa2c1`). The page shows the log's path, and the command's exit code once it
+has ended, for as long as its server runs; the file stays after that, and nothing removes it.
+Past `read_up_to`, the command prints what it prints on a console: numbers, step names and
+paths, its details in `build/private/`.

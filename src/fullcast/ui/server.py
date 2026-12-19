@@ -32,6 +32,7 @@ import hmac
 import importlib
 import importlib.resources
 import json
+import math
 import re
 import secrets
 import socket
@@ -77,7 +78,7 @@ STATIC_TYPES = {
 }
 _STATIC_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.(js|css)")
 # the modules whose ``@route`` handlers the server serves; each later tab adds its own
-ROUTE_MODULES = ("fullcast.ui.routes",)
+ROUTE_MODULES = ("fullcast.ui.routes", "fullcast.ui.follow")
 _ADDRESS_IN_USE = {98, 48, 10048}  # EADDRINUSE on Linux, macOS, Windows
 _ACCESS_DENIED = {13, 10013}  # EACCES; a port Windows keeps for itself
 
@@ -137,6 +138,18 @@ class App:
         return {f"http://{host}" for host in self.allowed_hosts()}
 
 
+def _finite_only(value: Any) -> Any:
+    """``value`` with every number that is not finite as None: Python's JSON reader takes
+    ``NaN`` and ``Infinity`` from a file under ``build/``, a browser's refuses them."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite_only(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite_only(v) for v in value]
+    return value
+
+
 def _same_secret(given: str | None, expected: str) -> bool:
     if not given:
         return False
@@ -183,7 +196,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._started = True
 
     def _send_json(self, status: int, body: Any, extra: Iterable = ()) -> None:
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        data = json.dumps(_finite_only(body), ensure_ascii=False, allow_nan=False).encode()
         self._start(status, "application/json; charset=utf-8", len(data), extra)
         if self.command != "HEAD":
             self.wfile.write(data)

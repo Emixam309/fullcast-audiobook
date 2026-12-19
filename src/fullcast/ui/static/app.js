@@ -1,26 +1,21 @@
 // The page's shell: the tabs (ARIA tab pattern), the one polling loop, the connection state.
-// The tabs' own modules are imported here, after tabs.js, and register themselves.
+// The tabs' own modules are imported here, after tabs.js and sources.js (the overview and the
+// events, fetched first in each turn), and register themselves.
 
-import { api, ApiError, initToken } from "./api.js";
+import { api, ApiError, initToken, watchToken } from "./api.js";
 import { createPoller } from "./poller.js";
-import { t, translatePage } from "./strings.js";
-import { listSources, listTabs, registerSource } from "./tabs.js";
+import { t, tn, translatePage } from "./strings.js";
+import { listSources, listTabs, setShownTab } from "./tabs.js";
+import "./sources.js";
+import "./follow.js";
+import "./guard.js";
 
 const POLL_MS = 2000;
 const MAX_POLL_MS = 30000;
-const KEPT_EVENTS = 500;
 const TAB_STORAGE_KEY = "fullcast.tab";
 
 const state = { overview: null, events: [], eventsNext: null, connection: "connecting" };
 let active = null;
-
-registerSource("overview", () => api.get("/api/overview"));
-registerSource("events", async (client, previous) => {
-  const answer = await client.get("/api/events", { since: state.eventsNext ?? undefined });
-  const kept = answer.reset ? [] : (previous ?? []);
-  state.eventsNext = answer.next;
-  return [...kept, ...answer.events].slice(-KEPT_EVENTS);
-});
 
 // -- tabs ---------------------------------------------------------------------------------
 
@@ -69,6 +64,7 @@ function buildTabs() {
 
 function select(name, focus) {
   active = name;
+  setShownTab(name);
   for (const [tabName, button] of tabButtons) {
     const chosen = tabName === name;
     button.setAttribute("aria-selected", String(chosen));
@@ -110,7 +106,7 @@ function renderBadges() {
     const count = tab.badge ? tab.badge(state) : null;
     badge.hidden = !count;
     badge.querySelector(".badge-count").textContent = count ? String(count) : "";
-    badge.querySelector(".badge-text").textContent = count ? t("tab.badge", { count }) : "";
+    badge.querySelector(".badge-text").textContent = count ? tn("tab.badge", count) : "";
   }
 }
 
@@ -136,7 +132,7 @@ function showWork() {
 
 async function turn() {
   for (const [key, fetch] of listSources()) {
-    state[key] = await fetch(api, state[key]);
+    state[key] = await fetch(api, state[key], state);
   }
   showConnection("connected");
   showWork();
@@ -177,8 +173,11 @@ function start() {
     if (document.hidden) poller.pause();
     else poller.run();
   });
+  watchToken(() => {
+    showConnection("connecting");
+    poller.restart();
+  });
   if (!initToken()) {
-    poller.stop();
     showConnection("unauthorized");
     return;
   }

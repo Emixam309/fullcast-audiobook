@@ -45,7 +45,8 @@ STATES = frozenset({*ACTIVE_STATES, "idle", "finished", "stopped", "failed"})
 # the GPU guard: its decisions, why it cannot see, what a process uses the GPU for
 GUARD_WORDS = frozenset({
     "off", "clear", "busy", "blind",
-    "probe_failed", "no_nvidia_adapter", "nothing_on_adapter", "no_nvidia_smi", "no_probe",
+    "probe_failed", "no_counters", "no_nvidia_adapter", "nothing_on_adapter", "no_nvidia_smi",
+    "no_probe",
     "3d", "c", "g", "running",
 })  # fmt: skip
 # what cancels a worker request; the commands that make takes; fallbacks of lot 1
