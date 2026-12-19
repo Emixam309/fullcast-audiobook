@@ -334,3 +334,120 @@ def test_listening_feedback_has_one_example_per_level():
     text = section(body("listening-feedback"), "Examples")
     for level in LEVELS:
         assert re.search(rf"\*\*{re.escape(level)}", text, re.I), level
+
+
+# --- what a new reader had to guess (task 19c) ------------------------------------------------
+
+GUIDE = ROOT / "docs" / "annotation-guide.md"
+
+
+def guide_section(number: int) -> str:
+    text = GUIDE.read_text(encoding="utf-8")
+    match = re.search(rf"^## {number}\. .*?\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert match
+    return flat(match.group(1))
+
+
+def test_new_audiobook_says_what_to_write_for_a_single_book():
+    steps = steps_of(body("new-audiobook"))
+    (step,) = [s for s in steps if "read_up_to" in s and "project.toml" in s]
+    assert re.search(r"single book[^.]*`vol01`", step)
+    assert re.search(r'read in full, `read_up_to = "vol01"`', step)
+
+
+def test_new_audiobook_says_why_characters_json_is_written_by_hand():
+    steps = steps_of(body("new-audiobook"))
+    (step,) = [s for s in steps if "characters.json" in s and "Create" in s]
+    assert re.search(r"`fullcast new` does not write it, on purpose", step)
+    assert re.search(r"`fullcast annotate validate` checks no voice name", step)
+    casting = flat((ROOT / "docs" / "casting.md").read_text(encoding="utf-8"))
+    assert re.search(r"no `characters.json`, on purpose", casting)
+
+
+def test_the_narrator_key_is_explained_once_where_every_agent_reads():
+    """An agent said a `narrator` key was needed before approval: false. The guide, which
+    every agent reads, says what the key changes and that nothing waits for it."""
+    text = guide_section(1)
+    assert "The `narrator` key of `characters.json`" in text
+    assert re.search(r"teller who is no character", text)
+    assert re.search(r"[Ww]ithout it, nothing else changes", text)
+    assert re.search(r"none is needed before any step", text)
+    cast = steps_of(body("cast-voices"))
+    (step,) = [s for s in cast if "Who is main, who narrates" in s]
+    assert "annotation-guide.md`, section 1" in step and "no character" in step
+    summarizer = flat((ROOT / "agents" / "summarizer.md").read_text(encoding="utf-8"))
+    assert re.search(r"[Nn]ever write `main` or the `narrator` key", summarizer)
+
+
+def test_force_is_explained_once_where_the_skill_and_the_reviewer_read():
+    text = guide_section(1)
+    assert re.search(r"`fullcast annotate apply --force <vol> <CC>` rebuilds a chapter", text)
+    assert re.search(r"Nothing else, by any agent or skill, takes `--force`", text)
+    resume = section(body("produce-volume"), "Resuming after a cut")
+    assert "annotation-guide.md`, section 1" in resume
+    reviewer = flat((ROOT / "agents" / "volume-reviewer.md").read_text(encoding="utf-8"))
+    assert re.search(r"one legitimate `--force` \(guide, section 1\)", reviewer)
+
+
+def test_cast_voices_lists_the_keys_before_the_first_add():
+    steps = steps_of(body("cast-voices"))
+    assert re.search(r"before the first `cast add`", steps[0])
+    # a key-less need is also a listed character whose voice ranges leave this volume out
+    assert re.search(r"no character in `characters.json`, or a character with no voice for "
+                     r"this volume", steps[0])  # fmt: skip
+
+
+def test_cast_voices_says_where_the_table_goes_and_when_as_is_comes_first():
+    text = flat(body("cast-voices"))
+    assert re.search(r"relative to the table's folder, or absolute", text)
+    assert re.search(r"already cut[^.]*`as_is` yes[^.]*first choice", text)
+    casting = flat((ROOT / "docs" / "casting.md").read_text(encoding="utf-8"))
+    assert re.search(r"relative to the table's folder, or absolute", casting)
+    assert re.search(r"`as_is` is the first choice", casting)
+
+
+def test_cast_voices_writes_fallbacks_after_the_audition_and_offers_to_hear_them():
+    steps = steps_of(body("cast-voices"))
+    audition = next(i for i, s in enumerate(steps) if s.startswith("6. `fullcast audition"))
+    (choice,) = [s for s in steps if "Missing keys, after the audition" in s]
+    assert steps.index(choice) > audition
+    assert "`fullcast audition <vol> --voices <voice> --fallbacks`" in choice
+    assert re.search(r"first be heard in the book", choice)
+
+
+def test_cast_voices_does_not_ask_again_an_origin_already_given():
+    steps = steps_of(body("cast-voices"))
+    (step,) = [s for s in steps if "Recordings." in s]
+    assert re.search(r"already said where these recordings come from.{0,80}do not ask again", step)
+
+
+def test_produce_volume_says_a_kept_answer_needs_no_command():
+    steps = steps_of(body("produce-volume"))
+    (step,) = [s for s in steps if "**Review.**" in s or "Review." in s[:20]]
+    assert re.search(r"tied to no `proposed` row[^.]*needs no command", step)
+
+
+def test_produce_volume_reports_the_speech_tags_spoken_alone_even_zero():
+    steps = steps_of(body("produce-volume"))
+    (step,) = [s for s in steps if "Report." in s]
+    assert re.search(r"speech tags spoken alone, 0 included", step)
+    assert '"The report"' in step
+
+
+def test_the_relisten_tag_kind_says_which_tags():
+    formats = flat((ROOT / "docs" / "formats.md").read_text(encoding="utf-8"))
+    assert re.search(r"`tag`: a speech tag, any of them: cut from behind its line[^;]*or said "
+                     r"alone", formats)  # fmt: skip
+    produce = flat((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"))
+    assert re.search(r"`tag`, whether cut from behind its line or said alone", produce)
+
+
+def test_the_produce_page_says_what_each_count_counts():
+    produce = section((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"), "The report")
+    assert re.search(r"`generate`: the takes this run made", produce)
+    assert re.search(r"audits again[^.]*writes that file again", produce)
+    assert re.search(r"an extract of two kinds counts in both", produce)
+    assert re.search(r"whichever run made them", produce)
+    assert re.search(r"one entry per take, so a line cut into two takes[^.]*counts 2", produce)
+    assert re.search(r"partial run[^.]*writes no audit file: its report gives the counts of "
+                     r"its own audit", produce)  # fmt: skip

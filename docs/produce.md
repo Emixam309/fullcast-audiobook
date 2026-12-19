@@ -19,15 +19,18 @@ chains them, skips what is already done, and can be stopped and run again at any
 | `audit` | words said wrong, from the transcripts stored with the takes | `fullcast audit vol03` |
 | `retakes` | one retake pass: a new take of each line the audit found wrong, then the audit again, reported only | `fullcast audit vol03 --retake`, then `generate` |
 | `assemble` | each chapter from its takes, on this computer | `fullcast assemble vol03 --no-relisten` |
-| `relisten` | the short extracts to listen to again, per chapter | `fullcast assemble vol03` |
+| `relisten` | the short extracts to listen to again, per chapter: around each speech tag (`tag`, whether cut from behind its line or said alone), each take kept below the threshold (`below_threshold`) and each change since the last extracts (`changed`), neighbours merged ([formats](formats.md), section 10) | `fullcast assemble vol03` |
 | `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12) | none |
 | `copy` | the m4b copied to `[project] output_dir`, if set | none |
 
-**The GPU.** The worker container starts with the first take to make. The GPU is released
-as soon as the generation ends: the audit needs none, and the retake pass takes the GPU again
-(and starts its engine again) only when there are lines to retake. The container stops before
-the assembly. The m4b is encoded by a worker of its own, which never takes the GPU: another
-GPU job may run meanwhile. A pause asked between two steps waits with the GPU released.
+**The GPU.** The worker container starts with the first take to make. When the generation
+ends, its engines and the GPU lock are kept through the audit, which reads stored transcripts
+in seconds, so that a retake pass starts at once instead of starting its engine and the check
+models again (about a minute). Another GPU job waits those seconds longer. The GPU is released
+as soon as the audit asks for no retake, after the retake pass, at a pause or on an error; the
+container stops before the assembly. The m4b is encoded by a worker of its own, which never
+takes the GPU: another GPU job may run meanwhile. A pause asked between two steps waits with
+the GPU released.
 
 **Speech tags.** A short tag after a line (`said Ilse`) is generated behind the end of that
 line, then cut out in the real pause between them; a take that does not cut clean goes to the
@@ -35,7 +38,10 @@ next seed, and a line that never cuts clean gets its tag said alone, listed by t
 tag to listen to. In the chapter, a tag keeps the level of the narration around it. See
 [checks](checks.md), "After generation: speech tags". An upgrade that changes how tags are cut
 makes every tag of the volume again at the next run, and no other take; each chapter holding
-a tag is then assembled again.
+a tag is then assembled again. (The upgrade that brought this cut also sends a line ending on
+a semicolon or a colon with a full stop in its place, not after it: those takes, tags or not,
+are made again once too.) A line whose generation fails before any of its takes gave a clean
+tag is not kept; the next run makes it again.
 
 **One retake pass per line.** The retake pass asks each line once. The lines it asked are
 noted before anything is made, in a `--chapters` or `--voices` run too, so a run stopped in
@@ -67,6 +73,8 @@ volume's cast) re-runs only `check` and `plan`, which leave the same plan, and n
 them. The assembly and the extracts go chapter by chapter: a chapter whose takes, pauses and
 files did not change is left alone (`assemble: vol03/07: unchanged`), so a line changed in one
 chapter makes that line's take, that chapter and the book again, not the other chapters.
+Several chapters are assembled at once, one per core but one, at most six; each take's
+loudness gain was measured when the take was made and is read from its record.
 Large files are only looked at (size and modification time), never read, so a finished volume
 run again takes seconds: no plan, no worker, no container.
 
@@ -150,7 +158,8 @@ protection); once you set the switch, on or off, it wins over every project. The
 
 - `--chapters 1,2`: only these chapters. Runs up to `relisten`. Records no step (the next
   full run checks every step again), never makes an m4b (a book needs the whole volume), and
-  leaves the volume's audit file alone (its counts are shown, not written).
+  leaves the volume's audit file alone (its counts are shown, not written). A chapter that
+  did not change is left alone, as in a full run.
 - `--voices A,B`: only the takes of these voices. Runs up to `retakes` (the chapters need
   every voice), with the same limits.
 - `--retake 07/0042`: ask a retake of segment `0042` of chapter `07` before the steps (as
@@ -190,13 +199,63 @@ Options are command options or `project.toml` keys, never environment variables.
 
 ## The report
 
-At the end: each step's working time, or that it was skipped, with its waiting time apart
-when it waited (`generate: 120.4 s of work, 229.0 s waiting (GPU lock, pause or game)`): the
-wait for the GPU lock while another job holds it, a pause (`build/control.json`) and a game
+Each step prints a line as it goes; the numbers of these lines count different things, and
+the report at the end is the one to give:
+
+- `generate`: the takes this run made, and how many of **those** were kept under the
+  threshold. Takes made before (by an audition, whose examples are takes of the volume, or by
+  an earlier run) are not in it, nor are the retakes.
+- `audit`: the warnings (words maybe said wrong), the takes to retake and the speech tags
+  spoken alone, in the details file it writes. Every line of `produce` counts them as that
+  file holds them: one entry per take, so a line cut into two takes and found wrong counts 2
+  (the retake pass asks it once: its `line(s) asked again` counts lines). The retake pass audits again after its takes
+  and writes that file again: its `retakes:` line gives the counts of the file as it is left,
+  which may differ from the first ones (a new take brings its own warnings).
+- `relisten`: per chapter, the extracts written, and per kind how many extracts hold one; an
+  extract of two kinds counts in both, and one extract holds every neighbouring place (two
+  takes under the threshold a line apart are one extract).
+
+The report counts the volume as it is left. At the end: each step's working time, or that it
+was skipped, with its waiting time apart when it waited
+(`generate: 120.4 s of work, 229.0 s waiting (GPU lock, pause or game)`): the wait for the
+GPU lock while another job holds it, a pause (`build/control.json`) and a game
 are not the step's work. The state file (`build/produce/<vol>.json`, `seconds` and
 `waited_seconds` of each step) and the `produce_step` events keep the two the same way. The
-engine start after such a wait stays in the working time. Then the takes kept below the threshold,
-with their segment ids by chapter (their extracts are in `build/relisten/<vol>/`); the lines
-read with a fallback written in `cast.json`, by voice. Past `read_up_to`, the screen, the state file, the status and the
+engine start after such a wait stays in the working time. Then the takes of the chapters kept
+below the threshold, whichever run made them, with their segment ids by chapter (their
+extracts are in `build/relisten/<vol>/`): a take read at two places counts twice, and a line
+and its speech tag are two takes of one segment id. Then the audit as its file is left:
+`audit: N warning(s), N take(s) still found wrong, N speech tag(s) spoken alone to listen to`,
+0 included, and the file. A partial run (`--chapters`, `--voices`) writes no audit file: its
+report gives the counts of its own audit, of the chapters or voices it ran, and names no
+file. Then the lines read with a fallback written in `cast.json`, by
+voice. Past `read_up_to`, the screen, the state file, the status and the
 events hold numbers, step names and paths only; voice names and anything else from the book
 go to `build/private/`.
+
+## Lines of the worker log that look wrong
+
+The worker log (`build/logs/` or `build/private/logs/`) holds numbers and these lines:
+
+- `worker: N multiprocessing semaphores still held at exit: ...`, followed by Python's own
+  `resource_tracker: There appear to be N leaked semaphore objects to clean up at shutdown`.
+  The worker ends at once (without Python's clean-up, so that it never hangs at its end); a
+  library may still own a few interprocess semaphores then, and the resource tracker reports
+  and removes them; the container's end takes everything anyway. Harmless: nothing is lost,
+  the GPU is already free. The first line names what holds them (type and module), to report
+  if it grows from one run to the next.
+- `check models: preload failed: ModelError: the model engine was stopped while it started`:
+  a pause, a stop or the end of a short request came while the check models were starting;
+  they are started again when needed.
+- `check models: ended at once: a call was still running when they were stopped`: a stop
+  (a pause, a stop, the end of a request) came while a call of the check models (a
+  transcription, or their loading) did not end within 2 s; their process was killed. Their
+  memory is freed all the same; the resource tracker may then report one or two leaked
+  semaphores, also harmless. Stopped between two calls, they end by themselves and say
+  nothing.
+- `check models: their process did not end by itself once told to; killed`: they were told
+  to end and had not after 15 s; to report if it is seen.
+- How long a stop takes: measured on the card, a healthy exit takes 1-3 s and a pause frees
+  the GPU lock in 5-6 s. The longest a healthy stop may take, each engine within its own
+  timeouts, is about 68 s (`STOP_BOUND` in `fullcast/worker/main.py`): only then does the
+  worker end itself without waiting. A signal or a lost host ends it within 15 s.

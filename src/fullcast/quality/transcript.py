@@ -104,22 +104,31 @@ def transcript_from_dict(data: dict) -> Transcript:
 @dataclass(frozen=True)
 class TakeRecord:
     """What is stored next to a kept take: its transcript, the verdict of the kept take and
-    the number of tries of its line (0 and None when only the transcript was stored)."""
+    the number of tries of its line (0 and None when only the transcript was stored), and its
+    loudness gain as the worker measured it (``assembly.loudness.record_gain``; None in a
+    record written before gains were kept)."""
 
     transcript: Transcript
     verdict: Verdict | None = None
     attempts: int = 0
+    gain: dict | None = None
 
 
 def write_take_record(
-    take: Path, transcript: Transcript, verdict: Verdict | None = None, attempts: int = 0
+    take: Path,
+    transcript: Transcript,
+    verdict: Verdict | None = None,
+    attempts: int = 0,
+    gain: dict | None = None,
 ) -> Path:
-    """Store transcript, verdict and tries next to ``take``, in one atomic write."""
+    """Store transcript, verdict, tries and gain next to ``take``, in one atomic write."""
     path = transcript_path(take)
     data = transcript_to_dict(transcript)
     if verdict is not None:
         data["verdict"] = verdict.to_dict()
         data["attempts"] = attempts
+    if gain is not None:
+        data["gain"] = gain
     temporary = path.with_name(path.name + ".part")
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     temporary.write_text(text + "\n", encoding="utf-8")
@@ -137,7 +146,9 @@ def read_take_record(take: Path) -> TakeRecord | None:
     try:
         data = json.loads(transcript_path(take).read_text(encoding="utf-8"))
         verdict = Verdict.from_dict(data["verdict"]) if "verdict" in data else None
-        return TakeRecord(transcript_from_dict(data), verdict, int(data.get("attempts", 0)))
+        gain = data.get("gain")
+        return TakeRecord(transcript_from_dict(data), verdict, int(data.get("attempts", 0)),
+                          gain if isinstance(gain, dict) else None)  # fmt: skip
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

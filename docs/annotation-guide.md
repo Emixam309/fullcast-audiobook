@@ -54,6 +54,29 @@ Nobody edits `CC.json` by hand: decisions go through `fullcast annotate apply`, 
 through `fullcast annotate review`. Nobody changes the chapter text in `text/` once a chapter is
 annotated: a text fix is a review row, so that it is recorded.
 
+**`--force`.** A refusal of `fullcast` is never passed with `--force`: fix what it names.
+There is one use of it, in the review:
+`fullcast annotate apply --force <vol> <CC>` rebuilds a chapter already reviewed after its
+decisions file was changed on purpose (a cut or a flag fixed by a review note the volume
+reviewer retained), knowing that it drops the review changes applied to `CC.json`; and
+`fullcast annotate review <vol> <CC>` is run right after it, which puts every `accepted` row
+back. The volume reviewer does it, or an annotator it asks to. Nothing else, by any agent or
+skill, takes `--force`; a session that finds a chapter in that state resumes the review
+(`produce-volume`).
+
+**The `narrator` key of `characters.json`.** The narration is always read by the voice
+`narrator` of `cast.json`, and every annotation names it `narrator`. The key `narrator` of
+`characters.json` is something else: the character who tells the book in the first person,
+when that teller is also a character of the story. Leave it out when the book is told in the
+third person, or by a teller who is no character (the unnamed writer of a letter, an author
+speaking to the reader). It changes two things only: that character's voices need the
+owner's approval like a main character's, and `fullcast check` judges `said I` tags against
+that character outside the `pov=` passages ([checks](checks.md), "Attributions"). Without it,
+nothing else changes: annotation, `fullcast cast check`, approval and generation work the
+same, the voice `narrator` still needs approval, and `fullcast check` prints a note that
+`said I` is judged inside `pov=` passages only. Only the owner sets it (skill `cast-voices`);
+no agent writes it, and none is needed before any step.
+
 ## 2. Spoiler boundary
 
 `read_up_to` in `project.toml` names the last volume the owner has read. A volume after it is

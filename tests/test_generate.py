@@ -214,8 +214,26 @@ def test_the_summary_reports_takes_under_the_threshold_and_their_reasons():
     _count(summary, TakeOutput("b.wav", 1.0, 48000, Verdict(0.95), 1, (Verdict(0.95),)))
     summary.wall_s = 6.0
     text = "\n".join(summary.lines())
-    assert "2 of 2 missing takes made" in text and "1 kept under the threshold" in text
+    assert "2 of 2 missing takes made" in text
+    assert "1 of the takes made kept under the threshold" in text
     assert "cut_end 3" in text and "3 s of audio" in text and "2.00 tries per take" in text
+
+
+def test_the_summary_says_how_many_refused_tries_were_never_transcribed():
+    # their word codes (text_mismatch, end_missing...) are not in the counts of refusals
+    from fullcast.engine.generate import _count
+    from fullcast.quality.verdict import Reason, Verdict
+    from fullcast.worker.protocol import TakeOutput
+
+    summary = Summary(planned=1, missing=1)
+    unheard = Verdict(0.5, (Reason("cut_end", -3.0), Reason("not_transcribed", 0.5)))
+    _count(summary, TakeOutput("a.wav", 2.0, 48000, Verdict(0.95), 3,
+                               (unheard, unheard, Verdict(0.95))))  # fmt: skip
+    summary.wall_s = 6.0
+    text = "\n".join(summary.lines())
+    assert "refused tries: cut_end 2" in text
+    assert "2 refused tries were never transcribed" in text
+    assert "not_transcribed" not in text
 
 
 def test_the_command_prints_its_summary_and_nothing_to_make_after(work, engine, capsys,
@@ -296,9 +314,11 @@ def test_a_line_that_failed_counts_for_the_safety_stop(tmp_path):
         generate(project, "vol01", session=session)
 
 
-def test_the_session_gets_every_reference_and_voice_of_the_volume_from_the_start(work):
-    # drift references of voices without a take were left out, and references never used
-    # by a take were encoded later, stopping the engine
+def test_the_session_gets_every_voice_and_the_references_of_the_planned_takes(work):
+    # drift references of voices without a take were left out; then every reference of the
+    # cast was sent and encoded (309 in 83 s on a real volume, a quarter of them used): only
+    # those of the planned takes are now, all at the first request (the engine never stops
+    # between groups for them), the others on demand
     from fullcast.quality.verdict import Verdict
     from fullcast.session import ItemResult
     from fullcast.worker.protocol import TakeOutput
@@ -308,9 +328,10 @@ def test_the_session_gets_every_reference_and_voice_of_the_volume_from_the_start
     generate(work, "vol01", session=session, voices=["Ilse"])
     _, kwargs = session.calls[0]
     assert set(kwargs["voices"]) == {"narrator", "Ilse", "Brann"}
-    given = {Path(path).name for path, _ in kwargs["references"]}
-    assert {"calm.wav", "anger.wav", "tense.wav", "spell.wav"} <= given
-    assert len(kwargs["references"]) == 12
+    assert sum(len(files) for files in kwargs["voices"].values()) == 12  # every reference
+    planned = {(work.root / t.ref, t.ref_sha) for p in plan_volume(work, "vol01") for t in p}
+    assert {(Path(path), sha) for path, sha in kwargs["references"]} == planned
+    assert len(planned) < 12  # the narrator's alone, here
 
 
 # -- the pace the estimate rests on ------------------------------------------------------------

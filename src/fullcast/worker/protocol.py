@@ -209,6 +209,9 @@ class EngineConfig:
     steps: int
     max_sequences: int
     loras: tuple[str, ...] = ()
+    # the voice drift embeds the windows of a take in one batch (``[engine]
+    # batch_voice_windows``); a judging setting, it never restarts the engine
+    batch_voice_windows: bool = False
 
 
 @dataclass(frozen=True)

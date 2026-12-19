@@ -51,9 +51,12 @@ MIN_PAUSE = 0.06
 # (a soft first consonant rises over a few tens of milliseconds) and the pause in front of
 # it stays short; the assembly gives the pause between line and tag.
 PRE_ATTACK = 0.03
+# The kept piece is faded in over this long against a click (it starts in silence anyway).
 FADE_IN = 0.01
-# The start of a kept piece is its first 10 to 40 ms: within this many dB of the peak there,
-# the cut fell into speech (a real attack rises from the silence).
+# The start of a kept piece is what comes before the attack the cut aims for: from 10 ms (after
+# the fade-in) to ``PRE_ATTACK``. Within this many dB of the peak there, the cut fell into
+# speech (a real attack rises from the silence; the attack itself is never judged here: a
+# fast one is no cut into speech).
 ABRUPT_DB = 8.0
 # The end of the line's last syllable left in front of the tag: a first sound island (frames
 # within 40 dB of the piece's peak, gaps under 0.1 s bridged) starting at the cut (within
@@ -142,9 +145,11 @@ def cut_tag(sound: Sound, transcript: Transcript, take: TagTake, language: Langu
     n = len(db)
     if n < 3:
         return Cut(None, problem="tag_no_pause")
-    # over 3 frames, so that one quiet frame inside a word is no pause
-    smooth = np.convolve(db, np.ones(3) / 3, mode="same")
-    quiet = smooth < db.max() - SILENCE_DB
+    # over 3 frames, so that one quiet frame inside a word is no pause; in power, not in dB:
+    # digital silence (-180 dB) averaged in dB pulled the first frame of the attack under the
+    # threshold, and the cut fell 20 ms before the attack instead of 30
+    power = np.convolve(10 ** (db / 10), np.ones(3) / 3, mode="same")
+    quiet = 10 * np.log10(power + 1e-30) < db.max() - SILENCE_DB
     if end is None:
         end = start - ONE_SIDE_SECONDS  # type: ignore[operator]
     if start is None:
@@ -169,7 +174,11 @@ def cut_tag(sound: Sound, transcript: Transcript, take: TagTake, language: Langu
     if not runs:
         return Cut(None, problem="tag_no_pause")
     a, b = max(runs, key=lambda run: run[1] - run[0])
-    at = max(b * TRAME - PRE_ATTACK, (a + b) / 2 * TRAME)
+    # the attack: the first frame of the pause's end at the level of sound, unsmoothed (the
+    # smoothing ends the run one frame before it)
+    loud = np.flatnonzero(db[a : min(b + 2, n)] >= db.max() - SILENCE_DB)
+    attack = a + int(loud[0]) if loud.size else b
+    at = max(attack * TRAME - PRE_ATTACK, (a + attack) / 2 * TRAME)
     x = sound.samples[int(at * sound.rate) :].copy()
     f = min(int(FADE_IN * sound.rate), len(x))
     x[:f] *= np.linspace(0, 1, f, dtype=x.dtype)
@@ -222,12 +231,14 @@ def line_tail(piece: Sound) -> float | None:
 
 
 def abrupt_start(piece: Sound) -> float | None:
-    """A piece starting inside speech: its loudest frame between 10 and 40 ms within
-    ``ABRUPT_DB`` of its peak. Returns that level in dB under the peak, or None."""
+    """A piece starting inside speech: its loudest frame from 10 ms to ``PRE_ATTACK`` (before
+    the attack the cut aims for) within ``ABRUPT_DB`` of its peak. Returns that level in dB
+    under the peak, or None."""
     db = frame_db(piece.samples, piece.rate, TRAME)
-    if len(db) < 5:
+    last = int(round(PRE_ATTACK / TRAME))
+    if len(db) <= last:
         return None
-    level = float(db[1:4].max() - db.max())
+    level = float(db[1:last].max() - db.max())
     return level if level > -ABRUPT_DB else None
 
 

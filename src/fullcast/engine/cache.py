@@ -4,8 +4,8 @@
 
     build/takes/<key>.wav                the kept take: mono float32 WAV at the engine's rate,
                                          trimmed (a speech tag: the tag alone)
-    build/takes/<key>.transcript.json    its record: transcript, verdict, tries
-                                         (``quality.transcript.write_take_record``)
+    build/takes/<key>.transcript.json    its record: transcript, verdict, tries, loudness
+                                         gain (``quality.transcript.write_take_record``)
     build/cache/refs/<digest>.wav        a reference as the engine hears it (``engine.refs``)
     build/cache/refs/<digest>.latents    its latents, encoded once by the engine
     build/cache/file_hashes.json         hashes of references and LoRAs (``engine.keys``)
@@ -64,17 +64,27 @@ def missing_takes(root: Path, takes: Iterable[Any]) -> list[Any]:
 
 
 def store_take(audio: Path, samples: Any, rate: int, transcript: Any, verdict: Any,
-               attempts: int) -> None:  # fmt: skip
-    """Store a kept take: its audio, then its record (module docstring)."""
+               attempts: int, *, timing: dict | None = None) -> None:  # fmt: skip
+    """Store a kept take: its audio, then its record (module docstring), with the take's
+    loudness gain measured on the bytes written (the assembly then does not measure it).
+    ``timing``: given, gets ``gain_s``, the seconds of that measure."""
+    import time
+
+    from fullcast.assembly.loudness import record_gain
     from fullcast.engine.wav import wav_bytes
 
     audio.parent.mkdir(parents=True, exist_ok=True)
     # an older record goes first: never a record next to audio it does not describe
     transcript_path(audio).unlink(missing_ok=True)
     temporary = audio.with_name(audio.name + ".part")
-    temporary.write_bytes(wav_bytes(samples, rate))
+    raw = wav_bytes(samples, rate)
+    temporary.write_bytes(raw)
     os.replace(temporary, audio)
-    write_take_record(audio, transcript, verdict, attempts)
+    begun = time.perf_counter()
+    gain = record_gain(raw)
+    if timing is not None:
+        timing["gain_s"] = time.perf_counter() - begun
+    write_take_record(audio, transcript, verdict, attempts, gain)
 
 
 def forget_take(audio: Path) -> None:

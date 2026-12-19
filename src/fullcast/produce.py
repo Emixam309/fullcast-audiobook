@@ -10,17 +10,20 @@ generate   the missing takes (``fullcast generate``), in a worker session.
 audit      words said wrong (``fullcast audit``); details as ``fullcast audit`` writes them.
 retakes    one pass: a retake of each line the audit found that produce never asked
            before, made in the same worker session, then the audit again (reported only).
-assemble   each chapter from its takes (``fullcast assemble``), on the host; a chapter whose
-           takes, pauses and files did not change is left alone.
+assemble   each chapter from its takes (``fullcast assemble``), on the host, several at once;
+           a chapter whose takes, pauses and files did not change is left alone.
 relisten   the extracts to listen to again, per chapter, the same way.
 m4b        the chapters as one m4b (``assembly.m4b``), encoded in the worker without the
            GPU; an earlier, different book is archived, never overwritten.
 copy       the book copied to ``[project] output_dir``, a different copy there archived.
 =========  ===========================================================================
 
-**The GPU.** One worker session serves the generation and the retake pass. The GPU is
-released as soon as the generation ends (the container stays): the audit needs none, and the
-retake pass takes it again only when there are lines to retake. The session is closed before
+**The GPU.** One worker session serves the generation and the retake pass, and stays open
+between them: its engines (synthesis and check models) and the GPU lock are kept through the
+audit, which reads stored transcripts in seconds, so that the retakes it asks for start at
+once (an engine and the check models started again cost about a minute for three lines).
+Other GPU jobs wait those seconds longer. The GPU is released as soon as the audit asks for
+no retake, after the retake pass, at a pause, or on any error; the session is closed before
 the assembly. The encoding starts its own worker, which never takes the GPU. A pause asked
 between steps or chapters waits with the GPU released.
 
@@ -39,7 +42,9 @@ before anything is made, in a partial run too: run again, interrupted or not, it
 them a second time.
 
 **Partial runs** (``--chapters``, ``--voices``) record no step and never make a book: the m4b
-needs the whole volume; they leave the volume's audit file alone. ``--chapters`` stops after
+needs the whole volume; they leave the volume's audit file alone. They keep the chapters'
+fingerprints as a whole run does: a chapter whose takes and files did not change is not
+assembled again, nor are its extracts. ``--chapters`` stops after
 the extracts, ``--voices`` after the retake pass. ``--until`` stops after the step named.
 ``--retake <chapter>/<segment>`` asks a retake before the steps
 (``engine.retakes.request_retake``). ``--dry-run`` makes and writes nothing.
@@ -249,9 +254,7 @@ class _Run:
         the assembly read. Rewritten the same, it changes no later fingerprint."""
         if self.options.partial:
             return
-        chapters = [{"chapter": p.chapter, "takes": [
-            [t.key, list(t.segment_ids), round(t.pause_before, 6)] for t in p
-        ]} for p in self.plans()]  # fmt: skip
+        chapters = [chapter_entry(p) for p in self.plans()]
         body = json.dumps({"format": PLAN_FORMAT, "chapters": chapters}) + "\n"
         try:
             if self.plan_file.read_text(encoding="utf-8") == body:
@@ -327,6 +330,7 @@ class _Run:
             return report, None
         path = write_details(self.project, self.volume, details(self.project, report))
         self.state.audit_file = spoilers.public_path(self.project, path)
+        self.state.audit_counts = audit_counts(report)
         return report, path
 
 
@@ -564,7 +568,8 @@ def _generate(ctx: _Run) -> None:
             project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
         )  # fmt: skip
     made = ctx.make(takes, every)
-    ctx.worker.release_gpu()  # the audit needs no GPU; a retake pass takes it again
+    # the session and the GPU stay through the audit (seconds) for the retakes it asks for:
+    # released by the retake step, a pause, an error, or the assembly
     if not made.missing:
         ctx.out(f"generate: nothing to make ({made.planned} takes, all made)")
     for line in made.lines() if made.missing else []:
@@ -583,12 +588,22 @@ def _shown(ctx: _Run, path: Path | None) -> str:
     return spoilers.public_path(ctx.project, path)
 
 
+def audit_counts(report: Any) -> dict[str, int]:
+    """What every line of produce says of an audit, one definition for all, as its details
+    file holds them: its warnings, its takes to retake (one entry per take: a line cut into
+    two takes found wrong is two) and its speech tags spoken alone."""
+    takes = len(report.retakes)
+    return {"warnings": len(report.warnings), "retakes": takes, "alone": len(report.to_listen)}
+
+
 def _audit(ctx: _Run) -> None:
     report, path = ctx.audit()
+    counts = audit_counts(report)
     ctx.out(
         f"audit: {report.audited} takes audited ({report.not_made} not made, "
-        f"{report.without_words} without word times); {len(report.retakes)} line(s) to "
-        f"retake, {len(report.warnings)} warning(s); details: {_shown(ctx, path)}"
+        f"{report.without_words} without word times); {counts['retakes']} take(s) to "
+        f"retake, {counts['warnings']} warning(s), {counts['alone']} speech tag(s) "
+        f"spoken alone; details: {_shown(ctx, path)}"
     )
     if report.not_made and not ctx.options.voices:
         raise ProduceError("{where}: {count} take(s) not made: the audit is incomplete",
@@ -608,6 +623,7 @@ def _retakes(ctx: _Run) -> None:
     lines = list(dict.fromkeys(r.line_key for r in found))
     asked = [line for line in lines if line not in ctx.state.auto_retaken]
     if not asked:
+        ctx.worker.release_gpu()  # kept for a retake pass that has nothing to make
         ctx.out(f"retakes: nothing to ask ({len(lines)} line(s) found wrong, each asked once "
                 "already by produce)" if lines else "retakes: no line found wrong")  # fmt: skip
         return
@@ -628,9 +644,13 @@ def _make_retakes(ctx: _Run, asked: int) -> None:
                            project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
                            count=sum(made.errors.values()))  # fmt: skip
     report, path = ctx.audit()
+    # the audit made again after the pass replaces the file the audit step wrote: its counts
+    counts = audit_counts(report)
     ctx.out(
-        f"retakes: {asked} line(s) asked again, {made.made} take(s) made; {len(report.retakes)} "
-        f"line(s) still found wrong (details: {_shown(ctx, path)})"
+        f"retakes: {asked} line(s) asked again, {made.made} take(s) made; {counts['retakes']} "
+        f"take(s) still found wrong, {counts['warnings']} warning(s), "
+        f"{counts['alone']} speech tag(s) spoken alone (the audit again; details: "
+        f"{_shown(ctx, path)})"
     )
     if not ctx.options.partial:
         ctx.files_changed()
@@ -638,26 +658,42 @@ def _make_retakes(ctx: _Run, asked: int) -> None:
             ctx.state.record(step, ctx.fp(step), None)
 
 
+def chapter_entry(plan: Any) -> dict[str, Any]:
+    """One chapter of the plan file (``write_plan``): its takes' keys, segment ids and pauses,
+    as JSON gives them back."""
+    takes = [[t.key, list(t.segment_ids), round(t.pause_before, 6)] for t in plan]
+    return json.loads(json.dumps({"chapter": plan.chapter, "takes": takes}))
+
+
 def _chapters_planned(ctx: _Run) -> list[tuple[Any, dict[str, Any] | None]]:
-    """Each chapter's plan with its recorded entry (None in a partial run)."""
-    entries = {} if ctx.options.partial else {c["chapter"]: c for c in ctx.planned() or []}
+    """Each chapter's plan with its entry: the recorded one, or in a partial run (which
+    writes no plan file) the same made from the plan in memory, so that a chapter that did
+    not change is left alone there too. None: a chapter missing from the recorded plan."""
+    if ctx.options.partial:
+        return [(plan, chapter_entry(plan)) for plan in ctx.plans()]
+    entries = {c["chapter"]: c for c in ctx.planned() or []}
     return [(plan, entries.get(plan.chapter)) for plan in ctx.plans()]
 
 
 def _assemble(ctx: _Run) -> None:
-    from fullcast.assembly.chapter import assemble_chapter
+    """The chapters whose takes or files changed, several at once (``assembly.parallel``)."""
     from fullcast.assembly.commands import summary_line
+    from fullcast.assembly.parallel import assemble_chapters
 
+    todo, entries = [], {}
     for plan, entry in _chapters_planned(ctx):
-        ctx.checkpoint()
         record = ctx.state.chapter(plan.chapter)
         if entry is not None and record.get("assembled") == chapter_print(ctx, entry):
             ctx.out(f"assemble: {ctx.volume}/{plan.chapter}: unchanged")
             continue
-        audio = assemble_chapter(plan, ctx.root, project=ctx.project, relisten=False)
+        todo.append(plan)
+        entries[plan.chapter] = entry
+    for audio in assemble_chapters(todo, ctx.root, project=ctx.project, relisten=False,
+                                   before=ctx.checkpoint):  # fmt: skip
         ctx.out(f"assemble: {summary_line(audio, ctx.project)}")
+        entry = entries[audio.timeline.chapter]
         if entry is not None:
-            record["assembled"] = chapter_print(ctx, entry)
+            ctx.state.chapter(audio.timeline.chapter)["assembled"] = chapter_print(ctx, entry)
             ctx.state.save()  # a crash later keeps this chapter
 
 
@@ -675,6 +711,8 @@ def _relisten(ctx: _Run) -> None:
         below = {k for k, s in states.items() if not s.verdict.accepted}
         ids = [i for t in plan if t.key in below for i in t.segment_ids]
         record["below"] = list(dict.fromkeys(ids))
+        # takes as placed in the chapter: a line and its speech tag are two takes of one id
+        record["below_takes"] = sum(1 for t in plan if t.key in below)
         if entry is not None:
             record["extracts"] = extracts_print(ctx, plan.chapter)
         ctx.state.save()
@@ -915,14 +953,26 @@ def _report(ctx: _Run, outcome: Outcome) -> None:
             names = volume_chapters(ctx.project, ctx.volume)
     except FullcastError:
         return
-    below = {f"{ctx.volume}/{n}": ", ".join(ctx.state.chapters.get(n, {}).get("below", []))
-             for n in names if ctx.state.chapters.get(n, {}).get("below")}  # fmt: skip
-    count = sum(len(ctx.state.chapters.get(n, {}).get("below", [])) for n in names)
+    records = {n: ctx.state.chapters.get(n, {}) for n in names}
+    below = {f"{ctx.volume}/{n}": ", ".join(r.get("below", []))
+             for n, r in records.items() if r.get("below")}  # fmt: skip
+    # a state written before takes were counted: its segment ids
+    count = sum(r.get("below_takes", len(r.get("below", []))) for r in records.values())
     ctx.out("  " + spoilers.redact(
-        ctx.project, ctx.volume, "{count} take(s) kept below the threshold (segment ids by "
-        "chapter; their extracts are in {where})", below or None, count=count,
-        where=Path("build") / "relisten" / ctx.volume,
+        ctx.project, ctx.volume, "{count} take(s) of the chapters kept below the threshold, "
+        "whichever run made them (segment ids by chapter; their extracts are in {where})",
+        below or None, count=count, where=Path("build") / "relisten" / ctx.volume,
     ))  # fmt: skip
+    report = ctx.audit_report
+    audited = audit_counts(report) if report is not None else ctx.state.audit_counts
+    if audited:
+        # a partial run writes no audit file: the one named would be another run's
+        shown = ctx.state.audit_file and not ctx.options.partial
+        where = f"; details: {ctx.state.audit_file}" if shown else ""
+        ctx.out(
+            f"  audit: {audited['warnings']} warning(s), {audited['retakes']} take(s) still "
+            f"found wrong, {audited['alone']} speech tag(s) spoken alone to listen to{where}"
+        )
     try:
         annotations = [chapter_annotation(ctx.project, ctx.volume, n) for n in names]
         counts = fallback_lines(annotations, Cast.load(ctx.project, ctx.volume))

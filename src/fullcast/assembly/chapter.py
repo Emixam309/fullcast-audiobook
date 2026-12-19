@@ -5,10 +5,12 @@
     build/chapters/<vol>/<chapter>.wav            the chapter: mono float32 at the takes' rate
     build/chapters/<vol>/<chapter>.timeline.json  where each take is in it (docs/formats.md)
     build/relisten/<vol>/<chapter>/               short extracts to listen to (``relisten``)
-    build/cache/take_gains.json                   the loudness gain of each take, measured once
+    build/cache/take_gains.json                   the gain of each take stored without one
 
 Each take, already trimmed (a speech tag already cut from its carrier), is brought to one
-loudness (``loudness.even_take``), a speech tag with the gain of the takes of its voice around
+loudness (``loudness.even_take``) with the gain kept in its record (measured by the worker
+when it stored the take; a take stored before that is measured here once and its gain cached
+in ``take_gains.json``), a speech tag with the gain of the takes of its voice around
 it (``tag_gain``: it keeps the drop of a tag said behind its line), and written after the
 silence the plan gives it
 (``Take.pause_before``), cut to whole samples as the tool replaced cut it: every instant of
@@ -223,6 +225,7 @@ class GainCache:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.entries: dict[str, list[Any]] = {}
+        self.new: dict[str, list[Any]] = {}  # measured since loaded
         self.changed = False
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -238,16 +241,23 @@ class GainCache:
     @staticmethod
     def evening() -> list[Any]:
         """What the cached gains were measured for: the level and the measure."""
-        return [loudness.TAKE_LOUDNESS_LUFS, loudness.MEASURE_VERSION]
+        return loudness.evening()
 
     def gain(self, key: str, mark: str, samples: Any, rate: int) -> float | None:
         cached = self.entries.get(key)
         if cached and cached[0] == mark:
             return cached[1]
         gain = loudness.take_gain(samples, rate)
-        self.entries[key] = [mark, gain]
+        self.entries[key] = self.new[key] = [mark, gain]
         self.changed = True
         return gain
+
+    def merge(self, measured: Mapping[str, list[Any]]) -> None:
+        """Gains measured elsewhere (another process assembling another chapter)."""
+        for key, entry in measured.items():
+            if self.entries.get(key) != entry:
+                self.entries[key] = list(entry)
+                self.changed = True
 
     def save(self) -> None:
         if self.changed:
@@ -262,6 +272,7 @@ class TakeState:
     verdict: Verdict
     rate: int
     count: int
+    gain: dict | None = None  # as the record keeps it (``loudness.recorded_gain``)
 
 
 def read_take_states(plan: Plan, root: Path, project: Any = None) -> dict[str, TakeState]:
@@ -283,7 +294,7 @@ def read_take_states(plan: Plan, root: Path, project: Any = None) -> dict[str, T
         except (OSError, ValueError):
             unreadable.append(take.key)
             continue
-        states[take.key] = TakeState(record.verdict, rate, count)
+        states[take.key] = TakeState(record.verdict, rate, count, record.gain)
     if missing:
         raise MissingTakes(missing, plan, project)
     if unreadable:
@@ -341,9 +352,13 @@ def assemble_chapter(
     out: Path | None = None,
     project: Any = None,
     relisten: bool = True,
+    gains: GainCache | None = None,
 ) -> ChapterAudio:
     """Put the takes of ``plan`` end to end from the takes stored under ``cache_root`` (the
     project root, or any folder holding ``build/takes``), with their pauses.
+
+    ``gains``: the cache of the gains of takes stored without one, kept and saved by the
+    caller (several chapters assembled at once); by default read and saved here.
 
     Writes the chapter (``out``, by default ``build/chapters/<vol>/<chapter>.wav`` under
     ``cache_root``) and its timeline next to it. With ``relisten``, the extracts to listen to
@@ -368,12 +383,17 @@ def assemble_chapter(
         raise _refuse(plan, project, "{where}: too long for one WAV file ({hours} h)",
                       hours=round(planned / rate / 3600, 1))  # fmt: skip
     out = Path(out) if out is not None else chapter_path(root, plan.volume, plan.chapter)
-    gains = GainCache(root / GAINS_FILE)
+    own_gains = gains is None
+    gains = gains if gains is not None else GainCache(root / GAINS_FILE)
     measured: dict[str, float | None] = {}
 
     def gain_of(key: str, raw: bytes | None = None) -> float | None:
-        """The take's own gain, measured once per assembly (and cached across them)."""
+        """The take's own gain: from its record, else measured once (and cached)."""
         if key not in measured:
+            found, value = loudness.recorded_gain(states[key].gain)
+            if found:
+                measured[key] = value
+                return value
             if raw is None:
                 raw = cache.take_audio(root, key).read_bytes()
             samples, _ = wav.samples_from_bytes(raw, cache.take_audio(root, key))
@@ -413,7 +433,8 @@ def assemble_chapter(
         timeline_path(out).with_name(timeline_path(out).name + ".part").unlink(missing_ok=True)
         raise
     finally:
-        gains.save()
+        if own_gains:
+            gains.save()
     if not relisten:
         relistening.clear_extracts(relistening.folder_for(root, plan))
         return ChapterAudio(out, timeline)

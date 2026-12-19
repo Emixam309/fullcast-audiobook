@@ -180,7 +180,9 @@ def _attributions(project: Project, volume: str, annotations, report: Report) ->
         valid = False  # findings made without the characters prove nothing either way
     if characters.narrator is None:
         report.skipped.append(
-            "first-person tags: no narrator in characters.json, judged inside pov passages only"
+            "first-person tags: no narrator character in characters.json (a book told in the "
+            "third person, or by a teller who is no character), so they are judged inside pov "
+            "passages only; nothing else depends on it"
         )
     every = _other_volumes(project, volume, annotations)
     readable = [

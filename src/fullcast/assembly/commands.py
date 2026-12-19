@@ -3,7 +3,8 @@
 Every take must be made (``fullcast generate``); a chapter with a take missing is refused
 with the missing keys (counted only past ``read_up_to``). The screen shows numbers and paths
 only: takes, duration, extracts to relisten by kind, and whether the chapter is new (a first
-assembly, or most takes changed): then it is to be listened to whole.
+assembly, or most takes changed): then it is to be listened to whole. Several chapters are
+assembled at once (``assembly.parallel``).
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ import argparse
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.assembly.chapter import ChapterAudio, assemble_chapter
+from fullcast.assembly.chapter import ChapterAudio
+from fullcast.assembly.parallel import assemble_chapters
 from fullcast.assembly.relisten import KINDS
 from fullcast.engine.commands import plan_volume
 from fullcast.engine.generate import chapter_names
@@ -44,8 +46,8 @@ def summary_line(audio: ChapterAudio, project: Project) -> str:
 def _run(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
     plans = plan_volume(project, args.volume, chapter_names(project, args.volume, args.chapters))
-    for plan in plans:
-        audio = assemble_chapter(plan, project.root, project=project, relisten=not args.no_relisten)
+    for audio in assemble_chapters(plans, project.root, project=project,
+                                   relisten=not args.no_relisten):  # fmt: skip
         print(summary_line(audio, project), flush=True)
     return 0
 

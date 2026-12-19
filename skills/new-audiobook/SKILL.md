@@ -25,7 +25,9 @@ needed yet).
 3. Write the boundary under `[project]` in `project.toml` (the line is there, commented):
    `read_up_to = "vol03"` for the last volume read; `read_up_to = "vol00"` if the owner has
    read none of it (every volume is then hidden). Leave it out only if the owner has read
-   every volume, including those to come.
+   every volume, including those to come. A single book is one volume, `vol01`: read in
+   full, `read_up_to = "vol01"` (it then still hides a sequel added later as `vol02`); not
+   read, `read_up_to = "vol00"`.
 4. Copy the EPUB into the work's `source/` folder, then import that copy (a book inside the
    work is recorded by a path relative to it, so the folder can move):
    `fullcast import --project <folder> <folder>/source/<book>.epub <volNN>` (the EPUB path is
@@ -35,11 +37,14 @@ needed yet).
    only up to `read_up_to`). Go on without waiting unless a choice looks doubtful (a
    prologue or an afterword left out, a table of contents kept): then ask, and edit `kept`
    in `text/<volNN>/chapters.toml` only as the owner says.
-5. Create `characters.json` with `{"characters": []}` if it does not exist: the summarizer
-   agent adds the speakers it meets. The owner later sets who is `main` and who is the
-   narrator (`cast-voices`).
+5. Create `characters.json` with `{"characters": []}` if it does not exist. `fullcast new`
+   does not write it, on purpose: until the file exists, `fullcast annotate validate` checks
+   no voice name. From now on it does: the summarizer agent adds the speakers it meets, before
+   any annotation. The owner later sets who is `main`, and the `narrator` character only if
+   one of the characters tells the book (`cast-voices`).
 6. Tell the owner which project files are theirs (below), what each is for, and that
-   `produce-volume` is next. If the owner asked you to go further, go on with that skill: its
+   `produce-volume` is next (it leads the volume to its m4b and calls `cast-voices` for the
+   voices on the way). If the owner asked you to go further, go on with that skill: its
    agents summarize, annotate and review the text.
 
 ## The owner's files

@@ -136,14 +136,14 @@ def _run(args: argparse.Namespace) -> int:
     report = audit_volume(project, args.volume)
     print(
         f"{args.volume}: {report.audited} takes audited ({report.not_made} not made, "
-        f"{report.without_words} without word times); {len(report.retakes)} line(s) to "
+        f"{report.without_words} without word times); {len(report.retakes)} take(s) to "
         f"retake, {len(report.warnings)} warning(s)"
     )
-    if report.to_listen:
-        print(
-            f"{len(report.to_listen)} speech tag(s) spoken alone to listen to (no take of "
-            "their line gave a clean cut; listed in the details under to_listen)"
-        )
+    # said when there is none too, so that nobody opens the details to learn it
+    print(
+        f"{len(report.to_listen)} speech tag(s) spoken alone to listen to (no take of their "
+        "line gave a clean cut; listed in the details under to_listen)"
+    )
     payload = details(project, report)
     where = spoilers.public_path(project, write_details(project, args.volume, payload))
     print(f"details: {where}")

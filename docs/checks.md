@@ -189,6 +189,24 @@ Whisper adds) is still a difference.
 
 These rules judge new takes only: a take already kept is never judged again by an upgrade.
 
+**Tries refused before their words are heard.** A take's score is the similarity of its words
+(0 to 1) capped by every defect, so a try that its sound (`cut_end`, `goes_dull`,
+`noise_onset`, `pitch_high`, `pitch_peak`, `too_long`) or its voice (`voice_drift`) already
+refuses scores at most that cap, whatever Whisper hears. Such a try of a line (not of a speech
+tag behind its carrier, whose cut reads the words) is not transcribed when it is judged; it
+is transcribed later only if its score decides something: when it may be the line's best as
+the line ends (its transcript is then stored with it), when the fallback seeds depend on it
+(a best score above 0 and at most 0.5), or when it may still rank above another try that may
+be kept. The take kept, its score and its codes are exactly what they were when every try was
+transcribed, with two exceptions that only delay a take: on a cancel, a line that still needs
+the words of such a try to end is not kept (the next run makes it again); and if transcribing
+such a try later fails twice (the check models are started again in between), the line fails
+as an item (the next run makes it again) instead of keeping a best it cannot name. What changes
+is the log of a try that could never be kept: it carries the note
+`not_transcribed` (with the highest score it could have had) instead of its word codes, so
+`text_mismatch`, `end_missing` and the other word reasons are not counted for it.
+`fullcast status`, the summary of `generate` and `produce` say how many such tries there were.
+
 ## After generation: speech tags
 
 A short narrator tag after a character's line (`said Ilse`, `dit le garde`) is generated
@@ -214,7 +232,7 @@ The piece is then refused, each with its own reason (counted by `fullcast status
 | `tag_not_found` | neither the carrier's last word nor the tag's first word was heard: nowhere to look | 0.5 |
 | `tag_no_pause` | no pause of 60 ms between carrier and tag | 0.5 |
 | `tag_line_tail` | the piece starts with a short sound dying away from the cut (at most 0.4 s, loudest in its first 40 ms), then silence, then the tag: the end of the carrier's last syllable, whatever the words heard | 0.5 |
-| `tag_abrupt_start` | within 8 dB of its peak in its first 40 ms: cut into speech | 0.5 |
+| `tag_abrupt_start` | within 8 dB of its peak from 10 to 30 ms, before the attack the cut aims for: cut into speech (a fast attack itself is never refused) | 0.5 |
 | `tag_residue` | words of the carrier heard in front of the tag | 0.5 |
 | `tag_carrier` | the whole carrier heard again in front of the tag | 0.5 |
 | `tag_first_missing` | the tag's first six letters not heard (under 0.6 similar): its first sound lost | 0.5 |
@@ -234,8 +252,9 @@ the scores. When no seed of the line gives one (the fallback seeds included, sin
 reasons keep a take at 0.5), the tag is generated alone, with no carrier, judged as a plain
 take, and kept with the note `tag_alone`: never the least bad cut. Said alone, a tag starts
 higher, like a sentence of its own, and some voices mumble it: `fullcast audit` lists these
-takes to listen to (`N speech tag(s) spoken alone to listen to`, details under `to_listen`),
-and `fullcast generate` counts them.
+takes to listen to (`N speech tag(s) spoken alone to listen to`, printed with 0 too; details
+under `to_listen`), and so do the audit lines and the report of `fullcast produce`;
+`fullcast generate` counts those it made.
 
 **Level.** In the chapter, a tag is not evened to the loudness of a take of its own, which
 lifted it about 4 dB above the narration around it: it gets the gain of the nearest take of

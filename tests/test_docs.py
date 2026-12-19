@@ -176,6 +176,18 @@ def test_the_demo_section_holds_no_link_and_no_promise():
     assert "EPUB" in section
 
 
+def test_the_demo_section_gives_the_path_through_the_skills_in_order():
+    """A new reader took setup.md for the walk-through: it holds the checks only. The path is
+    the skills, in the order a session follows them."""
+    section = readme_section("Demo")
+    order = ["new-audiobook", "produce-volume", "cast-voices", "listening-feedback"]
+    places = [section.find(f"`{name}`") for name in order]
+    assert -1 not in places and places == sorted(places), places
+    assert re.search(r"setup\]\(docs/setup\.md\) it needs[^.]*checks", flat(section))
+    # every skill checks the command; only those that make sound check Docker and the image
+    assert re.search(r"for the skills that make sound, Docker", flat(section))
+
+
 # every page of the repository that a reader or a session reads
 READ_BY_PEOPLE = [*PAGES, *sorted((ROOT / "skills").glob("*/SKILL.md"))]
 READ_BY_PEOPLE += sorted((ROOT / "agents").glob("*.md"))
@@ -247,3 +259,20 @@ def test_the_readme_asks_to_label_synthetic_audio():
     section = flat(readme_section("Voices and rights"))
     assert re.search(r"machine-generated|synthetic", section)
     assert re.search(r"label", section, re.I)
+
+
+# --- what the tool prints is named in the pages --------------------------------------------
+
+
+def test_every_code_of_cast_add_is_in_the_casting_page():
+    """A new reader saw `short`, `two_voices` and `end_not_silent` printed by `cast add-many`
+    and found none of them in the table of checks: every code `cast add` can give is there."""
+    import inspect
+
+    from fullcast.casting import prepare
+
+    source = inspect.getsource(prepare)
+    codes = set(re.findall(r"Finding\(\s*\"([a-z_]+)\"", source))
+    assert {"short", "two_voices", "end_not_silent", "too_short", "end_unmarked"} <= codes
+    text = (DOCS / "casting.md").read_text(encoding="utf-8")
+    assert not {c for c in codes if f"`{c}`" not in text}

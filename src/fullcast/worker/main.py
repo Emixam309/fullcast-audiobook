@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
 import fullcast
+from fullcast.worker.log import say
 from fullcast.worker.protocol import (
     ERROR_CODES,
     HOST_TYPES,
@@ -111,6 +112,7 @@ class RequestContext:
         self.id = request_id
         self.cancel = cancel if cancel is not None else threading.Event()
         self.count = 0
+        self._count_lock = threading.Lock()  # results come from several threads
 
     @property
     def cancelled(self) -> bool:
@@ -120,11 +122,13 @@ class RequestContext:
         self.worker.channel.send("progress", id=self.id, phase=phase, done=done, total=total)
 
     def result(self, item: str, data: Any) -> None:
-        self.count += 1
+        with self._count_lock:
+            self.count += 1
         self.worker.channel.send("result", id=self.id, item=item, data=to_dict(data))
 
     def item_error(self, item: str, code: str, message: str) -> None:
-        self.count += 1
+        with self._count_lock:
+            self.count += 1
         code = code if code in ERROR_CODES else "failed"
         self.worker.channel.send("item_error", id=self.id, item=item, code=code, message=message)
 
@@ -215,19 +219,23 @@ class Worker:
         root: Path,
         heartbeat_timeout: float = 60.0,
         stop_grace: float = 15.0,
+        stop_bound: float | None = None,
         exit_process: Callable[[int], None] = os._exit,
     ) -> None:
         self.channel = channel
         self.handlers = handlers
         self.root = root
         self.heartbeat_timeout = heartbeat_timeout
-        self.stop_grace = stop_grace
+        self.stop_grace = stop_grace  # an exit asked by a signal or the watchdog
+        self.stop_bound = STOP_BOUND if stop_bound is None else stop_bound  # a normal exit
         self._exit_process = exit_process
         self._inbox: queue.Queue[Any] = queue.Queue()
         self._engines: list[Engine] = []
         self._named: dict[str, Engine] = {}
         self._engines_lock = threading.Lock()
         self._start_lock = threading.Lock()  # engines start one at a time
+        # the engine starting now, by name: set to ask its start to give up (``start_cancel``)
+        self._starting: dict[str, threading.Event] = {}
         # Cancel flags of requests queued or running, by id. The reader registers a request's
         # flag before queuing it, so a cancel that follows its request at once is kept. A
         # cancel sets the flags registered at that moment only, and each flag is removed when
@@ -236,7 +244,8 @@ class Worker:
         self._cancels_lock = threading.Lock()
         self._last_host = time.monotonic()
         self._shutdown_seen = False
-        self._stopping = threading.Event()
+        self._stopping = threading.Event()  # exit_now began
+        self._leaving = threading.Event()  # the normal exit began: the watchdog stands down
 
     # -- engines ---------------------------------------------------------------------------
 
@@ -249,7 +258,8 @@ class Worker:
     ) -> Any:
         """The running engine called ``name``, started with ``start`` if there is none, if it
         died (an engine with ``alive`` False), or if ``reuse`` says it does not fit: the old
-        one is stopped first. One start at a time."""
+        one is stopped first. One start at a time; ``start`` may read ``start_cancel(name)``,
+        set when the engine is asked to stop while it starts."""
         with self._start_lock:
             with self._engines_lock:
                 found = self._named.get(name)
@@ -267,15 +277,32 @@ class Worker:
                 try:
                     found.stop()
                 except Exception:  # noqa: BLE001 - it is dead already
-                    traceback.print_exc()
-            engine = start()
+                    say(traceback.format_exc().rstrip())
+            with self._engines_lock:
+                self._starting[name] = threading.Event()
+            try:
+                engine = start()
+            finally:
+                with self._engines_lock:
+                    self._starting.pop(name, None)
             with self._engines_lock:
                 self._engines.append(engine)
                 self._named[name] = engine
             return engine
 
+    def start_cancel(self, name: str) -> threading.Event | None:
+        """While the engine called ``name`` starts: the event set when it is asked to stop
+        (its start then gives up instead of being waited for)."""
+        with self._engines_lock:
+            return self._starting.get(name)
+
     def stop_engine(self, name: str) -> None:
-        """Stop the engine called ``name``, if any (its GPU memory goes back)."""
+        """Stop the engine called ``name``, if any (its GPU memory goes back). One still
+        starting is asked to give up first, so that this never waits for its start."""
+        with self._engines_lock:
+            starting = self._starting.get(name)
+        if starting is not None:
+            starting.set()
         with self._start_lock:
             with self._engines_lock:
                 found = self._named.pop(name, None)
@@ -285,17 +312,19 @@ class Worker:
                 try:
                     found.stop()
                 except Exception:  # noqa: BLE001
-                    traceback.print_exc()
+                    say(traceback.format_exc().rstrip())
 
     def stop_engines(self) -> None:
         with self._engines_lock:
             engines, self._engines = self._engines, []
             self._named = {}
+            for starting in self._starting.values():  # one starting now gives up
+                starting.set()
         for engine in reversed(engines):
             try:
                 engine.stop()
             except Exception:  # noqa: BLE001 - stop the others whatever happens
-                traceback.print_exc()
+                say(traceback.format_exc().rstrip())
 
     def resolve(self, path: str) -> Path:
         candidate = Path(path)
@@ -312,7 +341,7 @@ class Worker:
         while True:
             message = self._inbox.get()
             if message is _EOF:
-                self.stop_engines()
+                self._stop_for_exit(0)
                 return 0
             kind = message["type"]
             if kind == "request":
@@ -321,7 +350,7 @@ class Worker:
                 self.stop_engines()
                 self.channel.send("released", cuda_initialized=_cuda_initialized())
             elif kind == "shutdown":
-                self.stop_engines()
+                self._stop_for_exit(0)
                 self.channel.send("bye")
                 return 0
 
@@ -351,7 +380,7 @@ class Worker:
             self.channel.send("error", id=request_id, code=exc.code, message=exc.message)
             return
         except Exception as exc:  # noqa: BLE001 - report, keep serving
-            traceback.print_exc()
+            say(traceback.format_exc().rstrip())
             self.channel.send(
                 "error", id=request_id, code="failed", message=f"{type(exc).__name__}: {exc}"
             )
@@ -373,7 +402,7 @@ class Worker:
             try:
                 message = decode(line, allowed=HOST_TYPES)
             except ProtocolError as exc:
-                print(f"worker: ignored input line ({exc})", file=sys.stderr, flush=True)
+                say(f"worker: ignored input line ({exc})")
                 continue
             kind = message["type"]
             if kind == "heartbeat":
@@ -381,7 +410,7 @@ class Worker:
             if kind == "cancel":
                 cancel_id = message.get("id")
                 if not isinstance(cancel_id, str):  # a list or object id cannot name a request
-                    print("worker: ignored a cancel without a text id", file=sys.stderr, flush=True)
+                    say("worker: ignored a cancel without a text id")
                     continue
                 with self._cancels_lock:
                     for flag in self._cancels.get(cancel_id, []):  # unknown: ignored
@@ -402,6 +431,8 @@ class Worker:
 
     def _watchdog(self) -> None:
         while not self._stopping.wait(min(1.0, self.heartbeat_timeout / 4)):
+            if self._leaving.is_set():  # a normal exit, however long its stop, is not a loss
+                return
             silent = time.monotonic() - self._last_host
             if silent > self.heartbeat_timeout:
                 self.exit_now(3, f"no message from the host for {silent:.0f} s")
@@ -410,15 +441,178 @@ class Worker:
         """Stop the engines and end the process at once (the host is gone)."""
         if self._stopping.is_set():
             return
+        # Before anything that can block (the log's lock, an engine's stop): a stalled engine
+        # may never stop; exit anyway after a grace period (the container's end then takes
+        # every process, and its GPU memory, with it).
+        self._arm_deadline(code, self.stop_grace)
         self._stopping.set()
-        print(f"worker: exiting ({reason})", file=sys.stderr, flush=True)
-        # A stalled engine may never stop: exit anyway after a grace period (the container's
-        # end then takes every process, and its GPU memory, with it).
-        deadline = threading.Timer(self.stop_grace, self._exit_process, args=(code,))
+        say(f"worker: exiting ({reason})")
+        self.stop_engines()
+        self.leave(code)
+
+    def _stop_for_exit(self, code: int) -> None:
+        """The normal exit's stop: under a deadline no shorter than the longest healthy stop
+        (``STOP_BOUND``), so that an engine stopping within its own timeouts is never cut
+        short; then the short grace for what is left (``bye``, the diagnostic)."""
+        self._arm_deadline(code, self.stop_bound)
+        self._leaving.set()
+        self.stop_engines()
+        self._arm_deadline(code, self.stop_grace)
+
+    def _arm_deadline(self, code: int, seconds: float) -> None:
+        """From now on the process ends within ``seconds``, with ``code``, whatever is still
+        running (a stalled engine, a finalizer that never returns)."""
+        deadline = threading.Timer(seconds, self._exit_process, args=(code,))
         deadline.daemon = True
         deadline.start()
-        self.stop_engines()
+
+    def leave(self, code: int) -> None:
+        """The last step, once the engines are stopped and the deadline armed: what is left
+        is released and said (``release_leftovers``, bounded, never raising), then the
+        process ends with ``code`` (``os._exit``)."""
+        try:
+            release_leftovers()
+        except BaseException:  # noqa: BLE001 - the exit happens whatever
+            pass
+        try:
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001, S110 - stderr gone
+            pass
         self._exit_process(code)
+
+
+# Seconds the exit's diagnostic of what still holds semaphores may take, all included.
+LEFTOVER_BUDGET = 1.0
+# The longest a healthy stop of the engines can take at a normal exit, each part bounded by
+# its own timeout: the synthesis engine 30 s (``engine.nano.STOP_TIMEOUT``) and 5 s for its
+# loop (``LOOP_JOIN``); the check models 2 s for a running call to end
+# (``worker.models.STOP_CALL_WAIT``), 15 s to end by themselves (``STOP_JOIN``), 5 s after a
+# kill (``KILL_JOIN``); the exit's diagnostic 1 s; plus a margin. The deadline of a normal exit
+# is this; a healthy stop measured on the card takes 1-3 s, and 5-6 s to free the GPU lock on
+# a pause. Kept in step with those constants by a test.
+STOP_BOUND = 30.0 + 5.0 + 2.0 + 15.0 + 5.0 + LEFTOVER_BUDGET + 10.0
+_CONTAINERS = (dict, list, tuple, set, frozenset)
+
+
+def release_leftovers(budget: float = LEFTOVER_BUDGET,
+                      clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
+    """Before the worker ends with ``os._exit``: collect the garbage (what stopped engines
+    left in reference cycles is freed, the multiprocessing semaphores it owns included), then
+    say in the worker log how many semaphores are still held and what holds them.
+
+    The resource tracker reports the semaphores still registered when the worker is gone
+    ("There appear to be N leaked semaphore objects"); they are removed by it then, and the
+    container's end takes everything anyway: harmless, but worth naming. Never raises, and
+    keeps to ``budget`` seconds of its own (a finalizer run by the collection may take longer:
+    the exit's deadline, armed before, ends the process anyway). It reads no attribute of the
+    objects it looks at: their types only (``type()`` never runs their code)."""
+    try:
+        _release_leftovers(budget, clock)
+    except Exception as exc:  # noqa: BLE001 - a diagnostic never stops the exit
+        _say_safely(f"worker: no count of the semaphores left at exit ({type(exc).__name__})")
+
+
+def _say_safely(text: str) -> None:
+    try:
+        say(text)
+    except Exception:  # noqa: BLE001, S110 - stderr gone: nothing to tell
+        pass
+
+
+def _release_leftovers(budget: float, clock: Callable[[], float]) -> None:
+    import gc
+
+    begun = clock()
+    gc.collect()
+    synchronize = sys.modules.get("multiprocessing.synchronize")
+    if synchronize is None:
+        return
+    kinds = {k for k in vars(synchronize).values()
+             if type(k) is type and issubclass(k, synchronize.SemLock)}  # fmt: skip
+    held = []
+    for n, o in enumerate(gc.get_objects()):
+        if n % 4096 == 0 and clock() - begun > budget:
+            _say_safely("worker: semaphores left at exit not counted (time budget spent)")
+            return
+        if type(o) in kinds:
+            held.append(o)
+    if not held:
+        return
+    mine: list = [held]  # the diagnostic's own containers: never taken for a holder
+    owners = _owners(held, begun, budget, clock, mine)  # each semaphore's holder, if found
+    mine.append(owners)
+    groups: dict[tuple[str, str], set[int]] = {}
+    holders: dict[int, Any] = {}
+    mine.append(holders)
+    for semaphore in held:
+        owner = owners.get(id(semaphore))
+        if owner is not None:
+            holders[id(owner)] = owner
+    tops = list(holders.values())
+    mine.append(tops)
+    above = _owners(tops, begun, budget, clock, mine) if holders else {}
+    unnamed = 0
+    for semaphore in held:
+        owner = owners.get(id(semaphore))
+        if owner is None:
+            unnamed += 1
+            continue
+        top = above.get(id(owner))
+        key = (_name(owner), "held by " + _name(top) if top is not None else "holder not found")
+        groups.setdefault(key, set()).add(id(owner))
+    parts = [f"{len(ids)} {name} {by}" for (name, by), ids in sorted(groups.items())]
+    if unnamed:
+        parts.append(f"{unnamed} not traced")
+    _say_safely(
+        f"worker: {len(held)} multiprocessing semaphores still held at exit: "
+        + "; ".join(parts)
+        + " (the resource tracker reports them as leaked and removes them: harmless)"
+    )
+
+
+def _name(obj: Any) -> str:
+    kind = type(obj)
+    return f"{kind.__qualname__} ({kind.__module__})"
+
+
+def _owners(targets: list, begun: float, budget: float, clock: Callable[[], float],
+            mine: list) -> dict:  # fmt: skip
+    """For each of ``targets`` (by id), the first object found holding it, through at most
+    three containers (an instance's dict, a tuple, a list...). One heap scan per level,
+    within the budget; unknown ones are left out. ``mine``: the caller's own containers, and
+    frames, are never holders."""
+    import gc
+    import types
+
+    found: dict[int, Any] = {}
+    # what holds each object looked at: container -> the target it leads to
+    pending = {id(t): id(t) for t in targets}
+    objects = list(targets)
+    for _ in range(4):
+        if not objects or clock() - begun > budget:
+            break
+        scanned = gc.get_referrers(*objects)
+        ids = {id(o) for o in objects}
+        reached: list = []
+        skip = {id(c) for c in mine} | {id(targets), id(objects), id(found), id(pending),
+                                         id(scanned), id(reached)}  # fmt: skip
+        for ref in scanned:
+            if id(ref) in skip or type(ref) is types.FrameType:
+                continue
+            target = None
+            for referent in gc.get_referents(ref):
+                if id(referent) in ids:
+                    target = pending.get(id(referent))
+                    break
+            if target is None or target in found:
+                continue
+            if type(ref) in _CONTAINERS:
+                pending[id(ref)] = target
+                reached.append(ref)
+            else:
+                found[target] = ref
+        objects = [r for r in reached if pending[id(r)] not in found]
+    return found
 
 
 def _cuda_initialized() -> bool:
@@ -448,11 +642,18 @@ def main(argv: list[str] | None = None, handlers: dict[str, Handler] | None = No
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), on_signal)
-    code = worker.serve()
-    # Leave at once: a normal interpreter exit with the stdin thread still blocked in a read
-    # can crash on Windows.
-    sys.stderr.flush()
-    os._exit(code)
+    # Every way out goes through ``leave`` (os._exit): a normal interpreter exit with the stdin
+    # thread still blocked in a read can crash on Windows.
+    code = 1  # an error out of the loop: the code Python itself gives; the host reports
+    # "the worker stopped unexpectedly (exit code 1)" with the end of this log
+    try:
+        code = worker.serve()
+    except BaseException:  # noqa: BLE001 - said, then the exit below, whatever it was
+        say(traceback.format_exc().rstrip())
+        worker._stop_for_exit(code)
+    finally:
+        worker.leave(code)
+    os._exit(code)  # not reached: ``leave`` ends the process
 
 
 if __name__ == "__main__":

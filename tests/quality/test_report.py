@@ -55,3 +55,20 @@ def test_status_shows_the_takes_of_the_volume_asked(project, capsys):
 def test_status_without_takes_says_nothing_about_them(project, capsys):
     assert cli.main(["status", "--project", str(project.root)]) == 0
     assert "Takes:" not in capsys.readouterr().out
+
+
+UNHEARD = Verdict(0.5, (Reason("cut_end", -3.0), Reason("not_transcribed", 0.5)))
+
+
+def test_tries_never_transcribed_are_counted_apart(project, capsys):
+    # their word codes are not known: the refusals counted are those of their sound
+    log = EventLog(project)
+    record_take(log, "vol01", [UNHEARD, UNHEARD, GOOD], kept=GOOD)
+    record_take(log, "vol01", [CUT, GOOD], kept=GOOD)
+    events = read_events(project)
+    kept = [e for e in events if e["kind"] == "take_kept"]
+    assert kept[0]["not_transcribed"] == 2 and "not_transcribed" not in kept[1]
+    summary = summarize_takes(events)
+    assert summary["refusals"] == {"cut_end": 3} and summary["not_transcribed"] == 2
+    assert cli.main(["status", "--project", str(project.root)]) == 0
+    assert "2 refused tries never transcribed" in capsys.readouterr().out

@@ -18,6 +18,13 @@ length (3 words or more, one take at most). ``listen.txt`` says that no line rea
 the line's own annotation, and why it was chosen. That take is the audition's only: no plan
 reads a line so.
 
+A line read through a fallback written in cast.json is read with the fallback's reference,
+so the example of that reference may be a line of its own emotion: by default the lines a
+fallback sends there get no example of their own, and are first heard in the book. With
+``--fallbacks``, each reference's example is one of its own lines (when it has some), and
+each fallback the voice's lines use gets one example more (``<key>.fallback-<from>.example
+.wav``): a take of the volume like the others, so generating the volume reuses it.
+
 Only voices not approved yet, by default (``--all``, ``--voices``). Lines that cannot be cast
 (no reference for an emotion, a missing file) are left out and listed with what to do; no
 fallback is ever chosen for them. Past ``read_up_to`` folder and file names are anonymous
@@ -71,6 +78,9 @@ class Example:
     # register; ``borrowed``), and why that line was chosen (``why``)
     borrowed: str | None = None
     why: str = ""
+    # set for the example of a fallback (``--fallbacks``): the key its lines ask for, sent by
+    # the fallback written in cast.json to this reference
+    via: str | None = None
 
 
 @dataclass
@@ -137,10 +147,31 @@ def _pick(takes: list[Any]) -> Any:
     return ranked[(len(ranked) - 1) // 2][1]
 
 
+def _fallback_from(segment: Segment, cast: Cast, name: str) -> str | None:
+    """The key of ``segment`` that a fallback of voice ``name`` sends elsewhere, as
+    ``resolve`` finds it; None when the line reads with a reference of its own."""
+    from fullcast.casting.resolve import candidates
+
+    try:
+        if not resolve(segment, cast).fallback:
+            return None
+    except CastingError:
+        return None
+    voice = cast.entry(name)[1]  # type: ignore[index]
+    keys = candidates(segment, cast.nuances)
+    return next((k for k in keys if k in voice.fallbacks), None)
+
+
 def plan_audition(
-    project: Any, volume: str, voices: Iterable[str] = (), *, every: bool = False
+    project: Any,
+    volume: str,
+    voices: Iterable[str] = (),
+    *,
+    every: bool = False,
+    fallbacks: bool = False,
 ) -> AuditionPlan:
-    """What to make heard for ``volume`` (module docstring)."""
+    """What to make heard for ``volume`` (module docstring). ``fallbacks``: one example more
+    for each fallback the lines use, and each reference's own example from its own lines."""
     from fullcast.casting.commands import volume_annotations
     from fullcast.engine.plan import PlanContext, plan_chapter
 
@@ -196,7 +227,10 @@ def plan_audition(
     where: dict[str, str] = {}
     lines: dict[tuple[str, str], set[tuple[str, str]]] = {}
     families: dict[tuple[str, str], set[str]] = {}
-    fallbacks: dict[tuple[str, str], bool] = {}
+    sent: dict[tuple[str, str], bool] = {}
+    own: dict[tuple[str, str], list[Any]] = {}  # the takes read with their own key
+    through: dict[tuple[str, str, str], list[Any]] = {}  # (voice, key, from): by a fallback
+    through_lines: dict[tuple[str, str, str], set[tuple[str, str]]] = {}
     by_id = {(a.chapter, s.id): s for a in annotations for s in a.segments}
     for plan in plans:
         for take in plan.takes:
@@ -210,18 +244,36 @@ def plan_audition(
             segment = by_id[(plan.chapter, take.segment_ids[0])]
             families.setdefault(key, set()).add(segment.family or "?")
             lines.setdefault(key, set()).update((plan.chapter, s) for s in take.segment_ids)
-            try:
-                fallbacks[key] = fallbacks.get(key, False) or resolve(segment, listening).fallback
-            except CastingError:
-                pass
+            source = _fallback_from(segment, listening, name)
+            sent[key] = sent.get(key, False) or source is not None
+            if source is None:
+                own.setdefault(key, []).append(take)
+            else:
+                through.setdefault((*key, source), []).append(take)
+                through_lines.setdefault((*key, source), set()).update(
+                    (plan.chapter, s) for s in take.segment_ids
+                )
     examples = []
+    picked: dict[tuple[str, str], Any] = {}
     for key in sorted(groups, key=lambda k: (chosen.index(k[0]), k[1])):
-        take = _pick(groups[key])
+        take = _pick((own.get(key) if fallbacks else None) or groups[key])
+        picked[key] = take
         examples.append(
             Example(
                 voice=key[0], key=key[1], take=take, line=where[take.key],
                 text=take.original, lines=max(len(lines.get(key, ())), 1),
-                families=sorted(families.get(key, ())), fallback=fallbacks.get(key, False),
+                families=sorted(families.get(key, ())), fallback=sent.get(key, False),
+            )
+        )  # fmt: skip
+    for (name, ref_key, source), takes in sorted(through.items()) if fallbacks else ():
+        if picked.get((name, ref_key)) in takes:
+            continue  # the reference's example is already a line of this fallback
+        take = _pick(takes)
+        examples.append(
+            Example(
+                voice=name, key=ref_key, take=take, line=where[take.key], text=take.original,
+                lines=len(through_lines[(name, ref_key, source)]), families=[source],
+                fallback=True, via=source,
             )
         )  # fmt: skip
     every_take = [t for plan in plans for t in plan.takes]
@@ -234,7 +286,7 @@ def plan_audition(
             if example is not None:
                 examples.append(example)
                 every_take.append(example.take)
-    examples.sort(key=lambda e: (chosen.index(e.voice), e.key))
+    examples.sort(key=lambda e: (chosen.index(e.voice), e.key, e.via or ""))
     return AuditionPlan(chosen, examples, missing, every_take)
 
 
@@ -365,6 +417,8 @@ def _names(
     used: set[str] = set(previous["labels"]) if hidden else set()
     for example in examples:
         voice = example.voice
+        if example.via is not None:
+            continue  # named after its reference's stem (``_sample_name``)
         if voice not in folders:
             if hidden:
                 name = known.get(voice) or _free("voice", used)
@@ -385,6 +439,15 @@ def _names(
                 stem, n = f"{base}-{n}", n + 1
         stems[(voice, example.key)] = stem
     return folders, stems
+
+
+def _sample_name(example: Example, stem: str, hidden: bool, number: int) -> str:
+    """The example's file name: ``<stem>.example.wav``; for the example of a fallback
+    ``<stem>.fallback-<from>.example.wav``, its key numbered past the boundary."""
+    if example.via is None:
+        return f"{stem}.example.wav"
+    via = f"{number:02d}" if hidden else slug(example.via)
+    return f"{stem}.fallback-{via}.example.wav"
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -419,12 +482,13 @@ def run_audition(
     every: bool = False,
     out: Path | None = None,
     session: Any = None,
+    fallbacks: bool = False,
 ) -> AuditionResult:
     """Make the audition folder of ``volume`` (module docstring)."""
     from fullcast.engine import cache
     from fullcast.engine.generate import Summary, make_takes
 
-    plan = plan_audition(project, volume, voices, every=every)
+    plan = plan_audition(project, volume, voices, every=every, fallbacks=fallbacks)
     root = Path(project.root)
     folder = Path(out) if out is not None else root / "build" / "audition" / volume
     hidden = project.is_restricted(volume)
@@ -442,6 +506,7 @@ def run_audition(
     real = Cast.load(project, volume)
     for voice in folders:
         _clear(folder / folders[voice])
+    numbers: dict[str, int] = {}  # fallback examples per voice, to number them when hidden
     for example in plan.examples:
         target = folder / folders[example.voice]
         target.mkdir(parents=True, exist_ok=True)
@@ -452,8 +517,11 @@ def run_audition(
         _copy(source, reference)
         take = cache.take_audio(root, example.take.key)
         sample, score = None, None
+        if example.via is not None:
+            numbers[example.voice] = numbers.get(example.voice, 0) + 1
         if cache.is_made(root, example.take.key):
-            sample = target / f"{stem}.example.wav"
+            name = _sample_name(example, stem, hidden, numbers.get(example.voice, 0))
+            sample = target / name
             _copy(take, sample)
             record = read_take_record(take)
             if record is not None and record.verdict is not None:
@@ -487,7 +555,12 @@ def listing_lines(result: AuditionResult, folders: dict[str, str]) -> list[str]:
         if heard.score is not None:
             # a poor take says little about the voice: hear it knowing that
             said += f" (kept under the threshold: score {heard.score:.2f})"
-        extra = " (a fallback written in cast.json)" if example.fallback else ""
+        if example.via is not None:
+            extra = f", through the fallback written in cast.json for {example.via}"
+        elif example.fallback:
+            extra = " (a fallback written in cast.json)"
+        else:
+            extra = ""
         lines.append(
             f"  {example.key}{extra}: {heard.reference.name}{how} | {said} | "
             f"{example.lines} line(s), {', '.join(example.families)} | {example.line}: "
@@ -567,6 +640,7 @@ def _run(args: Any) -> int:
     result = run_audition(
         project, args.volume, voices, every=args.all,
         out=Path(args.out) if args.out else None, session=default_session(),
+        fallbacks=args.fallbacks,
     )  # fmt: skip
     for line in report(project, result):
         print(line)
@@ -581,6 +655,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("volume", help="a volume such as vol03")
     parser.add_argument("--all", action="store_true", help="every voice, approved ones too")
     parser.add_argument("--voices", help="only these voices, comma-separated")
+    parser.add_argument(
+        "--fallbacks",
+        action="store_true",
+        help="also one example of each fallback written in cast.json that the lines use",
+    )
     parser.add_argument("--out", help="folder to write (default: build/audition/<vol>)")
     parser.add_argument("--project", help="project folder (default: search upwards from here)")
     parser.set_defaults(handler=_run)

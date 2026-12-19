@@ -213,6 +213,6 @@ def test_trim_keeps_the_start_of_a_cut_tag():
     # detection level (60 ms at -40 dB) stays whole
     take = sound(silence(0.03), tone(0.06, level_db=-46), tone(1.0), silence(0.3))
     tag = trim(take, PITCH, after_cut=True)
-    assert len(tag.samples) >= len(take.samples) - int(0.3 * 16000)
-    assert np.allclose(tag.samples[int(0.02 * 16000) : int(0.09 * 16000)],
-                       take.samples[int(0.02 * 16000) : int(0.09 * 16000)])  # fmt: skip
+    assert len(tag.samples) >= len(take.samples) - int(0.3 * RATE)
+    assert np.allclose(tag.samples[int(0.02 * RATE) : int(0.09 * RATE)],
+                       take.samples[int(0.02 * RATE) : int(0.09 * RATE)])  # fmt: skip

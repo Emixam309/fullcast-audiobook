@@ -42,6 +42,9 @@ class State:
         self.chapters: dict[str, dict[str, Any]] = data.get("chapters", {})
         self.auto_retaken: list[str] = list(data.get("auto_retaken", []))
         self.audit_file: str | None = data.get("audit_file")
+        # the counts of the audit file as the last whole-volume audit left it (warnings,
+        # lines still to retake, speech tags spoken alone), for the report of a later run
+        self.audit_counts: dict[str, int] | None = data.get("audit_counts")
 
     @classmethod
     def load(cls, root: Path, volume: str) -> State:
@@ -61,6 +64,7 @@ class State:
             "chapters": self.chapters,
             "auto_retaken": self.auto_retaken,
             "audit_file": self.audit_file,
+            "audit_counts": self.audit_counts,
         }
         atomic_write_text(self.path, json.dumps(body, indent=1, sort_keys=True) + "\n")
 

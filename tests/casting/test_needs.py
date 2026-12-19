@@ -70,6 +70,28 @@ def test_needs_are_grouped_and_counted(project):
     assert ("approval", "Guard", None) not in needs  # minor character
 
 
+def test_a_voice_not_cast_yet_lists_each_key_its_lines_need(project):
+    """A new reader learnt which emotions a voice plays only after its first `cast add`: the
+    need of a voice absent from cast.json gives each key and its lines before any add."""
+    cast = load(project, {"narrator": {"refs": {"calm": "voices/n/calm.wav"}, "approved": True}})
+    notes = annotation(
+        "vol02",
+        "01",
+        seg("0001", voice="Guard", family="calm"),
+        seg("0002", voice="Guard", family="anger", text='"Halt!" '),
+        seg("0003", voice="Guard", family="anger", text='"Back!" '),
+        seg("0004", voice="Guard", family="anger", ref="growl"),
+        seg("0005", voice="Stranger"),
+    )
+    needs = {(n.kind, n.voice, n.key): n.count for n in missing_needs([notes], cast)}
+    assert needs == {
+        ("voice", "Guard", "anger"): 2,
+        ("voice", "Guard", "calm"): 1,
+        ("voice", "Guard", "growl"): 1,  # a forced ref is the key it needs
+        ("voice", "Stranger", None): 1,  # no character: no voice name to cast yet
+    }
+
+
 def test_missing_transcript_and_audio_are_needs_only_for_used_refs(project):
     cast = load(
         project,

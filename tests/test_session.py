@@ -819,6 +819,18 @@ def test_a_stall_always_restarts_with_fewer_sequences(harness, project):
     assert second["params"]["engine"]["max_sequences"] == 3
 
 
+def test_the_voice_windows_setting_goes_with_each_synthesis(harness, project):
+    config = project.config_path
+    text = config.read_text(encoding="utf-8")
+    assert "# batch_voice_windows = false" in text
+    config.write_text(text.replace("# batch_voice_windows = false", "batch_voice_windows = true"),
+                      encoding="utf-8")  # fmt: skip
+    harness.project = Project.load(project.root)
+    with harness.session() as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+    assert [r["params"]["engine"]["batch_voice_windows"] for r in harness.requests()] == [True]
+
+
 def test_a_stop_is_seen_while_draining_an_abandoned_request(harness, project):
     timings = Timings(**{**FAST.__dict__, "hang_timeout": 60.0})
     with harness.session(delay=2.0, timings=timings) as session:

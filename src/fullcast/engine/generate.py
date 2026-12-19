@@ -30,13 +30,12 @@ from fullcast.annotation.model import NARRATOR
 from fullcast.casting.cast import Cast
 from fullcast.engine import cache
 from fullcast.engine.commands import plan_volume, volume_chapters
-from fullcast.engine.keys import FileHashes
 from fullcast.engine.settings import PlanSettings
 from fullcast.engine.take import Take
 from fullcast.events import EventLog
 from fullcast.languages import get_language
 from fullcast.project import Project
-from fullcast.quality.report import record_take
+from fullcast.quality.report import not_transcribed, record_take
 from fullcast.quality.verdict import SafetyStop, Verdict
 from fullcast.spoilers import FullcastError
 from fullcast.worker import protocol
@@ -69,13 +68,16 @@ class Summary:
     audio_s: float = 0.0
     wall_s: float = 0.0
     refusals: Counter = field(default_factory=Counter)
+    # refused tries never transcribed (refused on their sound or voice): their word codes
+    # are not among the refusals
+    not_transcribed: int = 0
     errors: Counter = field(default_factory=Counter)
     already_made: int = 0  # found made by the worker (another run made them meanwhile)
 
     def lines(self) -> list[str]:
         out = [
             f"{self.made} of {self.missing} missing takes made ({self.planned} in the plan); "
-            f"{self.below_threshold} kept under the threshold"
+            f"{self.below_threshold} of the takes made kept under the threshold"
         ]
         if self.made:
             minutes = self.wall_s / 60
@@ -92,6 +94,11 @@ class Summary:
         if self.refusals:
             shown = ", ".join(f"{code} {n}" for code, n in self.refusals.most_common())
             out.append(f"refused tries: {shown}")
+        if self.not_transcribed:
+            out.append(
+                f"{self.not_transcribed} refused tries were never transcribed (refused on their "
+                "sound or voice and unable to be kept: their word codes are not counted)"
+            )
         if self.errors:
             shown = ", ".join(f"{code} {n}" for code, n in self.errors.most_common())
             out.append(f"failed takes: {shown}")
@@ -142,22 +149,22 @@ def worker_take(take: Take, settings: PlanSettings) -> protocol.Take:
 
 def _volume_files(project: Project, volume: str, takes: list[Take]) -> VolumeFiles:
     """What the session needs from the start for the whole volume (``takes``: every take of
-    its plan): each voice's references, every LoRA folder, every reference of the cast with
-    its hash (encoded at the first request), and the paths outside the project."""
+    its plan): each voice's references (the drift check reads them all), every LoRA folder,
+    the references the planned takes use with their planned hash (encoded at the first
+    request, so that the engine never stops between groups to encode one), and the paths
+    outside the project. A reference no planned take uses is not encoded: a later request
+    that needs it encodes it then. (Every reference of the cast was sent before: 309 encoded
+    in 83 s on a real volume whose takes used a quarter of them.)"""
     cast = Cast.load(project, volume)
     root = Path(project.root)
-    hashes = FileHashes.for_project(project)
     voices: dict[str, list[Path]] = {}
-    references: dict[Path, str] = {}
     for name, voice in sorted(cast.voices.items()):
         files = sorted({cast.ref_path(r) for r in voice.refs.values()})
-        found = [f for f in files if f.is_file()]
-        voices[name] = found
-        for path in found:
-            references[path] = hashes.file(path)
-    hashes.save()
+        voices[name] = [f for f in files if f.is_file()]
+    references = {root / t.ref: t.ref_sha for t in takes}
     loras = sorted({t.lora for t in takes if t.lora})
-    paths = [root / p for p in loras] + [root / t.ref for t in takes] + list(references)
+    drift = [f for files in voices.values() for f in files]
+    paths = [root / p for p in loras] + list(references) + drift
     resolved = {p.resolve() for p in paths}
     outside = sorted(p for p in resolved if not p.is_relative_to(root.resolve()))
     return VolumeFiles(voices, loras, sorted(references.items()), outside)
@@ -335,6 +342,7 @@ def _count(summary: Summary, output: protocol.TakeOutput) -> None:
     for verdict in output.tries:
         for reason in verdict.refusals:
             summary.refusals[reason.code] += 1
+        summary.not_transcribed += not_transcribed(verdict)
 
 
 def _run(args: argparse.Namespace) -> int:

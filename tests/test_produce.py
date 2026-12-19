@@ -78,7 +78,7 @@ def test_a_two_chapter_volume_goes_to_the_m4b(work, engine, tmp_path):
     assert library.read_bytes() == m4b.book_path(work, "vol01").read_bytes()
     text = "\n".join(lines)
     assert "no cover" in text and "covers/vol01" in text
-    assert "0 take(s) kept below the threshold" in text
+    assert "0 take(s) of the chapters kept below the threshold" in text
     # one worker from generation to the retake pass, another one for the encoding
     assert len(engine.read("launches.jsonl")) == 2
     assert engine.harness.lock_is_free()
@@ -221,7 +221,7 @@ def test_one_retake_pass_then_nothing_more(work, engine):
     assert json.loads(retakes.read_text(encoding="utf-8"))["retakes"] == {line.line_key: 1}
     assert len(engine.read("launches.jsonl")) == 2  # generation and its retakes in one worker
     text = "\n".join(lines)
-    assert "1 line(s) asked again" in text and "1 line(s) still found wrong" in text
+    assert "1 line(s) asked again" in text and "1 take(s) still found wrong" in text
     before = retakes.read_bytes()
     generated = len(engine.read("generated.jsonl"))
     again = run(work, engine)
@@ -524,8 +524,9 @@ def test_a_deleted_extract_is_written_again(work, engine):
 
 def test_a_crash_in_the_middle_of_the_assembly_keeps_the_chapters_done(work, engine,
                                                                         monkeypatch):  # fmt: skip
-    from fullcast.assembly import chapter as module
+    from fullcast.assembly import parallel as module
 
+    monkeypatch.setattr(module, "workers_for", lambda *args, **kwargs: 1)  # one at a time
     assemble = module.assemble_chapter
     calls = []
 
@@ -549,8 +550,9 @@ def test_a_crash_in_the_middle_of_the_assembly_keeps_the_chapters_done(work, eng
 
 
 def test_a_stop_between_two_chapters_resumes_at_the_second(work, engine, monkeypatch):
-    from fullcast.assembly import chapter as module
+    from fullcast.assembly import parallel as module
 
+    monkeypatch.setattr(module, "workers_for", lambda *args, **kwargs: 1)  # one at a time
     assemble = module.assemble_chapter
 
     def then_stop(plan, *args, **kwargs):
@@ -572,17 +574,25 @@ def test_a_stop_between_two_chapters_resumes_at_the_second(work, engine, monkeyp
 # -- fix round 1: the GPU between steps ----------------------------------------------------
 
 
-def test_the_gpu_is_free_during_the_audit(work, engine, monkeypatch):
-    seen = []
-    audit = produce.RUNNERS["audit"]
+def test_the_session_stays_open_through_the_audit_and_frees_the_gpu_when_nothing_is_retaken(
+    work, engine, monkeypatch
+):
+    # the GPU was released after the generation, then the retake pass started the engine
+    # and the check models again: 59 s for 3 lines, almost all of it starting them
+    seen = {}
+    for step in ("audit", "retakes", "assemble"):
+        runner = produce.RUNNERS[step]
 
-    def look(ctx):
-        seen.append(engine.harness.lock_is_free())
-        audit(ctx)
+        def look(ctx, runner=runner, step=step):
+            seen[step] = engine.harness.lock_is_free()
+            runner(ctx)
+            seen[f"after {step}"] = engine.harness.lock_is_free()
 
-    monkeypatch.setitem(produce.RUNNERS, "audit", look)
+        monkeypatch.setitem(produce.RUNNERS, step, look)
     run(work, engine)
-    assert seen == [True]
+    assert seen["audit"] is False and seen["retakes"] is False  # held: the audit takes seconds
+    assert seen["after retakes"] is True  # no line to retake: freed at once
+    assert seen["assemble"] is True
 
 
 def test_a_pause_between_steps_waits_without_the_gpu(work, engine, monkeypatch):
@@ -603,13 +613,18 @@ def test_a_pause_between_steps_waits_without_the_gpu(work, engine, monkeypatch):
     assert seen == [True]
 
 
-def test_a_retake_pass_after_the_audit_takes_the_gpu_again(work, engine):
+def test_a_retake_pass_after_the_audit_keeps_the_session_that_generated(work, engine):
     line = wrong_line(work)
     engine.set(heard={line.text: HEARD})
     run(work, engine)
     assert Retakes.load(work, "vol01").number(line.line_key) == 1
-    assert len(engine.read("launches.jsonl")) == 2  # the worker stayed, the GPU was retaken
-    assert kinds(work).count("gpu_acquired") == 2
+    assert len(engine.read("launches.jsonl")) == 2  # one for both passes, one for the m4b
+    events = kinds(work)
+    assert events.count("gpu_acquired") == 1  # the lock held from the generation to the pass
+    first_end = events.index("generate_end")
+    second_start = events.index("generate_start", first_end)
+    assert "gpu_released" not in events[first_end:second_start]  # engines kept
+    assert "gpu_released" in events[second_start:]  # freed after the pass
 
 
 # -- fix round 1: partial runs, retakes, refusals -----------------------------------------
@@ -836,9 +851,80 @@ def test_the_report_lists_the_takes_below_the_threshold(work, engine):
     run(work, engine, lines)
     text = "\n".join(lines)
     # the line is read in both chapters: one take, heard at two places
-    assert "2 take(s) kept below the threshold" in text
+    assert "2 take(s) of the chapters kept below the threshold" in text
     first = next(t for t in plan_volume(work, "vol01")[0] if t.key == line.key)
     assert f"vol01/01: {first.segment_ids[0]}" in text
+
+
+def test_the_report_counts_the_takes_below_whichever_run_made_them(work, engine):
+    """A new reader saw `generate` announce 28 takes under the threshold and the report 31:
+    the generation counts the takes it made, the report every take of the chapters (4 had
+    been made by the audition before), and it counted segment ids, not takes."""
+    from fullcast.engine.generate import generate
+
+    line = wrong_line(work)
+    engine.set(scores={line.text: 0.3})
+    generate(work, "vol01", ["01"], session=engine.session)  # made before, as an audition does
+    lines = []
+    run(work, engine, lines)
+    text = "\n".join(lines)
+    made_here = next(x for x in lines if x.startswith("generate: ") and "missing" in x)
+    assert "0 of the takes made kept under the threshold" in made_here
+    assert "2 take(s) of the chapters kept below the threshold, whichever run made them" in text
+
+
+def test_the_report_gives_the_audit_counts_of_the_file_it_leaves(work, engine):
+    """The audit announced 24 warnings, its file held 26: the retake pass audits again and
+    rewrites the file, and its line gave no warnings. Each audit line, and the report, now
+    give the counts of the file as it is left, speech tags spoken alone included, 0 too."""
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    lines = []
+    run(work, engine, lines)
+    audit = json.loads((work.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
+    text = "\n".join(lines)
+    retakes = next(x for x in lines if x.startswith("retakes: "))
+    assert f"{len(audit['warnings'])} warning(s)" in retakes
+    assert "0 speech tag(s) spoken alone" in retakes
+    first = next(x for x in lines if x.startswith("audit: "))
+    assert "0 speech tag(s) spoken alone" in first
+    assert re.search(
+        rf"audit: {len(audit['warnings'])} warning\(s\), {len(audit['retakes'])} take\(s\) "
+        r"still found wrong, 0 speech tag\(s\) spoken alone to listen to",
+        text,
+    )
+
+
+LONG = (
+    "Le vent du soir passait sur les toits de la ville basse et faisait chanter les volets "
+    "de bois que personne ne fermait plus depuis longtemps. "
+    "Plus loin, au bord du fleuve, les lanternes des barques s'allumaient une à une, et les "
+    "pêcheurs rentraient sans bruit vers les quais de pierre."
+)
+
+
+def test_a_line_of_two_takes_is_counted_alike_on_every_line_and_in_the_file(tmp_path):
+    """The audit file holds one entry per take found wrong; the report counted lines. A line
+    cut into two takes gave 2 on one line and 1 in the report: every count is of takes now."""
+    project = french_project(tmp_path)
+    clean_chapter(LONG).write(project, "vol01", "01")
+    project = with_library(project, tmp_path / "library")
+    plan = plan_volume(project, "vol01")[0]
+    long_takes = [t for t in plan if t.segment_ids == plan.takes[1].segment_ids]
+    assert len(long_takes) == 2  # one line, two takes
+    engine = Engine(project, tmp_path)
+    # each take heard with its end swallowed, as the wrong line above
+    engine.set(heard={t.text: " ".join(t.text.split()[:-4]) for t in long_takes})
+    lines = []
+    run(project, engine, lines)
+    audit = json.loads((project.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
+    found = len(audit["retakes"])
+    assert found == 2
+    text = "\n".join(lines)
+    assert f"{found} take(s) to retake" in next(x for x in lines if x.startswith("audit: "))
+    retakes = next(x for x in lines if x.startswith("retakes: "))
+    assert f"{found} take(s) still found wrong" in retakes
+    assert f"audit: {len(audit['warnings'])} warning(s), {found} take(s) still found wrong" in text
 
 
 def test_a_step_time_leaves_out_the_wait_for_the_gpu(work, engine):
@@ -872,3 +958,35 @@ def test_a_step_time_leaves_out_the_wait_for_the_gpu(work, engine):
     state = json.loads((work.root / "build" / "produce" / "vol01.json").read_text("utf-8"))
     assert state["steps"]["generate"]["seconds"] == 0.0
     assert 300.0 <= state["steps"]["generate"]["waited_seconds"] < 301.0
+
+
+# -- a partial run skips the chapters that did not change -----------------------------------
+
+
+def test_a_chapter_that_did_not_change_is_skipped_by_a_partial_run(work, engine):
+    # produce --chapters assembled an unchanged chapter again (7.8 s on a real one), where
+    # the whole-volume path left it alone
+    run(work, engine, chapters=("1",))
+    chapter = work.root / "build" / "chapters" / "vol01" / "01.wav"
+    before = chapter.stat().st_mtime_ns
+    lines = []
+    run(work, engine, lines, chapters=("1",))
+    assert "assemble: vol01/01: unchanged" in lines
+    assert chapter.stat().st_mtime_ns == before
+    run(work, engine)  # a whole run after it leaves it alone too
+    assert chapter.stat().st_mtime_ns == before
+    lines = []
+    run(work, engine, lines, chapters=("1",))  # and a partial run after a whole one
+    assert "assemble: vol01/01: unchanged" in lines and chapter.stat().st_mtime_ns == before
+
+
+def test_a_partial_run_assembles_a_chapter_whose_take_changed(work, engine):
+    from take_builder import store, tone
+
+    run(work, engine, chapters=("1",))
+    plan = plan_volume(work, "vol01", ["01"])[0]
+    store(work.root, plan.takes[0].key, tone(1.3, 0.2))
+    lines = []
+    run(work, engine, lines, chapters=("1",))
+    assert "assemble: vol01/01: unchanged" not in lines
+    assert any(line.startswith("assemble: vol01/01: ") for line in lines)
