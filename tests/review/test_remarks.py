@@ -72,3 +72,18 @@ def test_a_truncated_line_is_skipped_not_fatal(log, project):
 
 def test_no_remark_file_means_no_remark(log):
     assert log.pending() == []
+
+
+LINE_BREAKERS = ["plain", "line one\u2028line two", "x\x85y", "a\u2029b"]
+
+
+def test_a_text_holding_what_python_takes_for_a_line_break_survives(log, project):
+    """U+2028, U+2029 and U+0085 are written as they are (ensure_ascii=False) and are no line
+    end of the file: a reader that split on them lost the remark, and the next add erased it."""
+    ids = [log.add("vol01", "07", "0012", text) for text in LINE_BREAKERS]
+    assert [r["text"] for r in RemarkLog(project).pending()] == LINE_BREAKERS
+    later = log.add("vol01", "07", "0013", "later")
+    kept = RemarkLog(project).pending()
+    assert [r["id"] for r in kept] == [*ids, later]
+    assert [r["text"] for r in kept] == [*LINE_BREAKERS, "later"]
+    assert (project.root / REMARKS_FILE).read_bytes().count(b"\n") == 5

@@ -12,8 +12,12 @@
 //                                 label: "Take 3" });
 //   panel.append(player.element);
 //   player.play(); player.pause(); player.toggle(); player.seek(seconds); player.seekBy(-5);
-//   player.playRegion(start, end);   // play from start, stop at end (seconds of the file)
+//   player.playRegion(start, end);   // play from start, stop at end (seconds of the file),
+//                                    // to the millisecond (playback.createRegionStop)
+//   player.playFrom(seconds);        // the whole file from there (no region any more)
 //   player.setUrl(url);              // a new address (same address: nothing happens)
+//   player.load(url);                // another file: loaded anew even at the same address,
+//                                    // the region dropped (a chapter assembled again)
 //   player.destroy();                // stop it and let it go
 //
 //   const group = createVariantGroup([{ url, name: "A" }, { url, name: "B" }], { region });
@@ -26,8 +30,8 @@
 //
 // One sound at a time across the whole page: starting one pauses the one playing.
 
-import { clampTime, clock, createHub, formatClock, normalRegion, pastRegionEnd, shortcutFor,
-  startPoint } from "./playback.js";
+import { clampTime, clock, createHub, createRegionStop, formatClock, normalRegion,
+  pastRegionEnd, regionStopAction, shortcutFor, startPoint } from "./playback.js";
 import { t } from "./strings.js";
 
 const hub = createHub();
@@ -40,11 +44,19 @@ function element(tag, className, text) {
   return node;
 }
 
+// The one timer of the player: the end of a region (createRegionStop), never a polling loop.
+const PAGE_TIMERS = {
+  setTimeout: (run, ms) => globalThis.setTimeout(run, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle),
+};
+
 const MEDIA_ERRORS = { 1: "player.error.aborted", 2: "player.error.network",
   3: "player.error.decode", 4: "player.error.unsupported" };
 
-export function createPlayer({ url = null, name = "", region = null, label = "" } = {}) {
+export function createPlayer({ url = null, name = "", region = null, label = "",
+  timers = PAGE_TIMERS } = {}) {
   let span = normalRegion(region);
+  const regionStop = createRegionStop(timers);
   let shownUrl = null;
   const root = element("div", "player");
   root.setAttribute("role", "group");
@@ -70,6 +82,7 @@ export function createPlayer({ url = null, name = "", region = null, label = "" 
   const player = {
     element: root,
     audio,
+    button, // its first control (play / pause): where the focus goes to reach it
     name,
     paused: () => audio.paused,
     play,
@@ -81,8 +94,22 @@ export function createPlayer({ url = null, name = "", region = null, label = "" 
       span = normalRegion({ start, end });
       return play();
     },
+    playFrom(seconds) {
+      span = null;
+      regionStop.cancel();
+      if (shownUrl) audio.currentTime = clampTime(Number(seconds) || 0, null, audio.duration);
+      return play();
+    },
+    region: () => span,
     setUrl,
+    load(next) {
+      regionStop.cancel();
+      span = null;
+      shownUrl = undefined; // whatever the address: nothing of the old file is kept
+      setUrl(next);
+    },
     destroy() {
+      regionStop.cancel();
       audio.pause();
       hub.forget(player);
       audio.removeAttribute("src");
@@ -121,6 +148,7 @@ export function createPlayer({ url = null, name = "", region = null, label = "" 
     const from = startPoint(audio.currentTime || 0, span, audio.ended);
     if (from !== null) audio.currentTime = from;
     const started = audio.play();
+    armStop(); // also when it was playing already (another take of the same file)
     return started && typeof started.catch === "function"
       ? started.catch((reason) => {
         if (reason?.name !== "AbortError") showError("player.error.blocked");
@@ -132,6 +160,26 @@ export function createPlayer({ url = null, name = "", region = null, label = "" 
     if (!shownUrl) return;
     audio.currentTime = clampTime(Number(seconds) || 0, span, audio.duration);
     refresh();
+  }
+
+  // the end of the region, on a timer from the position now (see playback.js)
+  function armStop() {
+    if (!span || audio.paused) {
+      regionStop.cancel();
+      return;
+    }
+    regionStop.arm(audio.currentTime || 0, span.end, audio.playbackRate || 1, endRegion);
+  }
+
+  function endRegion() {
+    if (!span || audio.paused) return;
+    const action = regionStopAction(audio.currentTime || 0, span.end, audio.playbackRate || 1);
+    if (!action.stop) {
+      armStop(); // the sound stalled meanwhile: wait for the rest
+      return;
+    }
+    audio.pause();
+    audio.currentTime = span.start; // ready for the next play
   }
 
   function setUrl(next) {
@@ -150,17 +198,27 @@ export function createPlayer({ url = null, name = "", region = null, label = "" 
   slider.addEventListener("input", () => seek(Number(slider.value)));
   audio.addEventListener("play", () => {
     hub.claim(player); // started by any means: the others stop
+    armStop();
     refresh();
   });
-  audio.addEventListener("pause", refresh);
-  audio.addEventListener("ended", refresh);
+  audio.addEventListener("playing", armStop);
+  audio.addEventListener("seeked", armStop);
+  audio.addEventListener("waiting", () => regionStop.cancel()); // a stall: armed again on playing
+  audio.addEventListener("pause", () => {
+    regionStop.cancel();
+    refresh();
+  });
+  audio.addEventListener("ended", () => {
+    regionStop.cancel();
+    refresh();
+  });
   audio.addEventListener("loadedmetadata", refresh);
   audio.addEventListener("durationchange", refresh);
   audio.addEventListener("timeupdate", () => {
     if (pastRegionEnd(audio.currentTime, span)) {
-      audio.pause();
+      audio.pause(); // the timer missed it (a background tab slows timers): stop now
       audio.currentTime = span.start; // ready for the next play
-    }
+    } else armStop(); // corrected from where the sound is now
     refresh();
   });
   audio.addEventListener("error", () => {
@@ -218,7 +276,9 @@ function onKey(event) {
     player.play();
     return;
   }
-  if (shortcut.action === "toggle" && !player) player = focusedPlayers()?.[0] ?? null;
+  // the last sound claimed was removed from the page (a block rebuilt, a tab left): the
+  // focused group's first player instead
+  if (!player || !player.element.isConnected) player = focusedPlayers()?.[0] ?? null;
   if (!player || !player.element.isConnected) return;
   event.preventDefault();
   if (shortcut.action === "toggle") player.toggle();

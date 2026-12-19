@@ -16,7 +16,7 @@
 // answered elsewhere turns read-only.
 
 import { adopt, choose, chooseOther, draftKey, entriesFrom, letter, markDefect, payloadOf,
-  problemOf } from "./answers.js";
+  problemOf, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn } from "./strings.js";
@@ -324,7 +324,7 @@ function applyEntry(block, itemId) {
 
 function edit(block, itemId, change, now) {
   if (block.locked) return;
-  block.entries = { ...block.entries, [itemId]: change(block.entries[itemId]) };
+  block.entries = withEntry(block.entries, itemId, change(block.entries[itemId]));
   block.editSeq += 1;
   block.dirty = true;
   applyEntry(block, itemId);

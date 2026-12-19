@@ -127,3 +127,66 @@ def test_a_long_file_is_read_in_chunks(tmp_path):
     chunks = list(read_part(path, 1000, 5000, chunk=1024))
     assert [len(c) for c in chunks] == [1024] * 4 + [904]
     assert b"".join(chunks) == path.read_bytes()[1000:6000]
+
+
+def test_a_file_rewritten_gets_a_new_id_and_its_old_id_is_no_longer_served(tmp_path):
+    """The id of a file names its content as it was listed (size and time): a chapter
+    assembled again, an extract rewritten, gets a new address, and the old address never
+    serves the new bytes (the player would play them against the old timeline)."""
+    import os
+
+    registry = FileRegistry([tmp_path])
+    path = sound(tmp_path, size=100)
+    first = registry.register(path)
+    assert registry.register(path) == first  # unchanged: the same id
+    path.write_bytes(b"x" * 120)  # another size
+    assert registry.lookup(first) is None
+    second = registry.register(path)
+    assert second != first and registry.lookup(second).path == path.resolve()
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))  # same size, later
+    assert registry.lookup(second) is None
+    third = registry.register(path)
+    assert third not in (first, second)
+    assert registry.register(path) == third
+
+
+def test_a_part_is_read_whole_and_the_file_let_go_before_it_is_sent(tmp_path, monkeypatch):
+    """On Windows a file open for reading cannot be replaced: a part asked by Range is read
+    whole (at most MAX_PART bytes) and the file closed, so that lot 1 can assemble the
+    chapter again while the page plays it."""
+    import os
+
+    monkeypatch.setattr(files, "MAX_PART", 1000)
+    registry = FileRegistry([tmp_path])
+    path = sound(tmp_path, size=300_000)
+    old = path.read_bytes()
+    entry = registry.lookup(registry.register(path))
+    start, end, size, data = files.read_window(entry, "bytes=500-")
+    assert (start, end, size, data) == (500, 1499, 300_000, old[500:1500])  # less than asked
+    other = path.with_name("new.part")
+    other.write_bytes(b"n" * 5000)
+    os.replace(other, path)  # nothing holds the file
+    with pytest.raises(FileNotFoundError):  # the old address does not read the new file
+        files.read_window(entry, "bytes=0-9")
+    fresh = registry.lookup(registry.register(path))
+    assert files.read_window(fresh, "bytes=0-9")[3] == b"n" * 10
+
+
+def test_a_file_changed_while_it_is_sent_in_pieces_stops_the_sending(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "MAX_PART", 100)
+    registry = FileRegistry([tmp_path])
+    path = sound(tmp_path, size=1000)
+    old = path.read_bytes()
+    entry = registry.lookup(registry.register(path))
+    assert b"".join(files.iter_pieces(entry)) == old
+    pieces = files.iter_pieces(entry)
+    first = next(pieces)
+    path.write_bytes(b"z" * 1000)  # the same size, another time: another file
+    import os
+
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    with pytest.raises(files.FileChanged):
+        next(pieces)
+    assert first == old[:100]

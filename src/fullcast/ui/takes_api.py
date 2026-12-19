@@ -1,0 +1,836 @@
+"""The routes of the Takes tab: a chapter heard take by take, what deserves an ear, a remark
+left on a take, a take made again.
+
+- ``GET /api/volumes/<volume>/chapters``: each chapter of the volume (annotated or assembled)
+  with its state (``assembled``, ``not_assembled``, ``unmatched``: its audio and timeline do
+  not belong together, ``unreadable``), its number of takes, its length, how many of its takes
+  are to listen to, and a ``version`` that changes when it is assembled again.
+- ``GET /api/volumes/<volume>/chapters/<chapter>``: the chapter's audio (one address, the
+  assembled WAV, served in parts) and each take in reading order: its place (``start``,
+  ``end``, ``pause`` in seconds of the chapter), its segments, and for a volume read its text,
+  voice, emotion, verdict, tries, why it is to listen to, the remarks left on it.
+- ``GET /api/volumes/<volume>/to-listen``: lot 1's three lists in one (the extracts to relisten
+  written at assembly, the takes kept under the threshold, the speech tags spoken alone), each
+  take once, each entry with why and a sound that plays it in context.
+- ``POST /api/remarks`` ``{"volume", "chapter", "segment", "text"}``: a remark on the take that
+  starts with that segment, appended to ``review/remarks.jsonl`` (``RemarkLog``).
+- ``POST /api/volumes/<volume>/retake`` ``{"chapter", "segment"}``: starts ``fullcast produce
+  <volume> --retake <chapter>/<segment>`` detached, as the Follow-up tab starts a production
+  (``follow.start_production``: one per volume).
+
+**Files read, never written** (lot 1's): ``build/chapters/<vol>/<CC>.wav`` and its
+``.timeline.json`` (checked as ``read_chapter`` checks them: the timeline must name its
+audio's size and time; every value is checked for its type and its place, a timeline that
+does not fit is "unreadable", never half shown), ``build/relisten/<vol>/<CC>/relisten.json``
+and its extracts, ``build/audit/<vol>.json`` (its ``to_listen``; volumes read only, lot 1
+writes the others' to ``build/private/``), ``build/takes/<key>.transcript.json`` (verdict and
+tries), ``annotations/<vol>/<CC>.json`` (text, voice, emotion).
+
+**Spoilers.** A restricted volume gets its chapters and counts only (``volume_view``): no
+text, no voice, no emotion, no segment id, no sound address. A remark or a retake there is
+refused (403 ``restricted_volume``): the owner cannot name a take they cannot see.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import threading
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fullcast.assembly.chapter import TIMELINE_FORMAT, chapter_path, timeline_path
+from fullcast.assembly.relisten import (
+    INDEX_FILE,
+    KINDS,
+    MARGIN_SECONDS,
+    MAX_EXTRACT_SECONDS,
+    RELISTEN_DIR,
+)
+from fullcast.engine import cache, wav
+from fullcast.project import Project
+from fullcast.quality.audit import LISTEN_NOTES
+from fullcast.quality.audit_command import AUDIT_DIR
+from fullcast.quality.transcript import transcript_path
+from fullcast.quality.verdict import REASONS, THRESHOLD
+from fullcast.review.remarks import RemarkLog
+from fullcast.review.requests import MAX_TEXT, ReviewError
+from fullcast.spoilers import Label
+from fullcast.ui import follow, views
+from fullcast.ui.routing import ApiError, Reply, Request, route
+
+# the refusals of these routes: each has a sentence in the page's string table
+ERROR_CODES = ("unknown_volume", "unknown_chapter", "not_assembled", "unknown_take", "bad_body",
+               "bad_remark", "restricted_volume", "already_running", "start_failed")  # fmt: skip
+# why a take is to listen to: lot 1's extract kinds (relisten.KINDS), then the audit's notes
+LISTEN_REASONS = (*KINDS, *LISTEN_NOTES)
+STATES = ("assembled", "not_assembled", "unmatched", "unreadable")
+# the restricted views' own field names (``volume_view(fields=...)``)
+FIELDS = ("chapters", "chapter", "state", "seconds", "to_listen", "version", "revision", "below",
+          "whole", "reasons", "started", *LISTEN_REASONS)  # fmt: skip
+
+_CHAPTER = re.compile(r"[0-9]{1,4}")  # as review/remarks.py and lot 1's annotations name them
+_SEGMENT = re.compile(r"[0-9]{4,24}[a-z]{0,8}")  # annotation.model.ID_RE, ASCII digits only
+_KEY = re.compile(r"[0-9a-f]{8,64}")
+_EXTRACT = re.compile(r"[0-9]{3,6}-[a-z_+]{1,64}\.wav")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+MAX_TIMELINE_BYTES = 64 << 20  # about 250,000 takes: far past any chapter
+
+
+@dataclass(frozen=True)
+class Take:
+    index: int
+    key: str
+    segments: tuple[str, ...]
+    start_sample: int
+    end_sample: int
+    pause_samples: int
+
+
+@dataclass(frozen=True)
+class Chapter:
+    name: str
+    state: str
+    rate: int = 0
+    takes: tuple[Take, ...] = ()
+    audio: Path | None = None
+    version: int | None = None
+    stamp: tuple[int, ...] = ()
+
+    @property
+    def assembled(self) -> bool:
+        return self.state == "assembled"
+
+    @property
+    def samples(self) -> int:
+        return self.takes[-1].end_sample if self.takes else 0
+
+    def seconds(self, samples: int) -> float:
+        return round(samples / self.rate, 6) if self.rate else 0.0
+
+
+@dataclass
+class Group:
+    """Takes heard together: one extract of lot 1, or one take in its context."""
+
+    start: int  # samples of the chapter
+    end: int
+    takes: list[int]
+    extract: Path | None = None
+    reasons: list[str] = field(default_factory=list)
+
+
+class _Unfit(Exception):
+    pass
+
+
+def _whole(value: object) -> bool:
+    return type(value) is int
+
+
+def _number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)  # type: ignore[arg-type]
+
+
+def _strict_json(text: str) -> Any:
+    def refuse(word: str) -> Any:
+        raise _Unfit(word)
+
+    return json.loads(text, parse_constant=refuse)
+
+
+# -- the files of lot 1, read back ----------------------------------------------------------
+
+
+_memo_lock = threading.Lock()
+_chapters: dict[tuple[str, str, str], tuple[tuple[int, ...], Chapter]] = {}
+_RECORDS = views._FileMemo(limit=100_000)
+_ANNOTATIONS = views._FileMemo()
+_INDEXES = views._FileMemo(limit=4096)
+_AUDITS = views._FileMemo()
+
+
+def _stat(path: Path) -> tuple[int, int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_size, found.st_mtime_ns
+
+
+def load_chapter(project: Project, volume: str, name: str) -> Chapter:
+    """The chapter as its two files say, checked; kept while neither file changes."""
+    audio = chapter_path(project.root, volume, name)
+    timeline = timeline_path(audio)
+    sound, line = _stat(audio), _stat(timeline)
+    if sound is None and line is None:
+        return Chapter(name, "not_assembled")
+    if sound is None or line is None:
+        return Chapter(name, "unmatched")
+    stamp = (*sound, *line)
+    key = (str(project.root), volume, name)
+    with _memo_lock:
+        kept = _chapters.get(key)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    try:
+        chapter = _parse(volume, name, audio, timeline, sound, line)
+    except _Unfit:
+        chapter = Chapter(name, "unreadable")
+    chapter = Chapter(chapter.name, chapter.state, chapter.rate, chapter.takes, chapter.audio,
+                      chapter.version, stamp)  # fmt: skip
+    with _memo_lock:
+        if len(_chapters) > 2048:
+            _chapters.clear()
+        _chapters[key] = (stamp, chapter)
+    return chapter
+
+
+def _parse(volume: str, name: str, audio: Path, timeline: Path, sound: tuple[int, int],
+           line: tuple[int, int]) -> Chapter:  # fmt: skip
+    if line[0] > MAX_TIMELINE_BYTES:
+        raise _Unfit("too large")
+    try:
+        data = _strict_json(timeline.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise _Unfit("not JSON") from error
+    if not isinstance(data, dict) or data.get("format") != TIMELINE_FORMAT:
+        raise _Unfit("format")
+    size, mtime = data.get("audio_size"), data.get("audio_mtime_ns")
+    if not (_whole(size) and _whole(mtime)):
+        raise _Unfit("audio")
+    if (size, mtime) != sound:  # an assembly interrupted between the two renames
+        return Chapter(name, "unmatched")
+    if (data.get("volume"), data.get("chapter"), data.get("audio")) != (volume, name, audio.name):
+        raise _Unfit("names")
+    rate = data.get("rate")
+    if not _whole(rate) or rate <= 0:
+        raise _Unfit("rate")
+    try:
+        file_rate, count = wav.info(audio)
+    except (OSError, ValueError) as error:
+        raise _Unfit("audio") from error
+    if file_rate != rate:
+        raise _Unfit("rate")
+    items = data.get("takes")
+    if not isinstance(items, list) or not items:
+        raise _Unfit("takes")
+    takes = []
+    previous = 0
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise _Unfit("take")
+        key, ids = item.get("key"), item.get("segment_ids")
+        start, end = item.get("start_sample"), item.get("end_sample")
+        if not (isinstance(key, str) and _KEY.fullmatch(key)):
+            raise _Unfit("key")
+        if not (isinstance(ids, list) and ids and len(ids) <= 4096):
+            raise _Unfit("segments")
+        if not all(isinstance(i, str) and _SEGMENT.fullmatch(i) for i in ids):
+            raise _Unfit("segments")
+        if not (_whole(start) and _whole(end) and previous <= start < end <= count):
+            raise _Unfit("place")  # backwards, overlapping, negative, or past the file's end
+        takes.append(Take(index, key, tuple(ids), start, end, start - previous))
+        previous = end
+    return Chapter(name, "assembled", rate, tuple(takes), audio, line[1] // 1000)
+
+
+def chapter_names(project: Project, volume: str) -> list[str]:
+    """The chapters annotated or assembled, in order."""
+    names: set[str] = set()
+    folder = project.annotations_dir / volume
+    if folder.is_dir():
+        names.update(p.stem for p in folder.glob("*.json") if _CHAPTER.fullmatch(p.stem))
+    built = chapter_path(project.root, volume, "00").parent
+    if built.is_dir():
+        for path in built.iterdir():
+            stem = path.name.split(".", 1)[0]
+            if _CHAPTER.fullmatch(stem):
+                names.add(stem)
+    return sorted(names, key=lambda n: (int(n), n))
+
+
+@dataclass(frozen=True)
+class Record:
+    accepted: bool
+    score: float
+    codes: tuple[str, ...]
+    tries: int | None
+
+
+def _read_record(path: Path) -> Record | None:
+    try:
+        data = _strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, _Unfit):
+        return None
+    verdict = data.get("verdict") if isinstance(data, dict) else None
+    if not isinstance(verdict, dict) or not _number(verdict.get("score")):
+        return None
+    reasons = verdict.get("reasons")
+    if not isinstance(reasons, list):
+        return None
+    codes = []
+    for reason in reasons:
+        if isinstance(reason, list) and reason and isinstance(reason[0], str):
+            if reason[0] in REASONS and reason[0] not in codes:  # a code lot 1 owns, only
+                codes.append(reason[0])
+    tries = data.get("attempts")
+    score = float(verdict["score"])
+    return Record(score >= THRESHOLD, score, tuple(codes),
+                  tries if _whole(tries) and tries >= 0 else None)  # fmt: skip
+
+
+def record_of(project: Project, key: str) -> Record | None:
+    return _RECORDS.get(transcript_path(cache.take_audio(project.root, key)), _read_record)
+
+
+@dataclass(frozen=True)
+class SegmentInfo:
+    text: str
+    voice: str | None
+    family: str | None
+    nuance: str | None
+    tag: bool
+
+
+def _read_annotation(path: Path) -> dict[str, SegmentInfo]:
+    from fullcast.annotation.model import load_annotation
+
+    try:
+        annotation = load_annotation(path)
+    except Exception:  # noqa: BLE001 - a broken annotation only hides its words here
+        return {}
+    out = {}
+    for s in annotation.segments:
+        if not isinstance(s.id, str):
+            continue
+        out[s.id] = SegmentInfo(
+            s.text if isinstance(s.text, str) else "",
+            s.voice if isinstance(s.voice, str) else None,
+            s.family if isinstance(s.family, str) else None,
+            s.nuance if isinstance(s.nuance, str) and s.nuance else None,
+            s.dialogue_tag is True,
+        )
+    return out
+
+
+def segments_of(project: Project, volume: str, name: str) -> dict[str, SegmentInfo]:
+    return _ANNOTATIONS.get(project.annotations_dir / volume / f"{name}.json",
+                            _read_annotation) or {}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Extract:
+    file: str
+    kinds: tuple[str, ...]
+    segments: tuple[str, ...]
+    start: float
+    end: float
+
+
+def _read_index(path: Path) -> tuple[bool, tuple[Extract, ...]] | None:
+    try:
+        data = _strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, _Unfit):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("whole_chapter"), bool):
+        return None
+    items = data.get("extracts")
+    if not isinstance(items, list):
+        return None
+    found = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        name, kinds, ids = item.get("file"), item.get("kinds"), item.get("segment_ids")
+        start, end = item.get("start"), item.get("end")
+        if not (isinstance(name, str) and _EXTRACT.fullmatch(name)):
+            return None
+        if not (isinstance(kinds, list) and kinds and all(k in KINDS for k in kinds
+                                                           if isinstance(k, str))):  # fmt: skip
+            return None
+        if not all(isinstance(k, str) for k in kinds):
+            return None
+        if not (isinstance(ids, list) and all(isinstance(i, str) and _SEGMENT.fullmatch(i)
+                                              for i in ids)):  # fmt: skip
+            return None
+        if not (_number(start) and _number(end) and 0 <= start < end):
+            return None
+        found.append(Extract(name, tuple(kinds), tuple(ids), float(start), float(end)))
+    return data["whole_chapter"], tuple(found)
+
+
+Index = tuple[bool, tuple[Extract, ...]]
+
+
+def relisten_of(project: Project, volume: str, name: str) -> Index | None:
+    return _INDEXES.get(project.root / RELISTEN_DIR / volume / name / INDEX_FILE, _read_index)
+
+
+def _read_audit(path: Path) -> tuple[str, tuple[tuple[str, str, str], ...]]:
+    try:
+        data = _strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, _Unfit):
+        return "unreadable", ()
+    items = data.get("to_listen") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return "unreadable", ()
+    found = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        chapter, key, reason = item.get("chapter"), item.get("key"), item.get("reason")
+        if (isinstance(chapter, str) and _CHAPTER.fullmatch(chapter) and isinstance(key, str)
+                and _KEY.fullmatch(key) and reason in LISTEN_NOTES):  # fmt: skip
+            found.append((chapter, key, reason))
+    return "ok", tuple(found)
+
+
+def audit_of(project: Project, volume: str) -> tuple[str, tuple[tuple[str, str, str], ...]]:
+    """The audit's ``to_listen`` (none, ok or unreadable), for a volume read only: past the
+    boundary lot 1 writes the audit to ``build/private/``, and the page shows counts only."""
+    if project.is_restricted(volume):
+        return "none", ()
+    found = _AUDITS.get(project.root / AUDIT_DIR / f"{volume}.json", _read_audit)
+    return found if found is not None else ("none", ())
+
+
+# -- what to listen to ------------------------------------------------------------------------
+
+
+def _ordered(reasons: set[str]) -> list[str]:
+    return [r for r in LISTEN_REASONS if r in reasons]
+
+
+@dataclass(frozen=True)
+class Listen:
+    groups: list[Group]
+    reasons: dict[int, list[str]]  # each take to listen to, with its own reasons
+
+    @property
+    def count(self) -> int:
+        return len(self.reasons)
+
+
+_listens: dict[tuple[str, str, str], tuple[tuple[Any, ...], Listen]] = {}
+
+
+def _listen_stamp(project: Project, volume: str, chapter: Chapter,
+                  audit: tuple[tuple[str, str, str], ...]) -> tuple[Any, ...]:  # fmt: skip
+    """What ``find_listen`` reads, by size and time (``listen_of``)."""
+    return (chapter.stamp, audit,
+            _stat(project.root / RELISTEN_DIR / volume / chapter.name / INDEX_FILE),
+            _stat(project.annotations_dir / volume / f"{chapter.name}.json"),
+            _stat(cache.take_audio(project.root, "x").parent))  # fmt: skip
+
+
+def revision_of(project: Project, volume: str, chapter: Chapter,
+                audit: tuple[tuple[str, str, str], ...]) -> int | None:  # fmt: skip
+    """A number that changes when what the chapter's view shows changes without the chapter
+    being assembled again (a take's record, an extract, the annotation, the audit, a remark):
+    the page fetches the chapter again, but keeps its player (``version`` did not change).
+    A checksum of sizes and times: it says nothing of the files' content."""
+    if not chapter.assembled:
+        return None
+    stamp = (_listen_stamp(project, volume, chapter, audit), _stat(RemarkLog(project).path))
+    return zlib.crc32(repr(stamp).encode("utf-8"))
+
+
+def listen_of(project: Project, volume: str, chapter: Chapter,
+              audit: tuple[tuple[str, str, str], ...] = ()) -> Listen:  # fmt: skip
+    """``find_listen``, kept while none of the files it reads changes: the chapter's two
+    files, its relisten index, its annotation, the audit (``audit``), and the folder of the
+    take records (a record is written by a rename into it, which changes the folder's time):
+    a poll of the chapter list then costs a few ``stat`` per chapter, not one per take."""
+    if not chapter.assembled:
+        return Listen([], {})
+    stamp = _listen_stamp(project, volume, chapter, audit)
+    key = (str(project.root), volume, chapter.name)
+    with _memo_lock:
+        kept = _listens.get(key)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found = find_listen(project, volume, chapter, audit)
+    with _memo_lock:
+        if len(_listens) > 2048:
+            _listens.clear()
+        _listens[key] = (stamp, found)
+    return found
+
+
+def find_listen(project: Project, volume: str, chapter: Chapter,
+                audit: tuple[tuple[str, str, str], ...] = ()) -> Listen:  # fmt: skip
+    """The places of ``chapter`` to listen to, in chapter order, each take once: lot 1's
+    extracts first, then each take flagged by its record or by the audit and in no extract,
+    alone with lot 1's margins. A take inside an extract gets the extract's kinds that fit it
+    (``tag`` for a speech tag, ``changed`` for one with no other reason), or all of them when
+    nothing tells which is its own."""
+    if not chapter.assembled:
+        return Listen([], {})
+    takes = chapter.takes
+    reasons: dict[int, set[str]] = {}
+    for take in takes:
+        record = record_of(project, take.key)
+        if record is None:
+            continue
+        if not record.accepted:
+            reasons.setdefault(take.index, set()).add("below_threshold")
+        for note in LISTEN_NOTES:
+            if note in record.codes:
+                reasons.setdefault(take.index, set()).add(note)
+    by_key: dict[str, list[int]] = {}
+    for take in takes:
+        by_key.setdefault(take.key, []).append(take.index)
+    for name, key, reason in audit:
+        if name == chapter.name:
+            for index in by_key.get(key, []):
+                reasons.setdefault(index, set()).add(reason)
+    segments = segments_of(project, volume, chapter.name)
+    groups: list[Group] = []
+    placed: set[int] = set()
+    index = relisten_of(project, volume, chapter.name)
+    folder = project.root / RELISTEN_DIR / volume / chapter.name
+    for extract in index[1] if index else ():
+        start = round(extract.start * chapter.rate)
+        end = round(extract.end * chapter.rate)
+        if end > chapter.samples + chapter.rate:  # an extract of another assembly
+            continue
+        ids = set(extract.segments)
+        inside = [t.index for t in takes if t.index not in placed and set(t.segments) <= ids
+                  and t.start_sample < end and t.end_sample > start]  # fmt: skip
+        if not inside:
+            continue
+        for i in inside:
+            mine = reasons.setdefault(i, set())
+            tag = all(segments.get(s) is not None and segments[s].tag for s in takes[i].segments)
+            if "tag" in extract.kinds and tag:
+                mine.add("tag")
+        if "changed" in extract.kinds:
+            plain = [i for i in inside if not reasons[i]]
+            for i in plain or inside:
+                reasons[i].add("changed")
+        for i in inside:
+            if not reasons[i]:  # nothing tells which kind is its own: the extract's
+                reasons[i].update(extract.kinds)
+        placed.update(inside)
+        groups.append(Group(start, min(end, chapter.samples), inside, folder / extract.file))
+    margin = round(MARGIN_SECONDS * chapter.rate)
+    cap = round(MAX_EXTRACT_SECONDS * chapter.rate)
+    for i in sorted(reasons):
+        if i in placed or not reasons[i]:
+            continue
+        take = takes[i]
+        following = takes[i + 1].start_sample if i + 1 < len(takes) else take.end_sample
+        start = max(0, take.start_sample - take.pause_samples - margin)
+        end = min(chapter.samples, following + margin)
+        if end - start > cap:  # long pauses around it: the take and its margins only
+            start = max(0, take.start_sample - margin)
+            end = min(chapter.samples, take.end_sample + margin)
+        groups.append(Group(start, end, [i]))
+    for group in groups:
+        group.reasons = _ordered(set().union(*(reasons[i] for i in group.takes)))
+    groups.sort(key=lambda g: (g.start, g.takes[0]))
+    taken = {i for g in groups for i in g.takes}
+    return Listen(groups, {i: _ordered(reasons[i]) for i in sorted(taken)})
+
+
+# -- the routes -----------------------------------------------------------------------------
+
+
+def _known(project: Project, volume: str) -> str:
+    """``volume`` when it is a volume of the work (annotated, or with chapters assembled)."""
+    if not views.is_volume_name(volume):
+        raise ApiError(404, "unknown_volume")
+    built = chapter_path(project.root, volume, "00").parent
+    if volume not in project.volumes() and not built.is_dir():
+        raise ApiError(404, "unknown_volume")
+    return volume
+
+
+def _known_volume(request: Request) -> str:
+    return _known(request.project, request.params["volume"])
+
+
+def _named_chapter(project: Project, volume: str, name: object) -> str:
+    if not isinstance(name, str) or not _CHAPTER.fullmatch(name):
+        raise ApiError(404, "unknown_chapter")
+    if name not in chapter_names(project, volume):
+        raise ApiError(404, "unknown_chapter")
+    return name
+
+
+def _assembled(project: Project, volume: str, name: object) -> Chapter:
+    chapter = load_chapter(project, volume, _named_chapter(project, volume, name))
+    if not chapter.assembled:
+        raise ApiError(409, "not_assembled")
+    return chapter
+
+
+def _sound(request: Request, path: Path | None, volume: str) -> str | None:
+    if path is None:
+        return None
+    try:
+        return request.app.media_url(path, volume=volume)
+    except ValueError:  # gone, or not a sound: nothing to play
+        return None
+
+
+def _summary(project: Project, volume: str, name: str,
+             audit: tuple[tuple[str, str, str], ...]) -> dict[str, Any]:  # fmt: skip
+    chapter = load_chapter(project, volume, name)
+    if not chapter.assembled:
+        return {"chapter": Label(name), "state": Label(chapter.state), "takes": None,
+                "seconds": None, "to_listen": None, "version": None,
+                "revision": None}  # fmt: skip
+    listen = listen_of(project, volume, chapter, audit)
+    return {"chapter": Label(name), "state": Label(chapter.state), "takes": len(chapter.takes),
+            "seconds": chapter.seconds(chapter.samples), "to_listen": listen.count,
+            "version": chapter.version,
+            "revision": revision_of(project, volume, chapter, audit)}  # fmt: skip
+
+
+@route("GET", "/api/volumes/<volume>/chapters")
+def get_chapters(request: Request) -> dict[str, Any]:
+    volume = _known_volume(request)
+    project = request.project
+    _, audit = audit_of(project, volume)
+    chapters = [_summary(project, volume, name, audit) for name in chapter_names(project, volume)]
+
+    def view() -> dict[str, Any]:
+        return {"chapters": chapters}
+
+    return views.volume_view(project, volume, view, view, fields=FIELDS)
+
+
+def _part_of(takes: tuple[Take, ...]) -> list[list[int] | None]:
+    """For takes cut from one segment (the same segments, one after the other): their place
+    in the run, ``[n, of]``; None for a take alone."""
+    parts: list[list[int] | None] = [None] * len(takes)
+    i = 0
+    while i < len(takes):
+        j = i
+        while j + 1 < len(takes) and takes[j + 1].segments == takes[i].segments:
+            j += 1
+        if j > i:
+            for k in range(i, j + 1):
+                parts[k] = [k - i + 1, j - i + 1]
+        i = j + 1
+    return parts
+
+
+def _words(take: Take, segments: dict[str, SegmentInfo]) -> dict[str, Any]:
+    found = [segments.get(s) for s in take.segments]
+    known = [s for s in found if s is not None]
+    first = known[0] if known else None
+    return {
+        "text": "".join(s.text for s in known).strip() or None,
+        "voice": first.voice if first else None,
+        "emotion": first.family if first else None,
+        "nuance": first.nuance if first else None,
+        "tag": bool(known) and len(known) == len(found) and all(s.tag for s in known),
+    }
+
+
+def _remarks(project: Project, volume: str, chapter: Chapter) -> tuple[dict[int, list], list]:
+    """The remarks on the chapter's takes, by take (the first take that starts with the
+    remark's segment, else the first that reads it); the others of the chapter apart."""
+    starts: dict[str, int] = {}
+    reads: dict[str, int] = {}
+    for take in chapter.takes:
+        starts.setdefault(take.segments[0], take.index)
+        for segment in take.segments:
+            reads.setdefault(segment, take.index)
+    by_take: dict[int, list] = {}
+    others = []
+    for record in RemarkLog(project).records():
+        if record.get("volume") != volume or record.get("chapter") != chapter.name:
+            continue
+        shown = {"id": record["id"], "at": record.get("at") if isinstance(record.get("at"), str)
+                 else None, "text": record.get("text") if isinstance(record.get("text"), str)
+                 else "", "done": record["done"]}  # fmt: skip
+        segment = record.get("segment_id")
+        index = starts.get(segment, reads.get(segment)) if isinstance(segment, str) else None
+        if index is None:
+            others.append({**shown, "segment": segment if isinstance(segment, str) else None})
+        else:
+            by_take.setdefault(index, []).append(shown)
+    return by_take, others
+
+
+@route("GET", "/api/volumes/<volume>/chapters/<chapter>")
+def get_chapter(request: Request) -> dict[str, Any]:
+    volume = _known_volume(request)
+    project = request.project
+    name = _named_chapter(project, volume, request.params["chapter"])
+    chapter = load_chapter(project, volume, name)
+    _, audit = audit_of(project, volume)
+    listen = listen_of(project, volume, chapter, audit)
+    seconds = chapter.seconds(chapter.samples) if chapter.assembled else None
+    revision = revision_of(project, volume, chapter, audit)
+
+    def restricted() -> dict[str, Any]:
+        below = 0
+        for take in chapter.takes:
+            record = record_of(project, take.key)
+            below += record is not None and not record.accepted
+        return {"chapter": Label(name), "state": Label(chapter.state),
+                "count": len(chapter.takes), "seconds": seconds,
+                "to_listen": listen.count, "below": below,
+                "version": chapter.version, "revision": revision}  # fmt: skip
+
+    def readable() -> dict[str, Any]:
+        segments = segments_of(project, volume, name)
+        remarks, others = _remarks(project, volume, chapter) if chapter.assembled else ({}, [])
+        whole = relisten_of(project, volume, name)
+        takes = []
+        for take, part in zip(chapter.takes, _part_of(chapter.takes), strict=True):
+            record = record_of(project, take.key)
+            takes.append({
+                "index": take.index,
+                "start": chapter.seconds(take.start_sample),
+                "end": chapter.seconds(take.end_sample),
+                "pause": chapter.seconds(take.pause_samples),
+                "segments": list(take.segments),
+                "part": part,
+                **_words(take, segments),
+                "verdict": None if record is None else {
+                    "accepted": record.accepted, "score": record.score,
+                    "reasons": list(record.codes)},
+                "tries": None if record is None else record.tries,
+                "listen": listen.reasons.get(take.index, []),
+                "remarks": remarks.get(take.index, []),
+            })  # fmt: skip
+        return {"chapter": name, "state": chapter.state, "seconds": seconds,
+                "version": chapter.version, "revision": revision,
+                "audio": _sound(request, chapter.audio, volume),
+                "whole": whole[0] if whole else None, "takes": takes,
+                "other_remarks": others}  # fmt: skip
+
+    return views.volume_view(project, volume, readable, restricted, fields=FIELDS)
+
+
+@route("GET", "/api/volumes/<volume>/to-listen")
+def get_to_listen(request: Request) -> dict[str, Any]:
+    volume = _known_volume(request)
+    project = request.project
+    state, audit = audit_of(project, volume)
+    found: list[tuple[Chapter, Listen, bool | None]] = []
+    for name in chapter_names(project, volume):
+        chapter = load_chapter(project, volume, name)
+        if chapter.assembled:
+            index = relisten_of(project, volume, name)
+            found.append((chapter, listen_of(project, volume, chapter, audit),
+                          index[0] if index else None))  # fmt: skip
+    count = sum(listen.count for _, listen, _ in found)
+
+    def restricted() -> dict[str, Any]:
+        chapters = []
+        for chapter, listen, whole in found:
+            per: dict[str, int] = {}
+            for reasons in listen.reasons.values():
+                for reason in reasons:
+                    per[reason] = per.get(reason, 0) + 1
+            if listen.count or whole:
+                reasons = {Label(k): per[k] for k in _ordered(set(per))}
+                chapters.append({"chapter": Label(chapter.name), "count": listen.count,
+                                 "whole": whole, "reasons": reasons})  # fmt: skip
+        return {"count": count, "chapters": chapters}
+
+    def readable() -> dict[str, Any]:
+        entries = []
+        chapters = []
+        for chapter, listen, whole in found:
+            if whole:
+                chapters.append({"chapter": chapter.name, "whole": True})
+            segments = segments_of(project, volume, chapter.name)
+            whole_sound = None
+            for group in listen.groups:
+                sound = _sound(request, group.extract, volume)
+                region = None
+                if sound is None:
+                    if whole_sound is None:
+                        whole_sound = _sound(request, chapter.audio, volume)
+                    sound = whole_sound
+                    region = {"start": chapter.seconds(group.start),
+                              "end": chapter.seconds(group.end)}  # fmt: skip
+                first = chapter.takes[group.takes[0]]
+                ids = list(dict.fromkeys(s for i in group.takes
+                                         for s in chapter.takes[i].segments))  # fmt: skip
+                words = _words(first, segments)
+                entries.append({
+                    # where "show in the chapter" leads: the first take's own start
+                    "at": chapter.seconds(first.start_sample),
+                    "chapter": chapter.name, "takes": group.takes, "segments": ids,
+                    "reasons": group.reasons, "start": chapter.seconds(group.start),
+                    "end": chapter.seconds(group.end), "audio": sound, "region": region,
+                    "extract": region is None and sound is not None,
+                    "text": words["text"], "voice": words["voice"],
+                })  # fmt: skip
+        return {"count": count, "entries": entries, "chapters": chapters, "audit": state}
+
+    return views.volume_view(project, volume, readable, restricted, fields=FIELDS)
+
+
+def _refuse_if_restricted(project: Project, volume: str) -> None:
+    if project.is_restricted(volume):
+        raise ApiError(403, "restricted_volume")
+
+
+@route("POST", "/api/remarks")
+def post_remark(request: Request) -> Reply:
+    body = request.body
+    if not isinstance(body, dict) or set(body) != {"volume", "chapter", "segment", "text"}:
+        raise ApiError(400, "bad_body")
+    volume = body["volume"]
+    if not isinstance(volume, str) or not views.is_volume_name(volume):
+        raise ApiError(400, "bad_body")
+    project = request.project
+    _known(project, volume)
+    _refuse_if_restricted(project, volume)
+    chapter_name, segment, text = body["chapter"], body["segment"], body["text"]
+    if not all(isinstance(value, str) for value in (chapter_name, segment, text)):
+        raise ApiError(400, "bad_body")
+    chapter = _assembled(project, volume, chapter_name)
+    if not _SEGMENT.fullmatch(segment) or segment not in {t.segments[0] for t in chapter.takes}:
+        raise ApiError(404, "unknown_take")
+    if not text.strip() or len(text) > MAX_TEXT or _CONTROL.search(text):
+        raise ApiError(400, "bad_remark")
+    try:
+        remark = RemarkLog(project).add(volume, chapter.name, segment, text)
+    except ReviewError:
+        raise ApiError(400, "bad_remark") from None
+
+    def answer() -> dict[str, Any]:
+        return {"id": remark}
+
+    return Reply(201, views.volume_view(project, volume, answer, dict))
+
+
+@route("POST", "/api/volumes/<volume>/retake")
+def post_retake(request: Request) -> Reply:
+    volume = follow._volume(request, with_text=True)
+    project = request.project
+    _refuse_if_restricted(project, volume)
+    body = request.body
+    if not isinstance(body, dict) or set(body) != {"chapter", "segment"}:
+        raise ApiError(400, "bad_body")
+    name, segment = body["chapter"], body["segment"]
+    if not (isinstance(name, str) and isinstance(segment, str)):
+        raise ApiError(400, "bad_body")
+    chapter = _assembled(project, volume, name)
+    if not _SEGMENT.fullmatch(segment) or not any(segment in t.segments for t in chapter.takes):
+        raise ApiError(404, "unknown_take")
+    argument = f"{chapter.name}/{segment}"
+    if not follow.RETAKE_ARGUMENT.fullmatch(argument):  # the same rule as the job's check
+        raise ApiError(404, "unknown_take")
+    refused = follow.start_production(project, volume, ("--retake", argument))
+    if refused is not None:
+        return refused
+
+    def answer() -> dict[str, Any]:
+        return {"started": True}
+
+    return Reply(202, views.volume_view(project, volume, answer, answer, fields=FIELDS))

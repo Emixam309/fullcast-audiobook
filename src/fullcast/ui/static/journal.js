@@ -7,13 +7,19 @@
 
 // The events source: the new events of an answer of /api/events, each numbered (seq) in
 // the order they came, the oldest dropped past `keep`. A log replaced (reset) starts a new
-// epoch: the journal then starts over.
+// epoch: the journal then starts over. `earlier`: the first answer (or the first after a
+// reset) starts after the log's beginning: lines before it are not shown.
 export function mergeEvents(previous, answer, state, keep) {
   let { seq, epoch } = state;
-  if (answer.reset) epoch += 1;
+  let earlier = state.earlier ?? false;
+  if (answer.reset) {
+    epoch += 1;
+    earlier = false; // a new log is read from its beginning
+  }
+  if (seq === 0 && !answer.reset) earlier = answer.earlier === true;
   const kept = answer.reset ? [] : (previous ?? []);
   const added = (answer.events ?? []).map((event) => ({ ...event, seq: (seq += 1) }));
-  return { events: [...kept, ...added].slice(-keep), state: { seq, epoch } };
+  return { events: [...kept, ...added].slice(-keep), state: { seq, epoch, earlier } };
 }
 
 // What the journal adds: the events it has not shown (a line shown is never written again),
@@ -103,8 +109,11 @@ export function describe(event, t, format) {
 // when an event of the production's course comes for that volume.
 const TRIES = new Set(["take_kept", "take_refused", "take_failed"]);
 
-export function createFold() {
-  return { next: 1, open: new Map() };
+// `earlier`: the journal starts after the log's beginning; a stretch of a volume whose course
+// has not been seen yet may have begun before: its counts are those of the lines shown only
+// (`partial`), never presented as the stretch's total.
+export function createFold(earlier = false) {
+  return { next: 1, open: new Map(), earlier, seen: new Set() };
 }
 
 // Adds events to the folded journal: `append` the new lines (an event of the course, or a
@@ -117,13 +126,15 @@ export function foldAdd(fold, events) {
     const volume = event.volume ?? null;
     if (!TRIES.has(event.kind)) {
       fold.open.delete(volume);
+      fold.seen?.add(volume);
       append.push({ id: fold.next++, type: "event", event, volume });
       continue;
     }
     let stretch = fold.open.get(volume);
     if (!stretch) {
       stretch = { id: fold.next++, type: "tries", volume, ts: event.ts, kept: 0, below: 0,
-        failed: 0, refused: 0, reasons: {} };
+        failed: 0, refused: 0, reasons: {},
+        partial: Boolean(fold.earlier) && !(fold.seen?.has(volume)) };
       fold.open.set(volume, stretch);
       append.push(stretch);
     }
@@ -150,13 +161,18 @@ export function describeFold(stretch, t, format) {
   let head = counted(t, format, "count.takes_kept", stretch.kept);
   if (stretch.below) head += `, ${counted(t, format, "count.below_among", stretch.below)}`;
   if (stretch.failed) head += `, ${counted(t, format, "count.takes_failed", stretch.failed)}`;
-  if (!stretch.refused) return t("journal.tries.plain", { head });
-  const reasons = Object.entries(stretch.reasons)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([code, count]) => `${word(t, "refusal", code)} ${format.number(count)}`)
-    .join(", ");
-  const refused = counted(t, format, "count.tries_refused", stretch.refused);
-  return t("journal.tries.refused", { head, reasons, refused_text: refused });
+  let text;
+  if (!stretch.refused) text = t("journal.tries.plain", { head });
+  else {
+    const reasons = Object.entries(stretch.reasons)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([code, count]) => `${word(t, "refusal", code)} ${format.number(count)}`)
+      .join(", ");
+    const refused = counted(t, format, "count.tries_refused", stretch.refused);
+    text = t("journal.tries.refused", { head, reasons, refused_text: refused });
+  }
+  // begun before the first line shown: what is counted is that part only
+  return stretch.partial ? t("journal.tries.partial", { text }) : text;
 }
 
 // Whether a scrolled list shows its last line (a few pixels of slack): new lines then keep

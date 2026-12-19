@@ -325,8 +325,9 @@ def test_a_corrupt_line_is_skipped(project):
 
 
 def test_no_log_yet(project):
-    assert views.events(project) == {"events": [], "next": 0, "reset": False}
-    assert views.events(project, 0) == {"events": [], "next": 0, "reset": False}
+    assert views.events(project) == {"events": [], "next": 0, "reset": False, "earlier": False}
+    assert views.events(project, 0) == {"events": [], "next": 0, "reset": False,
+                                        "earlier": False}  # fmt: skip
 
 
 def test_a_first_call_gives_the_last_events_and_a_long_log_comes_in_parts(project, monkeypatch):
@@ -337,6 +338,7 @@ def test_a_first_call_gives_the_last_events_and_a_long_log_comes_in_parts(projec
         log.emit("tick", volume="vol01", n=n)
     tail = views.events(project)
     assert [e["fields"]["n"] for e in tail["events"]] == [7, 8, 9]
+    assert tail["earlier"] is True  # the page says that earlier lines are not shown
     assert tail["next"] == project.events_path.stat().st_size
     seen, offset = [], 0
     while True:
@@ -347,6 +349,19 @@ def test_a_first_call_gives_the_last_events_and_a_long_log_comes_in_parts(projec
         seen += [e["fields"]["n"] for e in part["events"]]
         offset = part["next"]
     assert seen == list(range(10))
+
+
+def test_a_first_call_says_whether_the_log_starts_before_what_it_gives(project, monkeypatch):
+    monkeypatch.setattr(views, "TAIL_EVENTS", 3)
+    log = EventLog(project)
+    for n in range(3):
+        log.emit("tick", volume="vol01", n=n)
+    assert views.events(project)["earlier"] is False  # the whole log
+    log.emit("tick", volume="vol01", n=3)
+    assert views.events(project)["earlier"] is True
+    monkeypatch.setattr(views, "_READ_CHUNK", 40)  # the tail read starts inside the log
+    assert views.events(project)["earlier"] is True
+    assert views.events(project, 0)["earlier"] is False  # from an offset: nothing is skipped
 
 
 def test_the_events_route(server, project):

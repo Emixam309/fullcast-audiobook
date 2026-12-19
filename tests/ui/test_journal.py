@@ -103,6 +103,26 @@ seen.fold = batches.map((batch) => {
       .map((e) => [e.id, describeFold(e, t, format)]) };
 });
 
+// a journal that starts with the log's tail: said, and the first stretch never a total
+let tail = mergeEvents([], { events: [ev("take_kept", { attempts: 1 })], next: 9, reset: false,
+  earlier: true }, { seq: 0, epoch: 0 }, 10);
+seen.earlier = tail.state.earlier;
+tail = mergeEvents(tail.events, { events: [ev("take_kept")], next: 19, reset: false,
+  earlier: false }, tail.state, 10);
+seen.earlierKept = tail.state.earlier; // only the first answer tells
+seen.earlierAfterReset = mergeEvents(tail.events, { events: [], next: 0, reset: true },
+  tail.state, 10).state.earlier;
+seen.wholeLog = mergeEvents([], { events: [ev("produce_start")], next: 9, reset: false,
+  earlier: false }, { seq: 0, epoch: 0 }, 10).state.earlier;
+const partFold = createFold(true);
+const part = foldAdd(partFold, [ev("take_kept", { attempts: 1 }), ev("take_kept"),
+  ev("take_kept", {}, { volume: "vol03" }), ev("produce_step", { step: "audit", ran: true },
+    { volume: "vol03" }), ev("take_kept", {}, { volume: "vol03" })]);
+const stretches = part.append.filter((e) => e.type === "tries");
+seen.partial = stretches.map((e) => [e.partial, describeFold(e, t, format)]);
+seen.partialWord = t("journal.tries.partial", { text: "X" });
+seen.fromStart = createFold(false).earlier;
+
 seen.bottom = isAtBottom({ scrollTop: 600, clientHeight: 400, scrollHeight: 1000 });
 seen.nearBottom = isAtBottom({ scrollTop: 598, clientHeight: 400, scrollHeight: 1000 });
 seen.reading = isAtBottom({ scrollTop: 100, clientHeight: 400, scrollHeight: 1000 });
@@ -172,3 +192,12 @@ def test_the_journal_shows_each_event_once_in_a_sentence(tmp_path, language):
     assert third["append"][1][0] != tries_id  # a new stretch after a course event
     assert third["update"] == []
     assert [kind for _, kind in fourth["append"]] == ["tries"]  # another volume's stretch
+    # the log's tail only: said once, and a stretch begun before it is never a total
+    assert seen["earlier"] is True and seen["earlierKept"] is True
+    assert seen["earlierAfterReset"] is False and seen["wholeLog"] is False
+    (vol01, partial01), (vol03_before, partial03), (vol03_after, plain03) = seen["partial"]
+    marker = seen["partialWord"].replace("X", "").strip()
+    assert vol01 is True and marker in partial01  # vol01: begun before the first line shown
+    assert vol03_before is True and marker in partial03
+    assert vol03_after is False and marker not in plain03  # after a course event: whole
+    assert seen["fromStart"] is False

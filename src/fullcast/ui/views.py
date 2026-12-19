@@ -206,7 +206,7 @@ def overview(project: Project) -> dict[str, Any]:
 DETAIL_FIELDS = (
     "control", "state_file", "steps", "working_seconds", "waiting_seconds", "run", "started_at",
     "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "finished", "book",
-    "copied", "job", "at_work", "generating",
+    "copied", "job", "at_work", "generating", "retake",
 )  # fmt: skip
 STALE_STATUS = 600.0  # seconds: a status of a command whose run cannot be told alive
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # a chapter key as lot 1 writes it (``CC``)
@@ -216,9 +216,10 @@ STATE_NONE, STATE_OK, STATE_UNREADABLE = Label("none"), Label("ok"), Label("unre
 class _FileMemo:
     """A value computed from a file, kept while the file's size and time do not change."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit: int = 512) -> None:
         self._memo: dict[str, tuple[Any, Any]] = {}
         self._lock = threading.Lock()
+        self._limit = limit  # files kept at most (all forgotten past it)
 
     def get(self, path: Path, compute: Callable[[Path], Any]) -> Any:
         try:
@@ -233,7 +234,7 @@ class _FileMemo:
                 return kept[1]
         value = compute(path) if stamp is not None else None
         with self._lock:
-            if len(self._memo) > 512:
+            if len(self._memo) > self._limit:
                 self._memo.clear()
             self._memo[key] = (stamp, value)
         return value
@@ -371,7 +372,7 @@ def volume_detail(
     """Where a volume's production stands (the Follow-up tab): its state, its steps and
     their times, its takes, the estimate, the takes kept below the threshold (a list with
     the text and the voice only for a volume read), its book, the job the page started.
-    ``job``: ``{"running", "code", "log"}`` of that job, or None."""
+    ``job``: ``{"running", "code", "log", "retake"}`` of that job, or None."""
     from fullcast.assembly import m4b
 
     status = event_log.read_status(project)
@@ -411,7 +412,8 @@ def volume_detail(
         "takes": takes,
         "estimate_seconds": estimate,
         "finished": info["ok"] is True or "m4b" in done,
-        "job": {"running": job["running"], "code": job["code"]} if job else None,
+        "job": {"running": job["running"], "code": job["code"],
+                "retake": job.get("retake") is True} if job else None,
     }, fields=DETAIL_FIELDS)  # fmt: skip
     made, copied = book.is_file(), bool(library and library.is_file())
 
@@ -562,8 +564,9 @@ def _event_view(project: Project, record: Mapping[str, Any]) -> dict[str, Any]:
 def events(project: Project, since: int | None = None) -> dict[str, Any]:
     """Events written after byte ``since`` of ``build/events.jsonl``, filtered by volume.
 
-    Returns ``{"events": [...], "next": offset, "reset": bool}``: the page asks again with
-    ``since=next``. Without ``since`` (a first call) the last ``TAIL_EVENTS`` events come.
+    Returns ``{"events": [...], "next": offset, "reset": bool, "earlier": bool}``: the page
+    asks again with ``since=next``. Without ``since`` (a first call) the last ``TAIL_EVENTS``
+    events come, and ``earlier`` says whether the log holds lines before them.
     ``reset`` is true when the log is shorter than ``since`` (it was replaced): the events
     then start over from the beginning. A line still being written is left for next time.
     """
@@ -571,7 +574,7 @@ def events(project: Project, since: int | None = None) -> dict[str, Any]:
     try:
         size = path.stat().st_size
     except FileNotFoundError:
-        return {"events": [], "next": 0, "reset": bool(since)}
+        return {"events": [], "next": 0, "reset": bool(since), "earlier": False}
     reset = False
     tail = since is None
     if since is None:
@@ -599,9 +602,11 @@ def events(project: Project, since: int | None = None) -> dict[str, Any]:
             continue
         if isinstance(record, dict):
             records.append(_event_view(project, record))
+    earlier = False
     if tail:
+        earlier = start > 0 or len(records) > TAIL_EVENTS
         records = records[-TAIL_EVENTS:]
-    return {"events": records, "next": offset, "reset": reset}
+    return {"events": records, "next": offset, "reset": reset, "earlier": earlier}
 
 
 def _read_complete(path: os.PathLike[str], start: int, size: int) -> bytes:

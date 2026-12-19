@@ -17,7 +17,7 @@ from fullcast.ui.server import static_files
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
             "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
-            "playback.js", "answers.js"}  # fmt: skip
+            "playback.js", "answers.js", "takes.js"}  # fmt: skip
 TABS = ["followup", "requests", "takes", "voices", "guard"]
 
 
@@ -213,17 +213,26 @@ def test_the_built_wheel_holds_the_page(tmp_path):
 
 
 def test_no_tab_runs_its_own_timer(static):
-    for name in ("follow.js", "guard.js", "journal.js", "sources.js", "requests.js", "player.js",
-                 "playback.js", "answers.js"):  # fmt: skip
+    for name in ("follow.js", "guard.js", "journal.js", "sources.js", "requests.js",
+                 "answers.js", "takes.js"):  # fmt: skip
         text = code_of(static[name])
         assert "setTimeout" not in text and "setInterval" not in text, name
+    # one timer outside the loop: the end of a region (a take alone), armed from the sound's
+    # position and corrected at each timeupdate, never a polling loop (test_playback.py)
+    player = code_of(static["player.js"])
+    assert player.count("setTimeout") == 2 and "globalThis.setTimeout(run, ms)" in player
+    assert "setInterval" not in player
+    playback = code_of(static["playback.js"])
+    assert playback.count("setTimeout") == 1 and "timers.setTimeout(" in playback
+    assert "setInterval" not in playback
     assert "registerSource(" in static["follow.js"] and "registerSource(" in static["guard.js"]
 
 
 def test_the_tabs_are_imported_by_the_shell_after_the_sources(static):
     app = static["app.js"]
     order = [app.index(f'import "./{name}";')
-             for name in ("sources.js", "follow.js", "requests.js", "guard.js")]  # fmt: skip
+             for name in ("sources.js", "follow.js", "requests.js", "takes.js",
+                          "guard.js")]  # fmt: skip
     assert order == sorted(order)
 
 
@@ -272,7 +281,7 @@ def test_the_book_of_a_restricted_volume_is_named_as_lot_1_names_it(static, proj
 
 
 def test_machine_text_is_never_read_as_html(static):
-    for name in ("follow.js", "guard.js", "journal.js", "requests.js", "player.js"):
+    for name in ("follow.js", "guard.js", "journal.js", "requests.js", "player.js", "takes.js"):
         assert "textContent" in static[name] or name == "journal.js"
         assert "innerHTML" not in static[name]
 
@@ -368,7 +377,7 @@ def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
 
 
 def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
-    for name in ("requests.js", "player.js"):
+    for name in ("requests.js", "player.js", "takes.js"):
         code = code_of(static[name])
         assert "href" not in code and "innerHTML" not in code, name
         assert 'createElement("a")' not in code, name
@@ -380,3 +389,57 @@ def test_the_shortcuts_are_listed_on_the_page(static):
     for key in ("player.keys.space", "player.keys.arrows", "player.keys.digits",
                 "player.keys.typing"):  # fmt: skip
         assert key in strings
+
+
+# -- the Takes tab ------------------------------------------------------------------------
+
+
+def test_a_take_is_played_as_a_region_of_the_one_chapter_player(static):
+    takes = code_of(static["takes.js"])
+    assert takes.count("createPlayer(") == 2  # the chapter's, and one per place to listen to
+    assert "page.player.playRegion(take.start, take.end)" in takes
+    assert "page.player.playFrom(take.start)" in takes
+    # the take playing: found by its start (playback.indexAt), two cells changed, no rebuild
+    follow = takes.split("function follow()", 1)[1].split("\n}\n", 1)[0]
+    assert "indexAt(" in follow and "replaceChildren" not in follow
+    assert "mayFollow(" in follow  # never against the owner scrolling by hand
+    assert 'addEventListener("timeupdate", follow)' in takes
+
+
+def test_the_takes_tab_fetches_only_while_shown_and_a_chapter_once_per_version(static):
+    takes = code_of(static["takes.js"])
+    source = takes.split('registerSource("takes"', 1)[1].split("});", 1)[0]
+    assert 'shownTab() !== "takes"' in source
+    assert "chapter.version !== listed?.version" in takes
+
+
+def test_a_retake_is_confirmed_on_the_page_and_says_what_it_costs(static):
+    takes = code_of(static["takes.js"])
+    assert "api.post(`/api/volumes/${data.volume}/retake`" in takes
+    assert 'openTab("followup"' in takes
+    strings = string_table(static)
+    for language in ("en", "fr"):
+        for case in ("guarded", "unguarded", "unknown"):
+            cost = strings[language][f"takes.retake.cost.{case}"]
+            assert "GPU" in cost or "graphique" in cost, language
+        # what the guard does, said as it stands (fix round 1): never "pauses for nothing"
+        assert "pauses for nothing" not in " ".join(strings["en"].values())
+    assert 'api.get("/api/gpu")' in takes  # the guard's state, read when the owner asks
+    assert "review/remarks.jsonl" in strings["en"]["takes.remark.hint"]
+    assert "fullcast remarks list" in strings["en"]["takes.remark.hint"]
+
+
+def test_the_follow_up_sends_the_takes_below_the_threshold_to_the_takes_tab(static):
+    follow = code_of(static["follow.js"])
+    assert 'openTab("takes", { volume: block.name, list: "to-listen" })' in follow
+    assert "belowList" not in follow and "line-more" not in follow  # listed once, in Takes
+    assert "journalEarlier" in follow and "eventsLog?.earlier" in follow
+
+
+def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(static):
+    follow = code_of(static["follow.js"])
+    assert '"follow.fact.below"' not in follow  # the count is said above its button only
+    assert "data.job?.retake === true" in follow and 't("follow.last_run.retake")' in follow
+    strings = string_table(static)["en"]
+    for key in ("follow.fact.tries", "follow.fact.working", "follow.fact.waiting"):
+        assert strings[key].endswith("last run"), key

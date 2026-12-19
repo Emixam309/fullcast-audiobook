@@ -51,7 +51,9 @@ class RemarkLog:
         except FileNotFoundError:
             return []
         records = []
-        for line in raw.decode("utf-8", errors="replace").splitlines():
+        # lines end with \n only: U+2028, U+2029 or U+0085 inside a text (written as they are,
+        # ensure_ascii=False) are no line end, as str.splitlines would take them
+        for line in raw.decode("utf-8", errors="replace").split("\n"):
             try:
                 record = json.loads(line)
             except ValueError:
@@ -100,6 +102,11 @@ class RemarkLog:
                 self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
             )
         return remark_id
+
+    def records(self) -> list[dict[str, Any]]:
+        """Every readable remark, oldest first, each with ``done`` (marked done by the AI)."""
+        done = self._done()
+        return [{**r, "done": r["id"] in done} for r in self._records()]
 
     def pending(self) -> list[dict[str, Any]]:
         """The remarks not marked done, oldest first."""

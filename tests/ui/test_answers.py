@@ -119,3 +119,49 @@ def test_the_pages_answers_are_what_the_store_takes(tmp_path, project):
     skipped = {"items": {**seen["listenPayload"]["items"], "line-2": seen["skippedPayload"]}}
     assert check_answer(listen, skipped, complete=True)[1] == []
     assert check_answer(choice, {"items": {"term-1": seen["otherEmptyPayload"]}}, True)[1]
+
+
+PROTO_DRIVER = r"""
+import { readFileSync } from "node:fs";
+import { entriesFrom, payloadOf, problemOf, choose, withEntry, markDefect } from "./answers.mjs";
+
+const { items, draft } = JSON.parse(readFileSync("items.json", "utf-8"));
+const seen = {};
+let entries = entriesFrom(items, JSON.parse(draft));
+seen.fromDraft = items.map((item) => entries[item.id]?.chosen ?? null);
+for (const item of items) {
+  entries = withEntry(entries, item.id, choose(item, entries[item.id], item.options[1].id, true));
+}
+seen.problems = items.map((item) => problemOf(item, entries[item.id]));
+seen.payload = JSON.stringify(payloadOf(items, entries));
+seen.prototypeUntouched = Object.getPrototypeOf({}) === Object.prototype && !("keep" in {});
+const marked = markDefect({ defects: {} }, "__proto__", "noise", true);
+seen.defect = Object.keys(marked.defects);
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's answer model")
+def test_an_item_named_like_an_objects_own_keys_is_answered_like_any_other(tmp_path, project):
+    """The store takes "__proto__" or "constructor" as item ids: the page keeps them as
+    items, never as an object's prototype or method."""
+    spec = choice_spec()
+    first = spec["items"][0]
+    spec["items"] = [{**first, "id": "__proto__"}, {**first, "id": "constructor"}]
+    store = RequestStore(project)
+    request = store.load(store.create(spec))
+    items = store.page_view(request.id)["items"]
+    draft = '{"items": {"__proto__": {"chosen": ["keep"]}, "constructor": {"chosen": ["keep"]}}}'
+    (tmp_path / "items.json").write_text(json.dumps({"items": items, "draft": draft}), "utf-8")
+    (tmp_path / "answers.mjs").write_bytes(static_files()["answers.js"])
+    (tmp_path / "driver.mjs").write_text(PROTO_DRIVER, encoding="utf-8")
+    result = subprocess.run(["node", "driver.mjs"], cwd=tmp_path, capture_output=True,
+                            text=True, encoding="utf-8", timeout=60)  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout)
+    assert seen["fromDraft"] == [["keep"], ["keep"]]
+    assert seen["problems"] == [None, None]
+    assert seen["prototypeUntouched"] is True and seen["defect"] == ["__proto__"]
+    payload = json.loads(seen["payload"])
+    assert set(payload["items"]) == {"__proto__", "constructor"}
+    assert check_answer(request, payload, complete=True)[1] == []

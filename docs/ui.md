@@ -34,9 +34,8 @@ block: its state as the production reports it (at work, waiting for the GPU, pau
 by the guard, stopped, finished), the step it is on, the takes made out of those to make in
 this generation and in the volume's whole plan, the tries per take, its working and waiting
 time, an estimate of the time left at the pace of the generation so far (once ten takes are
-made), and the takes kept below the threshold: their number, and for a volume you have read
-their chapter, line and voice. A finished volume shows its steps with their times and where
-its book is.
+made), and the number of takes kept below the threshold, with a button that opens them in the
+Takes tab. A finished volume shows its steps with their times and where its book is.
 
 Each block offers only the actions that apply to the state the production reports:
 
@@ -53,12 +52,14 @@ Each block offers only the actions that apply to the state the production report
   volume runs is refused, with the volume lock's message when that lock is what refuses it. A
   pause or a stop left in the control file by a run that ended is cleared first.
 - While a generation runs, its progress; once finished, the volume's totals and where its book
-  is. The takes kept below the threshold are folded under a line that says how many.
+  is.
 - Another volume of the work can be started from the section under the blocks.
 - **The journal** tells the course of each production (steps, the GPU taken and released,
   pauses and why, errors, the end), the tries of the takes folded into one line per stretch
   ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest
-  last; it keeps your place unless you are at its bottom.
+  last; it keeps your place unless you are at its bottom. The page reads only the end of a long
+  log: it then says that earlier lines are not shown, and a stretch of tries that began before
+  the first line shown says that its counts are of the lines shown only.
 
 For a volume past `read_up_to`, the block holds numbers and fixed words only; you may still
 start, pause and stop it.
@@ -92,6 +93,42 @@ variant 1 to 9 of the item you are in.
 A request about a volume past `read_up_to` is only counted, unless the AI marked it
 `anonymous`; so is a request of no volume while `read_up_to` is set.
 
+## Takes
+
+A volume and one of its chapters, chosen at the top (a chapter not assembled yet, or whose
+audio and timeline do not match, says so).
+
+- **To listen to:** the places the tool says deserve an ear, in one list: the extracts written
+  at assembly (`build/relisten/`, [formats](formats.md) section 10: a speech tag cut from its
+  line, a take kept under the threshold, a take changed since the last listening), the takes
+  kept under the threshold, and the speech tags spoken alone (the audit's `to_listen`,
+  section 11, and each take's own verdict). Each take appears once, with why, and plays in
+  context: the extract written at assembly when there is one, otherwise the chapter from the
+  end of the take before it to the start of the take after it, with one more second on both
+  sides, as the extracts are cut. The first five are shown, each with its player; the others
+  are added below them only when you ask ("Show the N others", then "Fold the N others"), and
+  the first five keep playing meanwhile. When an extract is written again (a retake), the list
+  says so above its places. "Show in the chapter" selects the take below; the time given is
+  that take's own start. Nothing marks a place as heard: the tool keeps no such record.
+- **The chapter:** one player for the assembled chapter (`build/chapters/<vol>/<CC>.wav`,
+  fetched in parts as you seek) and one cell per take in reading order; a wider gap marks a
+  long silence before a take. The take playing is highlighted and kept in view, except while
+  you scroll the cells yourself. A click on a cell plays that take alone and shows it: its
+  text, voice, emotion, verdict in words, tries, the remarks left on it; "Play the chapter
+  from here" plays on from its start. The arrows move from take to take. When the chapter is
+  assembled again (after a retake), the page says so and the player loads the new file.
+- **A remark** is appended to `review/remarks.jsonl` (section 14) with the volume, the chapter
+  and the segment the take starts with; the AI reads it with `fullcast remarks list`.
+- **Make it again now** asks you to confirm on the page, then runs `fullcast produce <vol>
+  --retake <CC>/<segment>` as the Follow-up tab starts a production (one per volume): it takes
+  the GPU, makes the take again with other seeds, and assembles the chapter again; it pauses
+  while another program uses the card only if the GPU guard is on (the confirmation says
+  which). The take you hear is replaced only if the new one is kept. Follow it in the
+  Follow-up tab, whose figures are then those of that run.
+
+For a volume past `read_up_to`, the tab shows its chapters as counts only (takes, length, takes
+to listen to): no text, no voice, no sound; remarks and retakes are refused there.
+
 ## Guard
 
 The machine's GPU guard (see [produce](produce.md)): its switch for every work of this user
@@ -120,7 +157,12 @@ computer.
   request sent by a page of another site is refused.
 - The server plays only the sound files it listed itself, under random names that say nothing
   of the file. An address of a sound carries its own key, derived from the session's key but
-  good for listening only.
+  good for listening only. It names the file as it was listed: a file written again since (a
+  chapter assembled again) gets a new address, and the old one is no longer served. A part of
+  a sound is read whole and the file let go before it is sent; a whole sound is sent in such
+  parts, each read through its own short opening, so that the page playing a chapter never
+  keeps fullcast from assembling it again. If the file changes while it is being sent, the
+  server ends the connection rather than send the rest of another file.
 - For a volume past `read_up_to` in `project.toml`, the page shows counts and fixed words
   (states, step names, refusal codes), never text or a name, and plays no sound (the same
   rule as `fullcast status`).

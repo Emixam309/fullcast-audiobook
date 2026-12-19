@@ -10,7 +10,7 @@ string comes back.
 import json
 
 import pytest
-from ui_client import call
+from ui_client import call, post_json
 
 LONG = "Zq" * 50_000  # a very long string, never a word the code owns
 
@@ -230,3 +230,195 @@ def test_an_odd_value_in_a_request_file_never_breaks_a_route(server, project, ta
             answer = call(server, path, method, body=b'{"items": {}}',
                           headers={"Content-Type": "application/json"})  # fmt: skip
             assert answer.status < 500, (shape, method, answer.body[:200])
+
+
+# -- the files the Takes tab reads ------------------------------------------------------------
+
+TAKES_CASES = (
+    [("timeline", field) for field in ("whole", "format", "volume", "chapter", "rate", "audio",
+                                       "audio_size", "audio_mtime_ns", "takes")]
+    + [("timeline_take", field) for field in ("whole", "key", "mark", "segment_ids",
+                                              "segment_id", "start_sample", "end_sample",
+                                              "start", "end", "pause")]
+    + [("relisten", field) for field in ("whole", "whole_chapter", "extracts")]
+    + [("extract", field) for field in ("whole", "file", "kinds", "segment_ids", "start", "end")]
+    + [("audit", field) for field in ("whole", "to_listen")]
+    + [("audit_entry", field) for field in ("whole", "chapter", "key", "reason")]
+    + [("record", field) for field in ("whole", "verdict", "score", "reasons", "reason",
+                                       "attempts")]
+    + [("annotation", field) for field in ("whole", "segments")]
+    + [("segment", field) for field in ("id", "text", "voice", "family", "nuance")]
+)  # fmt: skip
+TAKES_SECRETS = (*SECRETS, "Zq")  # every word of the test's story is marked Zq
+
+
+@pytest.fixture
+def takes_work(tmp_path):
+    from takes_builder import BELOW, TAG_ALONE, assembled, work, write_audit
+    from ui_client import TOKEN
+
+    from fullcast.ui.server import make_server
+
+    project = work(tmp_path)
+    for volume in ("vol01", "vol03"):
+        plan = assembled(project, volume=volume, verdicts={"0003": BELOW, "0006": TAG_ALONE})
+        write_audit(project, volume, [{"chapter": "01", "key": plan.takes[5].key,
+                                       "voice": "Brann", "reason": "tag_alone",
+                                       "segment_ids": ["0006"]}])  # fmt: skip
+    running = make_server(project, port=0, token=TOKEN).start()
+    try:
+        yield project, running
+    finally:
+        running.stop()
+
+
+def _takes_files(project, volume):
+    from takes_builder import record_path, timeline_file
+
+    timeline = timeline_file(project, volume)
+    keys = [t["key"] for t in json.loads(timeline.read_text("utf-8"))["takes"]]
+    return {
+        "timeline": timeline,
+        "relisten": project.root / "build" / "relisten" / volume / "01" / "relisten.json",
+        "audit": project.root / "build" / "audit" / f"{volume}.json",
+        "record": record_path(project, keys[2]),
+        "annotation": project.annotations_dir / volume / "01.json",
+    }
+
+
+def plant_take_file(files, target, field, odd):
+    """One field of one of the files given ``odd``; the timeline keeps naming its audio."""
+    owner = {"timeline_take": "timeline", "extract": "relisten", "audit_entry": "audit",
+             "segment": "annotation"}  # fmt: skip
+    path = files[owner.get(target, target)]
+    data = json.loads(path.read_text("utf-8"))
+    if field == "whole" and target in ("timeline", "relisten", "audit", "record", "annotation"):
+        data = odd
+    elif target == "timeline_take":
+        take = data["takes"][1]
+        if field == "whole":
+            data["takes"][1] = odd
+        elif field == "segment_id":
+            take["segment_ids"] = [odd]
+        else:
+            take[field] = odd
+    elif target == "extract":
+        if field == "whole":
+            data["extracts"][0] = odd
+        else:
+            data["extracts"][0][field] = odd
+    elif target == "audit_entry":
+        if field == "whole":
+            data["to_listen"][0] = odd
+        else:
+            data["to_listen"][0][field] = odd
+    elif target == "record" and field in ("score", "reasons"):
+        data["verdict"][field] = odd
+    elif target == "record" and field == "reason":
+        data["verdict"]["reasons"] = [[odd, 1.0]]
+    elif target == "segment":
+        data["segments"][2][field] = odd
+    else:
+        data[field] = odd
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("volume", ["vol01", "vol03"])
+@pytest.mark.parametrize("target, field", TAKES_CASES)
+def test_an_odd_value_in_a_file_of_the_takes_tab_never_breaks_a_route(takes_work, target, field,
+                                                                     volume):  # fmt: skip
+    project, server = takes_work
+    files = _takes_files(project, volume)
+    good = {name: path.read_bytes() for name, path in files.items()}
+    routes = (f"/api/volumes/{volume}/chapters", f"/api/volumes/{volume}/chapters/01",
+              f"/api/volumes/{volume}/to-listen")  # fmt: skip
+    for shape, odd in ODD.items():
+        for name, path in files.items():
+            path.write_bytes(good[name])
+        plant_take_file(files, target, field, odd)
+        for path in routes:
+            answer = call(server, path)
+            assert answer.status == 200, (shape, path, answer.body[:200])
+            data = json.loads(answer.body.decode("utf-8"), parse_constant=refuse)
+            assert data["restricted"] is (volume == "vol03")
+            if volume == "vol03":
+                text = answer.body.decode("utf-8")
+                for secret in TAKES_SECRETS:
+                    assert secret not in text, (shape, path, secret[:20])
+        remark = post_json(server, "/api/remarks", {"volume": volume, "chapter": "01",
+                                                    "segment": "0003", "text": "x"})  # fmt: skip
+        assert remark.status < 500, (shape, remark.body[:200])
+
+
+def _timeline_with(project, change):
+    from takes_builder import read_timeline, rewrite_timeline
+
+    data = read_timeline(project)
+    change(data["takes"])
+    rewrite_timeline(project, data)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "start after end",
+        "negative",
+        "past the file's end",
+        "overlapping",
+        "a float sample",
+        "no takes",
+    ],
+)
+def test_a_timeline_that_does_not_hold_together_is_unreadable_never_half_shown(takes_work, case):
+    project, server = takes_work
+
+    def change(takes):
+        if case == "start after end":
+            start, end = takes[1]["start_sample"], takes[1]["end_sample"]
+            takes[1]["start_sample"], takes[1]["end_sample"] = end, start
+        elif case == "negative":
+            takes[0]["start_sample"] = -100
+        elif case == "past the file's end":
+            takes[-1]["end_sample"] += 10_000_000
+        elif case == "overlapping":
+            takes[2]["start_sample"] = takes[1]["start_sample"]
+        elif case == "a float sample":
+            takes[1]["end_sample"] = float(takes[1]["end_sample"]) + 0.5
+        else:
+            takes.clear()
+
+    _timeline_with(project, change)
+    data = call(server, "/api/volumes/vol01/chapters/01").json()
+    assert data["state"] == "unreadable" and data["takes"] == [] and data["audio"] is None
+    listed = call(server, "/api/volumes/vol01/chapters").json()["chapters"][0]
+    assert listed["state"] == "unreadable"
+    assert call(server, "/api/volumes/vol01/to-listen").json()["entries"] == []
+    refused = post_json(server, "/api/volumes/vol01/retake", {"chapter": "01", "segment": "0003"})
+    assert (refused.status, refused.json()) == (409, {"error": "not_assembled"})
+
+
+def test_a_chapter_of_5000_takes_is_read_whole_and_quickly(tmp_path):
+    import time
+
+    from takes_builder import many_takes, work
+    from ui_client import TOKEN
+
+    from fullcast.ui.server import make_server
+
+    project = work(tmp_path)
+    many_takes(project, 5000)
+    with make_server(project, port=0, token=TOKEN) as server:  # serves from a thread
+        started = time.monotonic()
+        answer = call(server, "/api/volumes/vol01/chapters/01")
+        first = time.monotonic() - started
+        assert answer.status == 200
+        data = answer.json()
+        assert data["state"] == "assembled" and len(data["takes"]) == 5000
+        assert data["takes"][4999]["text"] == "Zq line 5000."
+        assert data["takes"][0]["listen"] == ["below_threshold"]  # every 100th, below
+        listen = call(server, "/api/volumes/vol01/to-listen").json()
+        assert listen["count"] == 50
+        started = time.monotonic()
+        assert call(server, "/api/volumes/vol01/chapters").status == 200
+        again = time.monotonic() - started
+        assert first < 15 and again < 5, (first, again)

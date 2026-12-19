@@ -231,7 +231,7 @@ def walk(server, rid, volumes=("vol01", "vol03")):
     server_module.load_routes()
     seen = []
     for method, pattern in ROUTER.patterns():
-        params = {"volume": volumes, "request_id": [rid]}
+        params = {"volume": volumes, "request_id": [rid], "chapter": ["01"]}
         paths = [pattern]
         for name, values in params.items():
             paths = [p.replace(f"<{name}>", v) for p in paths for v in values]
@@ -240,7 +240,7 @@ def walk(server, rid, volumes=("vol01", "vol03")):
             if method == "GET":
                 seen.append(call(server, path))
                 seen.append(call(server, path + "?live=1&since=0"))
-            elif "/produce" in path:  # never start a production: a refused body only
+            elif "/produce" in path or "/retake" in path:  # never start a production
                 seen.append(post_json(server, path, ALL_ROUTES_BODY))
             else:
                 body = json.dumps(ALL_ROUTES_BODY).encode()
@@ -429,7 +429,8 @@ def test_a_transition_and_an_unknown_kind_are_not_displayable(server, project):
 def test_an_unreadable_request_is_shown_as_not_displayable(server, project):
     rid = make(project, choice_spec())
     path = project.root / "review" / "requests" / rid / "request.json"
-    path.write_text("{not json", "utf-8")
+    data = json.loads(path.read_text("utf-8"))
+    path.write_text(json.dumps({**data, "kind": 3}), "utf-8")  # of a volume read, not fitting
     assert one(server, rid) == {"id": rid, "state": "unreadable", "displayable": False,
                                 "answerable": False}  # fmt: skip
     data = listing(server)
@@ -437,6 +438,57 @@ def test_an_unreadable_request_is_shown_as_not_displayable(server, project):
                              "answerable": False}]  # fmt: skip
     answer = put_json(server, f"/api/requests/{rid}/draft", {"items": {}})
     assert (answer.status, answer.json()) == (409, {"error": "not_answerable"})
+
+
+@pytest.mark.parametrize("change", ["not json", "anonymous yes", "volume list", "no volume"])
+def test_an_unreadable_request_that_may_be_past_the_boundary_is_hidden(server, project, change):
+    """Its volume past the boundary, or not known (the file cannot be read): counted with the
+    hidden ones, and by its id it is unknown, like any hidden request (fail closed)."""
+    rid = make(project, choice_spec(volume="vol03"))
+    path = project.root / "review" / "requests" / rid / "request.json"
+    data = json.loads(path.read_text("utf-8"))
+    if change == "not json":
+        path.write_text("{not json", "utf-8")
+    elif change == "anonymous yes":
+        path.write_text(json.dumps({**data, "anonymous": "yes"}), "utf-8")
+    elif change == "volume list":
+        path.write_text(json.dumps({**data, "volume": ["vol01"]}), "utf-8")
+    else:
+        del data["volume"]
+        path.write_text(json.dumps({**data, "kind": 3}), "utf-8")
+    listed = listing(server)
+    assert listed["done"] == [] and listed["open"] == []
+    assert listed["hidden"]["count"] == 1
+    for method, path_ in (("GET", f"/api/requests/{rid}"), ("PUT", f"/api/requests/{rid}/draft"),
+                          ("POST", f"/api/requests/{rid}/submit")):  # fmt: skip
+        body = None if method == "GET" else b'{"items": {}}'
+        answer = call(server, path_, method, body=body,
+                      headers={"Content-Type": "application/json"})  # fmt: skip
+        assert (answer.status, answer.json()) == (404, {"error": "unknown_request"}), method
+
+
+def test_a_request_changed_between_two_reads_never_escapes_as_an_error(server, project,
+                                                                      monkeypatch):  # fmt: skip
+    """The view is built from one read of the request: a file replaced meanwhile (an item
+    added) gives the request as read, never a 500."""
+    rid = make(project, choice_spec())
+    store_class = requests_api.RequestStore
+    original = store_class.load
+    path = project.root / "review" / "requests" / rid / "request.json"
+    data = json.loads(path.read_text("utf-8"))
+    calls = []
+
+    def load_then_change(self, request_id):
+        found = original(self, request_id)
+        if not calls:
+            calls.append(1)
+            item = {**data["items"][0], "id": "term-2"}
+            path.write_text(json.dumps({**data, "items": [*data["items"], item]}), "utf-8")
+        return found
+
+    monkeypatch.setattr(store_class, "load", load_then_change)
+    answer = call(server, f"/api/requests/{rid}")
+    assert answer.status == 200, answer.body[:200]
 
 
 def test_the_routes_keep_the_servers_checks(server, project):

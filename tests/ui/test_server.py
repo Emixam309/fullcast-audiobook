@@ -574,3 +574,68 @@ def test_a_range_with_thousands_of_digits_is_ignored(server, project):
         answer = call(server, url, token=None, headers={"Range": header})
         assert (answer.status, answer.body) == (200, data), header[:12]
     assert not project.private_dir.exists() or not any(project.private_dir.iterdir())
+
+
+def test_a_sound_rewritten_is_served_at_a_new_address_only(server, project):
+    path, data = write_sound(project)
+    old_url = server.app.media_url(path, volume="vol01")
+    assert call(server, old_url, token=None).body == data
+    path.write_bytes(b"N" * 1500)
+    gone = call(server, old_url, token=None, headers={"Range": "bytes=0-9"})
+    assert (gone.status, gone.json()) == (404, {"error": "not_found"})  # never the new bytes
+    new_url = server.app.media_url(path, volume="vol01")
+    assert new_url != old_url
+    assert call(server, new_url, token=None).body == b"N" * 1500
+    key = ("test", "kept")
+    kept = server.app.kept_media_url(key, path, volume="vol01")
+    path.write_bytes(b"M" * 1600)
+    assert server.app.kept_media_url(key, path, volume="vol01") != kept
+
+
+def test_a_part_asked_to_the_end_is_answered_in_pieces(server, project, monkeypatch):
+    from fullcast.ui import files
+
+    monkeypatch.setattr(files, "MAX_PART", 100)
+    path, data = write_sound(project)
+    url = server.app.media_url(path, volume="vol01")
+    answer = call(server, url, token=None, headers={"Range": "bytes=50-"})
+    assert answer.status == 206 and answer.body == data[50:150]
+    assert answer.header("Content-Range") == "bytes 50-149/1000"
+    assert call(server, url, token=None).body == data  # no Range: the whole file
+
+
+def test_a_whole_sound_is_sent_in_pieces_each_read_with_the_file_closed(server, project,
+                                                                      monkeypatch):  # fmt: skip
+    """Without Range (or with one the server does not take), the whole file is sent, read in
+    bounded pieces through short opens: never held open while a slow client reads, never
+    whole in memory."""
+    from fullcast.ui import files
+
+    monkeypatch.setattr(files, "MAX_PART", 100)
+    opened = []
+    original = files._open_checked
+    monkeypatch.setattr(files, "_open_checked", lambda *a: opened.append(1) or original(*a))
+    path, data = write_sound(project)
+    url = server.app.media_url(path, volume="vol01")
+    for headers in ({}, {"Range": "bytes=0-1,5-9"}):
+        opened.clear()
+        answer = call(server, url, token=None, headers=headers)
+        assert answer.status == 200 and answer.body == data
+        assert answer.header("Content-Length") == "1000"
+        assert len(opened) == 10  # one short open per piece
+
+
+def test_a_head_with_a_range_reads_nothing(server, project, monkeypatch):
+    from fullcast.ui import files
+
+    reads = []
+    original = files._read_at
+    monkeypatch.setattr(files, "_read_at", lambda *a: reads.append(1) or original(*a))
+    path, _ = write_sound(project)
+    url = server.app.media_url(path, volume="vol01")
+    answer = call(server, url, "HEAD", token=None, headers={"Range": "bytes=10-"})
+    assert answer.status == 206 and answer.body == b""
+    assert answer.header("Content-Range") == "bytes 10-999/1000"
+    assert answer.header("Content-Length") == "990"
+    assert call(server, url, "HEAD", token=None).header("Content-Length") == "1000"
+    assert reads == []
