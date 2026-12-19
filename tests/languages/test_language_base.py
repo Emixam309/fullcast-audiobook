@@ -219,6 +219,29 @@ def test_prepare_base_rules(code, text, expected):
     assert get_language(code).prepare(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("code", "text", "expected"),
+    [
+        # a speech tag ending on a semicolon or a colon was sent as "said she;." to the engine
+        ("fr", "dit-elle ;", "dit-elle."),
+        ("fr", "dit le garde :", "dit le garde."),
+        ("en", "she said;", "she said."),
+        ("en", "she said:", "she said."),
+        ("en", "she said, ;", "she said."),
+        ("de", "sagte sie:", "sagte sie."),
+        ("ar", "قالت؛", "قالت."),
+        ("zh", "他说：", "他说。"),
+        ("zh", "他说；", "他说。"),
+        ("ja", "と言った、", "と言った。"),
+        # a mark that ends a sentence in the language stays as it is (a Greek question)
+        ("el", "Πού πας;", "Πού πας;"),
+    ],
+)
+def test_a_line_ending_on_a_pause_mark_ends_on_a_full_stop_alone(code, text, expected):
+    prepared = get_language(code).prepare(text)
+    assert prepared == expected
+
+
 @pytest.mark.parametrize("code", ["en", "de", "es", "ru"])
 def test_french_only_rules_do_not_apply_elsewhere(code):
     lang = get_language(code)

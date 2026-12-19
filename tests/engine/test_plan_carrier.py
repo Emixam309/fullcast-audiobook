@@ -182,3 +182,17 @@ def test_the_tag_is_found_again_behind_its_carrier(code, tag, comma):
     language = get_language(code)
     original = with_carrier('"words of the line"', tag, language, comma)
     assert tag_of(original, language).lstrip(", ") == tag.lstrip(", ")
+
+
+@pytest.mark.parametrize("mark", [";", ":", ","])
+def test_a_tag_ending_on_a_pause_mark_is_sent_with_a_full_stop_alone(tmp_path, mark):
+    # "said Ilse;." was sent to the engine: the stop was added after the book's mark
+    project = english_work(tmp_path)
+    plan = plan_of(
+        project,
+        quote("0001", 1, '"The gate froze again this morning," '),
+        tag("0002", 1, f"said Ilse{mark}"),
+    )
+    take = plan.takes[1]
+    assert take.tag_text == "said Ilse."
+    assert take.text.endswith(", said Ilse.")
