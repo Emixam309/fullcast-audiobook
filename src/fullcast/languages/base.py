@@ -84,7 +84,9 @@ _LEADING_DASH = re.compile(r"^\s*(?:[—―]+|-{2,})\s*|^\s*[–-]\s+")
 _INCISE_OPEN = re.compile(r"(\S?)\s+—(?=[\w¿¡])")
 _INCISE_CLOSE = re.compile(r"(?<=\w)—(?:(?=\s*[.,;:!?…]|\s*$)|\s+(?=[\w¿¡]))")
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"\s+([,.;:!?…،؟؛।॥၊။។៕])")
-_TRAILING_COMMA = re.compile(r"[,،，、]\s*$")
+# Marks of a pause, never of an end, that a line may end on: commas, semicolons and colons of
+# every script. Ending a line, the stop replaces them: "said she;" was sent "said she;.".
+_PAUSE_MARKS = ",;:،؛，、；："
 _LEADING_PUNCTUATION = re.compile(r"^[\s,;:.،，、。：；]+")
 _SPACES = re.compile(r"\s+")
 
@@ -331,8 +333,9 @@ class Language:
         Words said otherwise than written are spelled out first (``spoken_form``). Quotes become
         straight quotes attached to the quoted text (the model marks a short pause before a
         quotation); a leading dialogue dash, decorations and dangling punctuation at the
-        start are removed; spaces before punctuation are removed; a trailing comma (a line cut
-        before its speech tag) becomes a full stop, and a full stop of the script is added when
+        start are removed; spaces before punctuation are removed; a trailing comma, semicolon
+        or colon (a line cut before its speech tag, a tag going on in the book) becomes a full
+        stop, never followed by one, and a full stop of the script is added when
         the line has no final punctuation (otherwise the end is rushed or cut).
 
         Returns an empty string when nothing sayable is left (for example a line made only of an
@@ -351,13 +354,23 @@ class Language:
         t = _TILDES.sub("", t)
         t = _SPACE_BEFORE_PUNCTUATION.sub(r"\1", t)
         t = self._after_spacing(t)
-        t = _TRAILING_COMMA.sub(self.full_stop, t.strip())
+        t = self._without_final_pause(t.strip())
         t = _LEADING_PUNCTUATION.sub("", t)
         t = self._after_leading(t)
         if t and self._needs_final_stop(t):
             t += self.full_stop
         t = _SPACES.sub(" ", t).strip()
         return t if self.tokens(t) else ""
+
+    def _without_final_pause(self, text: str) -> str:
+        """``text`` ending on a full stop instead of the pause marks it ended on (a comma,
+        semicolon or colon of any script, several in a row too), spaces between them
+        included; a mark that ends a sentence in the language (a Greek question) is kept."""
+        marks = "".join(m for m in _PAUSE_MARKS if m not in self.extra_sentence_ends)
+        body = text.rstrip(marks + " \u00a0\u202f")
+        if body == text.rstrip() or not body:
+            return text
+        return body + self.full_stop
 
     def _needs_final_stop(self, text: str) -> bool:
         """Whether the line lacks a final stop; closing quotes and brackets after it are skipped."""
