@@ -77,6 +77,26 @@ it, and never stop, remove or change a container it did not start.
 
 ## 3. Where the work lives
 
-Every `fullcast` command takes the work folder with `--project <folder>`, or finds it by
+Use a positional folder for `fullcast new`. Commands on an existing work take
+`--project <folder>`, or find the work by
 searching upwards from the current folder. Pass `--project` when in doubt, and give the work
 folder to every agent you launch.
+
+## 4. Optional local page
+
+When the owner uses the [local page](ui.md), tell each reviewer that it is in use and
+give them the work folder. The owner can run `fullcast ui` from there in another terminal.
+Keep its address out of chat and reports. Without the page, ask in chat and use the same
+decision rules. Never change the machine guard on the owner's behalf.
+
+1. Check `fullcast request list --json` before making a request. Reuse an existing one
+   for the same decision. Write UTF-8 JSON according to [formats](formats.md), section 13,
+   with the volume, a title and stable item ids. Never expose story details past
+   `read_up_to`. Only mark material anonymous after checking all text and audio.
+2. Run `fullcast request new <file.json>` and keep its id. Tell the owner where to look.
+   Wait for their word or use `fullcast request wait <id> --timeout 60`. Exit 3 means the
+   wait expired. Exit 1 can mean the request closed unanswered. Neither grants consent.
+3. Read `fullcast request show <id> --json`. Use only the submitted answer. Match items
+   by id, apply explicit choices once and leave skips unresolved. Record what you applied
+   before `fullcast request close <id>`. The page itself writes voice approvals.
+4. Pass pending `fullcast remarks list` entries to `listening-feedback` for triage.

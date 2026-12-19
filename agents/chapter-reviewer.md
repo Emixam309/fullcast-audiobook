@@ -90,6 +90,13 @@ The full rules are section 2 of the guide.
    the rows only, not that each `before` still matches. If any row is `accepted`, do not run
    it (it would apply them, which is the volume reviewer's job): check the tabs yourself.
 
+## Term questions
+
+For a readable volume, leave unresolved terms in your notes with the row ids, relevant
+facts and alternatives. The volume reviewer groups them into one `choice` request for the
+volume when the page is in use. Never submit a separate request or ask in chat. Past the
+boundary keep the details private as above.
+
 ## Final message
 
 Short: rows proposed by field, notes by heading, the three most important findings, the

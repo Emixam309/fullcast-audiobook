@@ -75,9 +75,15 @@ Claude Code session goes from the EPUB to the m4b through its skills, in this or
 5. `listening-feedback`: what you heard, turned into fixes.
 
 Before its first command each skill makes the checks of [setup](docs/setup.md) it needs (the
-`fullcast` command, and for the skills that make sound, Docker and the engine image): that
-page holds those checks only. The commands
-themselves are in [produce](docs/produce.md) and the pages it links.
+`fullcast` command, and for the skills that make sound, Docker and the engine image).
+That page covers the checks and the optional review workflow. For production commands,
+see [produce](docs/produce.md) and the pages it links.
+
+## Local page
+
+From a work folder, run `fullcast ui` to follow production, compare recordings, approve
+voices and leave remarks on takes. The [local page](docs/ui.md) also collects your answers
+to the plugin's questions. Keep its address private. The command line works on its own.
 
 ## Limits
 

@@ -444,6 +444,13 @@ def test_the_follow_up_sends_the_takes_below_the_threshold_to_the_takes_tab(stat
     assert "journalEarlier" in follow and "eventsLog?.earlier" in follow
 
 
+def test_follow_up_retires_control_messages_when_the_report_catches_up(static):
+    update = code_of(static["follow.js"]).split("function updateBlock(", 1)[1]
+    assert 'block.pending === "pause"' in update and 'activity?.state === "paused"' in update
+    assert 'block.pending === "stop"' in update and "!data.at_work" in update
+    assert 'setText(block.said, "")' in update
+
+
 def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(static):
     follow = code_of(static["follow.js"])
     assert '"follow.fact.below"' not in follow  # the count is said above its button only

@@ -751,7 +751,8 @@ default for what cannot be read, never as an error; so does a number outside its
 
 ## 16. Commands started from the local page (`build/jobs/<job id>.log`)
 
-A command started from the [local page](ui.md) (today `fullcast produce <vol>`) runs on its
+A command started from the [local page](ui.md) (`fullcast produce <vol>`, including a
+retake, or `fullcast audition <vol>`) runs on its
 own, detached from the page's server: closing the page or stopping `fullcast ui` does not stop
 it. What it prints, errors included, goes to `build/jobs/<job id>.log`, a plain UTF-8 text
 file whose first line is the command run, such as:

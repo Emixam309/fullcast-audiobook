@@ -177,13 +177,12 @@ def test_the_demo_section_holds_no_link_and_no_promise():
 
 
 def test_the_demo_section_gives_the_path_through_the_skills_in_order():
-    """A new reader took setup.md for the walk-through: it holds the checks only. The path is
-    the skills, in the order a session follows them."""
+    """Keep the walkthrough in the README and the shared checks in setup.md."""
     section = readme_section("Demo")
     order = ["new-audiobook", "produce-volume", "cast-voices", "listening-feedback"]
     places = [section.find(f"`{name}`") for name in order]
     assert -1 not in places and places == sorted(places), places
-    assert re.search(r"setup\]\(docs/setup\.md\) it needs[^.]*checks", flat(section))
+    assert "checks of [setup](docs/setup.md)" in flat(section)
     # every skill checks the command; only those that make sound check Docker and the image
     assert re.search(r"for the skills that make sound, Docker", flat(section))
 
@@ -231,7 +230,7 @@ def test_every_option_quoted_in_code_is_a_real_option(path):
     real = parser_options(build_parser()) | FOREIGN_OPTIONS
     text = path.read_text(encoding="utf-8")
     spans = re.findall(r"```.*?```|`[^`\n]+`", text, re.S)
-    quoted = {o for span in spans for o in re.findall(r"(?<![\w-])--[a-z][a-z-]+", span)}
+    quoted = {o for span in spans for o in re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", span)}
     assert not quoted - real
 
 
@@ -243,9 +242,18 @@ def test_every_command_of_the_parser_is_documented_somewhere():
     for name, sub in _subcommands(build_parser()).items():
         steps = _subcommands(sub) or {"": sub}
         for step in steps:
-            if f"fullcast {name} {step}".strip() not in corpus:
+            command = f"fullcast {name} {step}".strip()
+            if not re.search(rf"\b{re.escape(command)}(?![\w-])", corpus):
                 missing.append(f"{name} {step}".strip())
     assert not missing
+
+
+def test_optional_local_page_is_discoverable():
+    assert "(docs/ui.md)" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "(ui.md)" in (DOCS / "setup.md").read_text(encoding="utf-8")
+    page = (DOCS / "ui.md").read_text(encoding="utf-8")
+    for topic in ("fullcast guard watch", "fullcast request show", "## Limits"):
+        assert topic in page
 
 
 def test_the_readme_says_what_was_never_run_and_on_what():
