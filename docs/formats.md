@@ -1,4 +1,4 @@
-# File formats: chapter texts, annotations and assembled chapters
+# File formats: chapter texts, annotations, assembled chapters and requests
 
 This page is complete on its own: an annotator who reads it can turn a draft into valid
 decisions. Every example is invented.
@@ -25,6 +25,8 @@ Files of one volume (`vol03`, chapter `07`):
 | `covers/vol03.jpg` (or `.jpeg`, `.png`) | you, optional | the volume's cover, put in its m4b (section 12) |
 | `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
+| `review/requests/<id>/` | `fullcast request new`, then the review page | what the AI asks the owner to hear or decide, and the answer (section 13) |
+| `review/remarks.jsonl`, `review/remarks_done.json` | the review page, then `fullcast remarks done` | remarks left on takes (section 14) |
 | `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
 
 **The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
@@ -502,3 +504,196 @@ An earlier `build/m4b/<vol>.m4b` is moved to `build/m4b/archive/<vol>.<date-time
 `[project] output_dir`, the copy there, `<output_dir>/<title> - <vol>.m4b`, is archived the
 same way in `<output_dir>/archive/`. Nothing is ever overwritten. A book made again with the
 same bytes as the one in place leaves it untouched, and nothing is archived.
+
+## 13. Requests to the owner (`review/requests/<id>/`)
+
+What the AI asks the owner to hear or decide in the review page: an agent writes a request
+file, runs `fullcast request new <file.json>`, and reads the answer once it is given. The
+page only records; applying the answer (the lexicon, the decisions, retakes) stays the
+agent's work. `review/` is a durable folder of the work, not `build/`: answers are the owner's
+decisions.
+
+| File | Written by | What it holds |
+|---|---|---|
+| `review/requests/<id>/request.json` | `fullcast request new`; `fullcast request close` adds `closed_at` | the request as checked, with the opaque name of each sound |
+| `review/requests/<id>/media/` | `fullcast request new` | a copy of each sound, named `<opaque name>.<ext>` |
+| `review/requests/<id>/draft.json` | the page | an answer being given, saved as the owner goes; removed on submission |
+| `review/requests/<id>/answer.json` | the page | the submitted answer, with the key |
+
+The id sorts by creation time (`20261219-143005-123456-a3f9`: date, time to the microsecond
+in UTC, four random hex digits). `fullcast request new` prints it alone on one line.
+
+### 13.1 The request file
+
+UTF-8 JSON, one object. Unknown keys are refused. Every problem of the file is named at once
+and nothing is made of a refused request.
+
+| Field | Required | What it holds |
+|---|---|---|
+| `kind` | yes | `listen` (sounds to hear), `choice` (facts and options), `voice` (a voice to approve or refuse in the Voices tab), `transition` (music: stored, not displayable in this version) |
+| `title` | yes | one line, at most 500 characters |
+| `volume` | no | `vol03`... the volume the request is about |
+| `anonymous` | no, `false` | `true`: holds nothing of the story (no name, no text of the plot, sounds chosen to reveal nothing), so it may be shown past `read_up_to` |
+| `blind` | no, `false` | `listen` only: the page hears the variants of each item in an order drawn at creation, without their labels |
+| `voice` | `voice` only | the voice of `cast.json` the request is about |
+| `items` | yes | the list of things to answer: at least one for `listen` and `choice`, none or more for `voice`; for `transition`, stored as given |
+
+An item:
+
+| Field | For | What it holds |
+|---|---|---|
+| `id` | all | letters, digits, `-`, `_`, `.`, 1 to 64; unique in the request |
+| `question` | all | the question shown above the item |
+| `select` | all | `one` (the default), `several`, or `none` (nothing to choose: defects and a remark only; not for `choice`) |
+| `facts` | all, optional | rows shown as a small table: `[{"label": ..., "value": ...}]` |
+| `variants` | `listen`, `voice` | at least one sound: `[{"label": ..., "audio": ...}]`, labels unique in the item |
+| `defects` | `listen`, `voice`, optional | labels the owner may tick on each variant, such as `"noise"` |
+| `options` | `choice` | at least one: `[{"id": ..., "text": ...}]`, ids written like item ids |
+| `other` | `choice`, optional | `true` (the default): the owner may answer with a text of their own instead |
+
+Every item always takes a remark. **Sounds**: WAV, FLAC, MP3 or M4A, told by the extension
+and checked by the first bytes of the file; a missing, unreadable or other file refuses the
+request. A path is either relative **to the work's folder** (the folder of `project.toml`,
+not the current folder nor the folder of the request file) or absolute. A path that is
+neither plainly is refused as ambiguous: starting with `~`, a drive without a root
+(`C:take.wav`), a root without a drive on Windows (`/take.wav`, `\take.wav`). Each sound is
+copied into `media/` under an opaque name drawn at creation (12 hex digits); the page
+receives those names only, never the source file name. In a blind request, the variants of
+one item must share one format (a blind item with, say, a WAV and an MP3 is refused: the page
+would tell them apart), and they are copied in the order drawn, so nothing on disk follows the
+order given.
+
+A `listen` request, blind:
+
+```json
+{
+  "kind": "listen",
+  "title": "Which take of the miller's line?",
+  "volume": "vol03",
+  "blind": true,
+  "items": [
+    {
+      "id": "line-1",
+      "question": "Which take sounds right?",
+      "defects": ["noise", "wrong word"],
+      "facts": [{"label": "Line", "value": "The miller counted his sacks twice."}],
+      "variants": [
+        {"label": "seed 42", "audio": "build/takes/vol03/07/0012-42.wav"},
+        {"label": "seed 7", "audio": "build/takes/vol03/07/0012-7.wav"}
+      ]
+    }
+  ]
+}
+```
+
+A `choice` request:
+
+```json
+{
+  "kind": "choice",
+  "title": "How should the river's name be read?",
+  "volume": "vol03",
+  "items": [
+    {
+      "id": "term-1",
+      "question": "Which spelling should the voice read?",
+      "facts": [
+        {"label": "Original", "value": "Velmarra"},
+        {"label": "Official translation", "value": "Velm Water"}
+      ],
+      "options": [
+        {"id": "keep", "text": "Velmarra"},
+        {"id": "translate", "text": "Velm Water"}
+      ]
+    }
+  ]
+}
+```
+
+A `voice` request (answered by the approval or refusal made in the Voices tab):
+
+```json
+{"kind": "voice", "title": "Approve the ferryman's voice", "volume": "vol03", "voice": "Ferryman", "items": []}
+```
+
+A `transition` request is checked for its `title` (and `volume`, `anonymous` when given) and
+`items` (a list), and stored as given; the page says it cannot show it yet and it cannot be
+answered.
+
+**Spoilers.** A request on a volume past `read_up_to`, or on no volume while `read_up_to` is
+set, is hidden from the page (which counts it only) unless it is `anonymous`. In the terminal
+too, `fullcast request list` and `fullcast request show` give its id, kind, state and volume
+only; `show` writes the rest to `build/private/` and prints the path. The same holds for the
+problems of a refused request file on such a volume.
+
+### 13.2 The answer (`answer.json`)
+
+The page saves drafts as the owner answers, then submits. A submission needs every item
+answered or explicitly skipped; a submitted or closed request takes no more answers (make a
+new request for a second round). `answer.json` is written once, whole:
+
+```json
+{
+  "format": 1,
+  "request": "20261219-143005-123456-a3f9",
+  "submitted_at": "2026-12-19T14:41:07+00:00",
+  "items": {
+    "line-1": {
+      "skipped": false,
+      "chosen": ["9f2c41d07a3b"],
+      "defects": {"5be0a7c3e911": ["noise"]},
+      "remark": "a little fast",
+      "chosen_labels": ["seed 7"],
+      "defects_by_label": {"seed 42": ["noise"]}
+    }
+  },
+  "key": {
+    "line-1": {
+      "5be0a7c3e911": {"label": "seed 42", "source": "build/takes/vol03/07/0012-42.wav", "position": 1},
+      "9f2c41d07a3b": {"label": "seed 7", "source": "build/takes/vol03/07/0012-7.wav", "position": 2}
+    }
+  }
+}
+```
+
+Per item: `skipped`; `chosen`, the opaque names of the variants or the ids of the options
+chosen (`one`: exactly one, or `other` alone; `several`: at least one; `none`: nothing);
+`other`, the owner's own text (a `choice` item that allows it); `defects`, the labels ticked
+per variant; `remark` (may be empty). For an item with variants, `chosen_labels` and
+`defects_by_label` give the same by label, and `key` maps each opaque name to its label, its
+source (relative to the work's folder when inside it) and its place in the order the page
+gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"refused"`.
+`draft.json` has `format`, `saved_at` and the same `items` (and `decision`), without the key, and may be partial.
+
+### 13.3 Commands
+
+- `fullcast request new <file.json>`: check and make the request; prints its id.
+- `fullcast request list [--open | --answered] [--json]`: every request, oldest first, with
+  its state (`open`, `answered`, `closed`).
+- `fullcast request show <id> [--json]`: the request and, once submitted, the answer with its
+  key. The labels and sources of a blind request appear only once it is answered.
+- `fullcast request wait <id> [--timeout S]`: return when the request is answered (exit code
+  0); exit code 3 when `S` seconds pass first, 1 if it is closed without an answer.
+- `fullcast request close <id>`: done with it; the page shows it closed and takes no more
+  answers. Closing twice changes nothing.
+
+## 14. Remarks on takes (`review/remarks.jsonl`)
+
+A remark is a free text the owner leaves on one take in the page. The page appends it to
+`review/remarks.jsonl`, one JSON object per line, oldest first:
+
+```json
+{"id": "20261219-150210-004211-1c7e", "at": "2026-12-19T15:02:10+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "text": "The miller sounds sleepy here."}
+```
+
+`volume` is `vol` and a number, `chapter` its number as written in the annotations (`07`),
+`segment_id` the segment the take starts with, `text` at most 10,000 characters. A truncated
+last line is skipped when read. The agent deals with a remark (the `listening-feedback`
+skill sorts it: an isolated defect, a rule of the work, of the language or of the engine),
+then marks it done; done ids go to `review/remarks_done.json` (`{"done": [ids]}`), so the
+page's file is never rewritten by the agent.
+
+- `fullcast remarks list [--json]`: the remarks not marked done. For a volume past
+  `read_up_to`, the text is written to `build/private/` and the line gives its path
+  (`text_file` in JSON) instead.
+- `fullcast remarks done <id>`: mark one done; twice changes nothing.
