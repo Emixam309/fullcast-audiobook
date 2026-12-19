@@ -33,7 +33,10 @@ Weights decide a retake, leniently ("Whisper makes mistakes too: no needless ret
 
 A take reaching ``RETAKE_WEIGHT`` is a line to retake (as the take check: two words missed, or
 a group swallowed); its findings that weigh go with it, every other finding is a warning:
-each finding is reported once. Standard library only.
+each finding is reported once.
+
+Takes kept with a note only an ear can judge are listed apart, to listen to (``to_listen``:
+a speech tag spoken alone, ``LISTEN_NOTES``). Standard library only.
 """
 
 from __future__ import annotations
@@ -113,8 +116,27 @@ class AuditRetake:
 
 
 @dataclass(frozen=True)
+class ToListen:
+    """A take kept with a note that only an ear can judge (``LISTEN_NOTES``)."""
+
+    chapter: str
+    segment_ids: tuple[str, ...]
+    key: str
+    voice: str
+    reason: str
+    places: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+
+# Notes of a kept take that send it to be listened to: a speech tag spoken alone, without its
+# line (no take of the line gave a clean cut), starts higher, like a sentence of its own, and
+# some voices mumble it.
+LISTEN_NOTES = ("tag_alone",)
+
+
+@dataclass(frozen=True)
 class AuditReport:
-    """Lines to retake and warnings of one volume, with what could not be audited."""
+    """Lines to retake and warnings of one volume, with what could not be audited, and the
+    takes to listen to (``to_listen``)."""
 
     volume: str
     retakes: tuple[AuditRetake, ...]
@@ -122,6 +144,7 @@ class AuditReport:
     audited: int = 0
     not_made: int = 0
     without_words: int = 0
+    to_listen: tuple[ToListen, ...] = ()
 
     def findings(self) -> list[Finding]:
         """Every finding once: those of the lines to retake, then the warnings."""
@@ -332,6 +355,7 @@ def audit_volume(
     root = Path(root) if root is not None else Path(project.root)
     retakes: list[AuditRetake] = []
     warnings: list[Finding] = []
+    listen: list[ToListen] = []
     seen: set[str] = set()
     places: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     for plan in plans:
@@ -349,6 +373,10 @@ def audit_volume(
             if record is None or record.verdict is None:
                 not_made += 1
                 continue
+            for note in LISTEN_NOTES:
+                if note in record.verdict.codes:
+                    listen.append(ToListen(plan.chapter, take.segment_ids, take.key, take.voice,
+                                           note, tuple(places[take.key])))  # fmt: skip
             if not record.transcript.words:
                 without_words += 1
                 continue
@@ -368,4 +396,4 @@ def audit_volume(
             else:
                 warnings += findings
     return AuditReport(volume, tuple(retakes), tuple(warnings), audited, not_made,
-                       without_words)  # fmt: skip
+                       without_words, tuple(listen))  # fmt: skip

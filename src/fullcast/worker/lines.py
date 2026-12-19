@@ -11,7 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fullcast.quality.verdict import Verdict, carrier_unusable, max_attempts, seed_for
+from fullcast.quality.verdict import (
+    Verdict,
+    carrier_unusable,
+    clean_tag,
+    max_attempts,
+    seed_for,
+)
 from fullcast.worker.protocol import Take
 
 # (samples, rate, transcript, verdict) of one judged take: what to keep and why
@@ -65,14 +71,16 @@ class Line:
         }
 
     def _rank(self, verdict: Verdict) -> tuple[bool, float]:
-        """A take whose tag was cut out ranks above any uncut one (the end of its line would
-        be heard twice in the book), then by score."""
-        cut = not (self.take.carrier and not self.alone and "tag_not_found" in verdict.codes)
-        return cut, verdict.score
+        """A take that gave a clean tag ranks above any other (a piece of the line left in
+        front of the tag, or a piece of the tag lost), then by score."""
+        clean = not (self.take.carrier and not self.alone and not clean_tag(verdict))
+        return clean, verdict.score
 
     def judged(self, result: JudgeResult) -> bool:
         """Count one judged try; True when the line is done. The samples of a beaten try
-        are not kept."""
+        are not kept. A tag spoken alone carries the note ``tag_alone`` (to listen to)."""
+        if self.alone:
+            result = (*result[:3], result[3].noted("tag_alone"))
         verdict = result[3]
         self.tries.append(verdict)
         self.phase.append(verdict)
@@ -84,7 +92,7 @@ class Line:
         ):
             return False
         if t.carrier and not self.alone and carrier_unusable(self.phase):
-            # never keep a take whose tag was not cut: its line would be heard twice
+            # never keep the least bad cut: a piece of the line in front, or of the tag lost
             self.alone, self.phase, self.best = True, [], None
             return False
         return True

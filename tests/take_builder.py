@@ -28,16 +28,17 @@ def store(
     score: float = 1.0,
     words: list[tuple[str, float]] | None = None,
     text: str = "",
+    verdict: Verdict | None = None,
 ) -> Path:
     """Store take ``key`` under ``root`` as generation does: audio, then its record.
-    ``words``: (word, probability) heard, one per 0.3 s."""
+    ``words``: (word, probability) heard, one per 0.3 s; ``verdict``: instead of ``score``."""
     samples = tone(1.0) if samples is None else samples
     path = cache.take_audio(root, key)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(wav_header(len(samples), rate) + array("f", samples).tobytes())
     heard = tuple(Word(w, 0.3 * i, 0.3 * i + 0.25, p) for i, (w, p) in enumerate(words or []))
     transcript = Transcript(text or " ".join(w for w, _ in words or []), "en", heard)
-    write_take_record(path, transcript, Verdict(score), 1)
+    write_take_record(path, transcript, verdict or Verdict(score), 1)
     return path
 
 

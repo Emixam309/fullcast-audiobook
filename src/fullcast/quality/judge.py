@@ -4,15 +4,18 @@
    is refused at once with its own reason, below every real take, and never sent to Whisper.
 1. The sound is checked on the raw take (an end cut mid-syllable is hidden by later fades).
 2. A speech tag is transcribed whole, with its carrier, and judged on those words; its tag is
-   then cut out (``tag_cut``).
-3. The edges are trimmed (``signal.trim``).
+   then cut out in the real pause before it (``tag_cut.cut_tag``; no pause: refused) and the
+   piece is judged on its sound (the end of the line's syllable left in front, a start cut
+   into speech).
+3. The edges are trimmed (``signal.trim``; in front of a cut tag, a short voiced block is
+   dropped too).
 4. The result is transcribed: that transcript is the one stored next to the take, read by every
-   later check. A cut tag is checked on it at once (line or end of line left in front, cut too
-   far); an end of line left in front is cut at the pause and transcribed once more.
+   later check. A cut tag is checked on it at once (line or end of line left in front, its
+   first or last word missing, cut too far). A refused tag is never repaired: the next seed
+   is tried.
 5. The voice is compared with the centre of its references; pace and hiss are noted.
 
-Transcriptions per take: one for a line; for a speech tag, one of the whole take, then one per
-anchor tried (at most three) and one more for each end of line cut off: two in the usual case.
+Transcriptions per take: one for a line, two for a speech tag (the whole take, then the tag).
 In a language Whisper transcribes poorly, the cut tag is judged on its sound only.
 """
 
@@ -160,43 +163,23 @@ def _cut_tag(
 ) -> tuple[Sound, Transcript, list[tuple[str, float]]]:
     """The cut tag, its transcript and what is wrong with it (empty: clean)."""
     code = language.code
+    cut = tag_cut.cut_tag(audio, whole, take, language)
+    if cut.sound is None:
+        # refused; what is given back is never kept in the book: the line goes to its next
+        # seed, and with no clean tag at all the tag is spoken alone (``carrier_unusable``)
+        kept = signal.trim(audio, tracker)
+        return kept, models.transcribe(kept, code), [(cut.problem, 0)]
+    problems = tag_cut.sound_problems(cut.sound)  # on the piece as cut, before the trim
+    kept = signal.trim(cut.sound, tracker, after_cut=True)
+    heard = models.transcribe(kept, code)
     if code in POORLY_TRANSCRIBED:  # words heard are not trusted: the sound alone judges
-        cut = tag_cut.cut_tag(audio, whole, take, language)
-        if cut is None:  # kept whole, the end of the line would be heard twice
-            kept = signal.trim(audio, tracker)
-            return kept, models.transcribe(kept, code), [("tag_not_found", 0)]
-        kept = signal.trim(cut.sound, tracker)
         short = tag_cut.truncated(kept, take, language)
-        return (
-            kept,
-            models.transcribe(kept, code),
-            [] if short is None else [("tag_truncated", short)],
-        )
-    first: tuple[Sound, Transcript, list[tuple[str, float]]] | None = None
-    for cut in tag_cut.tag_cuts(audio, whole, take, language):
-        kept = signal.trim(cut.sound, tracker)
-        heard = models.transcribe(kept, code)
-        if tag_cut.residue_tokens(heard, take, language):
-            # cut too late: the end of the line is still in front of the tag
-            repaired = tag_cut.remove_residue(kept, heard, take, language)
-            if repaired is None:
-                problems = tag_cut.tag_problems(kept, heard, take, language)
-                first = first or (kept, heard, problems)
-                continue  # cannot be separated here: next anchor
-            kept = signal.trim(repaired, tracker)
-            heard = models.transcribe(kept, code)
-        problems = tag_cut.tag_problems(kept, heard, take, language)
-        similarity = tag_cut.tag_similarity(heard, take, language)
-        if similarity < UNHEARD:  # heard as nothing, or as other words
-            problems.append(("tag_unheard", similarity))
-        if not problems:
-            return kept, heard, []
-        first = first or (kept, heard, problems)
-    if first is not None:
-        return first
-    # no cut at all: the take is kept whole, flagged
-    kept = signal.trim(audio, tracker)
-    return kept, models.transcribe(kept, code), [("tag_not_found", 0)]
+        return kept, heard, problems + ([] if short is None else [("tag_truncated", short)])
+    problems += tag_cut.word_problems(kept, heard, take, language)
+    similarity = tag_cut.tag_similarity(heard, take, language)
+    if similarity < UNHEARD:  # heard as nothing, or as other words
+        problems.append(("tag_unheard", similarity))
+    return kept, heard, problems
 
 
 def _with(

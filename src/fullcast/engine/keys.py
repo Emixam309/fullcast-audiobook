@@ -5,7 +5,8 @@ a wrong take. So the key holds everything that changes the sound, or which try o
 kept, and nothing else:
 
 - the text sent, the carrier and the tag (a cut tag is stored, so a tag never shares a key
-  with a plain take of the same text);
+  with a plain take of the same text), and for a tag only, how it is cut and judged
+  (``settings.TAG_CUT``: a new method makes every tag again, and no other take);
 - the bytes of the reference, its transcript (left out for a timbre-only voice, which the
   engine hears without it), the LoRA's weights and its settings (``lora_config.json``
   parsed: paths and training-only values such as dropout are left out);
@@ -47,7 +48,7 @@ from typing import Any
 
 from fullcast.casting.needs import LORA_CONFIG
 from fullcast.engine import settings
-from fullcast.engine.settings import ENGINE_IDENTITY, KEY_VERSION, SEED_RULE_VERSION
+from fullcast.engine.settings import ENGINE_IDENTITY, KEY_VERSION, SEED_RULE_VERSION, TAG_CUT
 from fullcast.spoilers import atomic_write_text
 
 HASHES_FILE = Path("build") / "cache" / "file_hashes.json"
@@ -116,30 +117,32 @@ def take_key(
 ) -> str:
     """32 hex digits from every input that changes the sound or the try kept (module
     docstring)."""
-    return _digest_of(
-        {
-            "key_version": KEY_VERSION,
-            "engine": ENGINE_IDENTITY,
-            "reference_preparation": settings.reference_preparation(),
-            "seed_rule": SEED_RULE_VERSION,
-            "seeds": list(seeds),
-            "fallback_seeds": list(fallback_seeds),
-            "text": text,
-            "carrier": carrier,
-            "tag_text": tag_text,
-            "ref": ref_sha,
-            "ref_text": None if timbre_only else ref_text,
-            "timbre_only": timbre_only,
-            "lora": lora_sha,
-            "cfg": float(cfg),
-            "steps": steps,
-            "retake": retake,
-            "is_shout": is_shout,
-            "original": original,
-            "language": language,
-            "voice_peaks": voice_peaks,
-        }
-    )
+    inputs = {
+        "key_version": KEY_VERSION,
+        "engine": ENGINE_IDENTITY,
+        "reference_preparation": settings.reference_preparation(),
+        "seed_rule": SEED_RULE_VERSION,
+        "seeds": list(seeds),
+        "fallback_seeds": list(fallback_seeds),
+        "text": text,
+        "carrier": carrier,
+        "tag_text": tag_text,
+        "ref": ref_sha,
+        "ref_text": None if timbre_only else ref_text,
+        "timbre_only": timbre_only,
+        "lora": lora_sha,
+        "cfg": float(cfg),
+        "steps": steps,
+        "retake": retake,
+        "is_shout": is_shout,
+        "original": original,
+        "language": language,
+        "voice_peaks": voice_peaks,
+    }
+    if carrier and TAG_CUT is not None:
+        # tags only: every other key stays as it was before the method entered the key
+        inputs["tag_cut"] = TAG_CUT
+    return _digest_of(inputs)
 
 
 def take_path(project: Any, key: str) -> Path:

@@ -364,16 +364,29 @@ def test_a_stalled_engine_sends_no_progress_so_the_host_sees_the_stall(run):
     assert [m["done"] for m in working] == [0]
 
 
-def test_a_cut_tag_is_kept_over_a_better_scored_uncut_one(run):
-    # an uncut take (its line heard twice in the book) must never win on score alone
+def test_a_clean_tag_is_kept_over_a_better_scored_unclean_one(run):
+    # a tag with the end of its line in front must never win on score alone
     whole = "the last words, said Ilse."
-    backend = FakeBackend({whole: (0.5, ("tag_not_found",)), (whole, 7): (0.4, ("tag_residue",))})
+    backend = FakeBackend({whole: (0.5, ("tag_line_tail",)), (whole, 7): (0.4, ("text_mismatch",))})
     take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
     out = results(run.request(backend, [take]))["k1"]
     assert not out["tag_alone"] and out["attempts"] == 6
-    assert [r["code"] for r in out["verdict"]["reasons"]] == ["tag_residue"]
+    assert [r["code"] for r in out["verdict"]["reasons"]] == ["text_mismatch"]
     samples, _ = synthesis_audio(run, "k1")
     assert round(float(samples[0]) * 10000) == 7
+
+
+@pytest.mark.parametrize("code", ["tag_no_pause", "tag_line_tail", "tag_residue",
+                                  "tag_first_missing"])  # fmt: skip
+def test_a_tag_never_cut_clean_is_spoken_alone_never_the_least_bad_cut(run, code):
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: (0.5, ("tag_not_found",)), (whole, 7): (0.5, (code,)),
+                           "said Ilse.": 0.92})  # fmt: skip
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    out = results(run.request(backend, [take]))["k1"]
+    assert out["tag_alone"] and out["verdict"]["score"] == 0.92
+    # kept with a note the audit lists as a tag to listen to
+    assert [r["code"] for r in out["verdict"]["reasons"]] == ["tag_alone"]
 
 
 def test_an_old_record_never_stays_next_to_new_audio(tmp_path, monkeypatch):
