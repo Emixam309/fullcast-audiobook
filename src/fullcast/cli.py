@@ -55,6 +55,11 @@ from fullcast.review import commands as review  # noqa: E402
 
 COMMAND_MODULES += (review,)
 
+# the machine's GPU guard
+from fullcast import gpu_activity  # noqa: E402
+
+COMMAND_MODULES += (gpu_activity,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

@@ -295,3 +295,21 @@ def test_gpu_queue_image_and_model_cache_settings(tmp_path):
     defaults = Project.load(make(tmp_path / "other")).gpu
     assert (defaults.queue_dir, defaults.model_cache) == (None, None)
     assert defaults.image == "fullcast-engine:dev"
+
+
+def test_the_superseded_game_keys_of_an_older_project_still_load(tmp_path):
+    from fullcast.gpu_activity import legacy_notice
+
+    root = make(tmp_path, '[gpu]\npause_for_games = true\ngames = ["Game.exe"]\n')
+    project = Project.load(root)
+    assert project.gpu.pause_for_games is True
+    assert project.gpu.games == ("Game.exe",)
+    assert "superseded" in legacy_notice(project.gpu)
+
+
+def test_a_new_project_points_at_the_machine_guard_not_at_game_lists(tmp_path):
+    root = tmp_path / "work"
+    write_new_project(root, title="T", language="en")
+    text = (root / "project.toml").read_text(encoding="utf-8")
+    assert "pause_for_games" not in text and "games =" not in text
+    assert "fullcast guard" in text

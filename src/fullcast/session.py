@@ -17,8 +17,8 @@ What the session takes care of:
 - **Ops without the GPU** (``OpSpec.gpu`` False: ``cut_audio``, ``encode_m4b``) start the
   worker if needed but never take the lock, never wait for it, and run inside
   ``gpu_released``; a GPU released before stays released. The worker loads no model for
-  them, so a ``loading`` phase is not given the longer ``load_timeout``, and games do not
-  pause them. Everything else holds: the stall limit, stop, pause, a clean end, events. A
+  them, so a ``loading`` phase is not given the longer ``load_timeout``, and the GPU guard
+  does not pause them. Everything else holds: the stall limit, stop, pause, a clean end, events. A
   pause during such an op frees the GPU if the session still held it from an earlier GPU
   request, then waits like any pause; with no lock held it only waits.
 - **Results one by one.** Each method is a generator of ``ItemResult``; a crash loses only
@@ -37,8 +37,11 @@ What the session takes care of:
 - **Pause and stop** (``build/control.json``), honoured between items: pause finishes the
   items in progress, frees the GPU and waits; stop finishes them and raises
   ``StopRequested`` with every result already given out.
-- **Games** (``[gpu] pause_for_games``, off by default): a game starting acts like a pause;
-  work resumes after 120 s without a game.
+- **The GPU guard** (``fullcast.gpu_activity``; the machine's switch, ``fullcast guard
+  on|off``, or while it was never set a project's ``[gpu] pause_for_games``): another program
+  using the GPU (a game) acts like a pause; work resumes after it has been quiet for a while
+  (120 s by default). The time is counted as waiting. A guard that cannot see says so once
+  (event ``guard_blind``, ``guard`` in the status) and never pauses.
 - **A clean end in every case.** On leaving the ``with`` block, normally or by an exception
   (Ctrl+C included), the worker and its container are gone and the lock is free. If the
   host process is killed, the worker sees its input close (or the heartbeat stop) and
@@ -54,6 +57,7 @@ import dataclasses
 import itertools
 import os
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -66,6 +70,7 @@ from typing import Any
 from fullcast import gpu
 from fullcast.container import EXITED, ContainerLauncher, Launcher, WorkerProcess
 from fullcast.events import EventLog, Status, read_control
+from fullcast.gpu_activity import GB, Decision, Monitor, legacy_notice
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError, Label
 from fullcast.worker.protocol import (
@@ -143,10 +148,8 @@ class Timings:
     load_timeout: float = 1800.0  # the same while an engine loads its models
     heartbeat_interval: float = 5.0
     worker_heartbeat_timeout: float = 60.0  # the worker exits after this long without the host
-    tick: float = 0.5  # how often the session looks at control.json, games and the clock
+    tick: float = 0.5  # how often the session looks at control.json, the guard and the clock
     control_poll: float = 2.0
-    game_poll: float = 20.0
-    game_clear: float = 120.0  # time without a game before work resumes
     release_timeout: float = 120.0
     shutdown_timeout: float = 30.0
     status_interval: float = 1.0
@@ -201,7 +204,7 @@ class WorkerSession:
         *,
         launcher: Launcher | None = None,
         lock: gpu.GpuLock | None = None,
-        find_games: Callable[[Iterable[str]], list[str]] = gpu.find_games,
+        guard: Monitor | None = None,
         timings: Timings | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -223,7 +226,10 @@ class WorkerSession:
         self.max_sequences = self.settings.max_sequences
         logs = project.private_dir if project.read_up_to is not None else project.build_dir
         self.log_path = logs / "logs" / f"worker-{volume}-{_stamp()}.log"
-        self._find_games = find_games
+        # the GPU guard: the machine's switch and thresholds are read at each of its readings
+        self.guard = guard if guard is not None else Monitor(project.gpu)
+        self._guard_state: str | None = None  # clear, busy or blind; None while it is off
+        self._guard_blind: str | None = None  # the reason already reported
         self._clock = clock
         self._sleep = sleep
         self._worker: WorkerProcess | None = None
@@ -255,6 +261,9 @@ class WorkerSession:
     def __enter__(self) -> WorkerSession:
         self._catch_signals()
         self.events.emit("session_start", volume=self.volume)
+        if legacy_notice(self.project.gpu):
+            self.events.emit("guard_project_keys", volume=self.volume)
+            _print_legacy_notice(self.project)
         return self
 
     def __exit__(self, exc_type: type | None, exc: BaseException | None, tb: object) -> None:
@@ -510,7 +519,7 @@ class WorkerSession:
                 self._wait_while_paused()
             elif outcome == "game":
                 self._release()
-                self._wait_for_games()
+                self._wait_for_guard()
             else:  # "stop"
                 self._stop()
 
@@ -528,7 +537,7 @@ class WorkerSession:
         assert worker is not None
         now = self._clock()
         last_progress, loading = now, False
-        next_control, next_game = now, now + t.game_poll
+        next_control = now
         cancel: str | None = None
         cancel_sent = False
         try:
@@ -539,11 +548,9 @@ class WorkerSession:
                     command = read_control(self.project)
                     if command != "run":
                         cancel = command
-                games = spec.gpu and self.project.gpu.pause_for_games  # a game slows no CPU op
-                if cancel is None and games and now >= next_game:
-                    next_game = now + t.game_poll
-                    if self._find_games(self.project.gpu.games):
-                        cancel = "game"
+                # a game slows no CPU op; the guard reads the GPU once per its interval
+                if cancel is None and spec.gpu and self._guard_poll(now).state == "busy":
+                    cancel = "game"
                 if cancel is not None and not cancel_sent:
                     cancel_sent = True
                     worker.send("cancel", id=request_id)
@@ -671,10 +678,8 @@ class WorkerSession:
             raise SessionMisuse(
                 "GPU work was asked for inside gpu_released(); leave the block first"
             )
-        games = self.project.gpu.pause_for_games
         while not self.lock.held:
-            if games:
-                self._wait_for_games()
+            self._wait_for_guard()
             self._status("waiting_gpu", force=True)
             with self._idle():
                 taken = self.lock.acquire(
@@ -683,7 +688,7 @@ class WorkerSession:
                 )
             if not taken:
                 self._stop()
-            if games and self._find_games(self.project.gpu.games):
+            if self._guard_poll(self._clock()).state == "busy":  # started during the wait
                 self.lock.release()
                 continue
             self.events.emit("gpu_acquired", volume=self.volume)
@@ -868,31 +873,60 @@ class WorkerSession:
             self._stop()
         self.events.emit("resumed", volume=self.volume)
 
-    def _wait_for_games(self) -> None:
-        games = self._find_games(self.project.gpu.games)
-        if not games:
+    def _guard_poll(self, now: float, *, force: bool = False) -> Decision:
+        decision = self.guard.poll(now, force=force)
+        self._guard_state = None if decision.state == "off" else decision.state
+        if decision.state == "blind" and decision.reason != self._guard_blind:
+            self._guard_blind = decision.reason  # said once per reason, never a pause
+            self.events.emit(
+                "guard_blind",
+                volume=self.volume,
+                reason=Label(decision.reason or "unknown"),
+                details={"message": decision.message},
+            )
+        return decision
+
+    def _wait_for_guard(self) -> None:
+        """Wait while the guard says another program uses the GPU (counted as waiting). A
+        reading that may still turn busy is confirmed first, a few seconds at most."""
+        decision = self._guard_poll(self._clock())
+        if decision.state == "off":
             return
         with self._idle():
-            self._wait_out_games(games)
+            while not self.guard.settled(self._clock()):
+                if read_control(self.project) == "stop":
+                    self._stop()
+                self._sleep(self.guard.interval)
+                decision = self._guard_poll(self._clock(), force=True)
+                if decision.state == "off":
+                    return
+            if decision.state == "busy":
+                self._wait_out_guard(decision)
 
-    def _wait_out_games(self, games: list[str]) -> None:
+    def _wait_out_guard(self, decision: Decision) -> None:
+        process = decision.process
+        started = self._clock()
         self.events.emit(
-            "game_pause", volume=self.volume, count=len(games), details={"programs": games}
+            "guard_paused",
+            volume=self.volume,
+            pid=process.pid if process else 0,
+            percent=round(process.percent, 1) if process else 0.0,
+            memory_gb=round(process.memory / GB, 2) if process else 0.0,
+            use=Label(process.kind.lower() if process else "unknown"),
+            details={"program": process.name if process else ""},
         )
         self._status("paused_game", force=True)
-        clear_since: float | None = None
-        while True:
+        while decision.state == "busy":
             if read_control(self.project) == "stop":
                 self._stop()
-            self._sleep(self.timings.game_poll)
-            now = self._clock()
-            if self._find_games(self.project.gpu.games):
-                clear_since = None
-            elif clear_since is None:
-                clear_since = now
-            if clear_since is not None and now - clear_since >= self.timings.game_clear:
-                break
-        self.events.emit("game_resume", volume=self.volume)
+            self._sleep(self.guard.interval)
+            decision = self._guard_poll(self._clock(), force=True)
+        self.events.emit(
+            "guard_resumed",
+            volume=self.volume,
+            seconds=round(self._clock() - started, 1),
+            switched_off=decision.state == "off",
+        )
 
     def _stop(self) -> None:
         self.stopped = True
@@ -989,6 +1023,7 @@ class WorkerSession:
                 done=counts.done if counts else 0,
                 total=counts.total if counts else 0,
                 errors=counts.errors if counts else 0,
+                guard=self._guard_state,
             )
         )
 
@@ -1005,6 +1040,17 @@ class WorkerSession:
         for number, handler in self._old_signals.items():
             signal.signal(number, handler)
         self._old_signals.clear()
+
+
+_NOTICE_SHOWN: set[Path] = set()
+
+
+def _print_legacy_notice(project: Project) -> None:
+    """Say once per process and project what its superseded [gpu] keys still do."""
+    if project.root in _NOTICE_SHOWN:
+        return
+    _NOTICE_SHOWN.add(project.root)
+    print(f"note: {legacy_notice(project.gpu)}", file=sys.stderr)
 
 
 def _interrupt(signum: int, frame: object) -> None:

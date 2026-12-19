@@ -35,7 +35,7 @@ class Engine:
         command = [sys.executable, str(FAKE), "--state", str(self.state)]
         return WorkerSession(
             project, volume, launcher=ProcessLauncher(command, project.root),
-            lock=self.harness.lock(), timings=FAST, find_games=lambda programs: [],
+            lock=self.harness.lock(), timings=FAST,
             outside=outside,
         )  # fmt: skip
 

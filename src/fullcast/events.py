@@ -135,9 +135,13 @@ class Status:
     retakes: int = 0
     errors: int = 0
     updated_at: str = ""
+    # the GPU guard of a worker session: clear, busy or blind (cannot see); None when off
+    guard: str | None = None
 
     def __post_init__(self) -> None:
         check_label(self.state, "state")
+        if self.guard is not None:
+            check_label(self.guard, "guard")
         if self.updated_at and not _valid_timestamp(self.updated_at):
             raise ValueError("updated_at must be an ISO timestamp")
         if self.step is not None:
@@ -287,6 +291,8 @@ def format_status(data: Mapping[str, Any]) -> str:
             f"{status['retakes']} retakes, {status['errors']} errors "
             f"(updated {status['updated_at'] or UNKNOWN})"
         )
+        if status.get("guard") == "blind":
+            lines.append("  the GPU guard cannot see the GPU's activity (event guard_blind)")
         if status.get("running") is False:
             lines.append(
                 f"  the run that wrote it is no longer running (killed or crashed): "

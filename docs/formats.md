@@ -697,3 +697,35 @@ page's file is never rewritten by the agent.
   `read_up_to`, the text is written to `build/private/` and the line gives its path
   (`text_file` in JSON) instead.
 - `fullcast remarks done <id>`: mark one done; twice changes nothing.
+
+## 15. The machine's settings (`machine.json`)
+
+Settings of the machine rather than of a project, shared by every project of the user: the
+GPU guard of [produce](produce.md). The file lives beside the per-user GPU lock:
+`%LOCALAPPDATA%\fullcast\machine.json` on Windows, `$XDG_STATE_HOME/fullcast/machine.json`
+(or `~/.local/state/fullcast/`) elsewhere; `fullcast guard status` prints its path. Every key
+is optional:
+
+```json
+{"guard": {"enabled": true, "interval_seconds": 3, "busy_percent": 25, "busy_memory_gb": 1.5,
+           "busy_memory_percent": 5, "busy_readings": 3, "clear_seconds": 120,
+           "ignore": ["obs64.exe"], "always_busy": ["somegame.exe"]}}
+```
+
+- `enabled`: the switch, set by `fullcast guard on` and `fullcast guard off`. Absent: never
+  set, and a project with `[gpu] pause_for_games = true` is guarded.
+- `interval_seconds`: one reading every this many seconds (1 to 60).
+- `busy_percent`, `busy_memory_gb`, `busy_memory_percent`: a program is busy at
+  `busy_percent` of the card's `3D` engine (1 to 100), or with `busy_memory_gb` of its memory
+  (in 10^9 bytes, 0.1 to 1000) and `busy_memory_percent` (0 to 100).
+- `busy_readings`: busy readings in a row before the work pauses (1 to 100);
+  `clear_seconds`: time without one before it resumes (0 to 86400).
+- `ignore`: program names never counted; `always_busy`: program names that pause the work
+  while they run, whatever they use (a game the readings miss). Case does not matter, nor a
+  final `.exe`: `somegame`, `SomeGame.exe` and `somegame.exe` name the same program. The
+  names in a project's old `[gpu] games` are compared the same way.
+
+Running work reads the file at each reading. It is written atomically and the keys a writer
+does not know are kept. A missing or half-written file, or a wrong value, counts as the
+default for what cannot be read, never as an error; so does a number outside its range
+(`busy_percent: 0` would pause for ever, an interval near 0 would never rest).

@@ -53,6 +53,8 @@ DEFAULT_MODEL_VOLUME = "fullcast-models"
 class GpuSettings:
     lock_file: Path | None = None
     queue_dir: Path | None = None
+    # superseded by the machine's GPU guard (fullcast.gpu_activity), still read: while its
+    # switch was never set, pause_for_games turns it on; games count as busy while they run
     pause_for_games: bool = False
     games: tuple[str, ...] = ()
     image: str = DEFAULT_IMAGE
@@ -380,10 +382,8 @@ language = {language}
 # tool that must not use the GPU at the same time.
 # lock_file = "gpu.lock"
 # queue_dir = "gpu.lock.queue"
-# Pause generation while a game runs (off by default). Games in the usual game folders are
-# found on their own; list here the process names of games that hide from nvidia-smi.
-# pause_for_games = false
-# games = ["game.exe"]
+# Pausing while a game uses the GPU is the machine's GPU guard, for every project of this
+# user: fullcast guard on|off|status|watch (docs/produce.md).
 # Engine image, and a host folder for downloaded models (default: a Docker volume).
 # image = "fullcast-engine:dev"
 # model_cache = "../models"

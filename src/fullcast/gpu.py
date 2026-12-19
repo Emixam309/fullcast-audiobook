@@ -1,4 +1,4 @@
-"""One GPU job at a time on the machine, and an optional pause while a game runs.
+"""One GPU job at a time on the machine.
 
 The lock
 --------
@@ -19,67 +19,36 @@ Two parts, kept compatible with an older tool that may share the same files:
   name in it.
 
 Without settings, the lock and queue are per user (one GPU per machine), shared by every
-project. ``[gpu] lock_file`` and ``queue_dir`` in ``project.toml`` point elsewhere, for
-example at the files of another tool that must not run at the same time.
+project, in ``fullcast.machine.state_dir`` beside the machine's settings file.
+``[gpu] lock_file`` and ``queue_dir`` in ``project.toml`` point elsewhere, for example at
+the files of another tool that must not run at the same time.
 
-Games
------
-``find_games`` reports programs that look like games using the GPU: ``nvidia-smi`` compute
-applications whose path is in a known game folder (minus known launchers and wallpaper
-tools), plus running processes named in ``[gpu] games`` (some games hide from
-``nvidia-smi``). Used only with ``[gpu] pause_for_games = true``.
+The guard
+---------
+Pausing while another program uses the GPU (a game) is ``fullcast.gpu_activity``: it reads
+the GPU's measured activity, not a list of game folders.
 """
 
 from __future__ import annotations
 
-import locale
 import os
 import re
-import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
+from fullcast.machine import state_dir
 from fullcast.project import GpuSettings
 
 _TICKET_RE = re.compile(r"(\d+)_(\d+)")
 
-# Folders that hold games (lowercase substrings of the program path, "/" as separator).
-GAME_FOLDERS = (
-    "/steamapps/common/",
-    "/epic games/",
-    "/gog galaxy/games/",
-    "/gog games/",
-    "/riot games/",
-    "/ubisoft game launcher/games/",
-    "/ea games/",
-    "/xboxgames/",
-    "/battle.net/",
-    "/games/",
-)
-# Programs inside those folders that use the GPU without being games (launchers, wallpapers).
-NOT_GAMES = (
-    "wallpaper_engine",
-    "wallpaper64",
-    "wallpaper32",
-    "steamwebhelper",
-    "battle.net.exe",
-    "riotclientservices",
-    "epicgameslauncher",
-    "galaxyclient",
-)
-
 
 def default_lock_paths() -> tuple[Path, Path]:
     """Per-user lock file and queue folder, shared by every project of this user."""
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    else:
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    folder = base / "fullcast"
+    folder = state_dir()
     return folder / "gpu.lock", folder / "gpu-queue"
 
 
@@ -251,47 +220,3 @@ class GpuLock:
             except OSError:
                 pass
         return not alive or min(alive)[1] == ticket.name
-
-
-# -- games ---------------------------------------------------------------------------------
-
-Runner = Callable[..., Any]
-
-
-def _output(run: Runner, argv: list[str]) -> str:
-    """A tool's output as text; never raises (names may be in any code page)."""
-    try:
-        result = run(argv, capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    data = result.stdout or b""
-    if isinstance(data, str):
-        return data
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return data.decode(locale.getpreferredencoding(False), errors="replace")
-
-
-def _process_names(run: Runner) -> list[str]:
-    if sys.platform == "win32":
-        lines = _output(run, ["tasklist", "/fo", "csv", "/nh"]).splitlines()
-        return [line.split('","')[0].strip('"') for line in lines if line.strip()]
-    lines = _output(run, ["ps", "-eo", "comm="]).splitlines()
-    return [line.strip() for line in lines if line.strip()]
-
-
-def find_games(programs: Sequence[str] = (), *, run: Runner = subprocess.run) -> list[str]:
-    """Programs that look like running games (paths from nvidia-smi, or names from ``programs``)."""
-    found: set[str] = set()
-    query = ["nvidia-smi", "--query-compute-apps=pid,process_name", "--format=csv,noheader"]
-    for line in _output(run, query).splitlines():
-        _, _, path = line.partition(",")
-        path = path.strip()
-        normal = path.lower().replace("\\", "/")
-        if any(f in normal for f in GAME_FOLDERS) and not any(n in normal for n in NOT_GAMES):
-            found.add(path)
-    wanted = {name.lower() for name in programs}
-    if wanted:
-        found.update(name for name in _process_names(run) if name.lower() in wanted)
-    return sorted(found)
