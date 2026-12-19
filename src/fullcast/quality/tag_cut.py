@@ -69,9 +69,10 @@ TAIL_REST = 0.2
 # Least speech a cut tag keeps per syllable (normal French: about 0.15-0.2 s per syllable).
 SECONDS_PER_SYLLABLE = 0.09
 # The tag's first word: its first letters heard against the text's (``FIRST_LETTERS`` letters,
-# letter similarity under ``FIRST_SIMILAR``: a tag that lost its first sound, "avoua" heard
-# "voua", is missing it). Its last word: the last word heard against the text's (or the last
-# two joined, as Whisper joins "-ai-je"), under ``LAST_SIMILAR``.
+# letter similarity under ``FIRST_SIMILAR``: a tag that lost its first sound is heard with
+# other first letters, "avoua Anna" as "Voilanna"). Its last word: the last word heard
+# against the text's (or the last two joined, as Whisper joins "-ai-je"), under
+# ``LAST_SIMILAR``.
 FIRST_LETTERS = 6
 FIRST_SIMILAR = 0.6
 LAST_SIMILAR = 0.5

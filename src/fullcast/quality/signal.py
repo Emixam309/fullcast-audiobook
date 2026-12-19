@@ -285,27 +285,6 @@ def too_long(sound: Sound, letters: int, seconds_per_letter: float = 0.2) -> flo
     return seconds if seconds > 1.2 + seconds_per_letter * letters else None
 
 
-def longest_gap(sound: Sound, hop: int, gap_db: float = 35, min_gap: float = 0.12) -> float | None:
-    """Start (s) of the longest silence between two stretches of speech, outside the last
-    0.3 s: the comma between a line and its speech tag. None without a gap of ``min_gap``."""
-    samples, rate = sound.samples, sound.rate
-    n = len(samples) // hop
-    if n < 10:
-        return None
-    db = 20 * np.log10(np.sqrt(np.mean(samples[: n * hop].reshape(n, hop) ** 2, axis=1)) + 1e-9)
-    active = np.flatnonzero(db > db.max() - gap_db)
-    if active.size < 2:
-        return None
-    last = n - int(0.3 * rate / hop)
-    gaps = [
-        (b - a, a) for a, b in zip(active[:-1], active[1:], strict=True) if b - a > 1 and b < last
-    ]
-    if not gaps:
-        return None
-    length, a = max(gaps)
-    return (a + 1) * hop / rate if length * hop / rate >= min_gap else None
-
-
 # -- edges ----------------------------------------------------------------------------------
 
 
