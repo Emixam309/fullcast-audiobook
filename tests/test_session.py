@@ -10,9 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from fullcast import machine
 from fullcast.container import ProcessLauncher
 from fullcast.events import read_events, read_status, write_control
 from fullcast.gpu import GpuLock
+from fullcast.gpu_activity import Monitor, NoProbe, ProcessUse, Reading
+from fullcast.machine import GuardRule, GuardSettings
 from fullcast.project import Project
 from fullcast.session import (
     SessionMisuse,
@@ -35,13 +38,41 @@ FAST = Timings(
     worker_heartbeat_timeout=5,
     tick=0.02,
     control_poll=0.02,
-    game_poll=0.05,
-    game_clear=0.2,
     release_timeout=5,
     shutdown_timeout=5,
     status_interval=0,
 )
 SECRET = "The heir sealed the northern gate"
+# the guard's rule, shrunk: a reading every 20 ms, clear after 0.2 s without a busy one
+FAST_RULE = GuardRule(interval=0.02, clear_seconds=0.2)
+IDLE = Reading(processes=(ProcessUse("browser.exe", 500, "3D", 2.0, 300_000_000),))
+GAME = Reading(processes=(ProcessUse("Game.exe", 600, "3D", 90.0, 3_000_000_000),))
+
+
+class Readings:
+    """A probe: ``busy`` says, from the count of readings so far, whether a game runs."""
+
+    def __init__(self, busy, on_read=None):
+        self.busy, self.on_read, self.reads = busy, on_read, 0
+
+    def read(self):
+        self.reads += 1
+        playing = self.busy(self.reads)
+        if self.on_read is not None:
+            self.on_read(self.reads, playing)
+        return GAME if playing else IDLE
+
+
+def guard(project, probe, switch=True, rule=FAST_RULE):
+    return Monitor(project.gpu, probe=probe, settings=lambda: GuardSettings(switch, rule))
+
+
+def turn_on_the_project_key(project):
+    """An older project.toml: [gpu] pause_for_games = true."""
+    config = project.config_path
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("[gpu]\n", "[gpu]\npause_for_games = true\n"), "utf-8")
+    return Project.load(project.root)
 
 
 def alive(pid: int) -> bool:
@@ -98,7 +129,7 @@ class Harness:
             "--delay",
             str(delay),
         ]
-        options = {"timings": FAST, "find_games": lambda programs: [], **kwargs}
+        options = {"timings": FAST, **kwargs}
         return WorkerSession(
             self.project,
             kwargs.pop("volume", "vol01"),
@@ -394,29 +425,75 @@ def test_the_session_adds_up_its_idle_time(harness, project):
         assert 3 * hour <= session.idle_seconds - before < 4 * hour
 
 
-def test_a_game_pauses_the_work_until_it_has_been_gone_a_while(harness, project, tmp_path):
-    config = project.config_path
-    config.write_text(
-        config.read_text(encoding="utf-8").replace(
-            "# pause_for_games = false", "pause_for_games = true"
-        ),
-        encoding="utf-8",
-    )
-    project = Project.load(project.root)
-    harness.project = project
-    calls = []
-
-    def games(programs):
-        calls.append(time.monotonic())
-        return ["C:/Games/Some Game/game.exe"] if 3 <= len(calls) <= 6 else []
-
-    got = []
-    with harness.session(delay=0.05, find_games=games) as session:
+def test_a_game_pauses_the_work_until_it_has_been_gone_a_while(harness, project):
+    # an existing project with pause_for_games = true, the machine's switch never set
+    project = harness.project = turn_on_the_project_key(project)
+    probe = Readings(lambda n: 4 <= n <= 9)
+    with harness.session(delay=0.05, guard=guard(project, probe, switch=None)) as session:
         got = [r.item for r in session.synthesize(takes(10))]
     assert sorted(got) == sorted(f"t{i}" for i in range(10))
-    events = kinds(project)
-    assert events.index("game_pause") < events.index("game_resume")
+    events = read_events(project)
+    names = [e["kind"] for e in events]
+    assert names.index("guard_paused") < names.index("guard_resumed")
+    paused = next(e for e in events if e["kind"] == "guard_paused")
+    assert paused["percent"] == 90.0 and paused["memory_gb"] == 3.0 and paused["pid"] == 600
     assert len(harness.launches()) == 1
+    assert probe.reads > 9
+
+
+def test_the_guard_waiting_time_counts_as_waiting(harness, project):
+    # timed on the session's own clock, which each sleep of the guard moves on by an hour
+    hour = 3600.0
+    shift = [0.0]
+
+    def clock():
+        return time.monotonic() + shift[0]
+
+    def sleep(seconds):
+        shift[0] += hour
+
+    rule = GuardRule(interval=0.02, clear_seconds=2 * hour)
+    probe = Readings(lambda n: n <= 3)  # a game already running when the work starts
+    monitor = guard(project, probe, rule=rule)
+    with harness.session(delay=0.05, clock=clock, sleep=sleep, guard=monitor) as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+        # 2 readings to confirm the game, then 2 h without it (3 sleeps of an hour)
+        assert 4 * hour <= session.idle_seconds < 6 * hour
+    assert "guard_paused" in kinds(project)
+
+
+def test_a_blind_guard_says_so_once_and_never_pauses(harness, project):
+    monitor = guard(project, NoProbe("no counters here"))
+    with harness.session(delay=0.05, guard=monitor) as session:
+        assert len(list(session.synthesize(takes(6)))) == 6
+        assert read_status(project).guard == "blind"
+    events = read_events(project)
+    blind = [e for e in events if e["kind"] == "guard_blind"]
+    assert len(blind) == 1 and blind[0]["reason"] == "no_probe"
+    assert "guard_paused" not in [e["kind"] for e in events]
+
+
+def test_switching_the_guard_off_ends_a_pause_within_a_reading(harness, project, tmp_path):
+    path = tmp_path / "switch.json"
+    machine.set_guard(True, path)
+
+    def on_read(reads, playing):
+        if reads == 6:
+            machine.set_guard(False, path)
+
+    probe = Readings(lambda n: True, on_read)
+    monitor = Monitor(
+        project.gpu,
+        probe=probe,
+        settings=lambda: GuardSettings(machine.guard_enabled(path), GuardRule(interval=0.02)),
+    )  # clear only after 120 s: the switch ends the pause, not the game
+    started = time.monotonic()
+    with harness.session(delay=0.05, guard=monitor) as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+    assert time.monotonic() - started < 60
+    names = kinds(project)
+    assert names.index("guard_paused") < names.index("guard_resumed")
+    assert probe.reads == 6
 
 
 def test_gpu_released_blocks_gpu_calls_and_takes_the_gpu_back_after(harness):
@@ -504,7 +581,10 @@ HOST = """
 import sys
 from pathlib import Path
 from fullcast.container import ProcessLauncher
+from fullcast import machine
 from fullcast.gpu import GpuLock
+from fullcast.gpu_activity import Monitor, NoProbe, ProcessUse, Reading
+from fullcast.machine import GuardRule, GuardSettings
 from fullcast.project import Project
 from fullcast.session import Timings, WorkerSession
 from fullcast.worker.protocol import Take
@@ -641,24 +721,14 @@ def test_a_game_frees_the_lock_and_releases_the_engines(harness, project, monkey
         "send",
         lambda self, kind, **f: sent.append(kind) or original(self, kind, **f),
     )
-    config = project.config_path
-    config.write_text(
-        config.read_text(encoding="utf-8").replace(
-            "# pause_for_games = false", "pause_for_games = true"
-        ),
-        encoding="utf-8",
-    )
-    harness.project = Project.load(project.root)
-    calls, free_during_game = [], []
+    free_during_game = []
 
-    def games(programs):
-        calls.append(1)
-        playing = 3 <= len(calls) <= 6
-        if playing and len(calls) >= 5:
+    def on_read(reads, playing):
+        if playing and reads >= 8:
             free_during_game.append(harness.lock_is_free())
-        return ["game.exe"] if playing else []
 
-    with harness.session(delay=0.05, find_games=games) as session:
+    probe = Readings(lambda n: 4 <= n <= 9, on_read)
+    with harness.session(delay=0.05, guard=guard(project, probe)) as session:
         assert len(list(session.synthesize(takes(10)))) == 10
     assert free_during_game and all(free_during_game)
     assert "cancel" in sent and "release" in sent

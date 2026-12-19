@@ -1,0 +1,165 @@
+"""The machine's own settings: one file per user, beside the per-user GPU lock.
+
+What belongs to the machine rather than to a project lives here: today the GPU guard (its
+switch, its thresholds, two lists of process names). Every project of the user shares it.
+
+The file is read at every check by running productions and written by ``fullcast guard
+on|off`` (and later by the review page), so:
+
+- **writes are atomic** (a temp file in the same folder, then a replace), and keep the keys
+  the writer does not know;
+- **reads are tolerant**: a missing, half-written or wrong file, or one wrong value, gives
+  the default for what cannot be read, never an error in the middle of a night's work.
+
+The switch has three states: never set (``None``), on, off. While it was never set, a
+project's ``[gpu] pause_for_games = true`` still turns the guard on for that project's runs;
+once the owner sets it, it wins over every project.
+
+Format (JSON, every key optional)::
+
+    {"guard": {"enabled": true, "interval_seconds": 3, "busy_percent": 25,
+               "busy_memory_gb": 1.5, "busy_memory_percent": 5, "busy_readings": 3,
+               "clear_seconds": 120, "ignore": [], "always_busy": []}}
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fullcast.spoilers import atomic_write_text
+
+SETTINGS_NAME = "machine.json"
+
+# -- the rule's defaults, each from a measurement on one Windows 11 machine (NVIDIA card) ----
+
+# One reading every 3 s: a PDH reading costs about 2 ms of wall time and 6 ms of CPU.
+INTERVAL_SECONDS = 3.0
+# Busy at 25 % of "3D": the highest non-game process measured was a browser playing a video,
+# 9.1 % (the compositor, 3.4 %, is left out anyway).
+BUSY_PERCENT = 25.0
+# ...or 1.5 GB of dedicated memory: the most a non-game process held was 0.70 GB (a browser
+# playing a video); the compositor holds about 1 GB but is left out.
+BUSY_MEMORY_GB = 1.5
+# ...together with at least 5 % of "3D", so that an idle program holding memory is not a game.
+BUSY_MEMORY_PERCENT = 5.0
+# 3 readings in a row: single samples of 264 % and 171 % were read for a process at rest.
+BUSY_READINGS = 3
+# Work resumes after 120 s without a busy reading: the resume delay of the old game pause.
+CLEAR_SECONDS = 120.0
+
+
+def state_dir() -> Path:
+    """The per-user folder of the GPU lock and of the machine's settings."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    return base / "fullcast"
+
+
+def settings_path() -> Path:
+    return state_dir() / SETTINGS_NAME
+
+
+@dataclass(frozen=True)
+class GuardRule:
+    """When the GPU counts as busy (see ``fullcast.gpu_activity.Guard``)."""
+
+    interval: float = INTERVAL_SECONDS
+    busy_percent: float = BUSY_PERCENT
+    busy_memory_gb: float = BUSY_MEMORY_GB
+    busy_memory_percent: float = BUSY_MEMORY_PERCENT
+    busy_readings: int = BUSY_READINGS
+    clear_seconds: float = CLEAR_SECONDS
+    # process names never counted, and names counted as busy while they run (lowercase)
+    ignore: tuple[str, ...] = ()
+    always_busy: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class GuardSettings:
+    """The guard's part of the machine's settings. ``enabled`` None: never set."""
+
+    enabled: bool | None = None
+    rule: GuardRule = field(default_factory=GuardRule)
+
+
+# key in the file -> (field of GuardRule, smallest, largest value allowed). Out of range is
+# read as the default: an interval near 0 would turn the wait into a busy loop, a busy
+# threshold of 0 % would pause for ever.
+_NUMBERS = {
+    "interval_seconds": ("interval", 1.0, 60.0),
+    "busy_percent": ("busy_percent", 1.0, 100.0),
+    "busy_memory_gb": ("busy_memory_gb", 0.1, 1000.0),
+    "busy_memory_percent": ("busy_memory_percent", 0.0, 100.0),
+    "clear_seconds": ("clear_seconds", 0.0, 86400.0),
+}
+BUSY_READINGS_RANGE = (1, 100)
+
+
+def _read_raw(path: Path) -> dict[str, Any]:
+    """The file's object, or {} when absent, unreadable or not an object. Never raises."""
+    for attempt in range(3):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except PermissionError:  # being replaced right now on Windows
+            time.sleep(0.01 * (attempt + 1))
+            continue
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+    return {}
+
+
+def _names(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(v.strip().lower() for v in value if isinstance(v, str) and v.strip())
+
+
+def _rule(table: dict[str, Any]) -> GuardRule:
+    values: dict[str, Any] = {}
+    for key, (name, low, high) in _NUMBERS.items():
+        value = table.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool) and low <= value <= high:
+            values[name] = float(value)
+    readings = table.get("busy_readings")
+    low, high = BUSY_READINGS_RANGE
+    if isinstance(readings, int) and not isinstance(readings, bool) and low <= readings <= high:
+        values["busy_readings"] = readings
+    return GuardRule(
+        **values, ignore=_names(table.get("ignore")), always_busy=_names(table.get("always_busy"))
+    )
+
+
+def guard_settings(path: Path | None = None) -> GuardSettings:
+    """The guard's settings as the file says, defaults for whatever it does not say."""
+    raw = _read_raw(path or settings_path())
+    table = raw.get("guard")
+    if not isinstance(table, dict):
+        return GuardSettings()
+    enabled = table.get("enabled")
+    return GuardSettings(enabled if isinstance(enabled, bool) else None, _rule(table))
+
+
+def guard_enabled(path: Path | None = None) -> bool | None:
+    """The machine's switch: True, False, or None when it was never set."""
+    return guard_settings(path).enabled
+
+
+def set_guard(enabled: bool, path: Path | None = None) -> Path:
+    """Set the machine's switch; every other key of the file is kept. Returns the file."""
+    target = path or settings_path()
+    raw = _read_raw(target)
+    table = raw.get("guard")
+    raw["guard"] = {**(table if isinstance(table, dict) else {}), "enabled": bool(enabled)}
+    atomic_write_text(target, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
+    return target

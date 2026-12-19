@@ -100,6 +100,52 @@ the status is no longer running (killed, or the machine stopped), it says so und
 activity line, and `fullcast status --json` gives `"running": false` (`true` while it runs;
 `null` for another command's status, or when it cannot be told).
 
+## The GPU guard: a game pauses the work
+
+While the GPU makes takes, the guard reads how much each program uses the NVIDIA card. When
+another program uses it a lot (a game), the work pauses as for `"pause"`: the takes in
+progress finish, the GPU is freed, and the work resumes once the program has been quiet for
+120 s. The waiting time is counted as waiting, not as the step's work (see the report).
+
+- `fullcast guard on` and `fullcast guard off`: the switch, for every project of this user on
+  this machine. It lives in the machine's settings file (see [formats](formats.md), section
+  15) and is read at every reading, so a run already going follows it within seconds.
+- `fullcast guard status [--project <folder>]`: the switch, the thresholds, whether the
+  probe can see the card; with a project, what its old `[gpu]` keys still do.
+- `fullcast guard watch [--seconds S]`: prints each reading live (every 3 s): the programs on
+  the card with their use and memory, those left out, our engine's own use, and what the rule
+  decides (`clear`, `busy`, `blind`). Run it while playing to see where your games stand.
+
+**The rule.** One reading every 3 s. A program counts as busy at 25 % of the card's `3D`
+engine or more, or with 1.5 GB of the card's memory and at least 5 % of `3D`, on 3 readings
+in a row. Left out: our own engine, the desktop's compositor (`dwm.exe`), the System process
+and `csrss.exe` on Windows, the display server on Linux. These numbers come from one
+Windows machine: a plain desktop stays under 4 %, a browser playing a video under 10 % and
+0.7 GB, our engine at full use is left out. No game was measured: if one of yours is missed
+or a program pauses the work for nothing, change the thresholds, or name the program in
+`always_busy` or `ignore`, in the machine's settings file.
+
+**When it cannot see** (the counters are missing, no NVIDIA card, a system without a probe),
+the guard says so once (event `guard_blind`, `guard: "blind"` in the status, a line under
+the activity in `fullcast status`) and never pauses for it. The names in `always_busy` still
+count while they run.
+
+**How it reads the card.** On Windows, the performance counters of the GPU (no
+administrator rights), on the NVIDIA adapters only: our engine runs in the WSL2 virtual
+machine and shows as `vmwp.exe`, which is left out with everything else in WSL2. On Linux,
+`nvidia-smi pmon`, with the processes of containers left out (any container, not only
+ours, as WSL2 is on Windows): **not tested on real hardware**. When the probe fails, the
+guard is blind and tries again once a minute; the work goes on.
+
+**Older projects.** `pause_for_games` and `games` under `[gpu]` in `project.toml` are
+superseded and still read without error. While the machine's switch was never set,
+`pause_for_games = true` turns the guard on for that project's runs (it keeps its
+protection); once you set the switch, on or off, it wins over every project. The names in
+`games` count as busy while they run. A run says so once (`note: ...` and the event
+`guard_project_keys`). The guard's events: `guard_paused` (the program in `details`, its
+`pid`, `percent`, `memory_gb`), `guard_resumed` (`seconds`, `switched_off`), `guard_blind`
+(`reason`).
+
 ## Options
 
 - `--chapters 1,2`: only these chapters. Runs up to `relisten`. Records no step (the next
@@ -117,7 +163,8 @@ activity line, and `fullcast status --json` gives `"running": false` (`true` whi
   with what that rests on. The estimate rests only on earlier generations of this project by
   `fullcast generate` or `produce` of 10 takes or more, timed from their first take made: an
   engine start (the median of theirs) plus the audio at their pace. Their times leave out
-  what the worker session spent waiting: a pause (`build/control.json`), a game, and the GPU
+  what the worker session spent waiting: a pause (`build/control.json`), a game (the GPU
+  guard), and the GPU
   taken back after either (the run's `generate_end` event gives it as `idle_seconds`); the
   engine start again after such a pause, about 40 s, stays counted. An audition, a run of
   fewer takes, or a run made before `fullcast` recorded these times does not count: the wait
