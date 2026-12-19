@@ -125,8 +125,10 @@ TAG = Line(
     carrier="the gate was open",
     tag_text="said Anna.",
 )
-TAG_TAKE = sound(silence(0.1), tone(0.8, hz=180), silence(0.25), fade_out(tone(0.6, hz=220), 0.2),
-                 silence(0.3))  # fmt: skip
+# line 0.1-0.9 s, pause, the tag's soft onset (50 ms, 40 dB under the peak: a real attack
+# rises from the silence) from 1.1 s, its body 1.15-1.75 s
+TAG_TAKE = sound(silence(0.1), tone(0.8, hz=180), silence(0.2), tone(0.05, hz=220, level_db=-46),
+                 fade_out(tone(0.6, hz=220), 0.2), silence(0.3))  # fmt: skip
 WHOLE = said("the gate was open, said Anna.", (0.1, 0.25), (0.25, 0.45), (0.45, 0.6), (0.6, 0.9),
              (1.15, 1.4), (1.4, 1.75), en=0.9)  # fmt: skip
 
@@ -141,15 +143,14 @@ def test_a_tag_is_judged_with_its_line_then_cut_and_transcribed_alone():
     assert judged.verdict.accepted and judged.verdict.reasons == ()
 
 
-def test_end_of_the_line_left_in_front_is_cut_off_and_checked_again():
-    residue = said("open, said Anna.", (0.0, 0.1), (0.25, 0.4), (0.4, 0.7))
-    models = Models(WHOLE, residue, said("said Anna.", (0.0, 0.25), (0.25, 0.5)))
-    # make the first cut start inside the line's last word: Whisper ended "open" too early
+def test_a_line_whisper_ends_early_is_still_cut_in_the_pause():
+    # Whisper ended "open" 0.15 s too early: the old cut kept the end of the line in front
     early = said("the gate was open, said Anna.", (0.1, 0.25), (0.25, 0.45), (0.45, 0.6),
                  (0.6, 0.75), (1.15, 1.4), (1.4, 1.75), en=0.9)  # fmt: skip
-    models.answers[0] = early
+    models = Models(early, said("said Anna.", (0.04, 0.3), (0.3, 0.6)))
     judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
-    assert len(models.heard) == 3
+    assert len(models.heard) == 2
+    assert judged.audio.seconds < 0.8
     assert judged.verdict.accepted, judged.verdict
 
 
@@ -158,8 +159,20 @@ def test_a_tag_still_holding_its_line_is_refused():
     models = Models(WHOLE, still)
     judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
     assert "tag_carrier" in judged.verdict.codes and judged.verdict.score <= 0.5
-    assert len(models.heard) == 4  # every anchor was tried
-    assert judged.transcript is still and judged.audio.seconds < 0.8  # the first cut is kept
+    assert len(models.heard) == 2  # one cut, never repaired: the next seed is tried
+    assert judged.transcript is still and judged.audio.seconds < 0.8
+
+
+def test_a_tag_starting_with_the_end_of_its_line_is_refused_though_heard_perfectly(monkeypatch):
+    # the fragment of a syllable is no word: Whisper hears the tag alone, its sound refuses it
+    from fullcast.quality import tag_cut
+
+    piece = sound(fade_out(tone(0.15, hz=180), 0.15, depth_db=40), silence(0.5),
+                  tone(0.05, hz=220, level_db=-46), fade_out(tone(0.6, hz=220), 0.2))  # fmt: skip
+    monkeypatch.setattr(tag_cut, "cut_tag", lambda *a: tag_cut.Cut(piece, 1.0))
+    models = Models(WHOLE, said("said Anna.", (0.7, 0.95), (0.95, 1.3)))
+    judged = judge(TAG_TAKE, TAG, EN, models, tracker=PITCH)
+    assert "tag_line_tail" in judged.verdict.codes and not judged.verdict.accepted
 
 
 def test_no_cut_keeps_the_take_whole_and_flags_it():
@@ -328,13 +341,16 @@ def test_a_tag_that_cannot_be_cut_in_a_poorly_heard_language_is_refused():
     assert "tag_not_found" in judged.verdict.codes and judged.verdict.score <= 0.5
 
 
-def test_a_line_whose_carrier_never_cuts_asks_for_its_tag_alone():
+def test_a_line_whose_carrier_never_gives_a_clean_tag_asks_for_its_tag_alone():
+    # never the least bad cut: a tag with the end of its line in front, or missing its start
     from fullcast.quality.verdict import carrier_unusable
 
     lost = Verdict(0.5, (Reason("tag_not_found", 0.0),))
-    other = Verdict(0.5, (Reason("tag_residue", 1.0),))
-    assert carrier_unusable([lost, lost, lost])
-    assert not carrier_unusable([lost, other, lost])
+    residue = Verdict(0.5, (Reason("tag_residue", 1.0),))
+    tail = Verdict(0.5, (Reason("tag_line_tail", -12.0),))
+    clean = Verdict(0.7, (Reason("text_mismatch", 0.7),))  # a clean tag, words said badly
+    assert carrier_unusable([lost, residue, tail])
+    assert not carrier_unusable([lost, clean, tail])
     assert not carrier_unusable([])
 
 

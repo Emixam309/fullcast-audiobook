@@ -16,6 +16,11 @@ from typing import Any
 # without its value changing (a new text rule applied after the key is computed, a new
 # preparation of the references...): every take is then made again.
 KEY_VERSION = 1
+# How a speech tag is cut out of its carrier and judged (``quality.tag_cut``): in the key of
+# tag takes only, so that a new method makes every tag again and nothing else. "pause": in
+# the real pause found in the sound, the piece judged by its sound too, the tag alone when no
+# seed cuts clean (before it, the cut followed Whisper's end of the line's last word).
+TAG_CUT = "pause"
 # The voice model and the engine that runs it, as pinned by the engine image: another model
 # revision, engine version or patch gives other audio for the same inputs. The worker checks
 # these against the image before its engine starts (``engine.nano.check_identity``): the

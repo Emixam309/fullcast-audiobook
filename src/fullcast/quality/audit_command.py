@@ -36,7 +36,7 @@ def _places(
     not assembled has no places and no note."""
     places: dict[tuple[str, str], float] = {}
     unmatched: list[str] = []
-    chapters = {f.chapter for f in report.findings()}
+    chapters = {f.chapter for f in report.findings()} | {t.chapter for t in report.to_listen}
     for chapter in sorted(chapters):
         audio = chapter_path(Path(project.root), report.volume, chapter)
         if not audio.exists() and not timeline_path(audio).exists():
@@ -82,6 +82,22 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
             for r in report.retakes
         ],
         "warnings": [item(f) for f in report.warnings],
+        "to_listen": [
+            {
+                "chapter": t.chapter,
+                "segment_ids": list(t.segment_ids),
+                "places": [[c, list(ids)] for c, ids in t.places],
+                "key": t.key,
+                "voice": t.voice,
+                "reason": t.reason,
+                **(
+                    {"in_chapter": round(places[(t.chapter, t.key)], 1)}
+                    if (t.chapter, t.key) in places
+                    else {}
+                ),
+            }
+            for t in report.to_listen
+        ],
         "by_word": dict(report.by_word().most_common()),
         "by_kind": dict(report.by_kind().most_common()),
         "by_voice": dict(report.by_voice().most_common()),
@@ -123,6 +139,11 @@ def _run(args: argparse.Namespace) -> int:
         f"{report.without_words} without word times); {len(report.retakes)} line(s) to "
         f"retake, {len(report.warnings)} warning(s)"
     )
+    if report.to_listen:
+        print(
+            f"{len(report.to_listen)} speech tag(s) spoken alone to listen to (no take of "
+            "their line gave a clean cut; listed in the details under to_listen)"
+        )
     payload = details(project, report)
     where = spoilers.public_path(project, write_details(project, args.volume, payload))
     print(f"details: {where}")

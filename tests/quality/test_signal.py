@@ -204,3 +204,22 @@ def test_trim_crosses_a_short_dip_before_the_final_consonant():
     take = sound(silence(0.2), tone(1.0), silence(0.04), noise(0.08, level_db=-40), silence(1.0))
     trimmed = trim(take, PITCH)
     assert trimmed.seconds > 1.15
+
+
+def test_trim_removes_a_voiced_block_in_front_of_a_tag_and_keeps_it_in_a_line():
+    # the end of the line's last syllable left in front of a cut speech tag is voiced, as a
+    # short word ("No.") is: kept in an ordinary line, removed in front of a tag
+    take = sound(tone(0.15, hz=180), silence(0.5), tone(1.0, hz=220), silence(0.3))
+    assert trim(take, PITCH).seconds > 1.6  # word, silence and tone
+    tag = trim(take, PITCH, after_cut=True)
+    assert 1.0 < tag.seconds < 1.2  # the tone and its margins only
+
+
+def test_trim_keeps_the_start_of_a_cut_tag():
+    # the cut is already in the pause, 30 ms before the attack: a soft first sound under the
+    # detection level (60 ms at -40 dB) stays whole
+    take = sound(silence(0.03), tone(0.06, level_db=-46), tone(1.0), silence(0.3))
+    tag = trim(take, PITCH, after_cut=True)
+    assert len(tag.samples) >= len(take.samples) - int(0.3 * 16000)
+    assert np.allclose(tag.samples[int(0.02 * 16000) : int(0.09 * 16000)],
+                       take.samples[int(0.02 * 16000) : int(0.09 * 16000)])  # fmt: skip

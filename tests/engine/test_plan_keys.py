@@ -383,3 +383,29 @@ def test_lora_config_paths_inside_lists_and_tables_do_not_change_the_key(tmp_pat
     config["lora_config"]["files"] = ["/elsewhere/a.bin", {"cache": "D:\\other\\b"}, 3]
     (folder / "lora_config.json").write_text(json.dumps(config), encoding="utf-8")
     assert plain_key(project, *LINE) != before
+
+
+def test_the_tag_cut_method_is_in_the_key_of_tag_takes_and_of_no_other(tmp_path, monkeypatch):
+    # after the cut moved into the real pause, every tag of a volume is made again at the
+    # next generation (about 4 % of the takes), and no other take: ``TAG_CUT`` None gives the
+    # keys made before it
+    project = english_work(tmp_path)
+    segments = (
+        narr("0001", 0, "The orchard was white."),
+        quote("0002", 1, '"You are late," '),
+        tag("0003", 1, "said Ilse."),
+        quote("0004", 2, '"Not at all."'),
+    )
+    plan = plan_of(project, *segments)
+    assert [bool(t.carrier) for t in plan] == [False, False, True, False]
+    monkeypatch.setattr(keys, "TAG_CUT", None)
+    before = [t.key for t in plan_of(project, *segments)]
+    monkeypatch.undo()
+    after = [t.key for t in plan]
+    assert [b == a for b, a in zip(before, after, strict=True)] == [True, True, False, True]
+    # a later change of the method makes the tags again, and nothing else
+    monkeypatch.setattr(keys, "TAG_CUT", "another cut")
+    again = [t.key for t in plan_of(project, *segments)]
+    assert [x == a for x, a in zip(again, after, strict=True)] == [True, True, False, True]
+    # the retakes asked for a tag keep counting against its line
+    assert [t.line_key for t in plan_of(project, *segments)] == [t.line_key for t in plan]

@@ -326,12 +326,20 @@ def trim(
     min_speech: float = 0.1,
     gap_db: float = 35,
     fade: float = 0.01,
+    *,
+    after_cut: bool = False,
 ) -> Sound:
     """Cut before the start and after the end of the real speech, so that pauses are ours.
 
     Speech is at least ``min_speech`` s in a row within ``gap_db`` of the peak. Isolated noises
     before or after (a small breath the engine makes at the start, then silence) are left out.
     Short fades avoid clicks.
+
+    ``after_cut``: a speech tag already cut out of its carrier, in the pause just before its
+    attack (``tag_cut.cut_tag``). A short block in front of a pause is then dropped even when
+    voiced (it is the end of the line's last syllable, not a word of the tag), and when none
+    is, the start is kept where the cut put it: a soft first sound under the detection level
+    was cut away from the margin.
     """
     wav, sr = sound.samples, sound.rate
     hop = int(sr * frame)
@@ -358,13 +366,14 @@ def trim(
         else:
             i += 1
     # ...but a short spoken word ("No." then silence: the word disappeared) is voiced, unlike
-    # a breath or a click: only blocks with little voicing are left out.
+    # a breath or a click: only blocks with little voicing are left out. In front of a cut
+    # tag, a voiced block is the end of the line: left out too.
     b = 0
     while (
         b + 1 < len(blocks)
         and (blocks[b][1] - blocks[b][0]) * frame < 0.25
         and (blocks[b + 1][0] - blocks[b][1]) * frame > 0.4
-        and not voiced(wav[blocks[b][0] * hop : blocks[b][1] * hop], sr, tracker)
+        and (after_cut or not voiced(wav[blocks[b][0] * hop : blocks[b][1] * hop], sr, tracker))
     ):
         b += 1
     if blocks and len(idx[idx >= blocks[b][0]]):
@@ -389,6 +398,8 @@ def trim(
             break
     m = int(sr * margin)
     start = max(0, d0 * hop - m)
+    if after_cut and b == 0:
+        start = 0  # nothing left out in front: the cut placed the start
     # End: follow the decay of the last syllable (often weak) down to -50 dB, at most 0.8 s,
     # instead of cutting at the detection level, which cut word ends. A dip under 0.15 s is
     # crossed (a final consonant came after a 40 ms dip).

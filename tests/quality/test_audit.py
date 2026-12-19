@@ -391,3 +391,24 @@ def test_places_in_a_chapter_whose_audio_and_timeline_differ_are_left_out(tmp_pa
     assert "in_chapter" not in details["retakes"][0]["findings"][0]
     assert details["chapters_without_places"] == ["01"]
     assert "1 chapter(s) assembled but not matching" in capsys.readouterr().out
+
+
+def test_a_speech_tag_spoken_alone_is_listed_to_listen_to(tmp_path, capsys):
+    # no take of its line gave a clean cut: said alone, it starts higher and may be mumbled
+    from fullcast.quality.verdict import Verdict
+
+    project = english_work(tmp_path)
+    plan = plan_of(project, quote("0001", 1, '"You are late," '), tag("0002", 1, "said Ilse."))
+    line_take, tag_take = plan.takes
+    assert tag_take.carrier
+    store(project.root, line_take.key, words=[("You", 0.95), ("are", 0.95), ("late.", 0.95)])
+    store(project.root, tag_take.key, words=[("said", 0.95), ("Ilse.", 0.95)],
+          verdict=Verdict(0.95).noted("tag_alone"))  # fmt: skip
+    report = audit_volume(project, "vol01")
+    assert [(t.chapter, t.segment_ids, t.key, t.reason) for t in report.to_listen] == [
+        ("01", tag_take.segment_ids, tag_take.key, "tag_alone")
+    ]
+    assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
+    assert "1 speech tag(s) spoken alone to listen to" in capsys.readouterr().out
+    details = json.loads((project.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
+    assert details["to_listen"][0]["segment_ids"] == list(tag_take.segment_ids)
