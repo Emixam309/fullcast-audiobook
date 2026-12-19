@@ -1,0 +1,74 @@
+"""The remarks the owner leaves on a take, and the AI marking them done."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from fullcast.review.remarks import DONE_FILE, REMARKS_FILE, RemarkLog
+from fullcast.review.requests import ReviewError
+
+
+@pytest.fixture
+def log(project):
+    return RemarkLog(project)
+
+
+def test_add_appends_one_json_line_and_returns_an_id(log, project):
+    first = log.add("vol01", "07", "0012", "The miller sounds sleepy here.")
+    second = log.add("vol01", "07", "0013", "Too fast.")
+    lines = (project.root / REMARKS_FILE).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["id"] for line in lines] == [first, second]
+    record = json.loads(lines[0])
+    assert record["volume"] == "vol01" and record["chapter"] == "07"
+    assert record["segment_id"] == "0012" and record["text"] == "The miller sounds sleepy here."
+    assert record["at"]
+    assert first < second
+
+
+def test_pending_lists_what_is_not_done_and_done_is_its_own_file(log, project):
+    first = log.add("vol01", "07", "0012", "Sleepy.")
+    second = log.add("vol02", "01", "0003", "A click at the end.")
+    before = (project.root / REMARKS_FILE).read_bytes()
+    log.mark_done(first)
+    assert [r["id"] for r in log.pending()] == [second]
+    assert (project.root / REMARKS_FILE).read_bytes() == before  # one author per file
+    assert first in json.loads((project.root / DONE_FILE).read_text(encoding="utf-8"))["done"]
+    log.mark_done(first)  # twice is harmless
+    assert [r["id"] for r in RemarkLog(project).pending()] == [second]
+
+
+def test_mark_done_refuses_an_unknown_id(log):
+    log.add("vol01", "07", "0012", "Sleepy.")
+    with pytest.raises(ReviewError):
+        log.mark_done("20260101-000000-000000-abcd")
+    with pytest.raises(ReviewError):
+        log.mark_done("../x")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("book1", "07", "0012", "x"),
+        ("vol01", "seven", "0012", "x"),
+        ("vol01", "07", "a b", "x"),
+        ("vol01", "07", "0012", "  "),
+        ("vol01", "07", "0012", "x" * 10001),
+    ],
+)
+def test_add_checks_its_fields(log, args):
+    with pytest.raises(ReviewError):
+        log.add(*args)
+
+
+def test_a_truncated_line_is_skipped_not_fatal(log, project):
+    first = log.add("vol01", "07", "0012", "Sleepy.")
+    path = project.root / REMARKS_FILE
+    path.write_bytes(path.read_bytes() + b'{"id": "2026')
+    second = log.add("vol01", "07", "0013", "Fast.")
+    assert [r["id"] for r in log.pending()] == [first, second]
+
+
+def test_no_remark_file_means_no_remark(log):
+    assert log.pending() == []

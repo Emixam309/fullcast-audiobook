@@ -1,0 +1,333 @@
+"""``fullcast request`` and ``fullcast remarks``: the AI's side of the review store.
+
+A request on a volume past ``read_up_to`` (or on no volume while a boundary is set) that is
+not ``anonymous`` shows ids, kinds, states and volumes only; its text goes to
+``build/private/``. The same holds for a remark on such a volume.
+
+Exit codes: 0 success; 1 an error; ``request wait``: 3 when the time given ran out.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from fullcast import spoilers
+from fullcast.project import Project
+from fullcast.review.remarks import RemarkLog
+from fullcast.review.requests import (
+    VARIANT_KINDS,
+    Request,
+    RequestStore,
+    ReviewError,
+)
+
+EXIT_TIMEOUT = 3
+POLL_SECONDS = 1.0
+
+
+def _project(args: argparse.Namespace) -> Project:
+    return Project.load(args.project) if args.project else Project.find()
+
+
+def _json(data: Any) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+# -- fullcast request -------------------------------------------------------------------------
+
+
+def _run_new(args: argparse.Namespace) -> int:
+    project = _project(args)
+    path = Path(args.file)
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ReviewError("{path}: file not found", path=path) from None
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ReviewError(
+            "{path}: not valid JSON (line {line})", path=path, line=getattr(error, "lineno", 0)
+        ) from None
+    print(RequestStore(project).create(spec))
+    return 0
+
+
+def _summary(store: RequestStore, request: Request) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": request.id,
+        "kind": request.kind,
+        "state": store.state(request),
+        "volume": request.volume,
+        "anonymous": request.anonymous,
+        "created_at": request.created_at,
+    }
+    if store.is_hidden(request):
+        row["hidden"] = True
+    else:
+        row["title"] = request.title
+    return row
+
+
+def _run_list(args: argparse.Namespace) -> int:
+    store = RequestStore(_project(args))
+    wanted = "open" if args.open else "answered" if args.answered else None
+    rows = []
+    for request_id in store.ids():
+        row = _summary(store, store.load(request_id))
+        if wanted is None or row["state"] == wanted:
+            rows.append(row)
+    if args.json:
+        _json(rows)
+        return 0
+    if not rows:
+        print("no request")
+    for row in rows:
+        title = "(past read_up_to: text hidden)" if row.get("hidden") else row["title"]
+        print(f"{row['id']}  {row['state']:<8}  {row['kind']:<10}  {row['volume'] or '-'}  {title}")
+    hidden = sum(1 for r in rows if r.get("hidden"))
+    if hidden:
+        print(f"{hidden} request(s) past read_up_to: text hidden (fullcast request show <id>)")
+    return 0
+
+
+def show_data(store: RequestStore, request: Request) -> dict[str, Any]:
+    """Everything about a request for the AI. Labels and sources of a blind request appear
+    only once it is answered (the owner may run this command too)."""
+    answer = store.answer_ungated(request.id)
+    reveal = not request.blind or answer is not None
+    items = []
+    for item in request.items:
+        out: dict[str, Any] = {
+            "id": item.id,
+            "question": item.question,
+            "select": item.select,
+            "facts": [{"label": label, "value": value} for label, value in item.facts],
+        }
+        if request.kind in VARIANT_KINDS:
+            out["variants"] = [
+                {"media": v.media, "label": v.label, "source": v.source}
+                if reveal
+                else {"media": v.media}
+                for v in item.variants
+            ]
+            out["defects"] = list(item.defects)
+        else:
+            out["options"] = [{"id": o.id, "text": o.text} for o in item.options]
+            out["other"] = item.other
+        items.append(out)
+    data: dict[str, Any] = {
+        "id": request.id,
+        "kind": request.kind,
+        "state": store.state(request),
+        "title": request.title,
+        "volume": request.volume,
+        "anonymous": request.anonymous,
+        "blind": request.blind,
+        "created_at": request.created_at,
+        "closed_at": request.closed_at,
+    }
+    if request.voice is not None:
+        data["voice"] = request.voice
+    data["items"] = items if request.kind != "transition" else request.raw.get("items", [])
+    data["answer"] = answer
+    return data
+
+
+def format_show(data: dict[str, Any]) -> str:
+    lines = [
+        f"{data['id']}  {data['kind']}  {data['state']}  {data['volume'] or '-'}"
+        + ("  (blind)" if data["blind"] else "")
+        + ("  (anonymous)" if data["anonymous"] else ""),
+        f"Title: {data['title']}",
+    ]
+    if data.get("voice"):
+        lines.append(f"Voice: {data['voice']}")
+    answer = data["answer"] or {}
+    answered = answer.get("items", {})
+    if data["kind"] == "transition":
+        lines.append("Transition request: not displayable in this version")
+    else:
+        for item in data["items"]:
+            lines.append(f"Item {item['id']} ({item['select']}): {item['question']}")
+            for fact in item["facts"]:
+                lines.append(f"  {fact['label']}: {fact['value']}")
+            if "variants" in item:
+                names = [v.get("label", v["media"]) for v in item["variants"]]
+                lines.append(f"  variants: {', '.join(names)}")
+            else:
+                lines.append(
+                    "  options: " + ", ".join(f"{o['id']} ({o['text']})" for o in item["options"])
+                )
+            entry = answered.get(item["id"])
+            if entry is None:
+                continue
+            if entry["skipped"]:
+                lines.append("  answer: skipped")
+            else:
+                chosen = entry.get("chosen_labels", entry["chosen"])
+                lines.append(f"  answer: {', '.join(chosen) or 'no choice'}")
+            if entry.get("other"):
+                lines.append(f"  other: {entry['other']}")
+            for label, defects in entry.get("defects_by_label", {}).items():
+                lines.append(f"  defects of {label}: {', '.join(defects)}")
+            if entry.get("remark"):
+                lines.append(f"  remark: {entry['remark']}")
+    if data["answer"] is None:
+        lines.append("Not answered yet")
+    else:
+        if "decision" in answer:
+            lines.append(f"Decision: {answer['decision']}")
+        lines.append(f"Answered at {answer['submitted_at']}")
+    if data["closed_at"]:
+        lines.append(f"Closed at {data['closed_at']}")
+    return "\n".join(lines)
+
+
+def _run_show(args: argparse.Namespace) -> int:
+    project = _project(args)
+    store = RequestStore(project)
+    request = store.load(args.id)
+    data = show_data(store, request)
+    if store.is_hidden(request):
+        where = spoilers.write_private(project, request.volume, data)
+        if args.json:
+            _json(
+                {
+                    "id": request.id,
+                    "kind": request.kind,
+                    "state": data["state"],
+                    "volume": request.volume,
+                    "hidden": True,
+                    "details_file": where,
+                }
+            )
+        else:
+            print(
+                f"{request.id}  {request.kind}  {data['state']}  {request.volume or '-'}: "
+                f"past read_up_to, details in {where}"
+            )
+        return 0
+    if args.json:
+        _json(data)
+    else:
+        print(format_show(data))
+    return 0
+
+
+def _run_wait(args: argparse.Namespace) -> int:
+    store = RequestStore(_project(args))
+    request = store.load(args.id)
+    deadline = None if args.timeout is None else time.monotonic() + args.timeout
+    while True:
+        state = store.state(store.load(request.id))
+        if store.answer_ungated(request.id) is not None:
+            print(f"{request.id}: answered")
+            return 0
+        if state == "closed":
+            raise ReviewError("this request was closed without an answer")
+        if deadline is not None and time.monotonic() >= deadline:
+            print(f"{request.id}: timeout, not answered yet", file=sys.stderr)
+            return EXIT_TIMEOUT
+        pause = POLL_SECONDS
+        if deadline is not None:
+            pause = max(0.0, min(pause, deadline - time.monotonic()))
+        time.sleep(pause)
+
+
+def _run_close(args: argparse.Namespace) -> int:
+    store = RequestStore(_project(args))
+    store.close(args.id)
+    print(f"{args.id}: closed")
+    return 0
+
+
+def _seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number of seconds, got {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"expected a number of seconds >= 0, got {text!r}")
+    return value
+
+
+# -- fullcast remarks -------------------------------------------------------------------------
+
+
+def _run_remarks_list(args: argparse.Namespace) -> int:
+    project = _project(args)
+    rows = []
+    for remark in RemarkLog(project).pending():
+        row = dict(remark)
+        if spoilers.is_hidden(project, remark.get("volume")):
+            row.pop("text", None)
+            row["text_file"] = spoilers.write_private(project, remark.get("volume"), remark)
+        rows.append(row)
+    if args.json:
+        _json(rows)
+        return 0
+    if not rows:
+        print("no remark pending")
+    for row in rows:
+        where = f"{row['id']}  {row['volume']} {row['chapter']} {row['segment_id']}"
+        if "text_file" in row:
+            print(f"{where}: past read_up_to, text in {row['text_file']}")
+        else:
+            print(f"{where}: {row['text']}")
+    return 0
+
+
+def _run_remarks_done(args: argparse.Namespace) -> int:
+    RemarkLog(_project(args)).mark_done(args.id)
+    print(f"{args.id}: done")
+    return 0
+
+
+def register(subparsers: Any) -> None:
+    """Register ``fullcast request`` and ``fullcast remarks``."""
+    parser = subparsers.add_parser(
+        "request", help="ask the owner to hear or decide something in the page; read the answer"
+    )
+    steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
+    new = steps.add_parser("new", help="check a request file and make the request (prints its id)")
+    new.add_argument("file", help="the request, a UTF-8 JSON file (docs/formats.md)")
+    new.set_defaults(handler=_run_new)
+    listing = steps.add_parser("list", help="every request, oldest first")
+    which = listing.add_mutually_exclusive_group()
+    which.add_argument("--open", action="store_true", help="only those waiting for an answer")
+    which.add_argument("--answered", action="store_true", help="only those answered, not closed")
+    listing.add_argument("--json", action="store_true", help="machine-readable output")
+    listing.set_defaults(handler=_run_list)
+    show = steps.add_parser("show", help="a request and its answer, with the key once answered")
+    show.add_argument("id", help="the request id")
+    show.add_argument("--json", action="store_true", help="machine-readable output")
+    show.set_defaults(handler=_run_show)
+    wait = steps.add_parser("wait", help="wait until a request is answered")
+    wait.add_argument("id", help="the request id")
+    wait.add_argument(
+        "--timeout",
+        type=_seconds,
+        help=f"give up after this many seconds (exit code {EXIT_TIMEOUT}); default: no limit",
+    )
+    wait.set_defaults(handler=_run_wait)
+    close = steps.add_parser("close", help="mark a request done with; it takes no more answers")
+    close.add_argument("id", help="the request id")
+    close.set_defaults(handler=_run_close)
+    for step in (new, listing, show, wait, close):
+        step.add_argument("--project", help="project folder (default: search upwards from here)")
+
+    remarks = subparsers.add_parser("remarks", help="the remarks left on takes in the page")
+    rsteps = remarks.add_subparsers(dest="step", metavar="<step>", required=True)
+    rlist = rsteps.add_parser("list", help="the remarks not marked done, oldest first")
+    rlist.add_argument("--json", action="store_true", help="machine-readable output")
+    rlist.set_defaults(handler=_run_remarks_list)
+    done = rsteps.add_parser("done", help="mark a remark dealt with")
+    done.add_argument("id", help="the remark id")
+    done.set_defaults(handler=_run_remarks_done)
+    for step in (rlist, done):
+        step.add_argument("--project", help="project folder (default: search upwards from here)")

@@ -50,6 +50,11 @@ from fullcast import produce  # noqa: E402
 
 COMMAND_MODULES += (produce,)
 
+# requests and remarks of the review page
+from fullcast.review import commands as review  # noqa: E402
+
+COMMAND_MODULES += (review,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
