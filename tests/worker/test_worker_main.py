@@ -1,7 +1,9 @@
 """The real worker loop, run on the host without torch (ops that need the GPU are not called)."""
 
+import contextlib
 import json
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -297,3 +299,348 @@ def test_a_cancel_with_an_unhashable_id_does_not_stop_the_reader(worker):
     worker.send("request", id="p", op="probe", params={"megabytes": 1, "gpu": False})
     done = worker.until("done", timeout=20)[0]
     assert done["count"] == 1
+
+
+# -- what an engine leaves at the worker's exit --------------------------------------------
+
+
+class QueueEngine:
+    """An engine whose library made two spawn-context queues in the worker's own process (as
+    nano-vllm's server does), held in a reference cycle once stopped."""
+
+    def __init__(self):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        self.queues = (context.Queue(), context.Queue())
+        self.myself = self  # a cycle: freed only by the garbage collector
+
+    def stop(self):
+        pass
+
+
+def test_semaphores_of_stopped_engines_are_released_before_the_worker_exits(tmp_path, capsys):
+    # the worker ends with os._exit: semaphores still owned then are reported leaked by the
+    # resource tracker ("There appear to be 6 leaked semaphore objects")
+    import gc
+    import weakref
+
+    from fullcast.worker.main import Channel, Worker
+
+    gc.collect()
+    worker = Worker(Channel(None, None), {}, root=tmp_path, exit_process=lambda c: None)
+    engine = QueueEngine()
+    gone = weakref.ref(engine)
+    worker.add_engine(engine)
+    del engine
+    worker.exit_now(0, "test")
+    assert gone() is None
+    assert "QueueEngine" not in capsys.readouterr().err  # its own semaphores were released
+
+
+def test_semaphores_still_held_at_the_exit_are_named_with_their_holders(tmp_path, capsys):
+    from fullcast.worker.main import release_leftovers
+
+    kept = QueueEngine()
+    release_leftovers(budget=30.0)  # the test process's heap is large
+    err = capsys.readouterr().err
+    assert re.search(r"worker: \d+ multiprocessing semaphores still held at exit", err)
+    # what to act on: the queues, and the type and module of what holds them
+    assert re.search(r"\d+ Queue \(multiprocessing\.queues\) held by QueueEngine "
+                     r"\(test_worker_main\)", err)  # fmt: skip
+    assert "harmless" in err
+    del kept
+
+
+def test_the_lines_of_the_worker_log_never_run_together(monkeypatch):
+    # print() writes the text and its newline apart: two threads glued two "try timing" lines
+    import io
+
+    from fullcast.worker.log import say
+
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", out)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+
+    def write(name):
+        for n in range(2000):
+            say(f"{name} line {n} " + "x" * 40)
+
+    try:
+        threads = [threading.Thread(target=write, args=(name,)) for name in ("a", "b", "c")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        sys.setswitchinterval(interval)
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 6000
+    assert all(re.fullmatch(r"[abc] line \d+ x{40}", line) for line in lines)
+
+
+def test_the_worker_writes_its_log_lines_in_one_piece():
+    from pathlib import Path
+
+    import fullcast.worker as package
+
+    for path in Path(package.__file__).parent.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "file=sys.stderr" not in text, path.name  # print(): text and newline apart
+
+
+class Hostile:
+    """An object whose attributes cannot be read, even its class."""
+
+    @property
+    def __class__(self):
+        raise RuntimeError("no class")
+
+    def __getattribute__(self, name):
+        raise RuntimeError(f"no {name}")
+
+
+class Gone:
+    pass
+
+
+def test_the_exit_diagnostic_survives_any_heap_and_keeps_to_its_budget():
+    # it crashed on a dead weak proxy (isinstance on it raises ReferenceError)
+    import weakref
+
+    from fullcast.worker.main import release_leftovers
+
+    target = Gone()
+    dead = weakref.proxy(target)
+    del target
+    hostile = Hostile()
+    kept = QueueEngine()
+    begun = time.monotonic()
+    release_leftovers(budget=1.0)
+    assert time.monotonic() - begun < 4.0
+    assert dead is not None and hostile is not None and kept is not None
+
+
+class SlowFinalizer:
+    """Garbage in a cycle whose finalizer blocks until the test lets it go. Made while the
+    automatic collection is off (``finalizer_garbage``): only the exit's own collection, in
+    the exit's thread, can run it, never a collection on the test's thread."""
+
+    def __init__(self, release):
+        self.myself = self
+        self.release = release
+
+    def __del__(self):
+        self.release.wait(10)
+
+
+@contextlib.contextmanager
+def finalizer_garbage():
+    import gc
+
+    release = threading.Event()
+    gc.disable()
+    try:
+        SlowFinalizer(release)
+        yield
+    finally:
+        release.set()
+        gc.enable()
+
+
+def wait_for(exits, seconds=5):
+    begun = time.monotonic()
+    while not exits and time.monotonic() - begun < seconds:
+        time.sleep(0.02)
+    return time.monotonic() - begun
+
+
+def test_the_worker_exits_by_its_deadline_whatever_a_finalizer_does(tmp_path):
+    from fullcast.worker.main import Channel, Worker
+
+    exits = []
+    worker = Worker(Channel(None, None), {}, root=tmp_path, stop_grace=0.5,
+                    exit_process=exits.append)  # fmt: skip
+    with finalizer_garbage():
+        threading.Thread(target=worker.exit_now, args=(3, "test"), daemon=True).start()
+        took = wait_for(exits)
+    assert exits[:1] == [3] and took < 2.0
+
+
+def test_the_normal_end_exits_by_its_deadline_with_its_code(tmp_path):
+    # after serve() returned, nothing armed a deadline: the exit could wait for ever
+    import io
+
+    from fullcast.worker.main import Channel, Worker
+
+    exits = []
+    reader = io.BytesIO(encode("shutdown"))
+    worker = Worker(Channel(reader, io.BytesIO()), {}, root=tmp_path, stop_grace=0.5,
+                    exit_process=exits.append)  # fmt: skip
+    code = worker.serve()
+    with finalizer_garbage():
+        threading.Thread(target=worker.leave, args=(code,), daemon=True).start()
+        took = wait_for(exits)
+    assert exits[:1] == [0] and took < 2.0
+
+
+# -- fix round 2: what can block an exit ---------------------------------------------------
+
+
+class SlowStop:
+    """An engine whose stop takes ``seconds``, or never returns (None) until released."""
+
+    def __init__(self, seconds=None):
+        self.seconds = seconds
+        self.release = threading.Event()
+        self.stopped = False
+
+    def stop(self):
+        if self.seconds is None:
+            self.release.wait(30)
+        else:
+            time.sleep(self.seconds)
+        self.stopped = True
+
+
+def test_a_log_line_written_from_inside_a_write_does_not_block(monkeypatch):
+    # a signal handler or a finalizer that logs while a line is being written, same thread
+    from fullcast.worker import log
+    from fullcast.worker.log import say
+
+    monkeypatch.setattr(log, "_LOCK", log._new_lock())  # a lock of its own: never left held
+
+    class Reentrant:
+        def __init__(self):
+            self.lines = []
+
+        def write(self, text):
+            if not self.lines:
+                self.lines.append("first")
+                say("from inside")
+            self.lines.append(text)
+
+        def flush(self):
+            pass
+
+    stream = Reentrant()
+    monkeypatch.setattr(sys, "stderr", stream)
+    done = threading.Event()
+    threading.Thread(target=lambda: (say("outer"), done.set()), daemon=True).start()
+    assert done.wait(5)
+    assert "from inside\n" in stream.lines and "outer\n" in stream.lines
+
+
+def test_exit_now_ends_even_when_another_thread_holds_the_log_for_ever(tmp_path):
+    from fullcast.worker import log
+    from fullcast.worker.main import Channel, Worker
+
+    holding, release = threading.Event(), threading.Event()
+
+    def hold():
+        with log._LOCK:
+            holding.set()
+            release.wait(10)
+
+    threading.Thread(target=hold, daemon=True).start()
+    holding.wait(5)
+    exits = []
+    worker = Worker(Channel(None, None), {}, root=tmp_path, stop_grace=0.3,
+                    exit_process=exits.append)  # fmt: skip
+    try:
+        threading.Thread(target=worker.exit_now, args=(3, "test"), daemon=True).start()
+        took = wait_for(exits)
+    finally:
+        release.set()
+    assert exits[:1] == [3] and took < 2.0
+
+
+def serve_with_engine(tmp_path, engine, *, stop_grace, stop_bound, heartbeat=60.0):
+    import io
+
+    from fullcast.worker.main import Channel, Worker
+
+    exits = []
+    writer = io.BytesIO()
+    worker = Worker(Channel(io.BytesIO(encode("shutdown")), writer), {}, root=tmp_path,
+                    stop_grace=stop_grace, stop_bound=stop_bound, heartbeat_timeout=heartbeat,
+                    exit_process=exits.append)  # fmt: skip
+    worker.add_engine(engine)
+    return worker, writer, exits
+
+
+def test_a_slow_healthy_stop_is_let_finish_and_says_bye(tmp_path):
+    # the short grace (15 s) cut a stop that its own timeouts allow (30 s for the engine)
+    engine = SlowStop(0.6)
+    worker, writer, exits = serve_with_engine(tmp_path, engine, stop_grace=0.2, stop_bound=3.0)
+    assert worker.serve() == 0
+    assert engine.stopped and exits == []
+    assert b'"bye"' in writer.getvalue()
+
+
+def test_a_stop_that_never_returns_is_ended_by_the_bound_with_its_code(tmp_path):
+    engine = SlowStop(None)
+    worker, writer, exits = serve_with_engine(tmp_path, engine, stop_grace=0.2, stop_bound=0.5)
+    threading.Thread(target=worker.serve, daemon=True).start()
+    took = wait_for(exits)
+    engine.release.set()
+    assert exits[:1] == [0] and took < 2.0
+
+
+def test_the_watchdog_leaves_a_slow_normal_exit_alone(tmp_path):
+    # no message from the host during a long stop turned a healthy exit into code 3
+    engine = SlowStop(1.0)
+    worker, _, exits = serve_with_engine(tmp_path, engine, stop_grace=5.0, stop_bound=5.0,
+                                         heartbeat=0.2)  # fmt: skip
+    assert worker.serve() == 0
+    time.sleep(0.3)
+    assert 3 not in exits
+
+
+def test_the_longest_healthy_stop_fits_in_the_bound():
+    from fullcast.engine import nano
+    from fullcast.worker import main, models
+
+    stops = (nano.STOP_TIMEOUT + nano.LOOP_JOIN + models.STOP_CALL_WAIT + models.STOP_JOIN
+             + models.KILL_JOIN + main.LEFTOVER_BUDGET)  # fmt: skip
+    assert main.STOP_BOUND > stops
+
+
+def test_an_error_in_the_loop_still_ends_through_the_exit(tmp_path):
+    # an exception out of serve() skipped os._exit: the interpreter's own exit, blocked
+    # stdin thread included, with no deadline armed
+    code = (
+        "import sys\n"
+        "from fullcast.worker import main\n"
+        "def broken(self):\n"
+        "    raise RuntimeError('broken loop')\n"
+        "main.Worker.serve = broken\n"
+        "leave = main.Worker.leave\n"
+        "def leaving(self, code):\n"
+        "    print(f'leaving with {code}', file=sys.stderr)\n"
+        "    leave(self, code)\n"
+        "main.Worker.leave = leaving\n"
+        "main.main(['--root', sys.argv[1]])\n"
+        "print('not reached', file=sys.stderr)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code, str(tmp_path)], input=b"",
+                            capture_output=True, timeout=60)  # fmt: skip
+    assert result.returncode == 1
+    assert b"RuntimeError: broken loop" in result.stderr
+    assert b"leaving with 1" in result.stderr
+    assert b"not reached" not in result.stderr
+
+
+def test_the_diagnostic_never_takes_its_own_containers_for_a_holder():
+    from fullcast.worker.main import _owners
+
+    class Holder:
+        def __init__(self, thing):
+            self.thing = thing
+
+    target = threading.Lock()
+    scratch = {id(target): target}  # the diagnostic's own table, met first by a scan
+    holder = Holder(target)
+    found = _owners([target], time.monotonic(), 5.0, time.monotonic, [scratch])
+    assert found.get(id(target)) is holder

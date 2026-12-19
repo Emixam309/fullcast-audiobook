@@ -19,7 +19,10 @@ often half done.
 
 Whatever happened before (a crash, a reboot, a session that ran out), find the state from what
 exists, never from memory, and never start again: never delete `build/`, the takes, the
-annotations or the review files, and never pass `--force` to get past a refusal.
+annotations or the review files, and never pass `--force` to get past a refusal. (The one use
+of `--force`, rebuilding a reviewed chapter inside the review, is the volume reviewer's:
+`${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 1. A chapter left half rebuilt
+resumes at step 3.)
 
 1. `fullcast status --project <folder> <vol>`: the command at work, if any, and the last step.
    If a command is still at work, wait for it or ask the owner; never start a second one. A
@@ -61,7 +64,10 @@ run in parallel: launch them all in one message.
    its questions to the owner (stop). Apply the answers: set the rows `accepted` or
    `rejected`, run `fullcast annotate review <vol> <CC>` and
    `fullcast annotate validate <vol> <CC>`; an answer meant to last goes into `decisions.md`
-   in the owner's words; terms go into `lexicon.tsv` only with the owner's yes.
+   in the owner's words; terms go into `lexicon.tsv` only with the owner's yes. A question
+   tied to no `proposed` row (a term, a reading of the text) answered "keep as it is" needs
+   no command: note the answer in `volume_review.md` under its question, and in
+   `decisions.md` if it is meant to last.
 4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
    come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
    are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see
@@ -74,10 +80,13 @@ run in parallel: launch them all in one message.
    background: it runs for hours and holds the GPU. Follow it with
    `fullcast status --project <folder> <vol>`; on an error it prints the step and the command
    to resume (see the previous section). See `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`.
-7. **Report.** From the end of `produce`: the m4b path (and the copy in `output_dir`), each
-   step's time, the takes kept under the threshold with their segment ids by chapter and their
-   extracts in `build/relisten/<vol>/`, the lines read with a fallback. Ask the owner to
-   listen; their remarks go through the `listening-feedback` skill.
+7. **Report.** From the report at the end of `produce`, not from the lines of its steps
+   (each counts something else: `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`, "The report"): the
+   m4b path (and the copy in `output_dir`), each step's time, the takes kept under the
+   threshold with their segment ids by chapter and their extracts in
+   `build/relisten/<vol>/`, the audit (its warnings, the takes still found wrong, and the
+   speech tags spoken alone, 0 included: say the number), the lines read with a fallback.
+   Ask the owner to listen; their remarks go through the `listening-feedback` skill.
 
 ## Where the user decides
 

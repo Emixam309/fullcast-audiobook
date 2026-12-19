@@ -43,6 +43,9 @@ class EngineSettings:
     max_sequences: int = 6
     # Chapters read line by line, one take per segment (an opening, credits): never merged.
     unmerged_chapters: tuple[str, ...] = ()
+    # The voice drift check embeds the 1.2 s windows of a take in one batch: a little faster,
+    # its distances move a little (up to 3.5e-4 measured), so off by default.
+    batch_voice_windows: bool = False
 
 
 DEFAULT_IMAGE = "fullcast-engine:dev"
@@ -240,6 +243,10 @@ class _Reader:
                 out[key] = self.number(value, spot)
             elif key == "unmerged_chapters":
                 out[key] = self.chapters(value, spot)
+            elif key == "batch_voice_windows":
+                if not isinstance(value, bool):
+                    raise self.fail(spot, f"expected true or false, got {_short(value)}")
+                out[key] = value
             else:
                 out[key] = self.seeds(value, spot)
         return out
@@ -371,6 +378,9 @@ language = {language}
 # Chapters read line by line, never merging neighbours of one voice: an opening or credits,
 # for example ["00", "99"].
 # unmerged_chapters = []
+# The voice check embeds the short windows of each take in one batch: a little faster on the
+# GPU, but its distances move slightly (no refusal changed on the takes measured).
+# batch_voice_windows = false
 
 # Exceptions for one volume; any [engine] key may be repeated here.
 #   [engine.volumes."vol02"]

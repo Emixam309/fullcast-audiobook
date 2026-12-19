@@ -188,6 +188,9 @@ def test_without_a_narrator_the_first_person_check_says_where_it_runs(tmp_path):
     report = check_volume(project, "vol01")
     assert report.warnings == []
     assert any("first-person tags" in note for note in report.skipped)
+    # a new reader read this note as a fault to fix before approval: it says it is not one
+    note = next(n for n in report.skipped if "first-person tags" in n)
+    assert "nothing else depends on it" in note
 
 
 def test_a_chapter_text_that_is_not_utf8_is_one_error_among_the_findings(tmp_path):

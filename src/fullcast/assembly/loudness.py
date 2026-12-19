@@ -5,11 +5,12 @@ end, as the tool this one replaces did in its assembly (EBU R128 integrated loud
 as ``pyloudnorm`` measures it, which ``engine.refs`` uses for references in the worker). The
 chapter itself gets no gain here: the book's one gain belongs to the final encoding.
 
-Why on the host: assembly needs no GPU and no container, and the standard library is enough
-(a worker op without the GPU would still start a container, without the GPU lock). A
-measure here costs about 0.1 s per minute of audio per filter stage (two stages), and the
-result is cached per take (``assembly.chapter``), so a chapter assembled again after a few
-retakes measures only the new takes.
+Where it runs: a take's gain is measured once, when the worker stores the take, and kept in
+its record (``record_gain``, ``recorded_gain``): the assembly reads it there and does not
+measure again. It is the same function on the same WAV bytes the assembly reads, standard
+library only. A take stored before that has no gain in its record: the assembly measures it
+on the host, once, and caches it (``assembly.chapter.GainCache``). A measure costs about 0.6 s
+per minute of audio.
 """
 
 from __future__ import annotations
@@ -130,6 +131,34 @@ def take_gain(samples: Sequence[float], rate: int) -> float | None:
     if not math.isfinite(level):
         return None
     return 10.0 ** ((TAKE_LOUDNESS_LUFS - level) / 20.0)
+
+
+def evening() -> list[float | int]:
+    """What a gain is measured for: the level and the measure (a gain for others is not
+    used)."""
+    return [TAKE_LOUDNESS_LUFS, MEASURE_VERSION]
+
+
+def record_gain(raw: bytes) -> dict:
+    """The gain of a take as its record keeps it, measured on the take's WAV bytes exactly as
+    the assembly reads them."""
+    from fullcast.engine.wav import samples_from_bytes
+
+    samples, rate = samples_from_bytes(raw)
+    return {"evening": evening(), "value": take_gain(samples, rate)}
+
+
+def recorded_gain(stored: object) -> tuple[bool, float | None]:
+    """(found, gain) from a record's ``gain``: found only when measured for this level and
+    measure; the gain may be None (a take left as it is)."""
+    if not isinstance(stored, dict) or stored.get("evening") != evening():
+        return False, None
+    value = stored.get("value")
+    if value is None:
+        return True, None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return False, None
+    return True, float(value)
 
 
 def apply_gain(samples: Sequence[float], gain: float | None) -> array:

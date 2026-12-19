@@ -16,9 +16,10 @@ For each request:
    a running synthesis engine is stopped first (only a request bringing references never
    seen does that).
 4. The synthesis engine starts, or the running one is kept when it fits (same step count
-   and sequences, LoRAs among its own). The check models (Whisper, ECAPA) start on their
-   first use, after the worker's first synthesis engine; a later engine (another step
-   count) starts while they are loaded.
+   and sequences, LoRAs among its own). The check models (Whisper, ECAPA) start and load
+   in a thread as soon as the synthesis engine is up, while it makes its first takes (the
+   engine sizes its memory first, as before); a later engine (another step count) starts
+   while they are loaded.
 5. ``worker.scheduler.Scheduler`` runs the lines: a window of lines in flight, seeds in the
    project's order, the fallback seeds when the best take is poor, a speech tag whose
    carrier never cuts spoken alone, judging in threads (``worker.judging``). The engine can
@@ -30,7 +31,7 @@ For each request:
 from __future__ import annotations
 
 import json
-import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -39,6 +40,7 @@ from fullcast.engine import cache
 from fullcast.engine.keys import FileHashes
 from fullcast.quality.transcript import read_take_record
 from fullcast.worker.lines import Judge, Line, OpFailed
+from fullcast.worker.log import say
 from fullcast.worker.nano_backend import NanoBackend
 from fullcast.worker.protocol import SynthesizeParams, Take, TakeOutput
 from fullcast.worker.scheduler import Requests, Scheduler
@@ -215,8 +217,50 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
         reuse=lambda found: found.fits(config.steps, config.max_sequences, loras),
     )
     judge = backend.judge(worker)
-    # loaded: from now on the host's shorter stall watch applies, not the loading one
-    ctx.progress(total - len(lines), total)
-    scheduler = Scheduler(ctx, engine, judge, backend, params.language, latents)
-    stats = scheduler.run(lines, total, done_before=total - len(lines))
-    print("synthesis stats " + json.dumps(stats.__dict__), file=sys.stderr, flush=True)
+    warm_up = getattr(judge, "warm_up", None)
+    loading = warm_up() if warm_up is not None else None
+    finished = False
+    try:
+        # loaded: from now on the host's shorter stall watch applies, not the loading one
+        ctx.progress(total - len(lines), total)
+        options = {"batch_voice_windows": config.batch_voice_windows}
+        scheduler = Scheduler(ctx, engine, judge, backend, params.language, latents,
+                              options=options)  # fmt: skip
+        stats = scheduler.run(lines, total, done_before=total - len(lines))
+        finished = not ctx.cancelled
+    finally:
+        if loading is not None:
+            _end_loading(worker, loading, wait=finished)
+    say("synthesis stats " + json.dumps(stats.__dict__))
+
+
+# Seconds a request waits, once its lines are done, for the check models it began loading.
+LOADING_WAIT = 120.0
+# Seconds a cancelled or failed request waits for the loading thread once its models are
+# stopped (the child killed: the load fails at once).
+LOADING_STOP_WAIT = 10.0
+# Seconds between looks at the clock while waiting for the loading.
+LOADING_SLICE = 0.25
+
+
+def _end_loading(worker: Any, loading: Any, *, wait: bool,
+                 clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
+    """Never leave the check models loading after the request: a release that follows would
+    miss a model process still starting, which would then hold the GPU after it is given
+    back. Done normally, the request waits for the loading, bounded; cancelled or failed, it
+    does not wait for models it will not use: it stops them (the loading then fails at once,
+    and a start in progress gives up: ``Worker.stop_engine``), so that a pause or a stop stays
+    prompt; a later request starts them again."""
+    from fullcast.worker.checks import ENGINE_NAME as CHECKS
+
+    if wait:
+        deadline = clock() + LOADING_WAIT
+        while loading.is_alive() and clock() < deadline:
+            loading.join(LOADING_SLICE)
+    if loading.is_alive():
+        abort = getattr(loading, "abort", None)
+        if abort is not None:
+            abort.set()  # not started yet: it never starts them
+        worker.stop_engine(CHECKS)
+        loading.join(LOADING_STOP_WAIT)
+        worker.stop_engine(CHECKS)  # started meanwhile by the loading thread: stopped too

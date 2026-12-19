@@ -30,8 +30,10 @@ class Need:
     (no reference for the emotion and no written fallback), ``ref_file`` (reference audio
     missing), ``transcript`` (``.txt`` missing or empty), ``approval`` (voice of the narrator,
     a main or the narrating character not approved), ``decision`` (no voice or family).
-    ``voice`` is the annotated name for ``voice`` and ``decision``, else the cast.json voice;
-    ``key`` the reference key concerned; ``path`` the file missing (``ref_file``,
+    ``voice`` is the cast.json voice, except for ``decision`` and for a ``voice`` need whose
+    line names no character with a voice (then the annotated name); ``key`` the reference key
+    concerned (for a ``voice`` need, the key its lines will need once the voice is in
+    cast.json: a forced ``ref=``, else the family); ``path`` the file missing (``ref_file``,
     ``transcript``, ``lora``), relative to the project; ``lora`` (LoRA folder missing).
     ``hint`` joins every distinct hint of the lines grouped."""
 
@@ -191,7 +193,11 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
             except CastingError as error:
                 details = error.details if isinstance(error.details, dict) else {}
                 kind = error.need or "decision"
-                if kind == "voice" or kind == "decision":
+                if kind == "voice" and details.get("cast_voice"):
+                    # a voice not in cast.json yet: what each of its references will read,
+                    # so that the recordings can be chosen before the first ``cast add``
+                    voice, key = details["cast_voice"], segment.ref or segment.family
+                elif kind == "voice" or kind == "decision":
                     voice, key = segment.voice, None
                 else:
                     voice = requested

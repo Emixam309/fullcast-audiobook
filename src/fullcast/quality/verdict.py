@@ -140,7 +140,8 @@ REASONS: dict[str, ReasonInfo] = {
     "tag_abrupt_start": ReasonInfo(
         0.5,
         "dB",
-        "the cut tag starts inside speech (within 8 dB of its peak in its first 40 ms); that "
+        "the cut tag starts inside speech (within 8 dB of its peak from 10 to 30 ms, before "
+        "the attack the cut aims for); that "
         "level",
     ),
     "tag_first_missing": ReasonInfo(
@@ -201,6 +202,13 @@ REASONS: dict[str, ReasonInfo] = {
         None,
         "count",
         "Whisper transcribes this language too poorly: the words were not judged",
+    ),
+    "not_transcribed": ReasonInfo(
+        None,
+        "score",
+        "a try already refused by its sound or its voice, never transcribed: it could not be "
+        "kept nor change the line's choice, so its words were not checked (their refusals are "
+        "not listed); the highest score it could have had. Never on a kept take",
     ),
 }
 

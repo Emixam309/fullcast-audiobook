@@ -314,9 +314,10 @@ class WorkerSession:
 
         ``voices`` maps a voice to its reference files (the drift check); ``loras`` lists
         every LoRA folder of the volume, so that the engine has a slot for each from its
-        start; ``references`` gives (file, planned hash) of every reference of the volume,
-        encoded with the first request. Path fields may be host paths (absolute or
-        project-relative); outputs must be inside the project.
+        start; ``references`` gives (file, planned hash) of every reference the volume's
+        planned takes use, encoded with the first request (another is encoded when a
+        request first needs it, stopping the synthesis engine for it). Path fields may be
+        host paths (absolute or project-relative); outputs must be inside the project.
         """
         groups: dict[int, list[Take]] = {}
         sources: dict[str, Any] = {}
@@ -350,7 +351,8 @@ class WorkerSession:
         order = sorted(groups, key=lambda steps: (steps != self._engine_steps, -len(groups[steps])))
         for steps in order:
             group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
-            engine = EngineConfig(steps, self.max_sequences, tuple(folders))
+            engine = EngineConfig(steps, self.max_sequences, tuple(folders),
+                                  self.settings.batch_voice_windows)  # fmt: skip
             params = SynthesizeParams(engine, tuple(group), language, shared, every)
             self._engine_steps = steps
             yield from self._run("synthesize", params, sources)

@@ -212,7 +212,9 @@ def test_the_command_prints_counts_and_writes_the_details(tmp_path, capsys):
     project, plan = made_volume(tmp_path)
     assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
     out = capsys.readouterr().out
-    assert "3 takes audited" in out and "1 line(s) to retake" in out and "1 warning(s)" in out
+    assert "3 takes audited" in out and "1 take(s) to retake" in out and "1 warning(s)" in out
+    # said even when there is none: a new reader had to open the details file to learn it
+    assert "0 speech tag(s) spoken alone to listen to" in out
     details = json.loads((project.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
     assert details["retakes"][0]["segment_ids"] == ["0001"]
     assert details["by_word"] == {"was white with": 1, "came": 1}

@@ -391,6 +391,12 @@ voice around it: the nearest one before it and the nearest one after it in the c
 left out, their mean in dB (its own gain when the chapter has none): it keeps the drop of a
 tag said behind its line. No gain is applied to the chapter as a whole.
 
+A take's gain is measured once, when the worker stores the take, and kept in its record
+(`build/takes/<key>.transcript.json`, field `gain`: the level and measure it was made for, and
+the gain, `null` for a take left as it is). A take stored before gains were kept is measured at
+its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
+several at once; the bytes are the same as one after the other.
+
 Refused before anything is written: a chapter with no takes, a take not made (its key is
 listed; counted only past `read_up_to`), a take that cannot be read (cut short, malformed),
 takes at several rates, and a chapter too long for one WAV file (about 6.2 h at 48 kHz).
@@ -437,7 +443,9 @@ After each assembly, the places worth hearing again, each from the end of the ta
 to the start of the take after it (both junctions, pauses included), with one more second on
 both sides; one file per extract (`001-tag.wav`, `002-below_threshold+changed.wav`...):
 
-- `tag`: a speech tag cut from its carrier;
+- `tag`: a speech tag, any of them: cut from behind its line (a cut too early or too late is
+  heard there), or said alone when no take of its line cut clean (the audit lists those under
+  `to_listen`; the extract does not tell the two apart);
 - `below_threshold`: a take kept under the threshold;
 - `changed`: a take that is not the one offered at the same place the last time extracts were
   written (a retake, a take made again), whose pause changed, or that follows a removed take.

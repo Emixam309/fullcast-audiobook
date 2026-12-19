@@ -7,21 +7,30 @@ runs here, in the scheduler's judging threads, one take per thread.
 Voice profiles are computed once and kept by content: the pitch of a reference by the hash
 of its file, the drift centre of a voice by the hashes of all its references. A reference
 replaced under the same name gets a new profile, never the old one.
+
+Each verdict also counts its seconds in the models (``last_timing``, read by the scheduler
+for the worker log): transcription and embedding as the check-model process measured them,
+and the time spent waiting for that process. The models are called exactly as without the
+count.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from fullcast.engine.keys import FileHashes
+from fullcast.worker.log import say
 
 
 class TakeJudge:
     """``judge(samples, rate, info)`` for the scheduler; ``info`` as ``Line.info`` makes it.
+    With ``info["defer"]``, a plain take refused on its sound or voice comes back untranscribed
+    (``worker.lines.Unheard``, transcribed by its ``finish``).
 
     ``models()`` gives the check models (called for each take, so a model engine that died
     is replaced). ``read``, ``pitch_of`` and ``centre_of`` are the quality functions; tests
@@ -31,8 +40,11 @@ class TakeJudge:
     def __init__(self, models: Callable[[], Any], *, read: Callable[[Path], Any] | None = None,
                  pitch_of: Callable[[Any, Any], Any] | None = None,
                  centre_of: Callable[[list], Any] | None = None,
-                 tracker: Callable[[], Any] | None = None) -> None:  # fmt: skip
+                 tracker: Callable[[], Any] | None = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
         self._models = models
+        self._clock = clock
+        self._last_models: Any = None
         self._read = read
         self._pitch_of = pitch_of
         self._centre_of = centre_of
@@ -63,7 +75,39 @@ class TakeJudge:
             self._local.tracker = self._tracker()
         return self._local.tracker
 
-    def profile(self, info: dict) -> Any:
+    def warm_up(self) -> threading.Thread:
+        """Start the check models and load them in a thread (the first verdict then does not
+        wait for them); a failure is left for the first verdict to report. The thread's
+        ``abort`` event, set before it starts them, keeps it from starting them."""
+        abort = threading.Event()
+
+        def load() -> None:
+            try:
+                if abort.is_set():
+                    return
+                models = self._models()
+                preload = getattr(models, "preload", None)
+                if preload is not None and not abort.is_set():
+                    preload()
+            except Exception as exc:  # noqa: BLE001 - the first verdict says it again
+                say(f"check models: preload failed: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=load, name="check-models-preload", daemon=True)
+        thread.abort = abort  # type: ignore[attr-defined]
+        thread.start()
+        return thread
+
+    def last_timing(self) -> dict[str, float] | None:
+        """Seconds of this thread's last verdict in the models: ``transcribe``, ``embed``
+        (in the models) and ``model_wait`` (waiting for the check-model process)."""
+        return getattr(self._local, "timing", None)
+
+    def usage(self) -> Any:
+        """The check models' usage (``ModelUsage``), None before the first verdict."""
+        usage = getattr(self._last_models, "usage", None)
+        return usage() if usage is not None else None
+
+    def profile(self, info: dict, models: Any = None) -> Any:
         """The take's voice profile; pitch and centre kept by content hash."""
         from fullcast.quality.take_check import VoiceProfile
 
@@ -76,7 +120,7 @@ class TakeJudge:
                 self._pitches[sha] = pitch_of(read(reference), self.tracker())
             shas = tuple(sorted(self._hashes.file(p) for p in references))
             if shas not in self._centres:
-                models = self._models()
+                models = models if models is not None else self._models()
                 vectors = []
                 for path in references:
                     sound = read(path)
@@ -91,7 +135,12 @@ class TakeJudge:
         from fullcast.quality.judge import judge
         from fullcast.quality.signal import Sound
 
-        profile = self.profile(info)
+        timing = {"transcribe": 0.0, "embed": 0.0, "model_wait": 0.0}
+        self._local.timing = timing
+        engine = self._models()
+        self._last_models = engine
+        models = _TimedModels(engine, self._clock, timing)
+        profile = self.profile(info, models)
         take = SimpleNamespace(
             text=info["text"],
             original=info["original"],
@@ -100,5 +149,50 @@ class TakeJudge:
             is_shout=info["is_shout"],
         )
         judged = judge(Sound(samples, rate), take, get_language(info["language"]),
-                       self._models(), profile, self.tracker())  # fmt: skip
+                       models, profile, self.tracker(), defer=bool(info.get("defer")),
+                       batch_windows=bool(info.get("batch_voice_windows")))  # fmt: skip
+        if judged.later is None:
+            return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
+        from fullcast.worker.lines import Unheard
+
+        later = judged.later
+        return Unheard(judged.audio.samples, judged.audio.rate, judged.verdict, judged.low,
+                       judged.high, lambda: self._transcribe_later(later))  # fmt: skip
+
+    def _transcribe_later(self, later: Callable[[Any], Any]) -> tuple[Any, int, Any, Any]:
+        """A try judged without its words (``Unheard.finish``), transcribed now with the check
+        models in use, timed as a verdict (``last_timing``)."""
+        timing = {"transcribe": 0.0, "embed": 0.0, "model_wait": 0.0}
+        self._local.timing = timing
+        engine = self._models()
+        self._last_models = engine
+        judged = later(_TimedModels(engine, self._clock, timing))
         return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
+
+
+class _TimedModels:
+    """The check models as one verdict calls them, the seconds of each call counted in
+    ``timing``: the model's own seconds when the engine says them (``last_seconds``), the
+    rest of the call as ``model_wait``. Arguments and results pass through untouched."""
+
+    def __init__(self, models: Any, clock: Callable[[], float], timing: dict) -> None:
+        self._models = models
+        self._clock = clock
+        self._timing = timing
+
+    def _timed(self, name: str, call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        started = self._clock()
+        try:
+            return call(*args, **kwargs)
+        finally:
+            wall = self._clock() - started
+            model = getattr(self._models, "last_seconds", None)
+            model = wall if model is None else min(model, wall)
+            self._timing[name] += model
+            self._timing["model_wait"] += wall - model
+
+    def transcribe(self, *args: Any, **kwargs: Any) -> Any:
+        return self._timed("transcribe", self._models.transcribe, *args, **kwargs)
+
+    def embed(self, *args: Any, **kwargs: Any) -> Any:
+        return self._timed("embed", self._models.embed, *args, **kwargs)

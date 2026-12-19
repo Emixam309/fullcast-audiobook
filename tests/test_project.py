@@ -313,3 +313,15 @@ def test_a_new_project_points_at_the_machine_guard_not_at_game_lists(tmp_path):
     text = (root / "project.toml").read_text(encoding="utf-8")
     assert "pause_for_games" not in text and "games =" not in text
     assert "fullcast guard" in text
+
+
+def test_the_voice_windows_are_embedded_one_by_one_unless_asked(tmp_path):
+    # in one batch they cost less but their distances move a little (up to 3.5e-4 measured)
+    assert Project.load(make(tmp_path)).engine.batch_voice_windows is False
+    shutil.rmtree(tmp_path / "work")
+    root = make(tmp_path, "[engine]\nbatch_voice_windows = true\n")
+    assert Project.load(root).engine.batch_voice_windows is True
+    shutil.rmtree(tmp_path / "work")
+    root = make(tmp_path, '[engine]\nbatch_voice_windows = "yes"\n')
+    with pytest.raises(ConfigError, match="batch_voice_windows"):
+        Project.load(root)

@@ -31,8 +31,14 @@ def read_sound(path: Path) -> Any:
 
 
 def shared_models(worker: Any, factory: Callable[[], Any] = LocalModels) -> ModelEngine:
-    """The worker's model engine, started on first use and stopped by ``release``."""
-    return worker.engine(ENGINE_NAME, lambda: ModelEngine(factory))
+    """The worker's model engine, started on first use and stopped by ``release``; a stop
+    asked while it starts makes its start give up."""
+
+    def start() -> ModelEngine:
+        cancel = getattr(worker, "start_cancel", None)
+        return ModelEngine(factory, cancel=cancel(ENGINE_NAME) if cancel is not None else None)
+
+    return worker.engine(ENGINE_NAME, start)
 
 
 def _each_file(ctx: Any, files: tuple[str, ...], reader: Reader, factory: Callable[[], Any],

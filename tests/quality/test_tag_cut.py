@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+import pytest
 from sounds import RATE, fade_out, silence, sound, tone
 
 from fullcast.languages import get_language
@@ -253,3 +254,33 @@ def test_a_piece_cut_into_speech_is_refused():
 
 def test_a_piece_cut_in_the_pause_has_no_sound_problem():
     assert sound_problems(sound(silence(0.03), soft_tag(), silence(0.1))) == []
+
+
+def sharp_attack_take(rise: float, rate: int = RATE):
+    """Line 0.1-0.9 s, silence, then the tag rising linearly over ``rise`` seconds from
+    exactly 1.3 s (on a frame edge)."""
+    body = fade_out(tone(0.6, hz=220, rate=rate), 0.15, rate=rate)
+    n = int(rise * rate)
+    if n:
+        body[:n] *= np.linspace(0, 1, n, dtype=np.float32)
+    return sound(silence(0.1, rate), tone(0.8, hz=180, rate=rate), silence(0.4, rate), body,
+                 silence(0.2, rate), rate=rate)  # fmt: skip
+
+
+SHARP_WORDS = [*LINE, ("said", 1.3, 1.55), ("anna", 1.55, 1.9)]
+
+
+@pytest.mark.parametrize("rise", [0.0, 0.01, 0.02])
+def test_a_cut_in_the_pause_before_a_fast_attack_is_not_taken_for_a_cut_into_speech(rise):
+    # every clean cut in front of a fast attack was refused tag_abrupt_start: the start was
+    # judged over 10-40 ms, and the cut fell 20 ms before the attack, not 30
+    take = sharp_attack_take(rise)
+    cut = cut_tag(take, heard(*SHARP_WORDS), Tag(), EN)
+    assert cut.sound is not None
+    assert sound_problems(cut.sound) == []
+
+
+@pytest.mark.parametrize("rate", [RATE, 48000])
+def test_the_cut_lands_30_ms_before_the_attack(rate):
+    cut = cut_tag(sharp_attack_take(0.0, rate), heard(*SHARP_WORDS), Tag(), EN)
+    assert abs(cut.start - (1.3 - 0.03)) < 0.004, cut.start

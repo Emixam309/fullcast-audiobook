@@ -17,14 +17,26 @@ Docker, the GPU and the engine image.
 ## Steps
 
 1. `fullcast cast check <vol>`: what the volume still needs, by kind (`voice`, `family`,
-   `ref_file`, `transcript`, `approval`...), voice and key, with the number of lines.
+   `ref_file`, `transcript`, `approval`...), voice and key, with the number of lines. For a
+   voice not in `cast.json` yet, each `voice` need names a key its lines read (their emotion
+   family, or a forced `ref=`) with its number of lines: that list, voice by voice, is the
+   recordings to ask for, before the first `cast add`. A `voice` need with no key is a name
+   with no character in `characters.json`, or a character with no voice for this volume
+   (its `voices` ranges leave this volume out).
 2. **Who is main, who narrates.** (For a volume past `read_up_to`, see the spoiler boundary
    below: no names.) In `characters.json`, propose which characters are `main`
-   (many lines, central to the story) and which one is the `narrator` character if the book is
-   told in the first person; write them once the owner agrees. Main voices and the narrator
-   need the owner's approval after listening; minor characters do not.
+   (many lines, central to the story) and, if the book is told in the first person by one of
+   its characters, that character as `narrator`; write them once the owner agrees. A book in
+   the third person, or told by someone who is no character (the writer of a letter), has no
+   `narrator` key, and nothing waits for one: what the key changes is in
+   `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 1. The voice `narrator` of
+   `cast.json` and the main voices need the owner's approval after listening; minor
+   characters do not.
 3. **Recordings.** Ask the owner where the recordings come from, and remind them to use only
-   voices they have the rights to. A good reference: in the book's language, one speaker, no
+   voices they have the rights to. When the owner already said where these recordings come
+   from (in this conversation, or in `decisions.md`), do not ask again: say it back in one
+   line (where from, under which rights or licence) and go on; ask only about recordings
+   whose origin they did not give. A good reference: in the book's language, one speaker, no
    music or echo, about 8 s of whole sentences, played in the emotion wanted. For a minor
    character with few lines, a voice of its own or a borrowed one (`same_as` in `cast.json`):
    choose yourself only if the owner left it to you, and tell them which.
@@ -41,8 +53,17 @@ Docker, the GPU and the engine image.
      owner whether it is the right one before giving it.
    - **Many references at once:** `fullcast cast add-many <table>` (a tab-separated table:
      `voice`, `key`, `recording`, and as needed `from`, `to`, `as_is`, `file`, `text`,
-     `text_file`) adds them in one worker session. Read its summary: each refused row says
-     why; add those again once fixed.
+     `text_file`) adds them in one worker session. Write the table where you like; under the
+     work's `voices/` folder keeps it with the references (that folder stays out of git).
+     Its paths are relative to the table's folder, or absolute. Read its summary: each
+     refused row says why; add those again once fixed.
+   - **`as_is` or a window.** Recordings already cut to one passage (a corpus clip, a
+     sentence or a few read on their own, ending on a silence): `as_is` yes (`--as-is`) is
+     the first choice, so the tool keeps them whole and checks their start and end; it
+     refuses one that does not end cleanly, and then a window chosen by the tool (no
+     `as_is`, or `--from`/`--to`) is the way. A long recording (a chapter, an interview):
+     no `as_is`, the tool proposes the window. Never take `as_is` to get past a refusal of
+     a window.
 5. `fullcast cast check <vol>` again until only `approval` needs are left, or needs the owner
    must settle (below). Never edit a reference's `.txt` by hand: `cast check` then warns
    (`transcript_changed_since_add`) and gives the `cast add` that verifies it again against
@@ -52,16 +73,24 @@ Docker, the GPU and the engine image.
    say which examples are marked under the quality threshold, and which read a line of
    another emotion (a key no line uses: `listen.txt` says so; those lines still need a
    reference or a fallback).
-7. `fullcast cast approve <voice>` for each voice the owner approves, after they listened, in
+7. **Missing keys, after the audition.** The owner has now heard each voice: for each key
+   still missing, they choose a recording (back to step 4) or a fallback (below). A
+   fallback's lines are read with another reference and get no example by default: offer
+   to hear them before the book is made, with
+   `fullcast audition <vol> --voices <voice> --fallbacks` (one example per fallback; its
+   takes are the book's own, reused by the generation). If the owner declines, say that
+   those lines will first be heard in the book.
+8. `fullcast cast approve <voice>` for each voice the owner approves, after they listened, in
    their words ("Lina is fine"). A voice they reject goes back to step 3 or 4.
-8. Done when `fullcast cast check <vol>` reports nothing.
+9. Done when `fullcast cast check <vol>` reports nothing.
 
 ## No silent fallback
 
 A line whose emotion has no reference is not cast. Tell the owner, per voice: the missing
 key, how many lines, and the options: another recording for that key (`cast add`), or a
 fallback written in `cast.json` (`"fallbacks": {"fear": "worry"}`, to a key the voice has).
-Write the fallback only after the owner chose that one, for that voice. Never fall back on
+Write the fallback only after the owner chose that one, for that voice, and after the
+audition of that voice (step 7), so that the owner chooses having heard it. Never fall back on
 your own: not to `calm`, not to a neighbour emotion, not to the narrator or another voice,
 and not by editing the annotation's emotions to fit the references you have.
 

@@ -92,7 +92,8 @@ without any accepted row):
 
 1. Cutting and flag fixes first, if any: edit `annotations/<vol>/<CC>_decisions.tsv`, then
    `fullcast annotate apply --force <vol> <CC>` (this rebuilds `<CC>.json` from the decisions
-   and drops review changes already applied; the next point puts them back). A split retires
+   and drops review changes already applied; the next point puts them back). This is the one
+   legitimate `--force` (guide, section 1): never to get past any other refusal. A split retires
    the ids it splits: update the review rows that named them.
 2. `fullcast annotate review <vol> <CC>` applies every `accepted` row. If it refuses the file
    (a `before` that no longer matches, an unknown id), fix those rows and run it again: it

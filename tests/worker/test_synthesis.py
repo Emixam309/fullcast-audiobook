@@ -131,7 +131,7 @@ def test_no_more_lines_in_flight_than_the_window(run):
 
 def test_audio_held_does_not_grow_with_the_number_of_lines(run, monkeypatch):
     # stored lines kept their best take until the request ended
-    from fullcast.worker.scheduler import JUDGE_THREADS, WINDOW_PER_SEQUENCE
+    from fullcast.worker.scheduler import JUDGE_THREADS, STORE_BACKLOG, WINDOW_PER_SEQUENCE
 
     backend = FakeBackend({("Line 3.", 42): 0.5})
     held = []
@@ -144,9 +144,10 @@ def test_audio_held_does_not_grow_with_the_number_of_lines(run, monkeypatch):
     monkeypatch.setattr(cache, "store_take", watching)
     run.request(backend, [line(run, f"k{n}", f"Line {n}.") for n in range(150)])
     window = WINDOW_PER_SEQUENCE * 6
-    # each line in flight: one take out of the engine and one best, plus the judges' own
+    # each line in flight: one take out of the engine and one best, plus the judges' own,
+    # plus the kept takes waiting to be stored
     assert len(held) == 150
-    assert max(held) <= 2 * window + JUDGE_THREADS
+    assert max(held) <= 2 * window + JUDGE_THREADS + STORE_BACKLOG
 
 
 # -- the store ------------------------------------------------------------------------------
@@ -500,3 +501,34 @@ def test_a_lora_whose_settings_cannot_be_read_fails_only_its_lines(run):
     messages = run.request(backend, takes, loras=["loras/good", "loras/bad"])
     assert "lora_config.json" in errors(messages)["k2"][1] and "k1" in results(messages)
     assert backend.starts[0][2] == [str(run.root / "loras/good")]
+
+
+def test_an_error_mid_line_never_keeps_an_unclean_tag(run):
+    # a stored take is never judged again: the end of the line left in front of the tag would
+    # stay in the book, unseen by the audit. The line fails; the next run makes it again.
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: (0.5, ("tag_line_tail",))}, fail_generation=[(whole, 7)])
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    messages = run.request(backend, [take])
+    code, message = errors(messages)["k1"]
+    assert code == "failed" and "generation failed" in message and "no clean tag" in message
+    assert not cache.take_audio(run.root, "k1").exists()
+
+
+def test_an_error_mid_line_keeps_a_clean_tag(run):
+    whole = "the last words, said Ilse."
+    backend = FakeBackend({whole: 0.6}, fail_generation=[(whole, 7)])
+    take = line(run, "k1", whole, carrier="the last words", tag_text="said Ilse.")
+    out = results(run.request(backend, [take]))["k1"]
+    assert out["verdict"]["score"] == 0.6 and "generation failed" in out["note"]
+
+
+def test_the_judging_settings_of_the_request_go_to_the_judge_with_each_try(run):
+    backend = FakeBackend({("Line.", 42): 0.5})
+    for batched in (False, True):
+        params = SynthesizeParams(EngineConfig(10, 6, (), batch_voice_windows=batched),
+                                  (line(run, f"k{batched}", "Line."),), "en", ())  # fmt: skip
+        ctx = RequestContext(run.worker, f"b{batched}", threading.Event())
+        synthesis.synthesize(ctx, params, backend)
+    asked = [(info["batch_voice_windows"], info["defer"]) for _, _, info in backend.judged]
+    assert asked == [(False, True), (False, True), (True, True), (True, True)]

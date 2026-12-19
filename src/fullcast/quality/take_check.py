@@ -84,29 +84,55 @@ def check_take(
 ) -> Verdict:
     """Verdict on one raw take (before cuts) and its transcript."""
     tracker = tracker or signal.LibrosaPitch()
+    return with_caps(words_verdict(transcript, take, language),
+                     sound_caps(audio, take, language, voice, tracker))  # fmt: skip
+
+
+def words_verdict(transcript: Transcript, take: CheckedTake, language: Language) -> Verdict:
+    """The words heard against the take's text: the part of ``check_take`` that reads the
+    transcript. Its score is between 0 and 1 (a similarity, capped no lower than 0.5)."""
     expected = [take.text] if take.original == take.text else [take.text, take.original]
-    words = text_verdict(expected, transcript, language, judge_start=not take.carrier)
-    scorer = Scorer(words.score)
-    scorer.reasons = list(words.reasons)
+    return text_verdict(expected, transcript, language, judge_start=not take.carrier)
+
+
+def sound_caps(
+    audio: Sound,
+    take: CheckedTake,
+    language: Language,
+    voice: VoiceProfile | None,
+    tracker: PitchTracker,
+) -> list[tuple[str, float]]:
+    """What the raw take's sound caps its score with, in ``check_take``'s order: the part of
+    ``check_take`` that needs no transcript."""
+    caps: list[tuple[str, float]] = []
     level = signal.cut_end(audio)
     if level is not None:
-        scorer.cap("cut_end", level)
+        caps.append(("cut_end", level))
     drop = signal.goes_dull(audio)
     if drop is not None:
-        scorer.cap("goes_dull", drop)
+        caps.append(("goes_dull", drop))
     burst = signal.noise_onset(audio, tracker)
     if burst is not None:
-        scorer.cap("noise_onset", burst)
+        caps.append(("noise_onset", burst))
     if voice is not None and voice.pitch is not None:
         measured = signal.pitch(audio, tracker, wide=voice.peaks)
         ratio = signal.pitch_high(measured, voice.pitch, take.is_shout)
         if ratio is not None:
-            scorer.cap("pitch_high", ratio)
+            caps.append(("pitch_high", ratio))
         if voice.peaks:
             peak = signal.pitch_peak(measured, voice.pitch, signal.speech_seconds(audio))
             if peak is not None:
-                scorer.cap("pitch_peak", peak)
+                caps.append(("pitch_peak", peak))
     length = signal.too_long(audio, letters(take.original, language), seconds_per_letter(language))
     if length is not None:
-        scorer.cap("too_long", length)
+        caps.append(("too_long", length))
+    return caps
+
+
+def with_caps(words: Verdict, caps: list[tuple[str, float]]) -> Verdict:
+    """``words`` capped by ``caps`` in order (``check_take``)."""
+    scorer = Scorer(words.score)
+    scorer.reasons = list(words.reasons)
+    for code, value in caps:
+        scorer.cap(code, value)
     return scorer.verdict()

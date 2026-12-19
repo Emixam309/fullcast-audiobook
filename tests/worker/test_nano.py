@@ -174,3 +174,54 @@ def test_a_lora_folder_whose_settings_the_engine_cannot_use_is_named(tmp_path):
     assert "target_modules_lm" in nano.lora_problem(tmp_path)
     (tmp_path / "lora_config.json").write_text('{"lora_config": {"r": 8}}')
     assert nano.lora_problem(tmp_path) is None
+
+
+class Pool:
+    """nano-vllm's async server pool as the synthesis engine drives it (no process)."""
+
+    async def wait_for_ready(self):
+        pass
+
+    async def get_model_info(self):
+        return {"output_sample_rate": 48000}
+
+    async def stop(self):
+        pass
+
+
+def test_a_stopped_synthesis_engine_lets_its_server_go(monkeypatch):
+    # its server owns the two queues (six semaphores) the engine library makes in the worker:
+    # still held when the worker ends, the resource tracker reports them leaked
+    import gc
+    import sys
+    import types
+    import weakref
+
+    made = []
+    module = types.ModuleType("nanovllm_voxcpm")
+
+    def from_pretrained(**settings):
+        made.append(Pool())
+        return made[-1]
+
+    module.VoxCPM = types.SimpleNamespace(from_pretrained=from_pretrained)
+    monkeypatch.setitem(sys.modules, "nanovllm_voxcpm", module)
+    engine = nano.NanoEngine("model", 10, 2)
+    server = weakref.ref(made.pop())
+    engine.stop()
+    gc.collect()
+    assert server() is None and not engine.alive
+
+
+def test_a_take_asked_of_a_stopped_engine_says_the_engine_stopped(monkeypatch):
+    import sys
+    import types
+
+    module = types.ModuleType("nanovllm_voxcpm")
+    module.VoxCPM = types.SimpleNamespace(from_pretrained=lambda **settings: Pool())
+    monkeypatch.setitem(sys.modules, "nanovllm_voxcpm", module)
+    engine = nano.NanoEngine("model", 10, 2)
+    engine.stop()
+    request = nano.SpeechRequest("Text.", b"latents", None, None, 42, 2.0)
+    with pytest.raises(RuntimeError, match="synthesis engine stopped"):
+        engine.generate(request).result(5)

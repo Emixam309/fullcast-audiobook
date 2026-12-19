@@ -3,7 +3,15 @@
 The worker's own process never touches the GPU, so that ``release`` frees all its memory:
 ``ModelEngine`` starts a child process holding the models and answers the same calls as
 ``LocalModels`` (``quality.judge.Models``), with numpy arrays sent through a pipe. Each model
-loads on its first use.
+loads on its first use, or earlier with ``preload`` (while the synthesis engine makes its
+first takes).
+
+The child answers **one model call at a time**, in its main thread, in the order the calls
+come. Running Whisper and ECAPA side by side was tried and measured on a real chapter: next
+to the synthesis engine each call became much slower (transcription 1.54 s per try instead
+of 0.71-0.77, embedding 0.89 s instead of 0.13-0.16) and generation slower as a whole; two
+Whisper workers were slower still, and one transcript of 169 differed. See
+``docs/performance.md`` before trying either again.
 
 Models come from the model cache (``/models``) at the revisions pinned by the image
 (``/opt/fullcast/pinned_models.py``). A snapshot already in the cache at the pinned revision is
@@ -17,12 +25,15 @@ import multiprocessing
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
+from fullcast.worker.log import say
 
 MODELS_DIR = Path("/models")
 IMAGE_DIR = Path("/opt/fullcast")
@@ -34,6 +45,16 @@ WHISPER_COMPUTE_TYPE = "float16"
 LONG_CLIP_SECONDS = 10.0
 # Language probabilities kept per transcript: the most likely ones, plus the expected language.
 LANGUAGES_KEPT = 5
+# Seconds between looks at a start being cancelled.
+START_POLL = 0.05
+# Stopping the check models: a call still running is given this long to end (one verdict's
+# call takes 0.3-1 s beside the engine); then the child is told to end and given STOP_JOIN to
+# do so; a child still running after either is killed and given KILL_JOIN to go. A killed
+# child never releases what it registered (the resource tracker then reports "leaked
+# semaphore objects"): only a child stuck in a call is killed.
+STOP_CALL_WAIT = 2.0
+STOP_JOIN = 15.0
+KILL_JOIN = 5.0
 
 
 def find_snapshot(cache: Path, repo_id: str, revision: str) -> Path | None:
@@ -62,6 +83,44 @@ def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
     return str(found) if found else pins.resolve(name, cache)
 
 
+_WHISPER_CLASSES: dict[type, type] = {}  # by the library's class
+
+
+def _whisper_class() -> type:
+    """faster-whisper's ``WhisperModel``, which also gives the language probabilities of the
+    first window it encodes, from that very encoder output.
+
+    The checks give the language and ask Whisper how likely it is (``wrong_language``).
+    ``WhisperModel.detect_language`` would compute the features and run the encoder a second
+    time on the same 30 s window (a quarter of a verdict's model time); instead, while
+    ``detect_first_window`` is set, the first encoder output of the transcription is handed
+    to the CTranslate2 model's ``detect_language``, which accepts an encoder output
+    (``ctranslate2.models.Whisper.detect_language``, public). This relies on the transcription
+    encoding its windows through ``WhisperModel.encode`` (faster-whisper 1.2.1, pinned by the
+    image: ``generate_segments``); the detector then sees the transcription's window, whose
+    features end one frame earlier than its own (measured: the expected language's probability
+    moved by at most 0.014 on 169 real tries, no verdict changed). When no window was encoded,
+    ``transcribe`` asks the library's own detection, as before."""
+    from faster_whisper import WhisperModel
+
+    if WhisperModel not in _WHISPER_CLASSES:
+
+        class Whisper(WhisperModel):  # type: ignore[misc, valid-type]
+            # State of the call in progress, on the one shared model: safe only because the
+            # check-model process serves one call at a time, in one thread (``_serve``).
+            detect_first_window = False
+            first_window_languages: Any = None
+
+            def encode(self, features: Any) -> Any:
+                output = super().encode(features)
+                if self.detect_first_window and self.first_window_languages is None:
+                    self.first_window_languages = self.model.detect_language(output)[0]
+                return output
+
+        _WHISPER_CLASSES[WhisperModel] = Whisper
+    return _WHISPER_CLASSES[WhisperModel]
+
+
 class LocalModels:
     """The models themselves, in the process that calls them."""
 
@@ -72,55 +131,22 @@ class LocalModels:
 
     @staticmethod
     def _to_16k(samples: Any, rate: int) -> Any:
+        if rate == 16000:
+            return samples
         import librosa
 
-        return (
-            samples if rate == 16000 else librosa.resample(samples, orig_sr=rate, target_sr=16000)
-        )
+        return librosa.resample(samples, orig_sr=rate, target_sr=16000)
 
-    def transcribe(
-        self,
-        sound: Any,
-        language: str | None,
-        *,
-        word_timestamps: bool = True,
-        detect_language: bool = False,
-    ) -> Transcript:
+    def _whisper_model(self) -> Any:
         if self._whisper is None:
-            from faster_whisper import WhisperModel
-
-            self._whisper = WhisperModel(
+            self._whisper = _whisper_class()(
                 model_dir("whisper", self.cache),
                 device=WHISPER_DEVICE,
                 compute_type=WHISPER_COMPUTE_TYPE,
             )
-        audio = self._to_16k(sound.samples, sound.rate)
-        segments, info = self._whisper.transcribe(
-            audio, language=language, word_timestamps=word_timestamps
-        )
-        segments = list(segments)
-        words = tuple(
-            Word(w.word.strip(), float(w.start), float(w.end), float(w.probability))
-            for s in segments
-            for w in (s.words or [])
-        )
-        probs: tuple[LanguageProbability, ...] = ()
-        if detect_language:
-            _, _, ranked = self._whisper.detect_language(audio)
-            ranked = sorted(ranked or [], key=lambda item: -item[1])
-            kept = ranked[:LANGUAGES_KEPT] + [x for x in ranked if x[0] == language][:1]
-            seen: set[str] = set()
-            probs = tuple(
-                LanguageProbability(code, round(float(p), 4))
-                for code, p in kept
-                if not (code in seen or seen.add(code))
-            )
-        text = " ".join(s.text for s in segments)
-        return Transcript(text, language or info.language, words, probs)
+        return self._whisper
 
-    def embed(self, clips: Sequence[Any], rate: int) -> list[Any]:
-        import torch
-
+    def _ecapa_model(self) -> Any:
         if self._ecapa is None:
             from speechbrain.inference.speaker import EncoderClassifier
 
@@ -132,11 +158,80 @@ class LocalModels:
                 # hyperparams.yaml points its checkpoints at the Hub repository: use the copy
                 overrides={"pretrained_path": folder},
             )
+        return self._ecapa
+
+    def preload(self) -> None:
+        """Load both models now (ECAPA first: a voice's first verdict embeds its references
+        before anything is transcribed). Loading only: no call is made, nothing is warmed."""
+        self._ecapa_model()
+        self._whisper_model()
+
+    def transcribe(
+        self,
+        sound: Any,
+        language: str | None,
+        *,
+        word_timestamps: bool = True,
+        detect_language: bool = False,
+    ) -> Transcript:
+        whisper = self._whisper_model()
+        audio = self._to_16k(sound.samples, sound.rate)
+        whisper.first_window_languages = None
+        whisper.detect_first_window = detect_language
+        try:
+            segments, info = whisper.transcribe(
+                audio, language=language, word_timestamps=word_timestamps
+            )
+            segments = list(segments)
+        finally:
+            whisper.detect_first_window = False
+        words = tuple(
+            Word(w.word.strip(), float(w.start), float(w.end), float(w.probability))
+            for s in segments
+            for w in (s.words or [])
+        )
+        probs: tuple[LanguageProbability, ...] = ()
+        if detect_language:
+            found = whisper.first_window_languages
+            if found is not None:
+                ranked = [(token[2:-2], p) for token, p in found]
+            else:  # no window was encoded (under one frame): the library's own detection
+                _, _, ranked = whisper.detect_language(audio)
+            ranked = sorted(ranked or [], key=lambda item: -item[1])
+            kept = ranked[:LANGUAGES_KEPT] + [x for x in ranked if x[0] == language][:1]
+            seen: set[str] = set()
+            probs = tuple(
+                LanguageProbability(code, round(float(p), 4))
+                for code, p in kept
+                if not (code in seen or seen.add(code))
+            )
+        text = " ".join(s.text for s in segments)
+        return Transcript(text, language or info.language, words, probs)
+
+    def embed(self, clips: Sequence[Any], rate: int, *, batched: bool = False) -> list[Any]:
+        """One vector per clip. ``batched`` (``[engine] batch_voice_windows``): the clips
+        after the first (the windows of a take, all of one length) go through ECAPA in one
+        forward, the first (the whole take) alone. Measured on 169 real tries: 0.007 s saved
+        per try, distances moved by up to 3.5e-4, no refusal changed; off by default because
+        the numbers move."""
+        import torch
+
+        ecapa = self._ecapa_model()
         vectors = []
+        windows = list(clips[1:])
         with torch.no_grad():
-            for clip in clips:
-                x = torch.tensor(self._to_16k(clip, rate))[None].cuda()
-                vectors.append(self._ecapa.encode_batch(x).squeeze().float().cpu().numpy())
+            if batched and len(windows) > 1 and len({len(w) for w in windows}) == 1:
+                import numpy as np
+
+                x = torch.tensor(self._to_16k(clips[0], rate))[None].cuda()
+                vectors.append(ecapa.encode_batch(x).squeeze().float().cpu().numpy())
+                stacked = torch.tensor(np.stack([self._to_16k(w, rate) for w in windows])).cuda()
+                vectors += [row.squeeze().float().cpu().numpy()
+                            for row in ecapa.encode_batch(stacked)]  # fmt: skip
+            else:
+                for clip in clips:
+                    x = torch.tensor(self._to_16k(clip, rate))[None].cuda()
+                    vectors.append(ecapa.encode_batch(x).squeeze().float().cpu().numpy())
         if max((len(c) for c in clips), default=0) > LONG_CLIP_SECONDS * rate:
             # torch keeps the working memory of a long clip: 1.1 GB after a 60 s reference,
             # next to the synthesis engine, which then stalled with the card full
@@ -145,6 +240,9 @@ class LocalModels:
 
 
 def _serve(conn: Any, factory: Callable[[], Any]) -> None:
+    """The child process: one call at a time, in this thread, each answered with the
+    seconds it took in the model. Returns (the process ends on its own) on ``stop`` or when
+    the parent is gone."""
     try:
         models = factory()
     except Exception:  # noqa: BLE001 - reported to the parent
@@ -154,27 +252,56 @@ def _serve(conn: Any, factory: Callable[[], Any]) -> None:
     while True:
         try:
             message = conn.recv()
-        except EOFError:
+        except (EOFError, OSError):
             return
         if message == "stop":
             return
         method, args, kwargs = message
+        started = time.perf_counter()
         try:
-            conn.send(("ok", getattr(models, method)(*args, **kwargs)))
+            kind, value = "ok", getattr(models, method)(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001 - one failed call, the engine goes on
-            traceback.print_exc()
-            conn.send(("error", f"{type(exc).__name__}: {exc}"))
+            say(traceback.format_exc().rstrip())  # in the child: its own stderr, one write
+            kind, value = "error", f"{type(exc).__name__}: {exc}"
+        seconds = time.perf_counter() - started
+        try:
+            conn.send((kind, value, seconds))
+        except (EOFError, OSError):
+            return  # the parent is gone
+        except Exception as exc:  # noqa: BLE001 - a result that cannot be sent
+            conn.send(("error", f"cannot send the result: {type(exc).__name__}: {exc}", seconds))
 
 
 class ModelError(RuntimeError):
     """A call to the models failed, or their process stopped."""
 
 
+@dataclass(frozen=True)
+class ModelUsage:
+    """What the check models did so far: calls answered, seconds with a call in flight
+    (``busy_s``), and seconds spent in the models by method (measured in the child). The
+    loading (``preload``) is not counted: it is no verdict's work."""
+
+    calls: int = 0
+    busy_s: float = 0.0
+    model_s: tuple[tuple[str, float], ...] = ()
+    engine: int = 0  # which check-model process (its pid): another one counts from zero
+
+    def seconds(self, method: str) -> float:
+        return dict(self.model_s).get(method, 0.0)
+
+
 class ModelEngine:
-    """The models in a child process. Same calls as ``LocalModels``; ``stop`` frees the GPU."""
+    """The models in a child process. Same calls as ``LocalModels``, from any thread, one at a
+    time (module docstring); ``stop`` frees the GPU."""
 
     def __init__(
-        self, factory: Callable[[], Any] = LocalModels, start_timeout: float = 300.0
+        self,
+        factory: Callable[[], Any] = LocalModels,
+        start_timeout: float = 300.0,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        cancel: threading.Event | None = None,
     ) -> None:
         context = multiprocessing.get_context("spawn")
         self._conn, child = context.Pipe()
@@ -183,12 +310,27 @@ class ModelEngine:
         )
         self._process.start()
         child.close()
-        self._lock = threading.Lock()
+        self._clock = clock
+        self._lock = threading.Lock()  # one call at a time, from send to answer
         self._dead = False
+        self._closing = False  # stopping: no new call
+        self._local = threading.local()
         self.calls = 0
-        if not self._conn.poll(start_timeout):
-            self.stop()
-            raise ModelError("the model engine did not start")
+        self._busy_since: float | None = None
+        self._busy_s = 0.0
+        self._model_s: dict[str, float] = {}
+        # ``cancel`` set while it starts: the child is killed at once, never waited for
+        begun = time.monotonic()
+        while not self._conn.poll(START_POLL):
+            if cancel is not None and cancel.is_set():
+                self._process.kill()
+                self._process.join(5)
+                self._dead = True
+                self._conn.close()
+                raise ModelError("the model engine was stopped while it started")
+            if time.monotonic() - begun > start_timeout:
+                self.stop()
+                raise ModelError("the model engine did not start")
         try:
             kind, detail = self._conn.recv()
         except EOFError:
@@ -203,18 +345,48 @@ class ModelEngine:
         # a call that lost the engine marks it dead at once: the process may not be reaped yet
         return not self._dead and self._process.is_alive()
 
+    @property
+    def last_seconds(self) -> float | None:
+        """Seconds the last call of this thread took in the model (None before any)."""
+        return getattr(self._local, "seconds", None)
+
+    def usage(self) -> ModelUsage:
+        busy = self._busy_s
+        since = self._busy_since
+        if since is not None:
+            busy += self._clock() - since
+        return ModelUsage(self.calls, busy, tuple(sorted(self._model_s.items())),
+                          self._process.pid or 0)  # fmt: skip
+
     def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        counted = method != "preload"
+        self._local.seconds = None
         with self._lock:
+            if self._dead or self._closing:  # never write to a pipe whose other end is gone
+                raise ModelError("the model engine stopped")
+            if counted:
+                self._busy_since = self._clock()
             try:
                 self._conn.send((method, args, kwargs))
-                kind, value = self._conn.recv()
+                kind, value, seconds = self._conn.recv()
             except (EOFError, OSError):
                 self._dead = True
                 raise ModelError("the model engine stopped") from None
-            self.calls += 1
+            finally:
+                if counted:
+                    since, self._busy_since = self._busy_since, None
+                    self._busy_s += self._clock() - (since if since is not None else 0.0)
+            if counted:
+                self.calls += 1
+                self._model_s[method] = self._model_s.get(method, 0.0) + seconds
+        self._local.seconds = seconds
         if kind != "ok":
             raise ModelError(value)
         return value
+
+    def preload(self) -> None:
+        """Load the models now, before the first call needs them (not counted as use)."""
+        self._call("preload")
 
     def transcribe(
         self,
@@ -232,16 +404,34 @@ class ModelEngine:
             detect_language=detect_language,
         )
 
-    def embed(self, clips: Sequence[Any], rate: int) -> list[Any]:
-        return self._call("embed", list(clips), rate)
+    def embed(self, clips: Sequence[Any], rate: int, *, batched: bool = False) -> list[Any]:
+        # off: the call exactly as before the option existed
+        return self._call("embed", list(clips), rate, **({"batched": True} if batched else {}))
 
     def stop(self) -> None:
-        try:
-            self._conn.send("stop")
-        except OSError:
-            pass
-        self._process.join(15)
-        if self._process.is_alive():
-            self._process.kill()
-            self._process.join(5)
+        """End the child: no new call is taken; a call still running is given
+        ``STOP_CALL_WAIT`` to end; then the child is told to stop, returns and ends on its own.
+        A call that does not end in time (a load that never ends, a call that hangs) is not
+        waited for longer: the child is ended at once and the call fails with
+        ``ModelError``. Each kill is said in the worker log, with why."""
+        self._closing = True
+        if self._lock.acquire(timeout=STOP_CALL_WAIT):
+            try:
+                self._conn.send("stop")
+            except OSError:
+                pass
+            finally:
+                self._lock.release()
+            self._process.join(STOP_JOIN)
+            if self._process.is_alive():
+                say("check models: their process did not end by itself once told to; killed")
+                self._kill()
+        elif self._process.is_alive():
+            say("check models: ended at once: a call was still running when they were stopped")
+            self._kill()
+        self._dead = True
         self._conn.close()
+
+    def _kill(self) -> None:
+        self._process.kill()
+        self._process.join(KILL_JOIN)

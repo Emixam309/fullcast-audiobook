@@ -62,9 +62,22 @@ pinned revisions the first time they are needed. Step by step: [install](docs/in
 ## Demo
 
 The repository ships no example book and no audio. To try the tool you need your own EPUB and
-a few recordings of voices you have the right to use. The walk-through is in
-[setup](docs/setup.md) and in the plugin skill `new-audiobook`, which leads a Claude Code
-session from the EPUB to the m4b.
+a few recordings of voices you have the right to use. With the plugin installed (below), a
+Claude Code session goes from the EPUB to the m4b through its skills, in this order:
+
+1. `new-audiobook`: the work folder, how far you have read (the spoiler boundary), the import
+   of the EPUB.
+2. `produce-volume`: summaries, annotation and review by the plugin's agents, your answers to
+   the review's questions, then the checks.
+3. `cast-voices`, which `produce-volume` calls when voices are missing: your recordings, the
+   audition, your approval of each main voice.
+4. `produce-volume` again: the generation, the assembly and the m4b, then its report.
+5. `listening-feedback`: what you heard, turned into fixes.
+
+Before its first command each skill makes the checks of [setup](docs/setup.md) it needs (the
+`fullcast` command, and for the skills that make sound, Docker and the engine image): that
+page holds those checks only. The commands
+themselves are in [produce](docs/produce.md) and the pages it links.
 
 ## Limits
 
@@ -127,6 +140,7 @@ The skills check the `fullcast` command, Docker and the engine image as
 | [casting](docs/casting.md) | characters, voices, reference recordings, auditions and approval |
 | [produce](docs/produce.md) | `fullcast produce`: a volume from its annotations to its m4b |
 | [languages](docs/adding-a-language.md) | what every language gets, and how to add rules for one |
+| [performance](docs/performance.md) | what was measured, where the time goes, what each speed change saves |
 
 ## License
 

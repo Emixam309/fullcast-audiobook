@@ -159,6 +159,27 @@ def test_check_warns_about_a_reference_never_measured_or_changed(project, tmp_pa
     assert code == 0 and "not_measured" in out
 
 
+def test_check_repeats_the_warnings_of_the_references_the_lines_read_only(
+    project, tmp_path, sessions, capsys
+):
+    """A new reader saw `cast check` repeat one warning of `cast add-many` and not two others:
+    those were on a reference no line of the volume reads, which `cast check` leaves out."""
+    from cast_builder import seg, write_annotation
+
+    add_reference(project, "Ilse", "calm", minute(tmp_path), session=sessions)
+    add_reference(project, "Ilse", "anger", minute(tmp_path), session=sessions)
+    record = project.root / "voices" / "ilse" / "anger.check.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    data["warnings"] = [{"code": "two_voices", "message": "two halves"}]
+    record.write_text(json.dumps(data), encoding="utf-8")
+    one_line(project)  # a calm line: no line reads the anger reference
+    code, out = checked(project, capsys)
+    assert code == 0 and "two_voices" not in out
+    write_annotation(project, "vol01", "01", seg("0001"), seg("0002", family="anger"))
+    code, out = checked(project, capsys)
+    assert code == 0 and "two_voices" in out
+
+
 def test_check_refuses_a_transcript_that_does_not_end_a_sentence(project, tmp_path, sessions,
                                                                  capsys):  # fmt: skip
     add_reference(project, "Ilse", "calm", minute(tmp_path), session=sessions)

@@ -177,6 +177,73 @@ def test_a_written_fallback_sends_its_lines_to_the_reference_as_before(tmp_path)
     assert anger.borrowed == "joy" and anger.text == "What a lovely morning it is."
 
 
+def fallback_brann(tmp_path):
+    """Brann's calm reference reads two calm lines and, by a written fallback, two joy lines."""
+    voices = {**UNAPPROVED, "Brann": {**UNAPPROVED["Brann"], "fallbacks": {"joy": "calm"}}}
+    project = english_work(tmp_path, voices=voices)
+    write_chapter(
+        project,
+        quote("0001", 1, "Good morning to you all.", voice="Brann"),
+        narr("0002", 2, "He looked around."),
+        quote("0003", 3, "The cart is ready at the gate.", voice="Brann"),
+        narr("0004", 4, "Then he laughed."),
+        quote("0005", 5, "Oh, how lovely!", voice="Brann", family="joy"),
+        narr("0006", 6, "The sun rose."),
+        quote("0007", 7, "What a lovely morning it is.", voice="Brann", family="joy"),
+    )
+    return project
+
+
+def test_by_default_a_fallback_gets_no_example_of_its_own(tmp_path):
+    """No extra take by default: the calm example may be a calm line, and the joy lines sent
+    to calm by the fallback are then first heard in the finished book."""
+    plan = plan_audition(fallback_brann(tmp_path), "vol01", ["Brann"])
+    assert [(e.key, e.via) for e in plan.examples] == [("anger", None), ("calm", None)]
+
+
+def test_with_fallbacks_each_written_fallback_gets_one_example(tmp_path):
+    """A new reader's audition, made after the fallbacks were written, gave no example of the
+    lines read through them: 53 of 82 such lines were first heard in the finished book."""
+    project = fallback_brann(tmp_path)
+    plan = plan_audition(project, "vol01", ["Brann"], fallbacks=True)
+    joy = next(e for e in plan.examples if e.via == "joy")
+    assert joy.key == "calm" and joy.fallback and joy.lines == 2
+    assert joy.text in ("Oh, how lovely!", "What a lovely morning it is.")
+    from fullcast.engine import cache
+    from fullcast.engine.commands import plan_volume
+
+    book = {t.key for p in plan_volume(project, "vol01") for t in p}
+    assert joy.take.key in book  # a take of the volume's own plan, not the audition's only
+    engine = Engine(project, tmp_path)
+    result = run_audition(project, "vol01", ["Brann"], session=engine.session, fallbacks=True)
+    assert cache.is_made(project.root, joy.take.key)
+    before = len(generated(engine))
+    generate(project, "vol01", session=engine.session)
+    made = generated(engine)[before:]
+    assert made and joy.take.text not in made  # generate reuses it, makes the others
+    names = sorted(p.name for p in (result.folder / "brann").iterdir())
+    assert "calm.fallback-joy.example.wav" in names
+    listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
+    assert "calm, through the fallback written in cast.json for joy" in listing
+
+
+def test_the_fallback_example_names_nothing_past_the_boundary(tmp_path):
+    voices = {**UNAPPROVED, "Brann": {**UNAPPROVED["Brann"], "fallbacks": {"joy": "calm"}}}
+    project = english_work(tmp_path, read_up_to="vol01", voices=voices)
+    write_chapter(
+        project,
+        quote("0001", 1, "Good morning to you all.", voice="Brann"),
+        narr("0002", 2, "The sun rose."),
+        quote("0003", 3, "What a lovely morning it is.", voice="Brann", family="joy"),
+        volume="vol02",
+    )
+    engine = Engine(project, tmp_path)
+    result = run_audition(project, "vol02", ["Brann"], session=engine.session, fallbacks=True)
+    names = [p.name for p in result.folder.rglob("*.wav")]
+    assert any(".fallback-01.example.wav" in n for n in names)
+    assert not any("joy" in n or "calm" in n or "brann" in n.lower() for n in names)
+
+
 def test_a_borrowed_example_prefers_the_line_a_fallback_sends_to_its_reference(tmp_path):
     # both lines read with calm (their family); the anger reference has none. The worried
     # line is the one a written fallback (worry -> anger) would send to anger were calm not

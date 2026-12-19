@@ -80,6 +80,8 @@ The full rules are section 2 of the guide.
    `"gender"` (`"m"`, `"f"`, or `"any"` for a character in disguise; any other value is an
    error) only when the text makes it clear. Never change an existing entry, and never add a
    character who is already there under an alias. Keep the file valid JSON, in its own layout.
+   Never write `main` or the `narrator` key: the owner sets them, and no step waits for them
+   (guide, section 1, "The `narrator` key"); say nothing of them in your final message.
 4. Final message: chapters summarized, characters added (count), and the paths. Past the
    boundary: numbers and paths only.
 

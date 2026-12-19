@@ -85,6 +85,8 @@ class EncoderSettings:
 START_TIMEOUT = 900.0  # seconds for an engine to load (weights, warmup, graph capture)
 ENCODE_TIMEOUT = 300.0  # seconds to encode one reference (a minute of audio takes seconds)
 STOP_TIMEOUT = 30.0
+# Seconds given to the engine's loop thread to end once stopped.
+LOOP_JOIN = 5.0
 
 
 class IdentityError(RuntimeError):
@@ -268,7 +270,9 @@ class _Loop:
 
     def close(self) -> None:
         self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join(5)
+        self.thread.join(LOOP_JOIN)
+        if not self.thread.is_alive():  # its pending callbacks and tasks go with it
+            self.loop.close()
 
 
 class NanoEngine:
@@ -330,11 +334,20 @@ class NanoEngine:
         return all(server.process.is_alive() for server in self._server.servers)
 
     def generate(self, request: SpeechRequest) -> Future:
-        """The take's samples (float32, ``sample_rate``), as a future; cancel it to drop it."""
+        """The take's samples (float32, ``sample_rate``), as a future; cancel it to drop it.
+        Asked of a stopped engine, the future fails with "the synthesis engine stopped"."""
+        if self._stopped:
+            stopped: Future = Future()
+            stopped.set_exception(RuntimeError("the synthesis engine stopped"))
+            return stopped
         return self._loop.submit(self._generate(request))
 
     async def _generate(self, r: SpeechRequest) -> Any:
         import numpy as np
+
+        server = self._server
+        if server is None:  # stopped while this take waited for the loop
+            raise RuntimeError("the synthesis engine stopped")
 
         if r.reference_text is None:
             prompt: dict[str, Any] = {"ref_audio_latents": r.latents}
@@ -342,7 +355,7 @@ class NanoEngine:
             prompt = {"prompt_latents": r.latents, "prompt_text": r.reference_text}
         chunks = [
             chunk
-            async for chunk in self._server.generate(
+            async for chunk in server.generate(
                 target_text=r.text,
                 cfg_value=r.cfg,
                 lora_name=self.loras[r.lora] if r.lora else None,
@@ -353,6 +366,10 @@ class NanoEngine:
         return np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
 
     def stop(self) -> None:
+        """Stop the engine through the library's own ``stop`` (its process ends, its queues
+        are closed), then let go of the server and the loop: the two queues the library makes
+        in this process (six multiprocessing semaphores) are freed with them, instead of
+        staying owned until the worker ends (the resource tracker then reports them leaked)."""
         if self._stopped:
             return
         self._stopped = True
@@ -360,6 +377,7 @@ class NanoEngine:
             if self._server is not None:
                 self._loop.run(self._server.stop(), STOP_TIMEOUT)
         finally:
+            self._server = None
             self._loop.close()
 
 

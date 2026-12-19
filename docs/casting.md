@@ -13,9 +13,11 @@ Three files at the root of the project:
 | `cast.json` | for each voice, its reference recordings and settings, with per-volume exceptions |
 | `nuances.tsv` | annotated nuances that point to a reference key |
 
-`fullcast new` creates an empty `cast.json` and a commented `nuances.tsv`. JSON has no
-comments, so `characters.json` is yours to write; until it exists, `fullcast annotate validate`
-does not check voice names.
+`fullcast new` creates an empty `cast.json` and a commented `nuances.tsv`, but no
+`characters.json`, on purpose: until it exists, `fullcast annotate validate` does not check
+voice names, so annotations can be tried before anyone is listed. Write it once the speakers
+are known (the plugin's skill `new-audiobook` writes `{"characters": []}` and its summarizer
+agent adds the speakers it meets); from then on every voice of an annotation must be in it.
 
 ## 1. `characters.json`
 
@@ -43,7 +45,9 @@ does not check voice names.
     character ages or changes. `from` and `to` are inclusive volume names; either may be left
     out for an open range. Ranges must not overlap. A volume outside every range has no voice
     for that character, which `cast check` reports.
-- `narrator`: the character who tells the book, if any. Their voices need approval too.
+- `narrator`: the character who tells the book in the first person, if that teller is also a
+  character of the story; left out otherwise. What it changes, and what happens without it:
+  [annotation guide](annotation-guide.md), section 1.
 
 Names are unique; an alias may be shared by several characters (a family name used by
 relatives), but never twice on one character nor equal to a character's name; `narrator` is
@@ -180,7 +184,7 @@ number of lines and a few example segments (`07/0003`). Exit code 1 if anything 
 
 | Kind | Meaning |
 |---|---|
-| `voice` | the line's voice has no voice in this volume, or that voice is not in `cast.json` |
+| `voice` | the line's voice has no voice in this volume, or that voice is not in `cast.json`. For a voice not in `cast.json` yet, one need per key its lines will read (their forced `ref=`, else their emotion family), with the number of lines: the recordings to bring before its first `cast add` |
 | `ref` | a forced `ref=` that the voice does not have |
 | `family` | no reference for the emotion and no fallback written |
 | `ref_file` | the reference recording does not exist |
@@ -204,8 +208,12 @@ the `narrator`, or when it reads a line in a volume you have read; the others ar
 `cast show --volume <vol>` includes that volume's exceptions, and hides everything for a
 volume past `read_up_to`.
 
-`cast check` also reports on the reference recordings the volume uses, from what
-`fullcast cast add` measured (section 6): a reference never measured, or changed since, is a
+`cast check` also reports on the reference recordings the volume's lines read (with their
+own key or through a fallback), from what `fullcast cast add` measured (section 6). A
+reference that no line of the volume reads (the `calm` of a voice whose lines here are all
+angry) is not looked at: its warnings stay in its `<name>.check.json` and in what `cast add`
+printed, and `fullcast audition` is where it is heard. For the references read: a reference
+never measured, or changed since, is a
 warning (references made before, or by hand, are all "never measured": listen to them;
 measuring one means making it again with `cast add`, which makes its lines again); the
 errors and warnings found when it was made are repeated; a transcript changed since its
@@ -338,17 +346,22 @@ ends with what the checks cannot see: listen to the end of every reference.
 Levels are measured on the audio brought to the engine's loudness (-22 LUFS),
 so the dB values do not depend on how loud the recording was made.
 
-| Check | Refused | Warning |
+Each finding carries the code that `cast add` and `cast add-many` print, and that
+`<name>.check.json` keeps (`cast check` repeats them, section 5):
+
+| Check | Refused (code) | Warning (code) |
 |---|---|---|
-| length | under 5 s | under 8 s, or over 20 s |
-| no cut point, a start in the middle of a sentence | yes | |
-| end of the file (last 20 ms) | above -35 dB (cut on a sound) | above -45 dB |
-| end of the file against the room tone (10th percentile of its pauses) | more than 25 dB above it and above -45 dB (a word cut short, even on a quiet consonant Whisper still writes whole) | the room tone cannot be measured (less than 0.2 s of pauses) |
-| end of the file on digital silence | | yes (the end is judged where the sound stops) |
-| a sentence end written at the end | in a text given (`--text`): no, refused | Whisper's text: no (`end_unmarked`; the end judged on 0.30 s of silence) |
-| last word heard in the cut file is the last word chosen | no: refused (the cut took part of it) | |
-| first word lowercase | | yes |
-| the two halves' speaker embeddings | | cosine distance over 0.60 |
+| length | under 5 s (`too_short`) | under 8 s (`short`), or over 20 s (`long`) |
+| no word heard | `nothing_heard` | |
+| no cut point, a start in the middle of a sentence | `no_end`, `no_start`, `starts_mid_sentence` (an `--as-is` file whose punctuation Whisper wrote); `no_more_candidates` once four windows were refused | |
+| end of the file (last 20 ms) | above -35 dB, cut on a sound (`loud_end`) | above -45 dB (`end_not_silent`) |
+| end of the file against the room tone (10th percentile of its pauses) | more than 25 dB above it and above -45 dB: a word cut short, even on a quiet consonant Whisper still writes whole (`end_above_room_tone`) | the room tone cannot be measured, less than 0.2 s of pauses (`room_tone_unknown`) |
+| end of the file on digital silence | | the end is judged where the sound stops (`digital_silence_end`) |
+| a sentence end written at the end | in a text given (`--text`): no, refused (`no_sentence_end`; `text_no_sentence_end` before any work) | Whisper's text: no, the end judged on 0.30 s of silence (`end_unmarked`) |
+| a text given matches the words heard | no: refused (`text_mismatch`) | |
+| last word heard in the cut file is the last word chosen | no: refused, the cut took part of it (`last_word_changed`) | |
+| first word lowercase | | `starts_mid_sentence` |
+| the two halves' speaker embeddings | | cosine distance over 0.60 (`two_voices`) |
 
 What the checks cannot see: a second voice that speaks only briefly, or that speaks in both
 halves; music or noise under the voice (only the pause after the cut is measured); echo
@@ -388,9 +401,13 @@ Ilse	anger	ilse/take-03.wav
 ```
 
 `voice`, `key` and `recording` are needed; `from`, `to` (seconds), `as_is` (yes or no),
-`file`, and `text` or `text_file` are the options of `cast add`, row by row. Paths are
-relative to the table's folder (`file`, to the project, as `--file`); `--volume` applies to
-every row. The table is refused whole, before any work, when a row cannot be read or when
+`file`, and `text` or `text_file` are the options of `cast add`, row by row. The table may
+be anywhere (the work's `voices/` folder keeps it with the references, out of git). Paths
+are relative to the table's folder, or absolute (`file`: relative to the project, as
+`--file`); `--volume` applies to every row. `as_is` is the first choice for recordings
+already cut to one passage that ends on a silence (corpus clips, sentences read one by one):
+kept whole, their ends checked; leave it out for long recordings, where the tool proposes a
+window. The table is refused whole, before any work, when a row cannot be read or when
 two rows write one reference (a voice and key, or a file).
 
 Each row is checked and written as a single `cast add` writes it, with the same guarantees:
@@ -404,7 +421,7 @@ file, length, where its transcript came from, its warnings) or refused (its line
 table and the reason); exit code 1 when a row was refused. Past `read_up_to` (with
 `--volume`), the rows go to `build/private/`, the screen keeps the counts.
 
-### `fullcast audition <vol> [--all] [--voices A,B] [--out DIR]`
+### `fullcast audition <vol> [--all] [--voices A,B] [--fallbacks] [--out DIR]`
 
 Writes one folder per voice the volume needs (default `build/audition/<vol>/`), holding for
 each reference key of the voice:
@@ -427,6 +444,17 @@ longest line of this voice within one take, of 3 words or more`. This is an audi
 example only: lines of an emotion without a reference are still listed as missing, and
 `fullcast check` and `fullcast generate` still refuse them until a reference or a fallback
 is written.
+
+**Fallbacks.** A line read through a fallback written in `cast.json` reads with the
+reference the fallback names, among that reference's own lines: by default the example of
+that reference may be one of its own lines, and the lines the fallback sends there are then
+first heard in the finished book (`listen.txt` marks such a reference `(a fallback written in
+cast.json)`). `--fallbacks` gives each reference its example from its own lines (when it has
+some), and each fallback the voice's lines use one example more, a line it sends there:
+`<key>.fallback-<from>.example.wav` (`ref-NN.fallback-NN.example.wav` past `read_up_to`),
+listed as `calm, through the fallback written in cast.json for joy`. Off by default, since
+each is one take more for the audition; that take is one of the volume's, like every example
+read with its own reference, so generating the volume reuses it and the book costs no more.
 
 One file per reference and per example: never one long file with announcements. The
 examples read with the reference their line uses are the volume's own takes, made like

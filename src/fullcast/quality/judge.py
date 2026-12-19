@@ -17,11 +17,18 @@
 
 Transcriptions per take: one for a line, two for a speech tag (the whole take, then the tag).
 In a language Whisper transcribes poorly, the cut tag is judged on its sound only.
+
+A plain take (no carrier) is checked on its sound and voice before its words. With ``defer``,
+one that these checks already refuse is not transcribed: its words could only lower its
+score, which they bound (``Judged.low``, ``Judged.high``), and the scheduler transcribes it
+later (``Judged.later``) only when that score decides something (``worker.lines``). A speech
+tag is always transcribed at once: its cut, hence what is kept, reads the words.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import functools
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -29,10 +36,19 @@ import numpy as np
 
 from fullcast.quality import signal, tag_cut, voice_drift
 from fullcast.quality.signal import PitchTracker, Sound
-from fullcast.quality.take_check import CheckedTake, Language, VoiceProfile, check_take, letters
+from fullcast.quality.take_check import (
+    CheckedTake,
+    Language,
+    VoiceProfile,
+    check_take,
+    letters,
+    sound_caps,
+    with_caps,
+    words_verdict,
+)
 from fullcast.quality.text_check import LANGUAGE_MIN_WORDS, POORLY_TRANSCRIBED
 from fullcast.quality.transcript import Transcript
-from fullcast.quality.verdict import Scorer, Verdict
+from fullcast.quality.verdict import REASONS, THRESHOLD, Scorer, Verdict
 
 
 class Models(Protocol):
@@ -45,12 +61,25 @@ class Models(Protocol):
 
     def embed(self, clips: Sequence[np.ndarray], rate: int) -> list[np.ndarray]: ...
 
+    # with ``[engine] batch_voice_windows``, also ``embed(clips, rate, batched=True)``
+
 
 @dataclass(frozen=True)
 class Judged:
+    """What to keep, its transcript and its verdict.
+
+    A take judged without its words (``judge`` with ``defer``) has no transcript yet:
+    ``later(models)`` transcribes it and gives what ``judge`` would have given at once; until
+    then its score is only known to lie between ``low`` and ``high``, and ``verdict`` (score
+    ``high``, its refusals, the note ``not_transcribed``) is what the log says of it.
+    """
+
     audio: Sound  # what to keep: trimmed, the tag alone for a speech tag
-    transcript: Transcript  # of ``audio``, to store next to it
+    transcript: Transcript | None  # of ``audio``, to store next to it; None: not yet
     verdict: Verdict
+    later: Callable[[Models], Judged] | None = None
+    low: float = 0.0
+    high: float = 0.0
 
 
 SILENT_DB = -80.0  # peak level under which a take holds nothing
@@ -66,11 +95,18 @@ def judge(
     models: Models,
     voice: VoiceProfile | None = None,
     tracker: PitchTracker | None = None,
+    *,
+    defer: bool = False,
+    batch_windows: bool = False,
 ) -> Judged:
     """Check one raw take and give what to keep, its transcript and its verdict.
 
     Never raises on bad audio: it is refused with ``empty_audio``, ``silent_audio`` or
     ``nonfinite_audio``, and nothing is kept (empty audio, empty transcript).
+
+    ``defer``: a plain take already refused by its sound or its voice is not transcribed
+    (``Judged.later``, module docstring). ``batch_windows``: the voice drift embeds the
+    windows of the take in one batch (``[engine] batch_voice_windows``).
     """
     tracker = tracker or signal.LibrosaPitch()
     audio, bad = prepare(audio)
@@ -81,23 +117,60 @@ def judge(
                       scorer.verdict())  # fmt: skip
     detect = len(language.tokens(take.original)) >= LANGUAGE_MIN_WORDS
     code = language.code
-    if not take.carrier:
-        kept = signal.trim(audio, tracker)
-        transcript = models.transcribe(kept, code, detect_language=detect)
-        verdict = check_take(audio, transcript, take, language, voice, tracker)
-        problems: list[tuple[str, float]] = []
-        said = take.original
-    else:
+    if take.carrier:
         whole = models.transcribe(audio, code, detect_language=detect)
         verdict = check_take(audio, whole, take, language, voice, tracker)
         kept, transcript, problems = _cut_tag(audio, whole, take, language, models, tracker)
-        said = take.tag_text
+        refusals, notes = _voice_and_notes(kept, take.tag_text, language, models, voice, tracker,
+                                           batch_windows)  # fmt: skip
+        problems += refusals
+        if problems or notes:
+            verdict = _with(verdict, problems, notes)
+        return Judged(kept, transcript, verdict)
+    # a plain take: its sound and its voice first, then its words (``check_take``)
+    kept = signal.trim(audio, tracker)
+    caps = sound_caps(audio, take, language, voice, tracker)
+    refusals, notes = _voice_and_notes(kept, take.original, language, models, voice, tracker,
+                                       batch_windows)  # fmt: skip
+
+    def heard(with_models: Models) -> Judged:
+        transcript = with_models.transcribe(kept, code, detect_language=detect)
+        verdict = with_caps(words_verdict(transcript, take, language), caps)
+        if refusals or notes:
+            verdict = _with(verdict, refusals, notes)
+        return Judged(kept, transcript, verdict)
+
+    # the words' score lies in [0, 1]: once heard, the take scores min(words, high)
+    high = min((REASONS[c].cap for c, _ in caps + refusals), default=None)
+    if not defer or high is None or high >= THRESHOLD:
+        return heard(models)
+    scorer = Scorer(high)
+    for c, value in caps + refusals:
+        scorer.cap(c, value)
+    for c, value in notes:
+        scorer.note(c, value)
+    scorer.note("not_transcribed", high)
+    return Judged(kept, None, scorer.verdict(), heard, min(0.0, high), high)
+
+
+def _voice_and_notes(
+    kept: Sound,
+    said: str,
+    language: Language,
+    models: Models,
+    voice: VoiceProfile | None,
+    tracker: PitchTracker,
+    batch_windows: bool = False,
+) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+    """(refusals, notes) of the kept audio: its voice against the centre of its references,
+    its pace, its hiss."""
+    refusals: list[tuple[str, float]] = []
     notes: list[tuple[str, float]] = []
     if voice is not None and voice.centre is not None:
+        embed = functools.partial(models.embed, batched=True) if batch_windows else models.embed
         refusals, notes = voice_drift.drift_problems(
-            voice_drift.measure_drift(kept, voice.centre, models.embed)
+            voice_drift.measure_drift(kept, voice.centre, embed)
         )
-        problems += refusals
     count = letters(said, language)
     if voice is not None and voice.pace and count and kept.seconds:
         pace = kept.seconds / count / voice.pace
@@ -106,9 +179,7 @@ def judge(
     hiss = signal.hiss_share(kept, tracker)
     if hiss > HISS_SHARE:
         notes.append(("hiss", hiss))
-    if problems or notes:
-        verdict = _with(verdict, problems, notes)
-    return Judged(kept, transcript, verdict)
+    return refusals, notes
 
 
 def prepare(audio: Sound) -> tuple[Sound, tuple[str, float] | None]:
