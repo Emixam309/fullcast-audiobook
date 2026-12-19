@@ -217,6 +217,7 @@ function buildBlock(name) {
 async function act(block, action) {
   if (block.busy) return;
   block.busy = true;
+  block.pending = null;
   for (const button of Object.values(block.buttons)) button.disabled = true;
   setText(block.error, "");
   setText(block.said, "");
@@ -229,6 +230,7 @@ async function act(block, action) {
       await api.post(`/api/volumes/${block.name}/control`, { command: action });
       setText(block.said, t(`follow.said.${action}`));
     }
+    block.pending = action;
   } catch (error) {
     setText(block.error, errorText(error));
   } finally {
@@ -241,6 +243,14 @@ function updateBlock(block, data) {
   block.tag.hidden = !data.restricted;
   setText(block.state, stateText(data));
   const activity = data.activity;
+  // Keep the acknowledgement only until the production reports the requested state.
+  if ((block.pending === "pause" && (activity?.state === "paused" || !data.at_work))
+    || (block.pending === "stop" && !data.at_work)
+    || (block.pending === "run" && activity?.state !== "paused")
+    || (block.pending === "produce" && (data.at_work || data.job?.running === false))) {
+    block.pending = null;
+    setText(block.said, "");
+  }
   const warnings = [];
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
   if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
@@ -395,6 +405,7 @@ async function startChosen() {
   try {
     await api.post(`/api/volumes/${name}/produce`, {});
     startedHere.add(name);
+    page.starting = name;
     setText(page.startSaid, t("follow.said.produce"));
   } catch (error) {
     setText(page.startError, errorText(error));
@@ -406,6 +417,10 @@ async function startChosen() {
 
 // The other volumes (those without a block): one place to start any of them.
 function updateStart(overview, shown) {
+  if (shown.includes(page.starting)) {
+    page.starting = null;
+    setText(page.startSaid, "");
+  }
   const names = (overview?.volumes ?? []).map((volume) => volume.volume)
     .filter((name) => !shown.includes(name));
   page.start.hidden = names.length === 0;

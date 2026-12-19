@@ -60,8 +60,9 @@ run in parallel: launch them all in one message.
 3. **Review.** One `fullcast:volume-reviewer` with `<vol>`: it launches a
    `fullcast:chapter-reviewer` per chapter in parallel, arbitrates, applies and writes
    `annotations/<vol>/volume_review.md`. If it says it could not launch agents, launch the
-   chapter reviewers it lists yourself, in parallel, then the volume reviewer again. Then put
-   its questions to the owner (stop). Apply the answers: set the rows `accepted` or
+   chapter reviewers it lists yourself, in parallel, then the volume reviewer again. Wait for
+   answers through the Local page procedure below or ask in chat without the page (stop).
+   Apply the answers: set the rows `accepted` or
    `rejected`, run `fullcast annotate review <vol> <CC>` and
    `fullcast annotate validate <vol> <CC>`; an answer meant to last goes into `decisions.md`
    in the owner's words; terms go into `lexicon.tsv` only with the owner's yes. A question
@@ -99,6 +100,20 @@ run in parallel: launch them all in one message.
   says yes; wait for that yes.
 - At the end: the takes under the threshold and the extracts to hear are reported to the owner,
   never hidden.
+
+## Local page
+
+Tell the volume reviewer whether the owner uses the page. For a readable volume, reuse its
+one `choice` request for unresolved terms. If resuming without an id, check existing requests
+before creating one. Apply submitted options or free responses to the matching review rows
+as in step 3. Leave skipped questions open in the review. Use `listen` for extracts the
+owner wants to compare. Check Follow-up before launching a job from the command line.
+
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
+the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Route pending `fullcast remarks list` entries through `listening-feedback`.
+Without the page, keep the same stops and ask in chat.
 
 ## Spoiler boundary
 

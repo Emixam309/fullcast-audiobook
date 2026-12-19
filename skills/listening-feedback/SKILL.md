@@ -88,6 +88,20 @@ Invented remarks, one per level:
 - The owner decides whether earlier volumes are re-reviewed and whether volumes already made
   are made again.
 
+## Local page
+
+Start with pending remarks, including refusals of voices. Match each id to its volume and
+voice or chapter and segment. Sort it at one of the four levels below. For a comparison use
+`listen` with labelled variants and `blind` when the labels would bias the choice. Read the
+submitted key and defects by label before selecting a take. Use `choice` for a proposed rule.
+Run `fullcast remarks done <id>` only after handling that remark. Keep unresolved ids pending.
+
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
+the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Route pending `fullcast remarks list` entries through `listening-feedback`.
+Without the page, keep the same stops and ask in chat.
+
 ## Spoiler boundary
 
 `read_up_to` in `project.toml` is the last volume the owner has read. Past it, the owner

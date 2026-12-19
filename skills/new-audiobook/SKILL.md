@@ -72,6 +72,19 @@ The formats are in `${CLAUDE_PLUGIN_ROOT}/docs/formats.md` and
   choice is in doubt.
 - Everything written in `decisions.md`, `listening.md` and `lexicon.tsv`: the owner's words.
 
+## Local page
+
+Keep the opening questions in chat until the folder and reading boundary exist. If the owner
+uses the page, group doubtful sections of a readable volume in a `choice` request. Use the
+section numbers as item ids and explicit keep or omit options. Apply only answered choices
+to `kept` in the chapter table. Past the boundary stick to the numbered import report.
+
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
+the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Route pending `fullcast remarks list` entries through `listening-feedback`.
+Without the page, keep the same stops and ask in chat.
+
 ## Spoiler boundary
 
 `read_up_to` in `project.toml` is the last volume the owner has read. For a later volume (or

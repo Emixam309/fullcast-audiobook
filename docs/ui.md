@@ -6,7 +6,7 @@ listen to takes and voices. It needs nothing more than the tool: the server is w
 Python's standard library, and the page is plain HTML, CSS and JavaScript that come with the
 tool. The page loads nothing from the internet.
 
-This page describes how to start it, how it is protected, and its tabs as they are added.
+The plugin can use the page or ask in chat. See [setup](setup.md), section 4.
 
 ## Starting it
 
@@ -93,6 +93,10 @@ variant 1 to 9 of the item you are in.
 A request about a volume past `read_up_to` is only counted, unless the AI marked it
 `anonymous`; so is a request of no volume while `read_up_to` is set.
 
+The AI can wait for submission with `fullcast request wait <id>` or return when you tell
+it you have answered. It reads `fullcast request show <id> --json` and applies your choices.
+Skipping leaves the decision open. For a second round, ask for a new request.
+
 ## Takes
 
 A volume and one of its chapters, chosen at the top (a chapter not assembled yet, or whose
@@ -156,8 +160,8 @@ a click opens one. Lines whose character has no voice in the volume are listed a
   block changes what the voice plays (where `fullcast audition`'s approve commands write it).
   If the references, adapter or approval scope changed after you clicked **Approve**, the
   page asks you to listen again before confirming. The page then says which references were
-  not heard in an audition as they are now (never a
-  reason to refuse) and which other volumes' blocks need their own approval. Approval is not
+  not heard in an audition as they are now (never a reason to refuse) and which other
+  volumes' blocks need their own approval. Approval is not
   offered for a voice whose references cannot be heard: a recording or a transcript missing, a
   format the page cannot play, a LoRA folder without `lora_config.json`, or no reference at all.
 - **Refuse** needs a remark and is confirmed on the page: the remark is appended to
@@ -190,6 +194,21 @@ history of the guard's pauses. While a production of the work runs, the page sho
 production's own guard read; otherwise, and only while this tab is shown, the server reads the
 GPU itself, once per interval at most, and not while another job holds the GPU lock. When the
 guard cannot see the GPU, the tab says why.
+
+### Calibrating the guard
+
+Compare `fullcast guard status` with `fullcast guard watch --seconds 120` during normal use
+and again while playing. Check which process crosses the threshold and whether the reading
+says busy. If a game goes unnoticed or another program triggers a pause, see the
+[guard rules](produce.md) and [machine settings](formats.md), section 15, for thresholds,
+`always_busy` and `ignore`. The switch affects all your projects.
+
+## Limits
+
+The guard has been measured on a Windows desktop and with the engine running. A real game
+and the Linux activity probe still need testing. A blind probe cannot detect load. Music
+transition requests cannot be answered here. Keep the server running for new answers.
+Closing it leaves detached jobs running, and restarting it requires the new address.
 
 ## Security
 

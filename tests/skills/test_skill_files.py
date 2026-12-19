@@ -51,6 +51,24 @@ def section(text: str, title: str) -> str:
     return flat(match.group(1))
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_optional_page_workflow(name):
+    text = section(body(name), "Local page")
+    for command in ("request new", "request wait", "request show", "remarks list"):
+        assert f"fullcast {command}" in text
+    assert "without the page" in text.lower()
+    assert "listening-feedback" in text
+
+
+def test_reviewers_share_one_volume_request():
+    for role in ("chapter", "volume"):
+        text = flat((ROOT / "agents" / f"{role}-reviewer.md").read_text(encoding="utf-8"))
+        assert "one `choice` request" in text
+    assert "fullcast request new" in text
+    assert "fullcast remarks done" in body("listening-feedback")
+    assert "fullcast cast approve voice-03 --audition <vol> --volume <vol>" in body("cast-voices")
+
+
 def test_every_skill_exists_and_no_other():
     assert sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")) == sorted(NAMES)
     assert sorted(p.name for p in SKILLS.iterdir()) == sorted(NAMES)

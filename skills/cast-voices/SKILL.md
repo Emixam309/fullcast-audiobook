@@ -32,7 +32,8 @@ Docker, the GPU and the engine image.
    `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 1. The voice `narrator` of
    `cast.json` and the main voices need the owner's approval after listening; minor
    characters do not.
-3. **Recordings.** Ask the owner where the recordings come from, and remind them to use only
+3. **Recordings.** Follow the spoiler boundary below for unread volumes.
+   Ask the owner where the recordings come from, and remind them to use only
    voices they have the rights to. When the owner already said where these recordings come
    from (in this conversation, or in `decisions.md`), do not ask again: say it back in one
    line (where from, under which rights or licence) and go on; ask only about recordings
@@ -80,8 +81,11 @@ Docker, the GPU and the engine image.
    `fullcast audition <vol> --voices <voice> --fallbacks` (one example per fallback; its
    takes are the book's own, reused by the generation). If the owner declines, say that
    those lines will first be heard in the book.
-8. `fullcast cast approve <voice>` for each voice the owner approves, after they listened, in
-   their words ("Lina is fine"). A voice they reject goes back to step 3 or 4.
+8. Use the Local page procedure below when the page is in use. In chat, after the owner
+   listened and approved a voice, use its command from the audition listing. Use
+   `fullcast cast approve <voice>` for shared recordings and add `--volume <vol>` when
+   the block changes what the voice plays, including through a lender. A rejected voice
+   goes back to step 3 or 4.
 9. Done when `fullcast cast check <vol>` reports nothing.
 
 ## No silent fallback
@@ -113,6 +117,21 @@ approved again.
   fallback in `cast.json` with the owner's agreement.
 - Approval: `fullcast cast approve <voice>` only after the owner listened and said yes.
 
+## Local page
+
+For a readable volume, use a `voice` request per voice with its exact cast name, volume
+and empty items. The Voices tab records approval itself. Check the decision and the cast,
+never approve a second time. A refusal sends you back to the recordings. A previous approval
+can still exist, so resolve the remark before production. Use `listen` for comparisons and
+`choice` for explicit fallback decisions. Never request a named voice past the boundary.
+Use the anonymous audition procedure below for those volumes.
+
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
+the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Route pending `fullcast remarks list` entries through `listening-feedback`.
+Without the page, keep the same stops and ask in chat.
+
 ## Spoiler boundary
 
 `read_up_to` in `project.toml` is the last volume the owner has read. For a later volume,
@@ -132,11 +151,16 @@ voice of the cast, written as `same_as` in `cast.json`). Never set `main`, a rec
 borrowed voice yourself; write what the owner decided with the file tools (Write or Edit of
 `characters.json` and `cast.json` may show the name; that is accepted). A command line that
 names the character would show it: put such a command in a file under `build/private/` and run
-that file; for `cast add`, with `--volume <vol>`, so that its output stays private too
+that file in the corresponding shell (Bash for .sh, PowerShell for .ps1). For `cast add`,
+use `--volume <vol>` so that its output stays private too
 (`fullcast cast add <voice> <key> <audio> --volume <vol>`).
 
 **Listening and approval.** `fullcast audition <vol>` then names the folders anonymously
 (`voice-03`); note in the private file which `new-` label each became, ask for approvals by
-that audition name, and approve with `fullcast cast approve voice-03 --audition <vol>`.
+that audition name. Keep the mapping across reruns. If lost, reconcile the labels before
+acting on earlier answers. Check the approval scope in the private listing. For shared
+recordings use `fullcast cast approve voice-03 --audition <vol>`. For recordings changed by
+the volume use `fullcast cast approve voice-03 --audition <vol> --volume <vol>`.
+The audition flag only resolves the name.
 
 The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.

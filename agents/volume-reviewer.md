@@ -130,6 +130,18 @@ cast, terms for the lexicon, warnings left by `fullcast check`, chapters not rev
 summaries, and the questions for the owner, numbered. Past the boundary, this file holds
 counts and paths only and the details go to your private file.
 
+## Term questions on the local page
+
+Only when the caller says the page is in use and the volume is readable, gather the
+unresolved term questions into one `choice` request for the volume. Merge repetitions,
+give each item a stable id, facts and options, and record its related chapter and row ids
+in `volume_review.md`. Follow section 13 of `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`.
+Check `fullcast request list --json` and the report for an existing request first. If none
+covers these questions, run `fullcast request new <file.json>` once and save the returned
+id in the report. Give that id to the caller, who reads and applies the answer. Leave
+affected rows proposed. Without the page, keep the numbered questions for the caller.
+Past the boundary create no request.
+
 ## Final message
 
 Short: rows accepted, rejected and left for the owner, by field; chapters reviewed and not
