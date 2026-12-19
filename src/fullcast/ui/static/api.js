@@ -1,0 +1,76 @@
+// Calls to the page's server. The session key comes in the fragment of the address that
+// fullcast ui opened (#token=...), is kept in sessionStorage for this tab only (never in a
+// cookie) and is sent in a header on every call. Sounds are played from the addresses the
+// server gives (they carry their own media key): the page never builds one.
+
+const STORAGE_KEY = "fullcast.token";
+const TOKEN_HEADER = "X-Fullcast-Token";
+const TIMEOUT_MS = 10000;
+
+let token = null;
+
+export class ApiError extends Error {
+  // status 0: the server did not answer
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function initToken() {
+  const found = /(?:^|[#&])token=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (found) {
+    token = found[1];
+    try {
+      sessionStorage.setItem(STORAGE_KEY, token);
+    } catch {
+      // storage refused: the key stays in memory for this page
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+  } else {
+    try {
+      token = sessionStorage.getItem(STORAGE_KEY);
+    } catch {
+      token = null;
+    }
+  }
+  return token !== null;
+}
+
+async function call(method, path, { params, body } = {}) {
+  const url = new URL(path, location.origin);
+  for (const [name, value] of Object.entries(params ?? {})) {
+    if (value !== undefined && value !== null) url.searchParams.set(name, String(value));
+  }
+  const headers = { [TOKEN_HEADER]: token ?? "" };
+  const options = { method, headers, cache: "no-store", credentials: "same-origin" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  options.signal = controller.signal;
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new ApiError(0, "unreachable");
+  } finally {
+    clearTimeout(timer);
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) throw new ApiError(response.status, data?.error ?? "error");
+  return data;
+}
+
+export const api = {
+  get: (path, params) => call("GET", path, { params }),
+  post: (path, body = {}) => call("POST", path, { body }),
+};
