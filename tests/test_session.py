@@ -367,20 +367,31 @@ def test_pause_releases_the_gpu_and_resumes(harness, project):
 
 
 def test_the_session_adds_up_its_idle_time(harness, project):
-    # a pause, and the GPU taken back after it, are idle time: not generation
-    def resume_later():
-        time.sleep(0.4)
-        write_control(project, "run")
+    # a pause, and the GPU taken back after it, are idle time: not generation. Timed on the
+    # session's own clock, which each poll of the pause moves on by an hour: a pause of three
+    # polls is three hours, whatever the load of the machine (a wall clock and a thread that
+    # resumed after 0.4 s failed one run in three on a loaded machine)
+    hour = 3600.0
+    shift = [0.0]
+    polls = []
 
-    with harness.session(delay=0.05) as session:
+    def clock():
+        return time.monotonic() + shift[0]
+
+    def sleep(seconds):
+        polls.append(seconds)
+        shift[0] += hour
+        if len(polls) == 3:
+            write_control(project, "run")
+
+    with harness.session(delay=0.05, clock=clock, sleep=sleep) as session:
         list(session.synthesize(takes(2)))
         before = session.idle_seconds
-        assert before < 0.3  # the GPU was taken at once
-        for n, _result in enumerate(session.synthesize(takes(8))):
-            if n == 0:
-                write_control(project, "pause")
-                threading.Thread(target=resume_later).start()
-        assert 0.35 <= session.idle_seconds - before < 5
+        assert not polls and before < hour  # the GPU was taken at once
+        write_control(project, "pause")
+        assert len(list(session.synthesize(takes(4)))) == 4
+        assert len(polls) == 3
+        assert 3 * hour <= session.idle_seconds - before < 4 * hour
 
 
 def test_a_game_pauses_the_work_until_it_has_been_gone_a_while(harness, project, tmp_path):

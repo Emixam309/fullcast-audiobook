@@ -86,8 +86,7 @@ numbers were set from the logs of an earlier tool on French volumes.
       judges the end of a reference on 0.30 s of silence and warns (`end_unmarked`), or
       takes the text given with `--text`.
   - A language module is where this would be solved (a tokeniser that reads kana, the
-    readings of the kanji, the sentence ends). None of it is planned: no module is being
-    written for Japanese.
+    readings of the kanji, the sentence ends). None of it has been written.
   - Number words heard as digits ("forty" heard as "40") are forgiven by the take's text
     check by the audit's rule, in a narrower width: a run of at most 4 words said (2 with no
     number words for the language) heard as digits only, with other words left on both

@@ -153,3 +153,97 @@ def test_language_page_gives_the_guard_numbers_of_the_code():
 def test_language_page_counts_the_languages_of_the_registry():
     text = flat(LANGUAGE_PAGE.read_text(encoding="utf-8"))
     assert f"{len(LANGUAGES)} languages" in text
+
+
+# --- the README as the final text; nothing of an abandoned example ----------------------------
+
+
+def readme_section(name: str) -> str:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    match = re.search(rf"^## {re.escape(name)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert match, f"no section {name}"
+    return match.group(1)
+
+
+def test_the_demo_section_holds_no_link_and_no_promise():
+    section = readme_section("Demo")
+    assert section.strip()
+    assert not re.search(r"https?:|www\.|\]\(\w+:", section)  # no address of any kind
+    assert not re.search(r"to be written|not available yet|coming soon|todo", section, re.I)
+    # it says what a reader needs and where the walk-through is
+    assert "docs/setup.md" in section
+    assert "new-audiobook" in section
+    assert "EPUB" in section
+
+
+# every page of the repository that a reader or a session reads
+READ_BY_PEOPLE = [*PAGES, *sorted((ROOT / "skills").glob("*/SKILL.md"))]
+READ_BY_PEOPLE += sorted((ROOT / "agents").glob("*.md"))
+
+
+@pytest.mark.parametrize("path", READ_BY_PEOPLE, ids=page_id)
+def test_no_leftover_of_a_demo_shipped_with_the_repository(path):
+    text = flat(path.read_text(encoding="utf-8"))
+    assert not re.search(r"examples?/", text), "an examples/ folder"
+    assert not re.search(r"ships? with (the|this) repository|shipped with", text, re.I)
+    assert not re.search(r"to be written", text, re.I)
+
+
+def test_the_repository_has_no_examples_folder():
+    assert not (ROOT / "examples").exists()
+
+
+def test_no_page_promises_a_japanese_passage_or_module():
+    for path in PAGES:
+        text = flat(path.read_text(encoding="utf-8"))
+        assert not re.search(r"Japanese (passage|demo|example)", text), page_id(path)
+        assert not re.search(r"(is|are) being written", text), page_id(path)
+
+
+# The options of other tools a page may quote in code (docker, uv); every other `--option`
+# written in code must be an option of some `fullcast` command.
+FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin"}
+
+
+def parser_options(parser) -> set[str]:
+    from plugin_text import _options, _subcommands
+
+    found = _options(parser)
+    for sub in _subcommands(parser).values():
+        found |= parser_options(sub)
+    return found
+
+
+@pytest.mark.parametrize("path", PAGES, ids=page_id)
+def test_every_option_quoted_in_code_is_a_real_option(path):
+    real = parser_options(build_parser()) | FOREIGN_OPTIONS
+    text = path.read_text(encoding="utf-8")
+    spans = re.findall(r"```.*?```|`[^`\n]+`", text, re.S)
+    quoted = {o for span in spans for o in re.findall(r"(?<![\w-])--[a-z][a-z-]+", span)}
+    assert not quoted - real
+
+
+def test_every_command_of_the_parser_is_documented_somewhere():
+    from plugin_text import _subcommands
+
+    corpus = " ".join(p.read_text(encoding="utf-8") for p in PAGES)
+    missing = []
+    for name, sub in _subcommands(build_parser()).items():
+        steps = _subcommands(sub) or {"": sub}
+        for step in steps:
+            if f"fullcast {name} {step}".strip() not in corpus:
+                missing.append(f"{name} {step}".strip())
+    assert not missing
+
+
+def test_the_readme_says_what_was_never_run_and_on_what():
+    text = flat((ROOT / "README.md").read_text(encoding="utf-8"))
+    assert re.search(r"Linux[^.]*(has not|have not|never) (been )?(tested|run|tried)", text)
+    assert re.search(r"macOS[^.]*(has not|have not|never) (been )?(tested|run|tried)", text)
+    assert "16 GB" in text and "Windows 11" in text
+
+
+def test_the_readme_asks_to_label_synthetic_audio():
+    section = flat(readme_section("Voices and rights"))
+    assert re.search(r"machine-generated|synthetic", section)
+    assert re.search(r"label", section, re.I)
