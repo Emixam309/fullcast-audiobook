@@ -5,9 +5,10 @@
 import { api, ApiError, initToken, watchToken } from "./api.js";
 import { createPoller } from "./poller.js";
 import { t, tn, translatePage } from "./strings.js";
-import { listSources, listTabs, setShownTab } from "./tabs.js";
+import { listSources, listTabs, setShownTab, setTabOpener } from "./tabs.js";
 import "./sources.js";
 import "./follow.js";
+import "./requests.js";
 import "./guard.js";
 
 const POLL_MS = 2000;
@@ -168,6 +169,12 @@ function start() {
     // the first tab
   }
   select(first, false);
+  // another tab asks to show this one, with what it should show first (state.focus.<name>)
+  setTabOpener((name, focus) => {
+    if (!tabButtons.has(name)) return;
+    state.focus = { ...(state.focus ?? {}), [name]: focus };
+    select(name, true);
+  });
   document.getElementById("retry").addEventListener("click", () => poller.retry());
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) poller.pause();

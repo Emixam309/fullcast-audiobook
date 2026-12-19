@@ -1,0 +1,246 @@
+// The page's audio player, shared by the Requests, Takes and Voices tabs.
+//
+// Built on the native <audio> element, fed only with the addresses the server gives
+// (/media/<id>?k=..., which answer Range requests, so seeking fetches only what is needed),
+// with preload="none": a request with 30 sounds fetches none of them until one is played.
+// The controls are the page's own (a button, a real <input type="range"> and the time as
+// text) rather than the browser's: they are the same in every browser, the slider can span a
+// region of the file rather than the whole of it, and both are reached and worked with the
+// keyboard (Tab, Space or Enter on the button, the arrows and Home/End on the slider).
+//
+//   const player = createPlayer({ url, name: "A", region: { start: 12.5, end: 15.2 },
+//                                 label: "Take 3" });
+//   panel.append(player.element);
+//   player.play(); player.pause(); player.toggle(); player.seek(seconds); player.seekBy(-5);
+//   player.playRegion(start, end);   // play from start, stop at end (seconds of the file)
+//   player.setUrl(url);              // a new address (same address: nothing happens)
+//   player.destroy();                // stop it and let it go
+//
+//   const group = createVariantGroup([{ url, name: "A" }, { url, name: "B" }], { region });
+//   panel.append(group.element);     // one player per variant; digits 1-9 play variant n of
+//                                    // the group that holds the focus
+//   markGroup(element, players);     // the same for a layout of your own (Requests tab)
+//
+//   installShortcuts();              // once per page (idempotent): space, left/right, 1-9
+//   panel.append(shortcutHelp());    // the list of shortcuts, folded, in the page's words
+//
+// One sound at a time across the whole page: starting one pauses the one playing.
+
+import { clampTime, clock, createHub, formatClock, normalRegion, pastRegionEnd, shortcutFor,
+  startPoint } from "./playback.js";
+import { t } from "./strings.js";
+
+const hub = createHub();
+const groups = new WeakMap(); // element -> its players, for the digit shortcuts
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const MEDIA_ERRORS = { 1: "player.error.aborted", 2: "player.error.network",
+  3: "player.error.decode", 4: "player.error.unsupported" };
+
+export function createPlayer({ url = null, name = "", region = null, label = "" } = {}) {
+  let span = normalRegion(region);
+  let shownUrl = null;
+  const root = element("div", "player");
+  root.setAttribute("role", "group");
+  root.setAttribute("aria-label", label || (name ? t("player.named", { name }) : t("player.label")));
+  const audio = document.createElement("audio");
+  audio.preload = "none";
+  const button = element("button", "player-play");
+  button.type = "button";
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.className = "player-seek";
+  slider.min = "0";
+  slider.max = "0";
+  slider.step = "0.1";
+  slider.value = "0";
+  slider.setAttribute("aria-label", t("player.position"));
+  const time = element("span", "player-time");
+  const error = element("p", "player-error");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  root.append(audio, button, slider, time, error);
+
+  const player = {
+    element: root,
+    audio,
+    name,
+    paused: () => audio.paused,
+    play,
+    pause: () => audio.pause(),
+    toggle: () => (audio.paused ? play() : audio.pause()),
+    seek,
+    seekBy: (seconds) => seek(audio.currentTime + seconds),
+    playRegion(start, end) {
+      span = normalRegion({ start, end });
+      return play();
+    },
+    setUrl,
+    destroy() {
+      audio.pause();
+      hub.forget(player);
+      audio.removeAttribute("src");
+      audio.load();
+    },
+  };
+
+  function refresh() {
+    const { at, length } = clock(audio.currentTime || 0, span, audio.duration);
+    const text = t("player.time", { at: formatClock(at), length: formatClock(length) });
+    if (time.textContent !== text) time.textContent = text;
+    slider.setAttribute("aria-valuetext", text);
+    const low = span ? span.start : 0;
+    const high = span ? span.end : (Number.isFinite(audio.duration) ? audio.duration : 0);
+    if (slider.min !== String(low)) slider.min = String(low);
+    if (slider.max !== String(high)) slider.max = String(high);
+    if (document.activeElement !== slider || !audio.paused) slider.value = String(audio.currentTime || low);
+    const playing = !audio.paused;
+    const word = t(playing ? "player.pause" : "player.play");
+    if (button.textContent !== word) button.textContent = word;
+    slider.disabled = button.disabled = !shownUrl;
+  }
+
+  function showError(key) {
+    error.textContent = t(key);
+    error.hidden = false;
+  }
+
+  function play() {
+    if (!shownUrl) {
+      showError("player.error.missing");
+      return Promise.resolve();
+    }
+    error.hidden = true;
+    hub.claim(player);
+    const from = startPoint(audio.currentTime || 0, span, audio.ended);
+    if (from !== null) audio.currentTime = from;
+    const started = audio.play();
+    return started && typeof started.catch === "function"
+      ? started.catch((reason) => {
+        if (reason?.name !== "AbortError") showError("player.error.blocked");
+      })
+      : Promise.resolve();
+  }
+
+  function seek(seconds) {
+    if (!shownUrl) return;
+    audio.currentTime = clampTime(Number(seconds) || 0, span, audio.duration);
+    refresh();
+  }
+
+  function setUrl(next) {
+    const value = next || null;
+    if (value === shownUrl) return;
+    audio.pause();
+    shownUrl = value;
+    if (value) audio.src = value;
+    else audio.removeAttribute("src");
+    error.hidden = true;
+    if (!value) showError("player.error.missing");
+    refresh();
+  }
+
+  button.addEventListener("click", () => player.toggle());
+  slider.addEventListener("input", () => seek(Number(slider.value)));
+  audio.addEventListener("play", () => {
+    hub.claim(player); // started by any means: the others stop
+    refresh();
+  });
+  audio.addEventListener("pause", refresh);
+  audio.addEventListener("ended", refresh);
+  audio.addEventListener("loadedmetadata", refresh);
+  audio.addEventListener("durationchange", refresh);
+  audio.addEventListener("timeupdate", () => {
+    if (pastRegionEnd(audio.currentTime, span)) {
+      audio.pause();
+      audio.currentTime = span.start; // ready for the next play
+    }
+    refresh();
+  });
+  audio.addEventListener("error", () => {
+    if (!shownUrl) return;
+    showError(MEDIA_ERRORS[audio.error?.code] ?? "player.error.network");
+  });
+
+  setUrl(url);
+  refresh();
+  return player;
+}
+
+// Digits play variant n of the group that holds the focus.
+export function markGroup(container, players) {
+  container.dataset.playerGroup = "";
+  groups.set(container, players);
+}
+
+export function createVariantGroup(variants, { region = null } = {}) {
+  const root = element("div", "player-group");
+  const players = variants.map((variant) => {
+    const player = createPlayer({ url: variant.url, name: variant.name, region });
+    const row = element("div", "player-row");
+    row.append(element("span", "player-name", variant.name), player.element);
+    root.append(row);
+    return player;
+  });
+  markGroup(root, players);
+  return {
+    element: root,
+    players,
+    update(next) {
+      next.forEach((variant, index) => players[index]?.setUrl(variant.url));
+    },
+  };
+}
+
+function focusedPlayers() {
+  let node = document.activeElement;
+  while (node && node !== document.body) {
+    if (groups.has(node)) return groups.get(node);
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function onKey(event) {
+  const shortcut = shortcutFor(event);
+  if (!shortcut) return;
+  let player = hub.current();
+  if (shortcut.action === "variant") {
+    player = focusedPlayers()?.[shortcut.n - 1] ?? null;
+    if (!player) return;
+    event.preventDefault();
+    player.play();
+    return;
+  }
+  if (shortcut.action === "toggle" && !player) player = focusedPlayers()?.[0] ?? null;
+  if (!player || !player.element.isConnected) return;
+  event.preventDefault();
+  if (shortcut.action === "toggle") player.toggle();
+  else player.seekBy(shortcut.by);
+}
+
+let installed = false;
+
+export function installShortcuts() {
+  if (installed) return;
+  installed = true;
+  document.addEventListener("keydown", onKey);
+}
+
+export function shortcutHelp() {
+  const box = element("details", "shortcuts");
+  box.append(element("summary", null, t("player.keys.title")));
+  const list = element("ul");
+  for (const key of ["player.keys.space", "player.keys.arrows", "player.keys.digits",
+    "player.keys.typing"]) {
+    list.append(element("li", null, t(key)));
+  }
+  box.append(list);
+  return box;
+}

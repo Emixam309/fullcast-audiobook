@@ -16,7 +16,8 @@ from fullcast.ui.server import static_files
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
-            "sources.js", "journal.js", "follow.js", "guard.js"}  # fmt: skip
+            "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
+            "playback.js", "answers.js"}  # fmt: skip
 TABS = ["followup", "requests", "takes", "voices", "guard"]
 
 
@@ -212,7 +213,8 @@ def test_the_built_wheel_holds_the_page(tmp_path):
 
 
 def test_no_tab_runs_its_own_timer(static):
-    for name in ("follow.js", "guard.js", "journal.js", "sources.js"):
+    for name in ("follow.js", "guard.js", "journal.js", "sources.js", "requests.js", "player.js",
+                 "playback.js", "answers.js"):  # fmt: skip
         text = code_of(static[name])
         assert "setTimeout" not in text and "setInterval" not in text, name
     assert "registerSource(" in static["follow.js"] and "registerSource(" in static["guard.js"]
@@ -220,7 +222,8 @@ def test_no_tab_runs_its_own_timer(static):
 
 def test_the_tabs_are_imported_by_the_shell_after_the_sources(static):
     app = static["app.js"]
-    order = [app.index(f'import "./{name}";') for name in ("sources.js", "follow.js", "guard.js")]
+    order = [app.index(f'import "./{name}";')
+             for name in ("sources.js", "follow.js", "requests.js", "guard.js")]  # fmt: skip
     assert order == sorted(order)
 
 
@@ -269,7 +272,7 @@ def test_the_book_of_a_restricted_volume_is_named_as_lot_1_names_it(static, proj
 
 
 def test_machine_text_is_never_read_as_html(static):
-    for name in ("follow.js", "guard.js", "journal.js"):
+    for name in ("follow.js", "guard.js", "journal.js", "requests.js", "player.js"):
         assert "textContent" in static[name] or name == "journal.js"
         assert "innerHTML" not in static[name]
 
@@ -326,3 +329,54 @@ def test_the_fixed_sentence_of_a_refused_start_gives_no_advice_on_a_lock_file(st
             "console" in strings["error.start_failed"]
             and "build/jobs/" in strings["error.start_failed"]
         ), language
+
+
+# -- the Requests tab and the player ----------------------------------------------------------
+
+
+def test_drafts_are_saved_through_one_path_carried_by_the_polling_loop(static):
+    requests = code_of(static["requests.js"])
+    assert "setTimeout" not in requests and "setInterval" not in requests
+    assert requests.count("api.put(") == 1  # save(): the one write path of a draft
+    source = requests.split('registerSource("requests"', 1)[1].split("});", 1)[0]
+    assert source.index("await flushDrafts()") < source.index('client.get("/api/requests")')
+    assert "api.put" in static["api.js"] or "put:" in static["api.js"]
+
+
+def test_nothing_asks_through_a_browser_dialog(static):
+    for name, text in scripts(static).items():
+        code = code_of(text)
+        assert not re.search(r"(?<![.\w])(confirm|alert|prompt)\(", code), name
+        assert "window.confirm" not in code, name
+
+
+def test_the_player_fetches_no_sound_before_it_is_played(static):
+    player = static["player.js"]
+    assert 'audio.preload = "none"' in player
+    assert 'slider.type = "range"' in player  # a real slider, worked with the keyboard
+    assert "audio.controls" not in player  # the page's own controls, the same everywhere
+
+
+def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
+    requests = code_of(static["requests.js"])
+    assert 'openTab("voices"' in requests
+    app = static["app.js"]
+    assert "setTabOpener(" in app and "state.focus" in app
+    for name in ("requests.js", "tabs.js", "app.js"):
+        code = code_of(static[name])
+        assert "location.hash" not in code and "pushState" not in code, name
+
+
+def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
+    for name in ("requests.js", "player.js"):
+        code = code_of(static[name])
+        assert "href" not in code and "innerHTML" not in code, name
+        assert 'createElement("a")' not in code, name
+
+
+def test_the_shortcuts_are_listed_on_the_page(static):
+    assert "shortcutHelp()" in static["requests.js"]
+    strings = string_table(static)["en"]
+    for key in ("player.keys.space", "player.keys.arrows", "player.keys.digits",
+                "player.keys.typing"):  # fmt: skip
+        assert key in strings

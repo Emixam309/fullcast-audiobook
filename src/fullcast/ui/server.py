@@ -78,7 +78,7 @@ STATIC_TYPES = {
 }
 _STATIC_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.(js|css)")
 # the modules whose ``@route`` handlers the server serves; each later tab adds its own
-ROUTE_MODULES = ("fullcast.ui.routes", "fullcast.ui.follow")
+ROUTE_MODULES = ("fullcast.ui.routes", "fullcast.ui.follow", "fullcast.ui.requests_api")
 _ADDRESS_IN_USE = {98, 48, 10048}  # EADDRINUSE on Linux, macOS, Windows
 _ACCESS_DENIED = {13, 10013}  # EACCES; a port Windows keeps for itself
 
@@ -114,6 +114,8 @@ class App:
         self.files = FileRegistry([project.root])
         self.static = static_files()
         self.port = 0
+        self._kept: dict[tuple[str, ...], str] = {}
+        self._kept_lock = threading.Lock()
 
     def media_url(
         self,
@@ -129,6 +131,35 @@ class App:
         if spoilers.is_hidden(self.project, volume) and not anonymous:
             return None
         file_id = self.files.register(path, blind=blind)
+        return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
+
+    def kept_media_url(
+        self,
+        key: tuple[str, ...],
+        path: str | Path,
+        *,
+        volume: str | None,
+        blind: bool = False,
+        anonymous: bool = False,
+    ) -> str | None:
+        """As ``media_url``, but the address of ``key`` is drawn once and kept for the
+        server's life (a blind variant keeps its id from one poll to the next, instead of
+        a new one each time). Drawn again only if the registry forgot it. None also for a
+        file that cannot be listed (missing, not a sound, outside the work)."""
+        if spoilers.is_hidden(self.project, volume) and not anonymous:
+            return None
+        resolved = Path(path).resolve()
+        with self._kept_lock:
+            file_id = self._kept.get(key)
+            entry = self.files.lookup(file_id) if file_id else None
+            if entry is None or entry.path != resolved:
+                try:
+                    file_id = self.files.register(resolved, blind=blind)
+                except ValueError:
+                    return None
+                self._kept[key] = file_id
+        if not resolved.is_file():
+            return None
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
 
     def allowed_hosts(self) -> set[str]:
