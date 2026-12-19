@@ -120,3 +120,113 @@ def test_an_odd_value_never_breaks_a_route(server, project, target, field, shape
             for secret in SECRETS:
                 assert secret not in text, (path, secret[:20])
         assert data is not None
+
+
+# -- the request files of the Requests tab ----------------------------------------------------
+
+REQUEST_CASES = (
+    [("request", field) for field in ("whole", "format", "id", "kind", "title", "volume",
+                                      "anonymous", "blind", "created_at", "closed_at", "items")]
+    + [("item", field) for field in ("whole", "id", "question", "select", "facts", "variants",
+                                     "defects")]
+    + [("variant", field) for field in ("whole", "media", "file", "label", "source")]
+    + [("fact", "label"), ("fact", "value"), ("choice", "options"), ("choice", "other"),
+       ("option", "id"), ("option", "text"), ("voice", "voice")]
+    + [("draft", field) for field in ("whole", "format", "saved_at", "items", "decision")]
+    + [("draft_entry", field) for field in ("whole", "skipped", "chosen", "defects", "remark")]
+    + [("answer", field) for field in ("whole", "format", "request", "submitted_at", "items",
+                                       "decision", "key")]
+    + [("answer_entry", field) for field in ("whole", "skipped", "chosen", "defects", "remark",
+                                             "chosen_labels")]
+)  # fmt: skip
+TITLE = "Which take of the line by the mill?"
+
+
+def _request_builder():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review"))
+    import request_builder
+
+    return request_builder
+
+
+def plant_request(project, target, field, odd, volume):
+    """A request made as the AI makes it, then one of its files given an odd value."""
+    from fullcast.review.requests import RequestStore
+
+    build = _request_builder()
+    if target in ("choice", "option"):
+        spec = build.choice_spec(volume=volume)
+    elif target == "voice":
+        spec = build.voice_spec(volume=volume)
+    else:
+        spec = build.listen_spec(project.root, blind=True, volume=volume)
+    rid = RequestStore(project).create(spec)
+    folder = project.root / "review" / "requests" / rid
+    data = json.loads((folder / "request.json").read_text("utf-8"))
+    item = data["items"][0] if data["items"] else {}
+    first = item.get("variants", [{}])[0].get("media", "0" * 12)
+    entry = {"skipped": False, "chosen": [first], "defects": {first: ["noise"]}, "remark": "r"}
+    if target in ("request", "choice", "voice"):
+        if field == "whole":
+            data = odd
+        else:
+            data[field] = odd
+    elif target == "item":
+        data["items"][0] = odd if field == "whole" else {**item, field: odd}
+    elif target == "variant":
+        variant = item["variants"][0]
+        item["variants"][0] = odd if field == "whole" else {**variant, field: odd}
+    elif target == "fact":
+        item["facts"][0][field] = odd
+    elif target == "option":
+        item["options"][0][field] = odd
+    elif target.startswith("draft"):
+        draft = {"format": 1, "saved_at": TS, "items": {"line-1": dict(entry)}}
+        if target == "draft":
+            draft = odd if field == "whole" else {**draft, field: odd}
+        else:
+            draft["items"]["line-1"] = odd if field == "whole" else {**entry, field: odd}
+        write(folder / "draft.json", draft)
+    else:
+        answer = {"format": 1, "request": rid, "submitted_at": TS,
+                  "items": {"line-1": {**entry, "chosen_labels": ["seed 42"]},
+                            "line-2": {"skipped": True, "chosen": [], "defects": {},
+                                       "remark": ""}},
+                  "key": {"line-1": {first: {"label": "seed 42", "source": "x",
+                                             "position": 1}}}}  # fmt: skip
+        if target == "answer":
+            answer = odd if field == "whole" else {**answer, field: odd}
+        else:
+            answer["items"]["line-1"] = odd if field == "whole" else {**entry, field: odd}
+        write(folder / "answer.json", answer)
+    write(folder / "request.json", data)
+    return rid
+
+
+@pytest.mark.parametrize("volume", ["vol01", "vol03"])
+@pytest.mark.parametrize("target, field", REQUEST_CASES)
+def test_an_odd_value_in_a_request_file_never_breaks_a_route(server, project, target, field,
+                                                             volume):  # fmt: skip
+    for shape, odd in ODD.items():
+        rid = plant_request(project, target, field, odd, volume)
+        for path in ("/api/requests", f"/api/requests/{rid}"):
+            answer = call(server, path)
+            assert answer.status in (200, 404), (shape, path, answer.body[:200])
+            data = json.loads(answer.body.decode("utf-8"), parse_constant=refuse)
+            if volume == "vol03":
+                text = answer.body.decode("utf-8")
+                for secret in SECRETS:
+                    assert secret not in text, (shape, path, secret[:20])
+                # true: marked anonymous, shown (and listed from then on)
+                anonymous = field == "anonymous" and (shape == "boolean" or path.endswith("s"))
+                if not anonymous:
+                    assert TITLE not in text, (shape, path)
+            assert data is not None
+        for method, path in (("PUT", f"/api/requests/{rid}/draft"),
+                             ("POST", f"/api/requests/{rid}/submit")):  # fmt: skip
+            answer = call(server, path, method, body=b'{"items": {}}',
+                          headers={"Content-Type": "application/json"})  # fmt: skip
+            assert answer.status < 500, (shape, method, answer.body[:200])

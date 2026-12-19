@@ -1,0 +1,696 @@
+// The Requests tab: what the AI asks the owner to hear or decide, answered on the page.
+//
+// Open requests first, each in full: its title, then its items in the AI's own words (shown
+// as text, never as HTML); a listening item has its variants as players under neutral names
+// (A, B, C... in the server's order), the choices the item allows, the defects heard in each
+// variant and a remark; a choice item has its facts as a small table and its options side by
+// side, "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then
+// the requests answered or closed, folded, each read-only once opened, with the key beside the
+// answer of a blind item. Requests about volumes past the owner's reading are only counted.
+//
+// Drafts. Each answer is kept in the page and saved through one write path, save(): a choice
+// at once, a text when the field is left, and the text typed meanwhile in the next turn of the
+// page's polling loop (the source below saves before it reads): the tab runs no timer of its
+// own. A draft saved from another page is taken at the next poll unless the owner has changed
+// something since that poll began, and never into the field the owner is typing in. A request
+// answered elsewhere turns read-only.
+
+import { adopt, choose, chooseOther, draftKey, entriesFrom, letter, markDefect, payloadOf,
+  problemOf } from "./answers.js";
+import { api, ApiError } from "./api.js";
+import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
+import { format, t, tn } from "./strings.js";
+import { emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
+
+const MAX_TEXT = 10000; // the store's limit for a remark or another answer
+
+const blocks = new Map(); // id -> the block of an open request
+const doneRows = new Map(); // id -> the folded row of a request answered or closed
+const shownAfter = new Map(); // id -> its full view once no longer open (fetched once)
+let view = null; // the panel's fixed parts
+
+// -- the data ------------------------------------------------------------------------------
+
+registerSource("requests", async (client) => {
+  await flushDrafts(); // what was typed since the last turn, before reading
+  const seqs = {}; // what each block was at the read: a draft read then is taken only if
+  for (const [id, block] of blocks) seqs[id] = mark(block); // nothing was written since
+  const data = await client.get("/api/requests");
+  return { ...data, seqs };
+});
+
+registerTab("requests", render, {
+  badge: (state) => (state.requests?.open ?? []).filter((request) => request.answerable).length || null,
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushDrafts();
+});
+
+// -- small builders -----------------------------------------------------------------------
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function errorText(error) {
+  const code = error instanceof ApiError ? error.code : "unreachable";
+  const key = `error.${code}`;
+  const text = t(key);
+  return text === key ? t("error.generic", { code }) : text;
+}
+
+function kindWord(kind) {
+  const key = `requests.kind.${kind}`;
+  const text = t(key);
+  return text === key ? t("requests.kind.unknown") : text;
+}
+
+function metaLine(request) {
+  const values = { kind: kindWord(request.kind), volume: request.volume ?? "",
+    time: format.time(request.created_at) };
+  return t(request.volume ? "requests.meta" : "requests.meta_novolume", values);
+}
+
+function factsTable(facts) {
+  const table = element("table", "facts-table");
+  table.append(element("caption", "visually-hidden", t("requests.facts")));
+  const head = element("tr");
+  for (const key of ["requests.fact.label", "requests.fact.value"]) {
+    const cell = element("th", null, t(key));
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const thead = element("thead");
+  thead.append(head);
+  const body = element("tbody");
+  for (const fact of facts) {
+    const row = element("tr");
+    const label = element("th", null, fact.label);
+    label.scope = "row";
+    row.append(label, element("td", null, fact.value));
+    body.append(row);
+  }
+  table.append(thead, body);
+  return table;
+}
+
+let uid = 0;
+function nextId(prefix) {
+  uid += 1;
+  return `${prefix}-${uid}`;
+}
+
+function labelled(input, text, className = "check") {
+  const label = element("label", className);
+  label.append(input, element("span", null, text));
+  return label;
+}
+
+function checkbox(type, name) {
+  const input = document.createElement("input");
+  input.type = type;
+  if (name) input.name = name;
+  return input;
+}
+
+// -- an open request ----------------------------------------------------------------------
+
+function buildBlock(request) {
+  const block = { id: request.id, request, entries: entriesFrom(request.items, request.draft),
+    remoteKey: draftKey(request.draft), savedAt: request.draft?.saved_at ?? null, dirty: false,
+    saving: false, again: false, editSeq: 0, writes: 0, locked: false, items: new Map(),
+    controls: [] };
+  const root = element("article", "request-block");
+  const heading = element("h3", "request-title", request.title);
+  heading.id = nextId("request");
+  root.setAttribute("aria-labelledby", heading.id);
+  root.append(heading, element("p", "hint", metaLine(request)));
+  block.root = root;
+
+  if (!request.displayable) {
+    root.append(element("p", null, t("requests.not_displayable")));
+    return block;
+  }
+  if (request.kind === "voice") {
+    const text = request.volume
+      ? t("requests.voice.sentence", { voice: request.voice, volume: request.volume })
+      : t("requests.voice.sentence_novolume", { voice: request.voice });
+    const button = element("button", "action", t("requests.voice.open"));
+    button.type = "button";
+    button.addEventListener("click", () => openTab("voices",
+      { voice: request.voice, volume: request.volume, request: request.id }));
+    root.append(element("p", null, text), button);
+    return block;
+  }
+  if (request.blind) root.append(element("p", "hint", t("requests.blind")));
+  for (const item of request.items) root.append(buildItem(block, item));
+
+  const footer = element("div", "request-footer");
+  block.status = element("p", "hint");
+  block.status.setAttribute("role", "status");
+  block.error = element("p", "action-error");
+  block.error.setAttribute("role", "alert");
+  block.error.hidden = true;
+  block.submit = element("button", "action action-submit", t("requests.submit"));
+  block.submit.type = "button";
+  block.submit.addEventListener("click", () => askToSubmit(block));
+  block.confirm = element("div", "confirm");
+  block.confirm.hidden = true;
+  const question = element("p", null, t("requests.confirm.text"));
+  question.id = nextId("confirm");
+  block.confirm.setAttribute("role", "group");
+  block.confirm.setAttribute("aria-labelledby", question.id);
+  block.yes = element("button", "action action-submit", t("requests.confirm.yes"));
+  block.yes.type = "button";
+  block.no = element("button", "action", t("requests.confirm.no"));
+  block.no.type = "button";
+  block.yes.addEventListener("click", () => submit(block));
+  block.no.addEventListener("click", () => closeConfirm(block, true));
+  block.confirm.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeConfirm(block, true);
+    }
+  });
+  block.confirm.append(question, block.yes, block.no);
+  footer.append(block.status, block.error, block.submit, block.confirm);
+  root.append(footer);
+  block.controls.push(block.submit, block.yes, block.no);
+  showDraftState(block);
+  return block;
+}
+
+function buildItem(block, item) {
+  const parts = { item, choices: new Map(), defects: new Map(), other: null, otherText: null };
+  const box = element("fieldset", "request-item");
+  box.append(element("legend", "item-question", item.question));
+  if (item.facts?.length) box.append(factsTable(item.facts));
+  if (item.not_blind) box.append(element("p", "warning", t("requests.not_blind")));
+  const group = `${block.id}-${item.id}`;
+  const kind = item.select === "several" ? "checkbox" : "radio";
+
+  if (item.variants) {
+    const list = element("div", "variants");
+    const players = [];
+    item.variants.forEach((variant, index) => {
+      const name = letter(index);
+      const row = element("div", "variant");
+      const player = createPlayer({ url: variant.url, name, label: t("requests.variant", { name }) });
+      players.push(player);
+      row.append(element("span", "variant-name", name), player.element);
+      if (item.select !== "none") {
+        const input = checkbox(kind, group);
+        input.value = variant.media;
+        input.addEventListener("change", () => edit(block, item.id,
+          (entry) => choose(item, entry, variant.media, input.checked), true));
+        parts.choices.set(variant.media, input);
+        block.controls.push(input);
+        row.append(labelled(input, t("requests.choose", { name })));
+      }
+      if (item.defects?.length) {
+        const defects = element("fieldset", "defects");
+        defects.append(element("legend", null, t("requests.defects_of", { name })));
+        const boxes = new Map();
+        for (const label of item.defects) {
+          const input = checkbox("checkbox");
+          input.addEventListener("change", () => edit(block, item.id,
+            (entry) => markDefect(entry, variant.media, label, input.checked), true));
+          boxes.set(label, input);
+          block.controls.push(input);
+          defects.append(labelled(input, label));
+        }
+        parts.defects.set(variant.media, boxes);
+        row.append(defects);
+      }
+      list.append(row);
+    });
+    markGroup(list, players);
+    box.append(list);
+  } else {
+    const options = element("div", "options");
+    options.setAttribute("role", "group");
+    options.setAttribute("aria-label", t("requests.choices"));
+    for (const option of item.options ?? []) {
+      const input = checkbox(kind, group);
+      input.value = option.id;
+      input.addEventListener("change", () => edit(block, item.id,
+        (entry) => choose(item, entry, option.id, input.checked), true));
+      parts.choices.set(option.id, input);
+      block.controls.push(input);
+      options.append(labelled(input, option.text, "option-card"));
+    }
+    if (item.other) {
+      const input = checkbox(kind, group);
+      input.addEventListener("change", () => edit(block, item.id,
+        (entry) => chooseOther(item, entry, input.checked), true));
+      const text = document.createElement("input");
+      text.type = "text";
+      text.className = "other-text";
+      text.maxLength = MAX_TEXT;
+      text.setAttribute("aria-label", t("requests.other_text"));
+      text.addEventListener("input", () => edit(block, item.id,
+        (entry) => ({ ...chooseOther(item, entry, true), other: text.value }), false));
+      text.addEventListener("change", () => save(block));
+      text.dataset.field = "other";
+      text.dataset.item = item.id;
+      const card = labelled(input, t("requests.other_answer"), "option-card");
+      card.append(text);
+      options.append(card);
+      parts.other = input;
+      parts.otherText = text;
+      block.controls.push(input, text);
+    }
+    box.append(options);
+  }
+
+  const skip = checkbox("checkbox");
+  skip.addEventListener("change", () => edit(block, item.id,
+    (entry) => ({ ...entry, skipped: skip.checked }), true));
+  parts.skip = skip;
+  const remarkId = nextId("remark");
+  const remarkLabel = element("label", "remark-label", t("requests.remark"));
+  remarkLabel.htmlFor = remarkId;
+  const remark = document.createElement("textarea");
+  remark.id = remarkId;
+  remark.className = "remark";
+  remark.rows = 2;
+  remark.maxLength = MAX_TEXT;
+  remark.dataset.field = "remark";
+  remark.dataset.item = item.id;
+  remark.addEventListener("input", () => edit(block, item.id,
+    (entry) => ({ ...entry, remark: remark.value }), false));
+  remark.addEventListener("change", () => save(block));
+  parts.remark = remark;
+  parts.problem = element("p", "action-error");
+  parts.problem.setAttribute("role", "alert");
+  parts.problem.hidden = true;
+  block.controls.push(skip, remark);
+  box.append(labelled(skip, t("requests.skip")), remarkLabel, remark, parts.problem);
+  parts.box = box;
+  block.items.set(item.id, parts);
+  applyEntry(block, item.id);
+  return box;
+}
+
+// The form shows the entry; the text field the owner is in is left alone.
+function applyEntry(block, itemId) {
+  const parts = block.items.get(itemId);
+  const entry = block.entries[itemId];
+  if (!parts || !entry) return;
+  for (const [name, input] of parts.choices) {
+    input.checked = entry.chosen.includes(name);
+    input.disabled = block.locked || entry.skipped;
+  }
+  for (const [media, boxes] of parts.defects) {
+    for (const [label, input] of boxes) {
+      input.checked = (entry.defects[media] ?? []).includes(label);
+      input.disabled = block.locked || entry.skipped;
+    }
+  }
+  if (parts.other) {
+    parts.other.checked = entry.otherOn;
+    parts.other.disabled = block.locked || entry.skipped;
+    if (document.activeElement !== parts.otherText) parts.otherText.value = entry.other;
+    parts.otherText.disabled = block.locked || entry.skipped;
+  }
+  parts.skip.checked = entry.skipped;
+  if (document.activeElement !== parts.remark) parts.remark.value = entry.remark;
+  if (!problemOf(parts.item, entry)) parts.problem.hidden = true;
+}
+
+function edit(block, itemId, change, now) {
+  if (block.locked) return;
+  block.entries = { ...block.entries, [itemId]: change(block.entries[itemId]) };
+  block.editSeq += 1;
+  block.dirty = true;
+  applyEntry(block, itemId);
+  showDraftState(block);
+  if (now) save(block);
+}
+
+function showDraftState(block) {
+  if (!block.status) return;
+  let text;
+  if (block.saving) text = t("requests.draft.saving");
+  else if (block.dirty) text = t("requests.draft.pending");
+  else if (block.savedAt) text = t("requests.draft.saved", { time: format.time(block.savedAt) });
+  else text = t("requests.draft.none");
+  if (block.status.textContent !== text) block.status.textContent = text;
+}
+
+function lock(block) {
+  block.locked = true;
+  for (const control of block.controls) control.disabled = true;
+  block.error.textContent = t("requests.locked");
+  block.error.hidden = false;
+}
+
+// The one write path of a draft: one request at a time per block, the last state wins.
+async function save(block) {
+  if (block.locked || !block.request.answerable || block.request.kind === "voice") return;
+  if (block.saving) {
+    block.again = true;
+    return;
+  }
+  block.saving = true;
+  block.writes += 1;
+  block.again = false;
+  block.dirty = false;
+  showDraftState(block);
+  try {
+    const answer = await api.put(`/api/requests/${block.id}/draft`,
+      payloadOf(block.request.items, block.entries));
+    block.remoteKey = draftKey(answer.draft);
+    block.savedAt = answer.draft?.saved_at ?? null;
+    block.error.hidden = true;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 409 || error.status === 404)) lock(block);
+    else {
+      block.dirty = true; // tried again at the next turn
+      block.error.textContent = errorText(error);
+      block.error.hidden = false;
+    }
+  } finally {
+    block.saving = false;
+    showDraftState(block);
+  }
+  if (block.again && !block.locked) await save(block);
+}
+
+async function flushDrafts() {
+  for (const block of blocks.values()) {
+    if (block.dirty && !block.saving) await save(block);
+  }
+}
+
+// A block's edits and writes, and whether one was pending, when a read of the server began.
+function mark(block) {
+  return `${block.editSeq}:${block.writes}:${block.dirty || block.saving}`;
+}
+
+function focusedField(block) {
+  const active = document.activeElement;
+  if (!active || !block.root.contains(active) || !active.dataset?.field) return null;
+  return { item: active.dataset.item, field: active.dataset.field };
+}
+
+// The server's view of an open request: a draft saved from another page is taken only when
+// the owner changed nothing and this page wrote nothing since this turn's read began, and
+// nothing was waiting to be written then (the read could hold a draft older than ours).
+function updateBlock(block, request, seq) {
+  block.request = request;
+  if (block.locked || !request.displayable || request.kind === "voice") return;
+  const key = draftKey(request.draft);
+  if (key === block.remoteKey || block.dirty || block.saving || seq !== mark(block)) return;
+  block.entries = adopt(block.entries, entriesFrom(request.items, request.draft), focusedField(block));
+  block.remoteKey = key;
+  block.savedAt = request.draft?.saved_at ?? null;
+  for (const itemId of block.items.keys()) applyEntry(block, itemId);
+  showDraftState(block);
+}
+
+// -- submitting ---------------------------------------------------------------------------
+
+function askToSubmit(block) {
+  let first = null;
+  for (const [itemId, parts] of block.items) {
+    const problem = problemOf(parts.item, block.entries[itemId]);
+    parts.problem.hidden = !problem;
+    if (problem) {
+      parts.problem.textContent = t(`requests.problem.${problem}`);
+      first ??= parts;
+    }
+  }
+  if (first) {
+    block.error.textContent = t("requests.problems");
+    block.error.hidden = false;
+    (first.box.querySelector("input:not([disabled]), textarea") ?? first.box).focus();
+    return;
+  }
+  block.error.hidden = true;
+  block.submit.hidden = true;
+  block.confirm.hidden = false;
+  block.yes.focus();
+}
+
+function closeConfirm(block, focus) {
+  block.confirm.hidden = true;
+  block.submit.hidden = false;
+  if (focus) block.submit.focus();
+}
+
+async function submit(block) {
+  block.yes.disabled = block.no.disabled = true;
+  block.status.textContent = t("requests.submitting");
+  try {
+    const answered = await api.post(`/api/requests/${block.id}/submit`,
+      payloadOf(block.request.items, block.entries));
+    block.locked = true;
+    shownAfter.set(block.id, answered);
+    blocks.delete(block.id);
+    block.root.remove();
+    const row = doneRow(answered, true);
+    view.doneList.prepend(row.root);
+    view.done.hidden = false;
+    view.done.open = true; // the answer and its key, shown at once
+    row.summary.focus();
+  } catch (error) {
+    block.yes.disabled = block.no.disabled = false;
+    closeConfirm(block, false);
+    block.error.textContent = errorText(error);
+    block.error.hidden = false;
+    if (error instanceof ApiError && (error.status === 409 || error.status === 404)) lock(block);
+    showDraftState(block);
+    block.submit.focus();
+  }
+}
+
+// -- read-only: an answered or closed request ---------------------------------------------
+
+function answeredView(request) {
+  const box = element("div", "request-answered");
+  if (request.state === "unreadable") {
+    box.append(element("p", null, t("requests.unreadable", { id: request.id })));
+    return box;
+  }
+  box.append(element("p", "hint", metaLine(request)));
+  if (!request.displayable) {
+    box.append(element("p", null, t("requests.not_displayable")));
+    return box;
+  }
+  const answer = request.answer ?? null;
+  if (!answer) box.append(element("p", null, t("requests.answer.none")));
+  else if (!answer.readable) box.append(element("p", null, t("requests.answer.unreadable")));
+  else if (answer.submitted_at) {
+    box.append(element("p", null, t("requests.answer.submitted", { time: format.time(answer.submitted_at) })));
+  }
+  if (request.kind === "voice") {
+    const text = request.volume
+      ? t("requests.voice.sentence", { voice: request.voice, volume: request.volume })
+      : t("requests.voice.sentence_novolume", { voice: request.voice });
+    box.append(element("p", null, text));
+    if (answer?.decision) box.append(element("p", null, t(`requests.decision.${answer.decision}`)));
+  }
+  for (const item of request.items ?? []) {
+    const entry = answer?.items?.[item.id] ?? null;
+    const section = element("section", "request-item");
+    section.append(element("h4", "item-question", item.question));
+    if (item.facts?.length) section.append(factsTable(item.facts));
+    if (item.variants) {
+      const list = element("ul", "variants");
+      const players = [];
+      item.variants.forEach((variant, index) => {
+        const name = letter(index);
+        const row = element("li", "variant");
+        const player = createPlayer({ url: variant.url, name, label: t("requests.variant", { name }) });
+        players.push(player);
+        const said = [variant.label === undefined ? name : t("requests.answer.key", { name, label: variant.label })];
+        if (entry?.chosen?.includes(variant.media)) said.push(t("requests.answer.chosen"));
+        const defects = entry?.defects?.[variant.media] ?? [];
+        if (defects.length) said.push(t("requests.answer.defects", { defects: defects.join(", ") }));
+        row.append(element("span", "variant-said", said.join(" \u2014 ")), player.element);
+        list.append(row);
+      });
+      markGroup(list, players);
+      section.append(list);
+    } else {
+      const list = element("ul", "options-said");
+      for (const option of item.options ?? []) {
+        const chosen = entry?.chosen?.includes(option.id);
+        const line = element("li", chosen ? "chosen" : null, option.text);
+        if (chosen) line.append(` \u2014 ${t("requests.answer.chosen")}`);
+        list.append(line);
+      }
+      section.append(list);
+      if (typeof entry?.other === "string") {
+        section.append(element("p", null, t("requests.answer.own", { text: entry.other })));
+      }
+    }
+    if (entry?.skipped) section.append(element("p", null, t("requests.answer.skipped")));
+    else if (entry && !entry.chosen?.length && typeof entry.other !== "string" && item.select !== "none") {
+      section.append(element("p", null, t("requests.answer.nothing")));
+    }
+    if (entry?.remark) section.append(element("p", "remark-said", t("requests.answer.remark", { text: entry.remark })));
+    box.append(section);
+  }
+  return box;
+}
+
+function stateWord(state) {
+  const key = `requests.state.${state}`;
+  const text = t(key);
+  return text === key ? state : text;
+}
+
+function doneLine(request) {
+  if (request.state === "unreadable") return t("requests.unreadable", { id: request.id });
+  return t("requests.done.line", { title: request.title, state: stateWord(request.state),
+    time: format.time(request.created_at) });
+}
+
+function doneRow(request, open = false) {
+  const row = { id: request.id, request, loaded: false };
+  row.root = element("li", "done-request");
+  row.details = element("details");
+  row.summary = element("summary", null, doneLine(request));
+  row.body = element("div");
+  row.details.append(row.summary, row.body);
+  row.root.append(row.details);
+  row.details.addEventListener("toggle", () => {
+    if (row.details.open) loadDone(row);
+  });
+  doneRows.set(request.id, row);
+  if (open) {
+    row.details.open = true;
+    loadDone(row);
+  }
+  return row;
+}
+
+async function loadDone(row) {
+  if (row.loaded) return;
+  const known = shownAfter.get(row.id);
+  if (known) {
+    row.loaded = true;
+    row.body.replaceChildren(answeredView(known));
+    return;
+  }
+  if (row.request.state === "unreadable") {
+    row.loaded = true;
+    row.body.replaceChildren(answeredView(row.request));
+    return;
+  }
+  row.body.replaceChildren(element("p", "hint", t("requests.done.loading")));
+  try {
+    const full = await api.get(`/api/requests/${row.id}`);
+    shownAfter.set(row.id, full);
+    row.loaded = true;
+    row.body.replaceChildren(answeredView(full));
+  } catch (error) {
+    const text = element("p", "action-error", errorText(error));
+    text.setAttribute("role", "alert");
+    row.body.replaceChildren(text);
+  }
+}
+
+// -- the panel ----------------------------------------------------------------------------
+
+function buildView(panel) {
+  const parts = { panel };
+  parts.hidden = element("p", "hint");
+  parts.hidden.hidden = true;
+  parts.openTitle = element("h2", null, t("requests.open.title"));
+  parts.openNone = element("p", "hint", t("requests.open.none"));
+  parts.openList = element("div", "request-list");
+  parts.done = element("details", "done");
+  parts.doneSummary = element("summary");
+  parts.doneList = element("ul", "done-list");
+  parts.done.append(parts.doneSummary, parts.doneList);
+  panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.openList,
+    shortcutHelp(), parts.done);
+  return parts;
+}
+
+function render(panel, state) {
+  const data = state.requests;
+  if (!data) {
+    emptyState(panel, "requests.loading");
+    return;
+  }
+  const nothing = !data.open.length && !data.done.length && !data.hidden.count;
+  if (nothing && !blocks.size) {
+    emptyState(panel, "empty.requests");
+    view = null;
+    return;
+  }
+  leaveEmptyState(panel);
+  if (!view || view.panel !== panel || !panel.contains(view.openList)) view = buildView(panel);
+  installShortcuts();
+
+  const hidden = data.hidden ?? { count: 0, open: 0 };
+  const hiddenText = hidden.count
+    ? t(hidden.open ? "requests.hidden_waiting" : "requests.hidden_only", {
+      hidden_text: tn("count.requests_hidden", hidden.count),
+      waiting_text: tn("count.requests_hidden_open", hidden.open),
+    })
+    : "";
+  if (view.hidden.textContent !== hiddenText) view.hidden.textContent = hiddenText;
+  view.hidden.hidden = !hiddenText;
+
+  // open requests: built once, updated in place, in the server's order
+  const openIds = new Set();
+  let previous = null;
+  for (const request of data.open) {
+    openIds.add(request.id);
+    let block = blocks.get(request.id);
+    if (!block) {
+      block = buildBlock(request);
+      blocks.set(request.id, block);
+    } else updateBlock(block, request, data.seqs?.[request.id]);
+    const wanted = previous ? previous.root.nextSibling : view.openList.firstChild;
+    if (wanted !== block.root) {
+      if (previous) previous.root.after(block.root);
+      else view.openList.prepend(block.root);
+    }
+    previous = block;
+  }
+  for (const [id, block] of blocks) {
+    if (!openIds.has(id)) {
+      blocks.delete(id);
+      block.root.remove();
+    }
+  }
+  view.openNone.hidden = data.open.length > 0;
+
+  // answered, closed or unreadable: folded rows, newest first; a row is never rebuilt
+  let after = null;
+  for (const request of data.done) {
+    let row = doneRows.get(request.id);
+    if (!row) row = doneRow(request);
+    else if (row.request.state !== request.state) {
+      row.request = request;
+      row.summary.textContent = doneLine(request);
+    }
+    const wanted = after ? after.root.nextSibling : view.doneList.firstChild;
+    if (wanted !== row.root) {
+      if (after) after.root.after(row.root);
+      else view.doneList.prepend(row.root);
+    }
+    after = row;
+  }
+  const doneIds = new Set(data.done.map((request) => request.id));
+  for (const [id, row] of doneRows) {
+    if (!doneIds.has(id) && !shownAfter.has(id)) {
+      doneRows.delete(id);
+      row.root.remove();
+    }
+  }
+  const doneCount = view.doneList.children.length;
+  view.done.hidden = doneCount === 0;
+  const summary = tn("count.requests_done", doneCount);
+  if (view.doneSummary.textContent !== summary) view.doneSummary.textContent = summary;
+}

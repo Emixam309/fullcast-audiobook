@@ -63,6 +63,35 @@ Each block offers only the actions that apply to the state the production report
 For a volume past `read_up_to`, the block holds numbers and fixed words only; you may still
 start, pause and stop it.
 
+## Requests
+
+What the AI asks you to hear or decide (`fullcast request new`, see [formats](formats.md),
+section 13). The tab's count is the number of requests waiting for your answer. Open requests
+come first, oldest first, each with what the AI asks in its own words:
+
+- **Listening:** each item's sounds are players under neutral names (A, B, C...), the choice the
+  item allows (one, several, or none: defects and a remark only), the defects you heard in each
+  sound, a remark. In a **blind** listening the names say nothing: the order is drawn when the
+  request is made and is the same on every page; what each sound was shows beside your answer
+  once you submit.
+- **Choice:** the facts the AI gives as a small table, the options side by side, "other" with
+  your own text, a remark.
+- **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it.
+- A kind this version cannot show (music transitions) says so.
+
+Any item can be skipped. Your answers are saved as a draft as you give them (a choice at once,
+a text when you leave the field or within a few seconds): a reload, or another page on the same
+request, finds them. **Submit** asks you to confirm on the page, then the request is read-only
+and moves to the folded list of answered and closed requests below.
+
+The players fetch a sound only when you play it, and play one sound at a time on the whole
+page. Shortcuts, listed on the tab, act only when you are not typing in a field: space plays or
+pauses the last sound, the left and right arrows move 5 seconds back or forward, 1 to 9 play
+variant 1 to 9 of the item you are in.
+
+A request about a volume past `read_up_to` is only counted, unless the AI marked it
+`anonymous`; so is a request of no volume while `read_up_to` is set.
+
 ## Guard
 
 The machine's GPU guard (see [produce](produce.md)): its switch for every work of this user

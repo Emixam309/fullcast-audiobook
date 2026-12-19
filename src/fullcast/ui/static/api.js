@@ -93,4 +93,5 @@ async function call(method, path, { params, body } = {}) {
 export const api = {
   get: (path, params) => call("GET", path, { params }),
   post: (path, body = {}) => call("POST", path, { body }),
+  put: (path, body = {}) => call("PUT", path, { body }),
 };

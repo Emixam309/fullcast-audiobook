@@ -9,6 +9,9 @@
 //                                              the order registered (sources.js first)
 //   shownTab()                                the name of the tab shown: a source that is
 //                                              costly fetches only while its tab is shown
+//   openTab("voices", { voice, volume })      show another tab, with what it should show
+//                                              first: kept in the page's state as
+//                                              state.focus.voices (never in the address)
 // The five tabs exist from the start with an empty state; registering a tab of the same name
 // replaces its render and keeps its place. render runs after each turn of the loop while its
 // tab is shown, and when the tab is opened: it updates the panel in place (a player that is
@@ -29,6 +32,17 @@ export function registerTab(name, render, options = {}) {
 
 export function registerSource(key, fetch) {
   sources.set(key, fetch);
+}
+
+let opener = null;
+
+// app.js says how a tab is shown (it owns the tab list and the page's state).
+export function setTabOpener(open) {
+  opener = open;
+}
+
+export function openTab(name, focus = null) {
+  if (opener) opener(name, focus);
 }
 
 export function setShownTab(name) {
