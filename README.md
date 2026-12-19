@@ -34,9 +34,14 @@ the m4b, but its checks are not reliable without a module
 
 ## Hardware
 
-- An NVIDIA GPU. Tried on one RTX 4080 with 16 GB, where the engine peaked at 15.6 GB.
-- Windows 11 with Docker Desktop. Linux is meant to work but **has not been tested**.
-- About 30 GB of disk for the engine image, plus the models (downloaded on first use).
+- An NVIDIA GPU. The whole chain was run on one Windows 11 machine with Docker Desktop (WSL 2)
+  and one RTX 4080 with 16 GB, where the engine peaked at 15.6 GB.
+- **Never run on real hardware:** Linux, macOS, and any other card. The Linux paths are written
+  and covered by tests without a GPU, but Linux **has not been tested**; macOS has not been
+  run either, and has no NVIDIA GPU. A card with less memory will likely need fewer sequences
+  at once.
+- About 30 GB of disk for the engine image, plus the models (downloaded on first use; the
+  first download of all three into an empty cache was never tried in one go).
 
 Details, and everything that was never tried: [install](docs/install.md).
 
@@ -56,8 +61,10 @@ pinned revisions the first time they are needed. Step by step: [install](docs/in
 
 ## Demo
 
-*To be written: a public-domain French tale read from its EPUB to its m4b, and a short
-passage in English. Not available yet.*
+The repository ships no example book and no audio. To try the tool you need your own EPUB and
+a few recordings of voices you have the right to use. The walk-through is in
+[setup](docs/setup.md) and in the plugin skill `new-audiobook`, which leads a Claude Code
+session from the EPUB to the m4b.
 
 ## Limits
 
@@ -70,12 +77,14 @@ passage in English. Not available yet.*
   character: the same word in kanji or in kana counts as an error, and `cast add` judges the
   end of a reference whose transcription has no final full stop on its silence alone (a
   warning; or give the text with `--text`). A language module would solve this;
-  none is planned ([languages](docs/adding-a-language.md), section 3).
+  none is written ([languages](docs/adding-a-language.md), section 3).
 - **References must be in the book's language**: the model continues its reference, so a
   reference in another language gives only the timbre, with weak acting.
 - **The model hears emotion only through the reference**: a voice acts only the emotions
   you have recordings for.
-- Linux, other GPUs and smaller cards have not been tried.
+- Linux, macOS, other GPUs and smaller cards have not been tried.
+- **Voices invented by the engine alone**, with no recording, were tried and judged poor by
+  ear: give every voice recordings.
 
 ## Voices and rights
 
@@ -84,6 +93,13 @@ Do not clone or imitate a real person's voice without their consent. A recording
 public domain lets you reuse the recording; whether you may imitate the voice of the person
 in it is a separate question, of consent, that the public domain does not settle. You are
 responsible for the texts you process and the voices you use.
+
+A recording of a public speech corpus works as a reference when you use it under its licence
+and give its credit.
+
+An audiobook made with this tool is machine-generated speech. Label it as synthetic audio
+where you publish it: several jurisdictions require it. This is not legal advice; check the
+rules that apply to you.
 
 ## Plugin
 
