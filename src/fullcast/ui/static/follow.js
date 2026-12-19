@@ -1,7 +1,8 @@
 // The Follow-up tab, the page's home: one block per volume that runs or ran recently (its
 // state as the production reports it, the actions that apply to that state, its progress
-// or, once finished, its totals and its book, the takes kept below the threshold folded
-// away), a way to start another volume, then the journal of the work, folded by default.
+// or, once finished, its totals and its book, how many takes were kept below the threshold
+// with the way to the Takes tab, where they are heard), a way to start another volume, then
+// the journal of the work, folded by default.
 // Everything is built once and updated in place; the journal only ever appends lines (a
 // folded line of tries is updated in place, never written again).
 
@@ -9,11 +10,10 @@ import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
 import { format, t, tn } from "./strings.js";
-import { leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
+import { leaveEmptyState, openTab, registerSource, registerTab, shownTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
 const JOURNAL_LINES = 500;
-const SHORT_LINE = 140; // characters of a line kept below the threshold shown folded
 
 const startedHere = new Set(); // volumes started from this page: followed whatever their age
 
@@ -70,11 +70,6 @@ function stepName(step) {
   if (!step) return null;
   const base = String(step).replace(/^produce\.?/, "").split(":")[0];
   return word(t, "step", base || "start");
-}
-
-function voiceName(voice) {
-  if (!voice) return "";
-  return voice === "narrator" ? t("voice.narrator") : voice;
 }
 
 // A definition list of [label key, value] rows: only rows with a value exist.
@@ -181,12 +176,18 @@ function buildBlock(name) {
   block.hint.hidden = block.said.hidden = block.error.hidden = true;
 
   block.facts = element("dl", "facts");
+  block.lastRun = element("p", "hint");
+  block.lastRun.hidden = true;
 
-  block.below = element("details", "below");
-  block.belowSummary = element("summary");
-  block.belowWhere = element("p", "hint");
-  block.belowList = element("ul", "below-list");
-  block.below.append(block.belowSummary, block.belowWhere, block.belowList);
+  // the takes kept under the threshold are listened to in the Takes tab (its "to listen"
+  // list, which holds them with the other places to hear): here, their count and the way
+  block.below = element("div", "below");
+  block.belowSummary = element("p");
+  block.belowOpen = element("button", "action", t("follow.below.open"));
+  block.belowOpen.type = "button";
+  block.belowOpen.addEventListener("click", () =>
+    openTab("takes", { volume: block.name, list: "to-listen" }));
+  block.below.append(block.belowSummary, block.belowOpen);
   block.below.hidden = true;
 
   block.report = element("section", "report");
@@ -208,7 +209,7 @@ function buildBlock(name) {
   block.report.hidden = true;
 
   root.append(heading, block.state, block.warning, controls, block.hint, block.said, block.error,
-    block.facts, block.below, block.report);
+    block.lastRun, block.facts, block.below, block.report);
   block.root = root;
   return block;
 }
@@ -236,25 +237,6 @@ async function act(block, action) {
   }
 }
 
-function belowLine(line) {
-  const item = element("li");
-  const where = element("span", "where", `${line.chapter}/${line.segment}`);
-  const voice = element("span", "voice", voiceName(line.voice));
-  const text = line.text ?? t("follow.below.no_text");
-  if (text.length <= SHORT_LINE) {
-    item.append(where, " ", voice, " ", element("span", "line-text", text));
-    return item;
-  }
-  // a long line: its start, the rest on demand
-  const more = element("details", "line-more");
-  const summary = element("summary");
-  summary.append(where, " ", voice, " ",
-    element("span", "line-text", `${text.slice(0, SHORT_LINE).trimEnd()}\u2026`));
-  more.append(summary, element("p", "line-text", text));
-  item.append(more);
-  return item;
-}
-
 function updateBlock(block, data) {
   block.tag.hidden = !data.restricted;
   setText(block.state, stateText(data));
@@ -278,7 +260,9 @@ function updateBlock(block, data) {
   const takes = data.takes ?? {};
   const running = data.at_work && takes.generating && typeof takes.to_make === "number";
   const tries = takes.mean_attempts;
-  const below = data.below?.count || takes.below_threshold || 0;
+  // the volume's count (the relisten step's) is said once, above its button; a run's own
+  // count only when the volume has none yet
+  const runBelow = data.below?.count ? 0 : (takes.below_threshold || 0);
   const book = data.book ?? {};
   let bookText = null;
   if (book.made) {
@@ -294,7 +278,7 @@ function updateBlock(block, data) {
     ["follow.fact.takes", running ? progressNode(block, takes) : null],
     ["follow.fact.planned", typeof takes.planned === "number"
       ? counted(t, format, "count.takes_planned", takes.planned) : null],
-    ["follow.fact.below", below ? tn("count.below", below) : null],
+    ["follow.fact.below_run", runBelow ? tn("count.below", runBelow) : null],
     ["follow.fact.tries", typeof tries === "number" ? format.number(tries) : null],
     ["follow.fact.working", data.working_seconds ? format.duration(data.working_seconds) : null],
     ["follow.fact.waiting", data.waiting_seconds ? format.duration(data.waiting_seconds) : null],
@@ -303,18 +287,15 @@ function updateBlock(block, data) {
     ["follow.fact.book", bookText],
   ]);
 
-  const lines = data.below?.lines ?? [];
+  // the figures above are the last run's: a retake from the Takes tab made one take again
+  setText(block.lastRun, data.job?.retake === true && !data.at_work
+    ? t("follow.last_run.retake") : "");
+
   const count = data.below?.count ?? 0;
+  // a restricted volume's takes cannot be heard on the page: the count only
   block.below.hidden = count === 0;
   setText(block.belowSummary, count ? tn("count.below", count) : "");
-  block.belowSummary.hidden = false;
-  setText(block.belowWhere, count ? t("follow.below.where", { volume: data.volume }) : "");
-  const key = JSON.stringify(lines);
-  if (block.belowKey !== key) {
-    block.belowKey = key;
-    block.belowList.replaceChildren(...lines.map(belowLine));
-  }
-  block.belowList.hidden = lines.length === 0;
+  block.belowOpen.hidden = data.restricted || count === 0;
 
   const steps = data.steps ?? [];
   const stepsKey = JSON.stringify(steps);
@@ -396,7 +377,9 @@ function buildPage(panel) {
   page.full = element("ol", "journal-lines");
   page.full.hidden = true;
   page.journalEmpty = element("p", "empty", t("follow.journal.empty"));
-  page.journalBox.append(page.folded, page.full);
+  page.journalEarlier = element("p", "hint journal-earlier", t("follow.journal.earlier"));
+  page.journalEarlier.hidden = true;
+  page.journalBox.append(page.journalEarlier, page.folded, page.full);
   journal.append(journalTitle, toggle, page.journalEmpty, page.journalBox);
 
   panel.replaceChildren(page.volumes, page.start, journal);
@@ -467,12 +450,18 @@ function updateJournal(state) {
   journalView = update.view;
   if (!update.clear && update.add.length === 0) return;
   const stick = isAtBottom(box);
-  if (update.clear) {
-    page.folded.replaceChildren();
-    page.full.replaceChildren();
-    fold = createFold();
-    foldLines.clear();
+  const earlier = state.eventsLog?.earlier === true;
+  if (update.clear || !fold.begun) {
+    if (update.clear) {
+      page.folded.replaceChildren();
+      page.full.replaceChildren();
+      foldLines.clear();
+    }
+    fold = createFold(earlier);
+    fold.begun = true;
   }
+  // the journal starts after the log's beginning (only its tail was read): said above it
+  page.journalEarlier.hidden = !earlier;
   page.full.append(...update.add.map((event) =>
     lineOf(event.ts, event.volume, describe(event, t, format))));
   const folded = foldAdd(fold, update.add);

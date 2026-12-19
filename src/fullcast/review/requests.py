@@ -680,7 +680,11 @@ class RequestStore:
     def page_view(self, request_id: str) -> dict[str, Any] | None:
         """What the page may receive; None when the spoiler rule hides the request. Sounds are
         named by opaque names only; a blind request has no label and no key."""
-        request = self.load(request_id)
+        return self.view_of(self.load(request_id))
+
+    def view_of(self, request: Request) -> dict[str, Any] | None:
+        """``page_view`` of a request already read (one read: the page's server builds its
+        view from the same ``Request`` it checked)."""
         if self.is_hidden(request):
             return None
         state = self.state(request)

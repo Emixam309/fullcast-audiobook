@@ -91,3 +91,72 @@ export function shortcutFor(event) {
   if (/^[1-9]$/.test(key ?? "") && !event.shiftKey) return { action: "variant", n: Number(key) };
   return null;
 }
+
+// -- the end of a take, to the millisecond ----------------------------------------------------
+// `timeupdate` comes about every 250 ms: a take played alone inside a chapter would let the
+// first syllable of the next take be heard. The stop is armed on a timer from the position at
+// play, and armed again at each `timeupdate` from the position then (a stall, a seek or a
+// slower rate moves the end); when the timer fires early (the sound stalled meanwhile) the
+// rest is waited for. `timers`: { setTimeout, clearTimeout } (stand-ins in the tests).
+
+export const STOP_SLACK = 0.015; // seconds short of the end that count as the end
+
+// What to do when the stop timer fires at `time`: stop, or wait `wait` seconds more.
+export function regionStopAction(time, end, rate = 1) {
+  const left = end - time;
+  if (!(left > STOP_SLACK)) return { stop: true };
+  return { stop: false, wait: left / (rate > 0 ? rate : 1) };
+}
+
+export function createRegionStop(timers) {
+  let handle = null;
+  const stop = {
+    // (re)arm the stop at `end` from `time`; `onEnd()` runs once it is reached
+    arm(time, end, rate, onEnd) {
+      stop.cancel();
+      const action = regionStopAction(time, end, rate);
+      if (action.stop) {
+        onEnd();
+        return 0;
+      }
+      handle = timers.setTimeout(() => {
+        handle = null;
+        onEnd();
+      }, Math.round(action.wait * 1000));
+      return action.wait;
+    },
+    cancel() {
+      if (handle !== null) timers.clearTimeout(handle);
+      handle = null;
+    },
+    armed: () => handle !== null,
+  };
+  return stop;
+}
+
+// -- a chapter's takes --------------------------------------------------------------------
+
+// The index of the take playing at `time` in `starts` (ascending start times): the last that
+// starts at or before it (a pause belongs to the take after it only once that take starts);
+// -1 before the first.
+export function indexAt(starts, time) {
+  let low = 0;
+  let high = starts.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (starts[middle] <= time) {
+      found = middle;
+      low = middle + 1;
+    } else high = middle - 1;
+  }
+  return found;
+}
+
+export const MANUAL_SCROLL_MS = 4000; // the strip follows the sound again this long after
+
+// Whether the list of takes may be scrolled to show the take playing: not while the owner
+// scrolls it by hand (their last wheel, touch or key in it less than MANUAL_SCROLL_MS ago).
+export function mayFollow(lastManual, now) {
+  return !(lastManual > 0 && now - lastManual < MANUAL_SCROLL_MS);
+}

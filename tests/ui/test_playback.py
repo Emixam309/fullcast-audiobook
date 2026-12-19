@@ -18,7 +18,8 @@ from fullcast.ui.server import static_files
 DRIVER = r"""
 import { readFileSync } from "node:fs";
 import { shortcutFor, formatClock, startPoint, clampTime, pastRegionEnd, normalRegion,
-  createHub } from "./playback.mjs";
+  createHub, createRegionStop, regionStopAction, indexAt, mayFollow,
+  MANUAL_SCROLL_MS } from "./playback.mjs";
 
 const seen = {};
 
@@ -66,6 +67,34 @@ const a = sound("a"), b = sound("b");
 a.playing = true; hub.claim(a);
 b.playing = true; hub.claim(b);
 seen.hub = { aPlaying: a.playing, bPlaying: b.playing, current: hub.current().name };
+
+// the end of a take, to the millisecond: a timer armed from the position, corrected
+const pending = new Map();
+let nextHandle = 0;
+const timers = {
+  setTimeout(run, ms) { nextHandle += 1; pending.set(nextHandle, { run, ms }); return nextHandle; },
+  clearTimeout(handle) { pending.delete(handle); },
+};
+const fire = () => { const [[h, { run }]] = [...pending.entries()]; pending.delete(h); run(); };
+const ends = [];
+const stop = createRegionStop(timers);
+seen.stop = {};
+seen.stop.armedFor = stop.arm(2, 3.25, 1, () => ends.push("end"));
+seen.stop.delay = [...pending.values()][0].ms;
+stop.arm(3, 3.25, 1, () => ends.push("end"));         // corrected at a timeupdate: one timer
+seen.stop.timers = pending.size;
+seen.stop.delayAfter = [...pending.values()][0].ms;
+stop.arm(3, 3.25, 2, () => ends.push("end"));         // played twice as fast
+seen.stop.delayFast = [...pending.values()][0].ms;
+stop.cancel();
+seen.stop.cancelled = pending.size;
+stop.arm(3.25, 3.25, 1, () => ends.push("at once"));  // already there: no timer
+seen.stop.atOnce = [ends.slice(), pending.size];
+seen.stop.action = [regionStopAction(2.5, 3), regionStopAction(2.99, 3), regionStopAction(3.1, 3)];
+seen.indexAt = [-0.5, 0, 0.99, 1, 1.5, 9].map((time) => indexAt([0, 1, 2.5], time));
+seen.indexEmpty = indexAt([], 3);
+seen.follow = [mayFollow(0, 10000), mayFollow(10000, 10000 + MANUAL_SCROLL_MS - 1),
+  mayFollow(10000, 10000 + MANUAL_SCROLL_MS + 1)];
 
 // -- the player, with a stand-in document -------------------------------------------------
 class Node {
@@ -157,6 +186,39 @@ press("ArrowRight", document.body);
 seen.seek = two.audio.currentTime;
 seen.digitInInput = press("1", input);
 seen.onePlayingAfterTyping = !one.audio.paused;
+
+// a take alone inside a chapter, stopped on the timer (not 250 ms later at a timeupdate)
+const chapter = createPlayer({ url: "/media/chapter?k=x", name: "chapter", timers });
+pending.clear();
+await chapter.playRegion(2, 3);
+seen.take = { start: chapter.audio.currentTime, timers: pending.size,
+  delay: [...pending.values()][0]?.ms };
+chapter.audio.currentTime = 2.5; fire();                 // early (the sound stalled): waits on
+seen.take.early = { paused: chapter.audio.paused, timers: pending.size,
+  delay: [...pending.values()][0]?.ms };
+chapter.audio.currentTime = 2.9; chapter.audio.fire("timeupdate"); // corrected, still one timer
+seen.take.corrected = { timers: pending.size, delay: [...pending.values()][0]?.ms };
+chapter.audio.currentTime = 2.995; fire();
+seen.take.end = { paused: chapter.audio.paused, at: chapter.audio.currentTime,
+  timers: pending.size };
+await chapter.playRegion(5, 6);                          // another take while it plays
+chapter.audio.fire("pause"); chapter.audio.paused = true;
+seen.take.pausedTimers = pending.size;                   // a pause stops the timer
+await chapter.playFrom(7);
+seen.take.from = { at: chapter.audio.currentTime, region: chapter.region(),
+  timers: pending.size };
+chapter.pause();
+
+// space once the last sound claimed left the page: the focused group's first player
+const gone = createPlayer({ url: "/media/gone?k=x", name: "gone" });
+await gone.play(); gone.pause();
+Object.defineProperty(gone.element, "isConnected", { get: () => false });
+const box = new Node("div");
+const kept = createPlayer({ url: "/media/kept?k=x", name: "kept" });
+markGroup(box, [kept]);
+const inBox = new Node("span"); box.append(inBox);
+document.activeElement = inBox;
+seen.spaceAfterRemoval = { taken: press(" ", document.body), playing: !kept.audio.paused };
 console.log(JSON.stringify(seen));
 """
 
@@ -216,3 +278,22 @@ def test_the_player_plays_one_sound_at_a_time_and_its_shortcuts_spare_typing(tmp
     assert seen["spaceOnBody"] is True and seen["toggled"] is True
     assert seen["seek"] == 55
     assert seen["digitInInput"] is False and seen["onePlayingAfterTyping"] is False
+
+    stop = seen["stop"]
+    assert stop["armedFor"] == 1.25 and stop["delay"] == 1250
+    assert stop["timers"] == 1 and stop["delayAfter"] == 250  # corrected, never two timers
+    assert stop["delayFast"] == 125 and stop["cancelled"] == 0
+    assert stop["atOnce"] == [["at once"], 0]
+    early, near, past = stop["action"]
+    assert early == {"stop": False, "wait": 0.5} and near == {"stop": True} == past
+    assert seen["indexAt"] == [-1, 0, 0, 1, 1, 2] and seen["indexEmpty"] == -1
+    assert seen["follow"] == [True, False, True]
+    take = seen["take"]
+    assert take["start"] == 2 and take["timers"] == 1 and take["delay"] == 1000
+    assert take["early"]["paused"] is False and take["early"]["timers"] == 1
+    assert take["early"]["delay"] == 500
+    assert take["corrected"] == {"timers": 1, "delay": 100}
+    assert take["end"] == {"paused": True, "at": 2, "timers": 0}  # back to the take's start
+    assert take["pausedTimers"] == 0
+    assert take["from"] == {"at": 7, "region": None, "timers": 0}  # the chapter from there
+    assert seen["spaceAfterRemoval"] == {"taken": True, "playing": True}

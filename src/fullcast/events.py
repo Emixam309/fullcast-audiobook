@@ -189,7 +189,9 @@ def read_events(project: Project) -> list[dict[str, Any]]:
     except FileNotFoundError:
         return []
     events = []
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    # lines end with \n only: U+2028, U+2029 or U+0085 inside a text (written as they are,
+    # ensure_ascii=False) are no line end, as str.splitlines would take them
+    for line in raw.decode("utf-8", errors="replace").split("\n"):
         try:
             record = json.loads(line)
         except ValueError:

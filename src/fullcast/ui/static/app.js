@@ -9,6 +9,7 @@ import { listSources, listTabs, setShownTab, setTabOpener } from "./tabs.js";
 import "./sources.js";
 import "./follow.js";
 import "./requests.js";
+import "./takes.js";
 import "./guard.js";
 
 const POLL_MS = 2000;

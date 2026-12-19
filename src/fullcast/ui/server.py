@@ -78,7 +78,12 @@ STATIC_TYPES = {
 }
 _STATIC_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.(js|css)")
 # the modules whose ``@route`` handlers the server serves; each later tab adds its own
-ROUTE_MODULES = ("fullcast.ui.routes", "fullcast.ui.follow", "fullcast.ui.requests_api")
+ROUTE_MODULES = (
+    "fullcast.ui.routes",
+    "fullcast.ui.follow",
+    "fullcast.ui.requests_api",
+    "fullcast.ui.takes_api",
+)
 _ADDRESS_IN_USE = {98, 48, 10048}  # EADDRINUSE on Linux, macOS, Windows
 _ACCESS_DENIED = {13, 10013}  # EACCES; a port Windows keeps for itself
 
@@ -350,37 +355,50 @@ class _Handler(BaseHTTPRequestHandler):
         if len(keys) != 1 or not _same_secret(keys[0], self.app.media_key):
             raise ApiError(401, "unauthorized")
         entry = self.app.files.lookup(file_id)
-        if entry is None:
+        if entry is None:  # unknown, or the file changed since its address was given
             raise ApiError(404, "not_found")
-        try:
-            size = entry.path.stat().st_size
-        except OSError:
-            raise ApiError(404, "not_found") from None
-        try:
-            part = media.parse_range(self.headers.get("Range"), size)
-        except RangeNotSatisfiable:
-            raise ApiError(416, "range_not_satisfiable") from None
         extra = [("Accept-Ranges", "bytes")]
-        if part is None:
-            start, length, status = 0, size, 200
-        else:
-            start, length, status = part.start, part.length, 206
-            extra.append(("Content-Range", f"bytes {part.start}-{part.end}/{size}"))
+        header = self.headers.get("Range")
+        if media.parse_range_shape(header):
+            # a part: read whole (at most MAX_PART bytes) and the file closed before sending,
+            # so that lot 1 can replace it meanwhile (files.py); the browser asks for the rest
+            try:
+                start, end, size, data = media.read_window(
+                    entry, header, read=self.command != "HEAD"
+                )
+            except RangeNotSatisfiable:
+                raise ApiError(416, "range_not_satisfiable") from None
+            except OSError:
+                raise ApiError(404, "not_found") from None
+            extra.append(("Content-Range", f"bytes {start}-{end}/{size}"))
+            self._start(206, entry.content_type, end - start + 1, extra)
+            if self.command != "HEAD":
+                self.wfile.write(data)
+            return
+        # the whole file (no Range, or one that is not understood: HTTP lets it be sent), in
+        # pieces each read through a short open (files.py): the first is read before the
+        # headers, so that a file replaced since its id was given gets a 404
+        if self.command == "HEAD":
+            try:
+                media.read_window(entry, None, read=False)
+            except OSError:
+                raise ApiError(404, "not_found") from None
+            self._start(200, entry.content_type, entry.size, extra)
+            return
+        pieces = media.iter_pieces(entry)
         try:
-            chunks = media.read_part(entry.path, start, length)
-            first = next(chunks, b"")
+            first = next(pieces, b"")
         except OSError:
             raise ApiError(404, "not_found") from None
-        self._start(status, entry.content_type, length, extra)
-        if self.command == "HEAD":
-            chunks.close()
-            return
+        self._start(200, entry.content_type, entry.size, extra)
+        self.wfile.write(first)
         try:
-            self.wfile.write(first)
-            for data in chunks:
+            for data in pieces:
                 self.wfile.write(data)
-        finally:
-            chunks.close()
+        except OSError:
+            # the file changed (or went) after the headers: the length promised cannot be
+            # kept, so the connection ends early and the client sees a cut answer
+            self.close_connection = True
 
 
 class _HTTPServer(ThreadingHTTPServer):

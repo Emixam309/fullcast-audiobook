@@ -18,6 +18,7 @@ controlled and started, and its answers carry counts and fixed words only.
 
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 
@@ -65,7 +66,9 @@ def _job_of(project: Project, volume: str) -> dict[str, Any] | None:
     job = jobs.latest(project, f"produce:{volume}")
     if job is None:
         return None
-    return {"running": job.running(), "code": job.code(), "log": job.log}
+    # a retake from the Takes tab: the run's figures are those of one take made again
+    retake = "--retake" in job.args
+    return {"running": job.running(), "code": job.code(), "log": job.log, "retake": retake}
 
 
 @route("GET", "/api/volumes/<volume>")
@@ -93,10 +96,19 @@ def post_control(request: Request) -> dict[str, Any]:
     return views.volume_view(project, volume, answer, answer)
 
 
+# ``--retake <chapter>/<segment id>``: chapter digits as the files are named, a segment id as
+# lot 1 writes them (``annotation.model.ID_RE``, ASCII only)
+RETAKE_ARGUMENT = re.compile(r"[0-9]{1,4}/[0-9]{4,24}[a-z]{0,8}")
+
+
 def _check_produce(project: Project, args: list[str]) -> None:
-    """``fullcast produce <volume>``: one volume of this work, nothing else."""
-    if len(args) != 1 or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
+    """``fullcast produce <volume>``, or ``fullcast produce <volume> --retake <CC>/<id>`` (the
+    Takes tab): one volume of this work, at most one take named, nothing else."""
+    if not args or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
         raise ValueError("produce takes one volume of this work")
+    rest = args[1:]
+    if rest and (len(rest) != 2 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])):
+        raise ValueError("produce takes at most one --retake <chapter>/<segment id>")
 
 
 jobs.allow("produce", _check_produce)
@@ -115,11 +127,11 @@ def _clear_leftover_control(project: Project) -> None:
         event_log.write_control(project, "run")
 
 
-@route("POST", "/api/volumes/<volume>/produce")
-def post_produce(request: Request) -> Reply:
-    volume = _volume(request, with_text=True)
-    _body(request, ())
-    project = request.project
+def start_production(project: Project, volume: str, extra: tuple[str, ...] = ()) -> Reply | None:
+    """Start ``fullcast produce <volume> [extra]`` detached (``extra``: a ``--retake``
+    already checked by the caller). One production per volume: a 409 ``already_running``
+    reply while the page's own job or a run holding the volume's lock is at work; None once
+    started. A leftover pause or stop is cleared first."""
     key = f"produce:{volume}"
     with _start_lock:  # two clicks at once: one start
         lock = VolumeLock(project.root, volume)
@@ -132,12 +144,23 @@ def post_produce(request: Request) -> Reply:
             return Reply(409, body)
         _clear_leftover_control(project)
         try:
-            jobs.start(project, ["produce", volume], key=key)
+            jobs.start(project, ["produce", volume, *extra], key=key)
         except (jobs.JobRefused, OSError) as error:
             from fullcast.ui.server import report_internal
 
             report_internal(project, error)
             raise ApiError(500, "start_failed") from None
+    return None
+
+
+@route("POST", "/api/volumes/<volume>/produce")
+def post_produce(request: Request) -> Reply:
+    volume = _volume(request, with_text=True)
+    _body(request, ())
+    project = request.project
+    refused = start_production(project, volume)
+    if refused is not None:
+        return refused
 
     def answer() -> dict[str, Any]:
         return {"started": True}

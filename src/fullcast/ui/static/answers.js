@@ -6,6 +6,28 @@
 // (choice); `otherOn` says the owner picked "other" (its text in `other`). payloadOf() turns
 // the entries into what the server takes (RequestStore.check_answer), and problemOf() says,
 // as the store does, what an item still lacks before submission.
+//
+// Item ids are the AI's (letters, digits, "-", "_", "."): "__proto__" or "constructor" are
+// ids like any other, so the entries are kept in objects without a prototype (table()) and
+// read with own(): a plain object would take "__proto__" as its prototype, not as an item.
+
+// An object without a prototype: any id is a key of its own.
+export function table(entries = []) {
+  const out = Object.create(null);
+  for (const [key, value] of entries) out[key] = value;
+  return out;
+}
+
+function own(object, key) {
+  return object && Object.prototype.hasOwnProperty.call(object, key) ? object[key] : undefined;
+}
+
+// The entries with one changed (a new table: the old one is never changed in place).
+export function withEntry(entries, id, entry) {
+  const out = table(Object.entries(entries));
+  out[id] = entry;
+  return out;
+}
 
 export function letter(index) {
   let name = "";
@@ -35,6 +57,7 @@ export function entryFrom(value) {
     entry.otherOn = true;
     entry.other = value.other;
   }
+  entry.defects = table();
   if (value.defects && typeof value.defects === "object" && !Array.isArray(value.defects)) {
     for (const [media, labels] of Object.entries(value.defects)) {
       const kept = texts(labels);
@@ -47,18 +70,18 @@ export function entryFrom(value) {
 
 export function entriesFrom(items, draft) {
   const given = draft && typeof draft.items === "object" && draft.items ? draft.items : {};
-  const entries = {};
-  for (const item of items ?? []) entries[item.id] = entryFrom(given[item.id]);
+  const entries = table();
+  for (const item of items ?? []) entries[item.id] = entryFrom(own(given, item.id));
   return entries;
 }
 
 // What the server takes, for every item: a skipped item takes no choice and no defect, an
 // empty "other" is no answer, defects only for an item with variants.
 export function payloadOf(items, entries) {
-  const out = {};
+  const out = table();
   for (const item of items ?? []) {
-    const entry = entries[item.id] ?? emptyEntry();
-    const one = { skipped: entry.skipped, chosen: [], defects: {}, remark: entry.remark };
+    const entry = own(entries, item.id) ?? emptyEntry();
+    const one = { skipped: entry.skipped, chosen: [], defects: table(), remark: entry.remark };
     if (!entry.skipped) {
       one.chosen = [...entry.chosen];
       if (item.other && entry.otherOn && entry.other.trim()) one.other = entry.other;
@@ -104,10 +127,10 @@ export function chooseOther(item, entry, on) {
 }
 
 export function markDefect(entry, media, label, on) {
-  const labels = new Set(entry.defects[media] ?? []);
+  const labels = new Set(own(entry.defects, media) ?? []);
   if (on) labels.add(label);
   else labels.delete(label);
-  const defects = { ...entry.defects, [media]: [...labels] };
+  const defects = withEntry(entry.defects, media, [...labels]);
   if (!defects[media].length) delete defects[media];
   return { ...entry, defects };
 }
@@ -116,12 +139,13 @@ export function markDefect(entry, media, label, on) {
 // what they are typing is never replaced under their cursor. focused: { item, field } or null
 // (field: "remark" or "other").
 export function adopt(local, remote, focused) {
-  const merged = {};
+  const merged = table();
   for (const [id, entry] of Object.entries(remote)) {
     merged[id] = { ...entry };
-    if (focused && focused.item === id && local[id]) {
-      merged[id][focused.field] = local[id][focused.field];
-      if (focused.field === "other") merged[id].otherOn = local[id].otherOn;
+    const mine = own(local, id);
+    if (focused && focused.item === id && mine) {
+      merged[id][focused.field] = mine[focused.field];
+      if (focused.field === "other") merged[id].otherOn = mine.otherOn;
     }
   }
   return merged;
@@ -130,10 +154,10 @@ export function adopt(local, remote, focused) {
 // The same draft, whatever the order of its keys and lists.
 export function draftKey(draft) {
   if (!draft) return "null";
-  const items = {};
+  const items = table();
   for (const id of Object.keys(draft.items ?? {}).sort()) {
-    const entry = entryFrom(draft.items[id]);
-    const defects = {};
+    const entry = entryFrom(own(draft.items, id));
+    const defects = table();
     for (const media of Object.keys(entry.defects).sort()) defects[media] = [...entry.defects[media]].sort();
     items[id] = [entry.skipped, [...entry.chosen].sort(), entry.otherOn ? entry.other : null, defects,
       entry.remark];

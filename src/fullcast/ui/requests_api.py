@@ -35,6 +35,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from fullcast import spoilers
 from fullcast.review.requests import (
     AUDIO_FORMATS,
     DECISIONS,
@@ -44,6 +45,7 @@ from fullcast.review.requests import (
     RequestStore,
     ReviewError,
     check_answer,
+    read_json,
 )
 from fullcast.ui.routing import ApiError, route
 from fullcast.ui.routing import Request as HttpRequest
@@ -129,6 +131,23 @@ def _read(store: RequestStore, request_id: str) -> Request | None:
     return request if _fits(request.raw, request_id) else None
 
 
+def _unreadable_hidden(store: RequestStore, request_id: str) -> bool:
+    """Whether a request that cannot be read is to be hidden: its volume past the boundary,
+    or not known (fail closed, as a request of no volume is). Its ``anonymous`` cannot be
+    trusted, so it never shows it."""
+    project = store.project
+    if project.read_up_to is None:
+        return False
+    try:
+        raw = read_json(store.folder(request_id) / "request.json")
+    except (ReviewError, OSError, ValueError, RecursionError):
+        return True
+    volume = raw.get("volume") if isinstance(raw, dict) else None
+    if not (isinstance(volume, str) and _VOLUME.fullmatch(volume)):
+        return True
+    return spoilers.is_hidden(project, volume)
+
+
 def _unreadable(request_id: str) -> dict[str, Any]:
     return {"id": request_id, "state": "unreadable", "displayable": False, "answerable": False}
 
@@ -209,7 +228,7 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
 
 def _view(http: HttpRequest, store: RequestStore, request: Request) -> dict[str, Any] | None:
     """The request in full as the page may see it; None when the spoiler rule hides it."""
-    view = store.page_view(request.id)  # the store's rule: None when hidden
+    view = store.view_of(request)  # the store's rule: None when hidden; one read
     if view is None:
         return None
     displayable = request.kind in SHOWN_KINDS
@@ -275,6 +294,8 @@ def _find(http: HttpRequest) -> tuple[RequestStore, str, Request | None]:
     request = _read(store, request_id)
     if request is not None and store.is_hidden(request):
         raise ApiError(404, "unknown_request")
+    if request is None and _unreadable_hidden(store, request_id):
+        raise ApiError(404, "unknown_request")
     return store, request_id, request
 
 
@@ -303,7 +324,10 @@ def get_requests(http: HttpRequest) -> dict[str, Any]:
     for request_id in store.ids():
         request = _read(store, request_id)
         if request is None:
-            done.append(_unreadable(request_id))
+            if _unreadable_hidden(store, request_id):
+                hidden += 1  # its state cannot be told: counted, never as open
+            else:
+                done.append(_unreadable(request_id))
             continue
         if store.is_hidden(request):
             hidden += 1

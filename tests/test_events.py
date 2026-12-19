@@ -333,3 +333,12 @@ def test_failed_atomic_write_leaves_no_temp_file(project, monkeypatch):
     with pytest.raises(PermissionError):
         EventLog(project).write_status(Status(state="running"))
     assert [p for p in project.build_dir.iterdir() if p.suffix == ".tmp"] == []
+
+
+def test_an_event_holding_what_python_takes_for_a_line_break_is_read(project):
+    from fullcast.events import EventLog, read_events
+
+    log = EventLog(project)
+    log.emit("tick", volume="vol01", note="a\u2028b\x85c\u2029d")
+    log.emit("tick", volume="vol01", note="next")
+    assert [e["note"] for e in read_events(project)] == ["a\u2028b\x85c\u2029d", "next"]
