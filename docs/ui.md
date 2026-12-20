@@ -23,6 +23,13 @@ is refused with a message that says so; on Linux and macOS, the port of a run ju
 stay refused for about a minute). Press Ctrl+C to stop the page: the productions started from
 it keep running.
 
+Run one `fullcast ui` per work: that is the supported use (open its address in as many browser
+tabs as you like). Nothing stops a second server on the same work, but the two do not know of
+each other: two remarks left at the same moment through both can lose one (each server writes
+`review/remarks.jsonl` whole), the last draft or answer of a request written wins, and two
+starts at the same moment are not kept from overlapping until one of them shows in the work's
+status (a second or two).
+
 The page has five tabs: Follow-up, Requests, Takes, Voices and Guard. It asks the server for
 news every two seconds while it is shown, pauses while it is hidden, and says when the server
 no longer answers, or answers with an error. When only one tab's data cannot be read (a volume
@@ -61,7 +68,8 @@ Each block offers only the actions that apply to the state the production report
   volume runs is refused, with the volume lock's message when that lock is what refuses it. A
   pause or a stop left in the control file by a run that ended is cleared first; a pause left
   by a command whose run cannot be told alive (one of another machine, or of an older
-  version) is kept: the production then waits paused, and Resume goes on. A refusal shown
+  version) is kept: the production then waits paused, and Resume goes on. A stop left by such
+  a command is cleared once its status is ten minutes old, as for a run that ended. A refusal shown
   under a block goes once the state it refused changes.
 - While a generation runs, its progress; once finished, the volume's totals and where its book
   is.
@@ -149,10 +157,14 @@ audio and timeline do not match, says so).
   the segment they named. The take chosen stays chosen when the chapter is assembled again:
   the same take, or the one that now reads its line; a draft remark follows it.
 - **Make it again now** asks you to confirm on the page, then runs `fullcast produce <vol>
-  --retake <CC>/<segment> --chapters <CC>` as the Follow-up tab starts a production: it takes
-  the GPU, makes that take again with other seeds, checks it and assembles its chapter again,
-  with its extracts to listen to, and nothing else. No other chapter is made, and the book is
-  neither rebuilt nor copied to the library: the Follow-up block then says that the book is
+  --retake <CC>/<segment> --chapters <CC> --no-auto-retakes` as the Follow-up tab starts a
+  production: it takes the GPU, makes that take again with other seeds, checks it and
+  assembles its chapter again, with its extracts to listen to. The check only reports what it
+  finds: no automatic retake is asked, so none can replace the take you asked for. The run
+  also makes the other takes of that chapter that are not made yet, such as lines whose text,
+  voice or settings changed since the chapter was assembled: the confirmation says how many,
+  before anything starts (nothing when there are none). No other chapter is made, and the book
+  is neither rebuilt nor copied to the library: the Follow-up block then says that the book is
   older than its chapters, and running the production again there rebuilds and copies it. It
   pauses while another program uses the card only if the GPU guard is on (the confirmation
   says which). Asked by you, the new take replaces the one you hear whatever the audit finds:

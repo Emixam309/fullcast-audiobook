@@ -1,7 +1,7 @@
 # `fullcast produce`: a volume from its annotations to its m4b
 
 ```
-fullcast produce vol03 [--chapters 1,2] [--voices A,B] [--retake 07/0042]
+fullcast produce vol03 [--chapters 1,2] [--voices A,B] [--retake 07/0042] [--no-auto-retakes]
                        [--until STEP] [--dry-run] [--project FOLDER]
 ```
 
@@ -188,6 +188,9 @@ says so once (`note: ...` and the event `guard_project_keys`), and `fullcast gua
   names several chapters is refused. Every value is checked (chapter and segment found)
   before any is asked: one that is wrong asks none. Once asked, the command printed to
   resume does not repeat them; if asking failed, it does.
+- `--no-auto-retakes`: the retake pass asks no retake; it only says how many lines the audit
+  found wrong. The local page's "Make it again now" uses it, so that no automatic retake
+  replaces the take you asked for.
 - `--until STEP`: stop after this step, its fingerprint recorded; the next run goes on.
 - `--dry-run`: make and write nothing. Says from which step a run would start, how many
   takes are to make, their minutes of audio, and about how long the generation would take,

@@ -12,6 +12,7 @@ from fullcast.engine import cache
 from fullcast.engine.commands import plan_volume
 from fullcast.engine.retakes import Retakes
 from fullcast.events import read_events, read_status, write_control
+from fullcast.produce_state import State
 from fullcast.project import Project
 from fullcast.session import StopRequested
 from test_generate import Engine
@@ -1366,6 +1367,28 @@ def test_a_retake_of_one_take_and_its_chapter_leaves_the_rest_and_the_book_alone
     outcome = run(work, engine)
     assert "m4b" in ran(outcome)
     assert library.read_bytes() == book_path.read_bytes()
+
+
+def test_a_retake_without_automatic_retakes_asks_none_and_reports_what_the_audit_finds(
+    work, engine
+):
+    """The page's retake (lot 4, corrective round): ``--no-auto-retakes``. The owner's take is
+    made again; a line the audit finds wrong is reported, never asked again, so no automatic
+    retake can replace the owner's new take."""
+    line = wrong_line(work)
+    run(work, engine, until="assemble")
+    engine.set(heard={line.text: HEARD})  # found wrong from now on
+    plan = next(p for p in plan_volume(work, "vol01") if line in p)
+    owner = next(t for t in plan if t.line_key != line.line_key)
+    lines = []
+    run(work, engine, lines, retakes=(f"{plan.chapter}/{owner.segment_ids[0]}",),
+        chapters=(plan.chapter,), auto_retakes=False)  # fmt: skip
+    numbers = Retakes.load(work, "vol01")
+    assert numbers.number(owner.line_key) == 1
+    assert numbers.number(line.line_key) == 0 and not numbers.pending
+    assert not State.load(work.root, "vol01").auto_retaken
+    text = "\n".join(lines)
+    assert "none asked (--no-auto-retakes)" in text
 
 
 def test_a_retake_in_which_no_word_is_heard_never_replaces_a_take_with_words(work, engine):

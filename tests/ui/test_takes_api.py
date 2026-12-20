@@ -365,12 +365,39 @@ def test_a_retake_starts_the_production_with_the_take_named(server, project, sta
     argv = project.root / "argv.json"
     assert wait_for(argv.exists)
     # C/I-1: that take and its chapter only (a partial run: no other chapter, no book, no
-    # copy to the library)
+    # copy to the library), and no automatic retake that could replace the owner's take
     assert json.loads(argv.read_text("utf-8")) == [
-        "produce", "vol01", "--retake", "01/0003", "--chapters", "01",
+        "produce", "vol01", "--retake", "01/0003", "--chapters", "01", "--no-auto-retakes",
         "--project", str(project.root)]  # fmt: skip
     # the Follow-up tab shows it as the volume's production
     assert wait_for(lambda: get(server, "/api/volumes/vol01")["job"] is not None)
+
+
+def test_the_retakes_confirmation_counts_the_other_takes_of_the_chapter_waiting_to_be_made(
+    server, project
+):
+    """The page's retake also makes the chapter's takes whose plan changed since it was
+    assembled: the confirmation says how many, before anything starts (corrective round)."""
+    import dataclasses
+
+    from takes_builder import SEGMENTS
+
+    from plan_builder import write_chapter
+
+    assembled(project)
+    path = "/api/volumes/vol01/chapters/01/retake?segment=0003"
+    assert get(server, path) == {"waiting": 0, "volume": "vol01", "restricted": False}
+    changed = [dataclasses.replace(s, text="Zq another night fell.") if s.id == "0005" else s
+               for s in SEGMENTS]  # fmt: skip
+    write_chapter(project, *changed, volume="vol01", chapter="01")
+    assert get(server, path)["waiting"] == 1
+    # the take named is not counted: it is made again anyway
+    assert get(server, "/api/volumes/vol01/chapters/01/retake?segment=0005")["waiting"] == 0
+    assembled(project, volume="vol03")
+    answer = call(server, "/api/volumes/vol03/chapters/01/retake?segment=0003")
+    assert (answer.status, answer.json()) == (403, {"error": "restricted_volume"})
+    assert call(server, "/api/volumes/vol01/chapters/01/retake?segment=9999").status == 404
+    assert call(server, "/api/volumes/vol01/chapters/01/retake").status == 404
 
 
 def test_a_retake_may_name_any_segment_of_a_take(server, project, stand_in):
@@ -465,9 +492,13 @@ def test_produce_still_takes_no_other_argument():
             return ["vol01"]
 
     _check_produce(Work(), ["vol01"])
-    _check_produce(Work(), ["vol01", "--retake", "01/0003", "--chapters", "01"])
-    _check_produce(Work(), ["vol01", "--retake", "01/0003b", "--chapters", "01"])
-    for args in (["vol01", "--retake"], ["vol01", "--retake", "01"], ["vol01", "--until", "m4b"],
+    _check_produce(Work(), ["vol01", "--retake", "01/0003", "--chapters", "01",
+                            "--no-auto-retakes"])  # fmt: skip
+    _check_produce(Work(), ["vol01", "--retake", "01/0003b", "--chapters", "01",
+                            "--no-auto-retakes"])  # fmt: skip
+    for args in (["vol01", "--retake"],
+                 ["vol01", "--retake", "01"], ["vol01", "--until", "m4b"],
+                 ["vol01", "--retake", "01/0003", "--chapters", "01"],  # automatic retakes
                  ["vol01", "--retake", "01/0003"],  # a retake is never the whole chain
                  ["vol01", "--retake", "01/0003", "--chapters", "02"],  # another chapter
                  ["vol01", "--retake", "01/0003", "--chapters", "01,02"],
@@ -740,3 +771,34 @@ def test_the_chapters_are_lot_1s_kept_and_annotated_ones(server, project):
     assert [c["chapter"] for c in listed] == ["01"]
     assert call(server, "/api/volumes/vol01/chapters/02").status == 404
     assert {e["chapter"] for e in get(server, "/api/volumes/vol01/to-listen")["entries"]} <= {"01"}
+
+
+def test_remarks_of_a_chapter_that_left_the_list_are_still_shown(server, project):
+    """Corrective round (C N-3): a remark is never hidden. Remarks on a chapter that
+    ``chapters.toml`` no longer keeps are listed under the volume, apart; those of a chapter
+    listed but no longer assembled are listed apart under that chapter."""
+    assembled(project)
+    assembled(project, chapter="02")
+    for chapter in ("01", "02"):
+        body = {"chapter": chapter, "segment": "0003", "text": f"Zq remark {chapter}."}
+        assert remark(server, body).status == 201
+    (project.text_dir / "vol01").mkdir(parents=True, exist_ok=True)
+    (project.text_dir / "vol01" / "chapters.toml").write_text(
+        '[[section]]\nnumber="01"\nfile="01.txt"\nkept=true\n'
+        '[[section]]\nnumber="02"\nfile="02.txt"\nkept=false\n',
+        encoding="utf-8",
+    )
+    listed = get(server, "/api/volumes/vol01/chapters")
+    assert [c["chapter"] for c in listed["chapters"]] == ["01"]
+    (elsewhere,) = listed["elsewhere_remarks"]
+    assert (elsewhere["chapter"], elsewhere["segment"], elsewhere["text"]) == (
+        "02", "0003", "Zq remark 02.")  # fmt: skip
+    # chapter 01 no longer assembled: its remark is still shown, apart
+    from fullcast.assembly.chapter import chapter_path
+
+    chapter_path(project.root, "vol01", "01").unlink()
+    data = get(server, "/api/volumes/vol01/chapters/01")
+    assert [r["text"] for r in data["other_remarks"]] == ["Zq remark 01."]
+    # past the boundary: counts only, no remark
+    assembled(project, volume="vol03")
+    assert "elsewhere_remarks" not in get(server, "/api/volumes/vol03/chapters")

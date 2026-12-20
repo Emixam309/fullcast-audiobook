@@ -102,22 +102,25 @@ RETAKE_ARGUMENT = re.compile(r"[0-9]{1,4}/[0-9]{4,24}[a-z]{0,8}")
 
 def retake_arguments(argument: str) -> tuple[str, ...]:
     """The arguments of a retake from the Takes tab (C/I-1): that take made again, checked,
-    and its chapter assembled again, nothing else: ``--chapters`` makes it a partial run of
-    lot 1, which makes no other chapter and never makes or copies the book."""
-    return ("--retake", argument, "--chapters", argument.split("/", 1)[0])
+    and its chapter assembled again. ``--chapters`` makes it a partial run of lot 1, which
+    makes no other chapter and never makes or copies the book; it still makes the chapter's
+    takes whose plan changed since (the confirmation counts them: ``takes_api``).
+    ``--no-auto-retakes``: the audit only reports, so no automatic retake can replace the
+    take the owner asked for."""
+    return ("--retake", argument, "--chapters", argument.split("/", 1)[0], "--no-auto-retakes")
 
 
 def _check_produce(project: Project, args: list[str]) -> None:
     """``fullcast produce <volume>``, or ``fullcast produce <volume> --retake <CC>/<id>
-    --chapters <CC>`` (the Takes tab: ``retake_arguments``): one volume of this work, at most
-    one take named, with its chapter only, nothing else."""
+    --chapters <CC> --no-auto-retakes`` (the Takes tab: ``retake_arguments``): one volume of
+    this work, at most one take named, with its chapter only."""
     if not args or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
         raise ValueError("produce takes one volume of this work")
     rest = args[1:]
-    if rest and (len(rest) != 4 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])
+    if rest and (len(rest) != 5 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])
                  or tuple(rest) != retake_arguments(rest[1])):  # fmt: skip
         raise ValueError("produce takes at most one --retake <chapter>/<segment id>, with "
-                         "--chapters <that chapter>")  # fmt: skip
+                         "--chapters <that chapter> --no-auto-retakes")  # fmt: skip
 
 
 jobs.allow("produce", _check_produce)
@@ -128,17 +131,20 @@ def _clear_leftover_control(project: Project) -> None:
     run that ended between the page's check and its write, or crashed while paused) would
     stall the production started now at its first checkpoint: set it back to ``run``. Lot 1
     clears a leftover stop itself, not a pause."""
-    if event_log.read_control(project) == "run":
+    control = event_log.read_control(project)
+    if control == "run":
         return
     status = event_log.read_status(project)
     running = event_log._still_running(project, status) if status is not None else None
     if views.at_work(status, running):
         return
-    # a command whose holder cannot be told is never resumed by the page, however old its
-    # status: the production started now then waits paused, and says so
+    # a pause of a command whose holder cannot be told is never resumed by the page, however
+    # old its status: the production started now then waits paused, and says so. Its stop is
+    # cleared once its status is old (``at_work``): kept, lot 1 would refuse every start
     from fullcast.produce import ACTIVE_STATES
 
-    if status is not None and status.state in ACTIVE_STATES and running is None:
+    kept = status is not None and status.state in ACTIVE_STATES and running is None
+    if control == "pause" and kept:
         return
     event_log.write_control(project, "run")
 
