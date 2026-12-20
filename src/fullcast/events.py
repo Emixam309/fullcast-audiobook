@@ -7,10 +7,12 @@ as visible output: free text is only accepted for volumes the user has already r
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import re
+import socket
 import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
@@ -41,6 +43,10 @@ def _valid_timestamp(value: object) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _machine() -> str:
+    return hashlib.sha256(socket.gethostname().encode()).hexdigest()
 
 
 def _now() -> str:
@@ -118,7 +124,9 @@ class EventLog:
 
     def write_status(self, status: Status) -> None:
         """Replace ``build/status.json`` atomically."""
-        stamped = Status(**{**asdict(status), "updated_at": _now()})
+        stamped = Status(
+            **{**asdict(status), "updated_at": _now(), "pid": os.getpid(), "host": _machine()}
+        )
         text = json.dumps(asdict(stamped), ensure_ascii=False, indent=2)
         atomic_write_text(self.project.status_path, text + "\n")
 
@@ -137,6 +145,8 @@ class Status:
     updated_at: str = ""
     # the GPU guard of a worker session: clear, busy or blind (cannot see); None when off
     guard: str | None = None
+    pid: int | None = None
+    host: str | None = None
 
     def __post_init__(self) -> None:
         check_label(self.state, "state")
@@ -241,9 +251,33 @@ def _still_running(project: Project, status: Status) -> bool | None:
     from fullcast.produce import ACTIVE_STATES, is_produce_step
     from fullcast.produce_state import VolumeLock
 
-    if status.state not in ACTIVE_STATES or not is_produce_step(status.step) or not status.volume:
+    if status.state not in ACTIVE_STATES:
         return None
-    return VolumeLock(project.root, status.volume).holder_alive()
+    if is_produce_step(status.step) and status.volume:
+        return VolumeLock(project.root, status.volume).holder_alive()
+    if status.host != _machine() or type(status.pid) is not int or not 0 < status.pid < 2**31:
+        return None
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x100000, False, status.pid)
+        if not handle:
+            return False if ctypes.get_last_error() == 87 else None
+        try:
+            result = kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0)
+            return {0: False, 258: True}.get(result)
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    try:
+        os.kill(status.pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return None
+    return True
 
 
 def collect_status(project: Project, volume: str | None = None) -> dict[str, Any]:
@@ -255,6 +289,8 @@ def collect_status(project: Project, volume: str | None = None) -> dict[str, Any
     shown = None
     if status is not None:
         shown = {**asdict(status), "running": _still_running(project, status)}
+        shown.pop("host")
+        shown.pop("pid")
     return {
         "project": {
             "title": project.title,

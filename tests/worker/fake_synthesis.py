@@ -156,7 +156,7 @@ class FakeBackend:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"prepared:" + source.read_bytes())
 
-    def encode(self, wavs, targets):
+    def encode(self, wavs, targets, cancelled):
         for wav, target in zip(wavs, targets, strict=True):
             self.encoded.append(wav)
             target.write_bytes(b"latents:" + hashlib.sha256(wav.read_bytes()).digest())

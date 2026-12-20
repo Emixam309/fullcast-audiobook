@@ -332,3 +332,11 @@ def test_a_line_that_is_only_a_number_is_judged_not_skipped():
 def test_forty_heard_as_40_inside_a_sentence_still_matches():
     verdict = _en("The keeper was forty when she came.", " The keeper was 40 when she came.")
     assert verdict.score == 1.0 and verdict.codes == ()
+
+
+def test_wave_clipped_carrier_start():
+    text = "Marcel viendra demain, dit-elle."
+    audio = Transcript("arcel viendra demain, dit-elle.", "fr")
+    assert "start_missing" in text_verdict([text], audio, FR).codes
+    verdict = text_verdict([text], audio, FR, judge_start=False)
+    assert "start_missing" not in verdict.codes and verdict.score > 0.6

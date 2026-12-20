@@ -135,3 +135,46 @@ def test_past_the_boundary_the_sections_are_shown_without_titles(project, tmp_pa
     assert rows[0] == ["section", "kept", "reason"]
     assert ["03", "yes", "chapter"] in rows
     assert "About the Author" not in out and "One" not in out
+
+
+def test_regression_stale_import(project, tmp_path):
+    epub = book(tmp_path)
+    folder = import_epub(project, epub, "vol01").folder
+    (folder / "99.txt").write_text("Kept safe")
+    import_epub(project, epub, "vol01", force=True)
+    assert import_epub(project, epub, "vol01").unchanged
+    assert not (folder / "99.txt").exists()
+    assert any(p.read_text() == "Kept safe" for p in project.build_dir.rglob("99.txt"))
+
+
+def test_regression_external_source(project, tmp_path):
+    folder = import_epub(project, book(tmp_path), "vol01").folder
+    assert tomllib.loads((folder / "chapters.toml").read_text("utf8"))["source"] == "book.epub"
+
+
+def test_a_forced_reimport_says_where_the_files_it_no_longer_writes_went(project, tmp_path, capsys):
+    epub = book(tmp_path)
+    folder = import_epub(project, epub, "vol01").folder
+    (folder / "99.txt").write_text("Kept safe", encoding="utf-8")
+    from fullcast import cli
+
+    code = cli.main(["import", str(epub), "vol01", "--force", "--project", str(project.root)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "1 chapter file(s) of the earlier import no longer belong to it: moved to " in out
+    assert "build/previous-import/vol01/" in out.replace("\\", "/")
+
+
+def test_a_block_of_project_toml_may_name_the_volume_being_imported(project, tmp_path):
+    from fullcast import cli
+    from fullcast.project import ConfigError, Project
+
+    config = project.config_path
+    config.write_text(
+        config.read_text("utf-8") + '\n[engine.volumes."vol4"]\nsteps = 14\n', encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=r'\[engine\.volumes\."vol4"\]: no such volume'):
+        Project.load(project.root)
+    epub = book(tmp_path)
+    assert cli.main(["import", str(epub), "vol04", "--project", str(project.root)]) == 0
+    assert Project.load(project.root).volume_settings("vol04").steps == 14

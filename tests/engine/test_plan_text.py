@@ -210,3 +210,87 @@ def test_only_the_end_of_a_piece_is_said_otherwise_at_a_cut():
     assert said_at_cut(piece, "Puis elle partit.", FRENCH) == piece
     assert said_at_cut(piece, "", FRENCH) == piece
     assert said_at_cut("He met Mr.", "Hale there.", ENGLISH) == "He met Mr."
+
+
+def test_regression_pronounce_before_rules():
+    lex = Lexicon.parse("Silven\\b\tSilvan\n")
+    assert speak("Hum, je ne sais pas.", lex, FRENCH, (("Hum", "Hem"),)) == "Hem, je ne sais pas."
+    assert speak("Silven arriva.", lex, FRENCH, (("Silven", "Na-nao"),)) == "Na-nao arriva."
+    assert (
+        speak("Un jour, M. Dupré vint.", lex, FRENCH, (("Un", "Un"), ("M.", "Mosieu")))
+        == "Un jour, Mosieu Dupré vint."
+    )
+
+
+def test_regression_existing_pronounce_bytes():
+    lex = Lexicon.parse("Silven\\b\tSilvan\n")
+    for raw, rule, expected in [
+        ("Hum, vite.", ("Euh", "Hem"), "Hem, vite."),
+        ("Silven arriva.", ("Silvan", "Na-nao"), "Na-nao arriva."),
+        ("Un jour.", ("Ain", "Un"), "Un jour."),
+        ("M. Dupré vint.", ("Monsieur", "Mosieu"), "Mosieu Dupré vint."),
+        ("Ann et Anna.", ("Ann", "Un"), "Un et Anna."),
+        ("Qui?", ("Qui??", "Lui??"), "Lui??"),
+    ]:
+        assert speak(raw, lex, FRENCH, (rule,)).encode() == expected.encode()
+
+
+def test_regression_pronounce_at_cut(tmp_path):
+    text = f"{RAIN} {RAIN} {SHOP}"
+    plan = plan_of(_french_work(tmp_path), narr("0001", 0, text, pronounce=(("M.", "Mosieu"),)))
+    assert plan.takes[0].text.endswith("de Mosieu.")
+
+
+def test_regression_lexicon_hyphen():
+    lex = Lexicon.parse("Nova\tNa-nao\n")
+    assert speak("Nova arriva.", lex, FRENCH) == "Na-nao arriva."
+    assert speak("Na-nao arriva.", lex, FRENCH) == "Nao… nao arriva."
+
+
+def test_regression_sound_only_needs_no_voice(tmp_path):
+    project = _french_work(tmp_path)
+    plan = plan_of(project, quote("0001", 1, "Pff…", voice="Absent"))
+    assert not list(plan) and plan.skipped[0].reason == "nothing_to_say"
+
+
+def test_a_respelling_hyphen_in_the_carrier_is_no_stutter_either(tmp_path):
+    # the carrier is the end of the line before, made ready again behind the tag: the
+    # respelling "Na-nao" stays as the line itself says it (no "Nao… nao" there either)
+    project = _french_work(tmp_path)
+    (project.root / "lexicon.tsv").write_text("\\bNova\\b\tNa-nao\n", encoding="utf-8")
+    plan = plan_of(project, quote("0001", 1, "« Viens vite, Nova. »"), tag("0002", 1, "dit-elle."))
+    line, tagged = plan.takes
+    assert line.text == "Viens vite, Na-nao."
+    assert "Na-nao" in tagged.carrier and "nao…" not in tagged.carrier
+    assert tagged.text.startswith(tagged.carrier)
+
+
+def _before_the_fix(text, lexicon, language, pronounce=()):
+    """``speak`` as it was before ``pronounce=`` could match the book's words."""
+    from fullcast.engine.speech import apply_pronounce
+
+    said = language.prepare(lexicon.apply(text))
+    said = apply_pronounce(said, pronounce).strip() if said else ""
+    return said if language.tokens(said) else ""
+
+
+def test_every_line_an_override_already_reached_sends_the_same_bytes():
+    # a take whose text changes is made again: the lines where pronounce= already worked
+    # (written against the text as said), and every line without one, must not move
+    lexicon = Lexicon.parse("\\bSilven\\b\tSilvan\n\\bEloise\\b\tÉ-lo-ize\n")
+    cases = [
+        ("Hum, vite.", (("Euh", "Hem"),)),
+        ("Silven arriva.", (("Silvan", "Silvane"),)),
+        ("Un jour, il vint.", (("Ain", "Un"),)),
+        ("M. Dupré vint.", (("Monsieur", "Mosieu"),)),
+        ("Ann et Anna.", (("Ann", "Un"),)),
+        ("Qui ? Quoi ?", (("Qui??", "Lui??"),)),
+        ("T-tu viens, Eloise ?", (("É-lo-ize", "Élo"),)),
+        ("« Hum… » Pff. Snif.", ()),
+        ("Vingt-deux, dit-elle, cria-t-il.", ()),
+        ("Eloise et Silven, l’été.", ()),
+    ]
+    for language in (FRENCH, ENGLISH, get_language("de")):
+        for text, pronounce in cases:
+            said = speak(text, lexicon, language, pronounce)
+            assert said.encode() == _before_the_fix(text, lexicon, language, pronounce).encode()

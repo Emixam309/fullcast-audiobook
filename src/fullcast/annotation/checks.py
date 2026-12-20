@@ -28,7 +28,7 @@ from fullcast.casting.commands import check_volume_cast, describe_need
 from fullcast.languages import get_language
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError
-from fullcast.text.chapters import CHAPTERS_FILE, load_chapters
+from fullcast.text.chapters import CHAPTERS_FILE, excluded_annotations, volume_chapters
 from fullcast.text.lexicon import LEXICON_FILE, Lexicon
 
 
@@ -79,23 +79,6 @@ def _failure(project: Project, volume: str | None, check: str, where: str, error
     return Finding(check, "error", where, message)
 
 
-def chapter_names(project: Project, volume: str) -> list[str]:
-    """Chapters to read: the kept sections of chapters.toml, or every chapter text; plus
-    any annotated chapter (an annotation without its text is an error)."""
-    text = project.text_dir / volume
-    names: set[str] = set()
-    if (text / CHAPTERS_FILE).is_file():
-        names.update(
-            e.file.rsplit(".", 1)[0] for e in load_chapters(project, volume) if e.kept and e.file
-        )
-    elif text.is_dir():
-        names.update(p.stem for p in text.glob("*.txt") if p.stem.isdigit())
-    folder = project.annotations_dir / volume
-    if folder.is_dir():
-        names.update(p.stem for p in folder.glob("*.json") if p.stem.isdigit())
-    return sorted(names, key=lambda n: (int(n) if n.isdigit() else 0, n))
-
-
 def _load_chapters(project: Project, volume: str, report: Report) -> list[Annotation]:
     """Annotations of the volume, each validated against its text; failures are errors."""
     voices = None
@@ -107,12 +90,25 @@ def _load_chapters(project: Project, volume: str, report: Report) -> list[Annota
     except FullcastError as error:
         report.add(_failure(project, None, "characters_file", CHARACTERS_FILE, error))
     try:
-        names = chapter_names(project, volume)
+        names = volume_chapters(project, volume, checking=True)
     except FullcastError as error:
         report.add(_failure(project, volume, "chapters_file", CHAPTERS_FILE, error))
         report.chapters_known = False
         return []
     report.chapters = set(names)
+    for name in excluded_annotations(project, volume):
+        report.add(
+            Finding(
+                "not_kept",
+                "warning",
+                name,
+                f"annotated, but kept = false in {CHAPTERS_FILE}: never planned nor read; its "
+                "takes and assembled chapter stay in build/, unused, and the next m4b leaves it "
+                "out",
+                None,
+                name,
+            )
+        )
     if not names:
         report.add(Finding("no_chapter", "error", volume, "no chapter text or annotation"))
     for name in names:
@@ -126,6 +122,16 @@ def _load_chapters(project: Project, volume: str, report: Report) -> list[Annota
         except Exception as error:  # noqa: BLE001 - one chapter never stops the others
             report.add(_failure(project, volume, "unreadable", name, error))
             continue
+        if annotation.language != project.language:
+            report.add(
+                Finding(
+                    "language",
+                    "error",
+                    name,
+                    "annotation language differs from project",
+                    chapter=name,
+                )
+            )
         annotations.append(annotation)
         if not text_path.is_file():
             report.add(Finding("no_text", "error", name, "annotation without its chapter text"))
@@ -154,9 +160,12 @@ def _other_volumes(project: Project, volume: str, own: list[Annotation]) -> dict
             continue
         folder = project.annotations_dir / name
         found[name] = []
-        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-            if not path.stem.isdigit():
-                continue
+        try:
+            chapters = volume_chapters(project, name)
+        except FullcastError:
+            continue
+        for chapter in chapters:
+            path = folder / f"{chapter}.json"
             try:
                 found[name].append(load_annotation(path))
             except Exception:  # noqa: BLE001 - reported when its own volume is checked
@@ -213,10 +222,26 @@ def _lexicon(project: Project, volume: str, annotations, report: Report) -> None
     except FullcastError as error:
         report.add(_failure(project, None, "lexicon_file", "lexicon.tsv", error))
         return
+    from fullcast.engine.speech import unmatched
+
+    language = get_language(project.language)
+    for annotation in annotations:
+        for segment in annotation.segments:
+            if segment.pronounce and not segment.ignore:
+                for written in unmatched(segment, lexicon, language):
+                    report.add(
+                        Finding(
+                            "pronounce",
+                            "warning",
+                            f"{annotation.chapter}/{segment.id}",
+                            "pronounce matches neither written nor prepared text",
+                            written,
+                            annotation.chapter,
+                        )
+                    )
     if not lexicon.rules:
         report.skipped.append("lexicon checks: lexicon.tsv has no rule")
         return
-    language = get_language(project.language)
     if language.elision_rules is None:
         report.skipped.append(f"elision check: language {language.code} has no elision rules")
     checker = LexiconChecker(lexicon, language)

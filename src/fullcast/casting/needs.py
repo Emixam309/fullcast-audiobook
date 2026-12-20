@@ -7,7 +7,7 @@ Each ``Need`` carries story information (voice names, example lines): show it on
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -150,8 +150,28 @@ def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] 
     return ("transcript", path, CASE_HINT if found == "case" else "") if empty else None
 
 
-def _is_read(segment: Segment) -> bool:
-    return segment.kind not in ("break", "silent") and not segment.ignore
+def readable(cast: Cast) -> Callable[[Segment], bool]:
+    """Whether a segment is read aloud: not a break, silent or ignored, and something left
+    to say once the lexicon and the language rules ran (a French "Pff…" alone is skipped by
+    the plan, so it needs no voice, reference or approval). Built once per pass."""
+    from fullcast.engine.speech import speak, spoken_words
+    from fullcast.languages import get_language
+    from fullcast.text.lexicon import Lexicon, LexiconError
+
+    language = get_language(cast.project.language)
+    try:
+        lexicon = Lexicon.load(cast.project)
+    except LexiconError:
+        lexicon = Lexicon()  # check reports the file separately
+
+    def reads(segment: Segment) -> bool:
+        return (
+            segment.kind not in ("break", "silent")
+            and not segment.ignore
+            and bool(speak(spoken_words(segment, language), lexicon, language, segment.pronounce))
+        )
+
+    return reads
 
 
 def _shown(cast: Cast, path: Path) -> str:
@@ -174,9 +194,10 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
         tally = tallies.setdefault((kind, voice, key), _Tally(path=shown))
         tally.add(ident, text, hint)
 
+    reads = readable(cast)
     for annotation in annotations:
         for segment in annotation.segments:
-            if not _is_read(segment):
+            if not reads(segment):
                 continue
             ident = f"{annotation.chapter}/{segment.id}"
             # approval first: listed even when the line also fails for another reason
@@ -228,9 +249,10 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
 def fallback_lines(annotations: Iterable[Annotation], cast: Cast) -> Counter[str]:
     """Lines that use a fallback written in cast.json, by the voice that carries them."""
     counts: Counter[str] = Counter()
+    reads = readable(cast)
     for annotation in annotations:
         for segment in annotation.segments:
-            if not _is_read(segment):
+            if not reads(segment):
                 continue
             try:
                 resolution = resolve(segment, cast)

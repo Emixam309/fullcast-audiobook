@@ -161,6 +161,15 @@ def _volume_facts(
     })  # fmt: skip
 
 
+def status_view(status: event_log.Status, running: bool | None) -> dict[str, Any]:
+    """A status as the page shows it: as ``fullcast status`` prints it (without the pid and
+    the machine's hashed name that lot 1 records to tell a killed run), and whether it runs."""
+    shown = {**asdict(status), "running": running}
+    shown.pop("pid", None)
+    shown.pop("host", None)
+    return shown
+
+
 def overview(project: Project) -> dict[str, Any]:
     """The work, the current activity and each volume's state (``fullcast status``'s read
     path, plus the steps each volume has done). The log is read through ``event_cache``:
@@ -168,7 +177,7 @@ def overview(project: Project) -> dict[str, Any]:
     status = event_log.read_status(project)
     shown = None
     if status is not None:
-        shown = {**asdict(status), "running": event_log._still_running(project, status)}
+        shown = status_view(status, event_log._still_running(project, status))
     status_volume = status.volume if status else None
     all_events = event_cache(project).read()
     by_volume: dict[str, list[dict[str, Any]]] = {}
@@ -380,7 +389,7 @@ def volume_detail(
     working = False
     if status is not None and status.volume == volume:
         running = event_log._still_running(project, status)
-        activity = {**asdict(status), "running": running}
+        activity = status_view(status, running)
         working = at_work(status, running)
     state_file, recorded, chapters = _read_state(project, volume)
     steps = []

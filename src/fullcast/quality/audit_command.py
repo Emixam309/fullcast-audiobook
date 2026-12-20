@@ -46,6 +46,9 @@ def _places(
         except AssemblyError:
             unmatched.append(chapter)
             continue
+        if report.chapter_keys.get(chapter) != [entry.key for entry in timeline.takes]:
+            unmatched.append(chapter)
+            continue
         for entry in timeline.takes:
             places.setdefault((chapter, entry.key), entry.start)
     return places, unmatched
@@ -121,13 +124,18 @@ def ask_retakes(project: Project, report: AuditReport) -> int:
     return len(lines)
 
 
-def ask_lines(project: Project, volume: str, lines: list[str]) -> None:
+def ask_lines(
+    project: Project, volume: str, lines: list[str], *, compare: dict[str, str] | None = None
+) -> None:
     """A retake of each line key of ``lines``, in one locked change of the retakes file."""
     if lines:
         with Retakes.locked(project, volume):
             retakes = Retakes.load(project, volume)
             for line in lines:
+                old = retakes.number(line)
                 retakes.bump(line)
+                if compare is not None:
+                    retakes.pending[line] = (old, compare[line])
             retakes.save()
 
 

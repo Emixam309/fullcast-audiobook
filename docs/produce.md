@@ -46,7 +46,10 @@ tag is not kept; the next run makes it again.
 **One retake pass per line.** The retake pass asks each line once. The lines it asked are
 noted before anything is made, in a `--chapters` or `--voices` run too, so a run stopped in
 the middle of the pass, or run again later, never asks them a second time. A line still wrong
-after its retake is reported. To ask again, after listening, use `--retake`.
+after its retake is reported. A line whose retake scored worse than the take the audit found
+wrong keeps that earlier take (it is still in the cache: nothing is made again), and the pass
+says how many (`N line(s) keep their earlier take`); a later retake of it gets new seeds. To
+ask again, after listening, use `--retake`.
 
 ## Resuming
 
@@ -84,7 +87,9 @@ generation, the takes already made are kept: only the missing ones are made agai
 assembly and the extracts, the chapters done are kept.
 
 **Stop and pause.** `build/control.json` (`{"command": "stop"}` or `"pause"`) is read
-between steps, between chapters, and by the worker between takes. A stop ends the run as a
+between steps, between chapters, and by the worker between takes. Chapters are assembled
+several at once: there, it is read when the next chapter would start, so the chapters
+already started (up to six) are finished first. A stop ends the run as a
 failing step does, with the command to resume. A pause frees the GPU and waits for `"run"`.
 A stop still in the file when `produce` starts was left by an earlier run: it is cleared, and
 said, unless `fullcast status` shows another command at work, for which it is meant: then
@@ -106,7 +111,10 @@ uses it.
 `produce.generate:synthesize` while the worker makes takes). When the `produce` that wrote
 the status is no longer running (killed, or the machine stopped), it says so under the
 activity line, and `fullcast status --json` gives `"running": false` (`true` while it runs;
-`null` for another command's status, or when it cannot be told).
+`null` when it cannot be told). The same holds for the status of `generate`, `assemble` or
+`audition`: the status records the process that wrote it, so a command killed in the middle
+is shown as no longer running (and a stop it left in `build/control.json` no longer keeps
+`produce` from starting).
 
 ## The GPU guard: a game pauses the work
 
@@ -164,8 +172,9 @@ protection); once you set the switch, on or off, it wins over every project. The
   every voice), with the same limits.
 - `--retake 07/0042`: ask a retake of segment `0042` of chapter `07` before the steps (as
   `request_retake`: every take that reads that segment). Repeatable. A chapter number that
-  names several chapters is refused. Once asked, the command printed to resume does not
-  repeat it; if asking failed, it does.
+  names several chapters is refused. Every value is checked (chapter and segment found)
+  before any is asked: one that is wrong asks none. Once asked, the command printed to
+  resume does not repeat them; if asking failed, it does.
 - `--until STEP`: stop after this step, its fingerprint recorded; the next run goes on.
 - `--dry-run`: make and write nothing. Says from which step a run would start, how many
   takes are to make, their minutes of audio, and about how long the generation would take,
@@ -235,7 +244,9 @@ go to `build/private/`.
 
 ## Lines of the worker log that look wrong
 
-The worker log (`build/logs/` or `build/private/logs/`) holds numbers and these lines:
+The worker log (`build/logs/` or `build/private/logs/`) holds numbers, the tracebacks of
+the errors it met (which may name files or quote a line's words: past `read_up_to` it is
+under `build/private/`), and these lines:
 
 - `worker: N multiprocessing semaphores still held at exit: ...`, followed by Python's own
   `resource_tracker: There appear to be N leaked semaphore objects to clean up at shutdown`.
@@ -255,7 +266,13 @@ The worker log (`build/logs/` or `build/private/logs/`) holds numbers and these 
   nothing.
 - `check models: their process did not end by itself once told to; killed`: they were told
   to end and had not after 15 s; to report if it is seen.
-- How long a stop takes: measured on the card, a healthy exit takes 1-3 s and a pause frees
-  the GPU lock in 5-6 s. The longest a healthy stop may take, each engine within its own
-  timeouts, is about 68 s (`STOP_BOUND` in `fullcast/worker/main.py`): only then does the
-  worker end itself without waiting. A signal or a lost host ends it within 15 s.
+- How long a stop takes: measured on the card while takes were being made, a stop or a
+  pause freed the GPU lock in 4.2 to 6.2 s. The longest a healthy stop may take, each engine
+  within its own timeouts, is about 68 s (`STOP_BOUND` in `fullcast/worker/main.py`): the
+  worker then ends itself without waiting, and the host waits that long for it (then 10 s
+  more) before it removes the container. A signal or a lost host ends it within 15 s.
+- `loading interrupted by pause` (or `stop`, `game`), written by the host in this log: the
+  stop or pause came while the worker encoded references or started the speech engine,
+  which cannot be interrupted. Nothing is being made then, and every reference already encoded is kept:
+  the worker's container is removed at once, which frees the GPU within seconds, and the
+  next run (or the end of the pause) starts it again.

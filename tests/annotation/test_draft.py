@@ -315,7 +315,7 @@ def test_listing_legend_names_every_kind_and_keeps_the_digest():
 
     draft = draft_for_language(FRENCH, "fr")
     assert "silent" in render_listing(draft).splitlines()[3]
-    assert draft.rules == 2
+    assert draft.rules == 3
 
 
 def test_the_generic_draft_names_no_language_module():
@@ -325,3 +325,14 @@ def test_the_generic_draft_names_no_language_module():
 
     source = Path(module.__file__).read_text(encoding="utf-8")
     assert "languages.fr" not in source and "_FRENCH" not in source
+
+
+def test_regression_parenthesised_thought():
+    for text in ['"Fine," (Just wait.) She left.', "« Bonjour, » （Enfin.）"]:
+        assert not any(s.dialogue_tag for s in draft_for_language(text + "\n", "fr").segments)
+
+
+def test_regression_draft_language():
+    assert (
+        draft_for_language("Hello.\n", "fr").digest != draft_for_language("Hello.\n", "en").digest
+    )

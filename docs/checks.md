@@ -17,10 +17,10 @@ findings of the others: an unreadable chapter, a faulty `lexicon.tsv` or a malfo
 
 | Part | Codes | Severity |
 |---|---|---|
-| Chapters | `not_annotated` (a kept chapter with no `CC.json`), `no_text`, `unreadable`, `no_chapter`, `chapters_file`, `characters_file` | error |
+| Chapters | `not_annotated` (a kept chapter with no `CC.json`), `no_text`, `unreadable`, `no_chapter`, `chapters_file`, `characters_file`, `language` (an annotation made for another language than the project's); `not_kept` (an annotated chapter that `chapters.toml` does not keep: never read) | error; warning |
 | Annotation | the codes of `fullcast annotate validate` ([formats](formats.md), section 7) | error or warning |
 | Attributions | `name`, `first_person`, `gender`, `agreement` | warning |
-| Lexicon | `variant`, `elision`, `capitals`, `lexicon_slow`; `lexicon_file` | warning; error |
+| Lexicon | `variant`, `elision`, `capitals`, `lexicon_slow`, `pronounce` (a segment's `pronounce=` whose written form is found neither in its words nor in its text as said: it changes nothing); `lexicon_file` | warning; error |
 | Voices | `cast_voice`, `cast_ref`, `cast_family`, `cast_ref_file`, `cast_transcript`, `cast_lora`, `cast_approval`, `cast_decision` (the needs of `fullcast cast check`, [casting](casting.md)), `cast_file`; `cast_stray_block` | error; warning |
 | Settled warnings | `accepted_file` (a faulty line); `accepted_unused` | error; warning |
 
@@ -112,6 +112,10 @@ Examples:
 | `elision` | `\buniversité\b` → `faculté` | Il entra dans l’université. |
 | `capitals` | `\bOdile\b` → `O-dile` | ODILE SUIVIT le sentier. |
 | none | `\bRose\b` → `Roze` | Une rose fanée. |
+
+A hyphen that a respelling writes separates syllables: the language rules never take it for
+a stutter (`\bNova\b` → `Na-nao` is said "Na-nao", not "Nao… nao"). A hyphen of the book
+itself (`T-tu`) still is one.
 
 ## Settling a warning: `checks_accepted.tsv`
 
@@ -207,6 +211,28 @@ is the log of a try that could never be kept: it carries the note
 `text_mismatch`, `end_missing` and the other word reasons are not counted for it.
 `fullcast status`, the summary of `generate` and `produce` say how many such tries there were.
 
+## Sound and voice checks
+
+A note alone never lowers the score. If every primary seed continues the reference
+and scores 0.6, the best stays below threshold without opening fallback seeds.
+
+| Code | Cap | Meaning |
+|---|---|---|
+| `cut_end` | 0.5 | Still loud at the end, possibly cut mid-syllable |
+| `goes_dull` | 0.6 | The last third loses treble compared with the first |
+| `noise_onset` | 0.6 | Noise then silence before speech |
+| `pitch_high` | 0.6 | Median pitch too high for the reference |
+| `pitch_peak` | 0.6 | Extreme high pitch relative to the reference |
+| `too_long` | -0.5 | Much too long for the words |
+| `voice_drift` | 0.6 | At least 1.5 s of audio far from the reference voice |
+| `empty_audio` | -1.0 | Less than one 20 ms frame |
+| `silent_audio` | -1.0 | Nothing above -80 dB full scale |
+| `nonfinite_audio` | -1.0 | Infinite or NaN samples |
+| `voice_drift_short` | note | Possible drift under 1.5 s |
+| `voice_drift_window` | note | A 1.2 s stretch differs from the voice |
+| `slow_pace` | note | Seconds per letter exceed 1.6 times the voice median |
+| `hiss` | note | Noisy loud frames such as hiss or crackle |
+
 ## After generation: speech tags
 
 A short narrator tag after a character's line (`said Ilse`, `dit le garde`) is generated
@@ -229,12 +255,12 @@ The piece is then refused, each with its own reason (counted by `fullcast status
 
 | Reason | What it means | Score kept at most |
 |---|---|---|
-| `tag_not_found` | neither the carrier's last word nor the tag's first word was heard: nowhere to look | 0.5 |
+| `tag_not_found` | both anchors missing or crossed, leaving nowhere to look | 0.5 |
 | `tag_no_pause` | no pause of 60 ms between carrier and tag | 0.5 |
 | `tag_line_tail` | the piece starts with a short sound dying away from the cut (at most 0.4 s, loudest in its first 40 ms), then silence, then the tag: the end of the carrier's last syllable, whatever the words heard | 0.5 |
 | `tag_abrupt_start` | within 8 dB of its peak from 10 to 30 ms, before the attack the cut aims for: cut into speech (a fast attack itself is never refused) | 0.5 |
 | `tag_residue` | words of the carrier heard in front of the tag | 0.5 |
-| `tag_carrier` | the whole carrier heard again in front of the tag | 0.5 |
+| `tag_carrier` | partial or complete carrier heard again (similarity gain above 0.05) | 0.5 |
 | `tag_first_missing` | the tag's first six letters not heard (under 0.6 similar): its first sound lost | 0.5 |
 | `tag_last_missing` | the tag's last word not heard at its end (under 0.5 similar) | 0.5 |
 | `tag_truncated` | less than 0.09 s of speech per syllable of the tag | 0.5 |

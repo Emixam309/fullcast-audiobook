@@ -244,3 +244,43 @@ def test_check_and_cast_check_agree_on_the_reference_warnings(tmp_path, capsys):
         f"vol01: the references of the volume have {problems} problem(s) and {warnings} "
         "warning(s) in `fullcast cast check vol01`: read them there"
     ) in out
+
+
+def test_regression_unmatched_override(tmp_path, capsys):
+    project = french_project(tmp_path)
+    for volume in ("vol01", "vol03"):
+        Chapter().narration("Doucement.", pronounce=(("Absent", "Secret"),)).write(
+            project, volume, "01"
+        )
+        code, out = run(capsys, "check", volume, "--project", str(project.root))
+        assert "1 warning" in out
+        if volume == "vol01":
+            assert "pronounce" in out and "01/0001" in out
+        else:
+            assert "Secret" not in out and "01/0001" not in out
+
+
+def test_regression_annotation_language(tmp_path):
+    project = french_project(tmp_path)
+    clean_chapter().write(project, "vol01", "01")
+    path = project.annotations_dir / "vol01/01.json"
+    data = json.loads(path.read_text("utf8"))
+    data["language"] = "en"
+    path.write_text(json.dumps(data))
+    assert "language" in checks(check_volume(project, "vol01").errors)
+
+
+def test_an_annotated_chapter_not_kept_is_a_warning_and_is_not_checked(tmp_path, capsys):
+    project = french_project(tmp_path)
+    clean_chapter().write(project, "vol01", "01")
+    clean_chapter().write(project, "vol01", "02")
+    (project.text_dir / "vol01" / "chapters.toml").write_text(
+        '[[section]]\nnumber = "01"\nfile = "01.txt"\nkept = true\n'
+        '[[section]]\nnumber = "02"\nfile = "02.txt"\nkept = false\n',
+        encoding="utf-8",
+    )
+    report = check_volume(project, "vol01")
+    assert report.errors == [] and checks(report.warnings) == ["not_kept"]
+    assert report.warnings[0].where == "02" and report.chapters == {"01"}
+    code, out = run(capsys, "check", "vol01", "--project", str(project.root))
+    assert code == 0 and "kept = false" in out

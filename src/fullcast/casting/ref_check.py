@@ -40,14 +40,16 @@ def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> l
     (missing: never measured; another content: changed since), and its transcript (it must
     end on a sentence end of the project's language)."""
     from fullcast.casting.errors import CastingError
+    from fullcast.casting.needs import readable
     from fullcast.casting.resolve import resolve
 
+    reads = readable(cast)
     language = get_language(project.language)
     used: dict[Path, tuple[str, str, bool]] = {}
     names: set[str] = set()  # by name: a Windows path compares without case
     for annotation in annotations:
         for segment in annotation.segments:
-            if segment.kind in ("break", "silent") or segment.ignore:
+            if not reads(segment):
                 continue
             try:
                 resolution = resolve(segment, cast)
@@ -136,10 +138,14 @@ def approval_findings(annotations: Iterable[Any], cast: Any) -> list[RefFinding]
     """Voices of the volume approved without a record (``"approved": true`` written by hand,
     or by an older tool): a change of their files cannot be seen. They stay approved."""
     from fullcast.casting.audition import approve_command
+    from fullcast.casting.needs import readable
 
+    reads = readable(cast)
     names: list[str] = []
     for annotation in annotations:
         for segment in annotation.segments:
+            if not reads(segment):
+                continue
             name = cast.voice_name(segment.voice) if segment.voice else None
             if name in cast.voices and name not in names:
                 names.append(name)

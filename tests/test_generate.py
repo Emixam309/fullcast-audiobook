@@ -303,15 +303,14 @@ def test_takes_made_by_another_run_while_this_one_waited_are_not_made_again(work
     assert summary.missing == 0 and summary.made == 0 and session.calls == []
 
 
-def test_a_line_that_failed_counts_for_the_safety_stop(tmp_path):
+def test_failed_without_verdict_does_not_blame_voice(tmp_path):
     from fullcast.session import ItemResult
 
     project = english_work(tmp_path)
     write_chapter(project, *[narr(f"{n:04d}", n, f"Narrated line number {n} here.")
                              for n in range(1, 12)])  # fmt: skip
     session = Recorder(lambda take: ItemResult(take.id, take, error_code="failed", error="x"))
-    with pytest.raises(SafetyStopped):
-        generate(project, "vol01", session=session)
+    assert generate(project, "vol01", session=session).errors["failed"] == 11
 
 
 def test_the_session_gets_every_voice_and_the_references_of_the_planned_takes(work):

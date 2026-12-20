@@ -113,6 +113,9 @@ def test_a_timbre_only_voice_needs_no_sentence_and_gets_no_transcript(project, t
 
 
 def test_the_cli_prints_what_was_kept(project, tmp_path, sessions, monkeypatch, capsys):
+    # no reading boundary: the words heard are shown (with one, they are hidden: below)
+    config = project.config_path
+    config.write_text(config.read_text("utf-8").replace('read_up_to = "vol02"', ""), "utf-8")
     monkeypatch.setattr(prepare, "default_session", lambda: sessions)
     raw = minute(tmp_path)
     code = cli.main(["cast", "add", "Ilse", "calm", str(raw), "--project", str(project.root)])
@@ -1298,3 +1301,24 @@ def test_a_known_text_on_several_lines_is_one_transcript(project, tmp_path, sess
     result = add_reference(project, "Ilse", "calm", unpunctuated(tmp_path), whole=True,
                            text=lines, session=sessions)  # fmt: skip
     assert result.text == f"{PLAIN.capitalize()}. {PLAIN.capitalize()}."
+
+
+def test_regression_shared_words_hidden(project, tmp_path, monkeypatch, sessions, capsys):
+    config = project.config_path
+    config.write_text(
+        config.read_text("utf8").replace('# read_up_to = "vol03"', 'read_up_to = "vol01"'), "utf8"
+    )
+    monkeypatch.setattr(prepare, "default_session", lambda: sessions)
+    assert (
+        cli.main(
+            ["cast", "add", "Ilse", "calm", str(minute(tmp_path)), "--project", str(project.root)]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "twelve" not in out and "private" in out
+
+
+def test_regression_bad_volume(project, capsys):
+    assert cli.main(["cast", "show", "--volume", "3", "--project", str(project.root)]) == 1
+    assert "invalid volume" in capsys.readouterr().err

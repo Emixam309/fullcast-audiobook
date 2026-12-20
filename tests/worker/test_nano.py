@@ -225,3 +225,19 @@ def test_a_take_asked_of_a_stopped_engine_says_the_engine_stopped(monkeypatch):
     request = nano.SpeechRequest("Text.", b"latents", None, None, 42, 2.0)
     with pytest.raises(RuntimeError, match="synthesis engine stopped"):
         engine.generate(request).result(5)
+
+
+def test_cancel_between_references(tmp_path):
+    wav = tmp_path / "voice.wav"
+    wav.write_bytes(b"x")
+    encoder = HangingEncoder([], 99)
+    targets = [tmp_path / "a", tmp_path / "b"]
+    nano.encode_references(
+        "model",
+        [wav, wav],
+        targets,
+        open_encoder=lambda: encoder,
+        cancelled=lambda: encoder.count > 0,
+    )
+    assert targets[0].exists() and not targets[1].exists()
+    assert encoder.log == ["ready", "stopped"]

@@ -25,15 +25,20 @@ from fullcast.spoilers import volume_number
 
 
 def _project(args: argparse.Namespace) -> Project:
-    return Project.load(args.project) if args.project else Project.find()
+    project = Project.load(args.project) if args.project else Project.find()
+    if getattr(args, "volume", None) is not None:
+        project.volume_settings(args.volume)  # "3" for "vol03": refused in one line
+    return project
 
 
 def volume_annotations(project: Project, volume: str) -> list[Annotation]:
     """Final annotations of ``volume`` (``annotations/<vol>/<number>.json``), in order."""
     project.volume_settings(volume)  # validates the name
     folder = project.annotations_dir / volume
-    paths = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    return [load_annotation(p) for p in paths if p.stem.isdigit()]
+    from fullcast.text.chapters import volume_chapters
+
+    paths = [folder / f"{name}.json" for name in volume_chapters(project, volume)]
+    return [load_annotation(p) for p in paths if p.is_file()]
 
 
 def describe_need(need: Need) -> str:
@@ -258,7 +263,7 @@ def _run_add(args: argparse.Namespace) -> int:
         f"reference written: {result.seconds:.2f} s, from {result.source_start:.2f} s to "
         f"{result.source_end:.2f} s of the recording ({state})"
     )
-    if args.volume is not None:
+    if args.volume is not None or project.read_up_to is not None:
         # the file name holds the voice's name: a detail, hidden past read_up_to
         print(spoilers.redact(project, args.volume, message, {"file": where, **details}))
     else:
@@ -355,9 +360,19 @@ def _run_approve(args: argparse.Namespace) -> int:
     from fullcast.casting import approval, audition
 
     project = _project(args)
-    name = audition.voice_for_label(project, args.audition, args.voice)
-    done = approval.approve_voice(project, name, args.volume)
-    part = f"the block of {args.volume}" if args.volume else "the shared part"
+    volume = args.volume
+    if args.audition is not None:
+        project.volume_settings(args.audition)  # validates the name
+        name = audition.voice_for_label(project, args.audition, args.voice)
+        if volume is None:
+            # what that audition let you hear: the volume's block when it changes the
+            # recordings of the voice, else the shared part (as its listing says)
+            cast = Cast.load(project, args.audition)
+            volume = audition.approval_scope(cast, name, args.audition)
+    else:
+        name = args.voice
+    done = approval.approve_voice(project, name, volume)
+    part = f"the block of {volume}" if volume else "the shared part"
     details: dict[str, Any] = {"voice": name, "references": ", ".join(done.keys)}
     if done.unheard:
         details["not listened to"] = ", ".join(f"{k} ({why})" for k, why in done.unheard)
@@ -368,13 +383,15 @@ def _run_approve(args: argparse.Namespace) -> int:
         f"{len(done.unheard)} not listened to in their current content, "
         f"{len(done.blocks_to_approve)} volume block(s) changing its recordings"
     )
-    if args.volume is not None:
-        hidden = project.is_restricted(args.volume)
+    if volume is not None:
+        hidden = project.is_restricted(volume)
+    elif args.audition is not None and project.is_restricted(args.audition):
+        hidden = True  # a voice heard in a volume past read_up_to: never named
     else:
         visible = _visible_voices(project, None, Cast.load(project, None))
         hidden = visible is not None and name not in visible
     if hidden:
-        where = spoilers.write_private(project, args.volume, {"message": message, **details})
+        where = spoilers.write_private(project, volume, {"message": message, **details})
         print(f"{message} [details: {where}]")
     else:
         print("\n".join([message] + [f"  {k}: {v}" for k, v in details.items()]))

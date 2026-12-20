@@ -14,3 +14,10 @@ def test_ci_workflow_parses_and_covers_matrix():
     commands = " ".join(step.get("run", "") for step in job["steps"])
     for expected in ("ruff check", "ruff format --check", "pytest"):
         assert expected in commands
+
+
+def test_ci_installs_the_committed_lock_with_read_only_permissions():
+    data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert data["permissions"] == {"contents": "read"}
+    install = next(s["run"] for s in data["jobs"]["test"]["steps"] if s.get("name") == "Install")
+    assert install.startswith("uv sync --locked ")

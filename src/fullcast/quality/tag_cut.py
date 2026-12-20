@@ -308,17 +308,27 @@ def _ratio(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def _tag_words(take: TagTake, language: Language) -> list[list[str]]:
+    from fullcast.engine.carrier import tag_of
+
+    original = tag_of(getattr(take, "original", ""), language)
+    return [words for text in (take.tag_text, original) if (words := _bare(language.tokens(text)))]
+
+
 def first_word_missing(
     transcript: Transcript, take: TagTake, language: Language, skip: int = 0
 ) -> float | None:
     """The tag's first word not heard whole: its first ``FIRST_LETTERS`` letters against
     those heard (after ``skip`` tokens of the line in front), under ``FIRST_SIMILAR``.
     Returns that similarity, or None."""
-    tag = _bare(language.tokens(take.tag_text))
-    if not tag:
-        return None
     heard = "".join(_heard(transcript, language)[skip:])
-    ratio = _ratio(heard[:FIRST_LETTERS], "".join(tag)[:FIRST_LETTERS])
+    ratio = max(
+        (
+            _ratio(heard[:FIRST_LETTERS], "".join(tag)[:FIRST_LETTERS])
+            for tag in _tag_words(take, language)
+        ),
+        default=1.0,
+    )
     return ratio if ratio < FIRST_SIMILAR else None
 
 
@@ -326,10 +336,12 @@ def last_word_missing(transcript: Transcript, take: TagTake, language: Language)
     """The tag's last word not heard at its end: the best similarity of the last word heard to
     the text's last word, or of the last two of each joined (Whisper joins "-ai-je"), under
     ``LAST_SIMILAR``. Returns it, or None."""
-    tag = _bare(language.tokens(take.tag_text))
-    if not tag:
-        return None
     heard = _heard(transcript, language)
+    ratio = max((_last_ratio(tag, heard) for tag in _tag_words(take, language)), default=1.0)
+    return ratio if ratio < LAST_SIMILAR else None
+
+
+def _last_ratio(tag: list[str], heard: list[str]) -> float:
     if not heard:
         return 0.0
     ratio = _ratio(tag[-1], heard[-1])
@@ -337,7 +349,7 @@ def last_word_missing(transcript: Transcript, take: TagTake, language: Language)
         # a pronoun joined to its verb ("-ai-je") is often written as one word with it
         joined = "".join(tag[-2:])
         ratio = max(ratio, _ratio(joined, "".join(heard[-2:])), _ratio(joined, heard[-1]))
-    return ratio if ratio < LAST_SIMILAR else None
+    return ratio
 
 
 def truncated(sound: Sound, take: TagTake, language: Language) -> float | None:

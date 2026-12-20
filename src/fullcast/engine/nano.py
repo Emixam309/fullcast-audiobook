@@ -15,7 +15,7 @@ import asyncio
 import json
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -174,12 +174,9 @@ def check_identity() -> None:
 
 def model_folder(cache: Path) -> str:
     """The pinned VoxCPM2 snapshot in the model cache (downloaded once if missing)."""
-    from fullcast.worker.models import find_snapshot
+    from fullcast.worker.models import model_dir
 
-    pins = _pins()
-    model = pins.MODELS["voxcpm2"]
-    found = find_snapshot(cache, model.repo_id, model.revision)
-    return str(found) if found else pins.resolve("voxcpm2", cache)
+    return model_dir("voxcpm2", cache)
 
 
 LORA_LISTS = ("target_modules_lm", "target_modules_dit", "target_proj_modules")
@@ -409,7 +406,8 @@ def _kill(server: Any) -> None:
 def encode_references(model_dir: str, wavs: Sequence[Path], targets: Sequence[Path],
                       settings: EncoderSettings | None = None, *, open_encoder: Any = None,
                       load_timeout: float = START_TIMEOUT,
-                      encode_timeout: float = ENCODE_TIMEOUT) -> None:  # fmt: skip
+                      encode_timeout: float = ENCODE_TIMEOUT,
+                      cancelled: Callable[[], bool] = lambda: False) -> None:  # fmt: skip
     """Encode each prepared reference into its latents file (atomic), with a small engine of
     its own. One timeout for the load and one per reference; whatever happens, the encoder
     is stopped (killed if it will not stop) before this returns: it is not one of the
@@ -429,6 +427,8 @@ def encode_references(model_dir: str, wavs: Sequence[Path], targets: Sequence[Pa
     try:
         loop.run(start(), load_timeout)
         for wav, target in zip(wavs, targets, strict=True):
+            if cancelled():
+                break
             latents = loop.run(encode(wav), encode_timeout)
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_name(target.name + ".part")

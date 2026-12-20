@@ -213,3 +213,87 @@ def test_a_child_stuck_in_a_call_is_ended_after_a_short_wait_and_says_so(monkeyp
     err = capsys.readouterr().err
     assert "check models: ended at once: a call was still running when they were stopped" in err
     assert "did not end by itself" not in err
+
+
+def test_late_hearing_after_release_starts_no_child(worker, monkeypatch):
+    from functools import partial
+
+    from fullcast.worker.nano_backend import NanoBackend
+
+    real = checks.shared_models
+    factory = partial(fake_models.GatedModels, str(worker.root / "gate"))
+    monkeypatch.setattr(checks, "shared_models", lambda w, **kw: real(w, factory, **kw))
+    judge = NanoBackend().judge(worker)
+    judge.warm_up().join(10)
+    assert check_children()
+    worker.stop_engines()
+    with pytest.raises(ModelError):
+        judge._transcribe_later(lambda models: pytest.fail("late transcription"))
+    assert not check_children()
+
+
+@pytest.mark.parametrize(
+    "name,files",
+    [
+        (
+            "whisper",
+            "config.json model.bin tokenizer.json preprocessor_config.json vocabulary.json",
+        ),
+        (
+            "ecapa",
+            "hyperparams.yaml classifier.ckpt embedding_model.ckpt mean_var_norm_emb.ckpt "
+            "label_encoder.txt",
+        ),
+        (
+            "voxcpm2",
+            "audiovae.pth config.json model.safetensors special_tokens_map.json "
+            "tokenizer.json tokenizer_config.json",
+        ),
+    ],
+)
+def test_interrupted_snapshot(tmp_path, monkeypatch, name, files):
+    from fullcast.engine import nano
+    from fullcast.worker import models
+
+    snapshot = tmp_path / "models--owner--speech" / "snapshots" / "rev"
+    snapshot.mkdir(parents=True)
+    (snapshot / files.split()[0]).write_bytes(b"x")
+    calls = []
+
+    def download(key, cache):
+        calls.append(key)
+        return str(snapshot)  # offline fallback can return a partial snapshot
+
+    pins = SimpleNamespace(
+        MODELS={name: SimpleNamespace(repo_id="owner/speech", revision="rev")}, resolve=download
+    )
+    for module in (models, nano):
+        monkeypatch.setattr(module, "_pins", lambda: pins)
+
+    def load():
+        return (
+            nano.model_folder(tmp_path) if name == "voxcpm2" else models.model_dir(name, tmp_path)
+        )
+
+    with pytest.raises(ModelError, match="incomplete .* connect to the network"):
+        load()
+    for path in files.split():
+        (snapshot / path).write_bytes(b"x")
+    assert load() == str(snapshot)
+    assert calls == [name]
+
+
+def test_a_model_never_downloaded_and_unreachable_is_said_in_one_line(tmp_path, monkeypatch):
+    from fullcast.worker import models
+
+    def offline(key, cache):
+        raise OSError("no network\nresponse: 503")
+
+    pins = SimpleNamespace(
+        MODELS={"whisper": SimpleNamespace(repo_id="owner/speech", revision="rev")},
+        resolve=offline,
+    )
+    monkeypatch.setattr(models, "_pins", lambda: pins)
+    with pytest.raises(ModelError) as raised:
+        models.model_dir("whisper", tmp_path)
+    assert "not in the model cache" in str(raised.value) and "\n" not in str(raised.value)

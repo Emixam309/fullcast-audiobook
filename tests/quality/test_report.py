@@ -72,3 +72,11 @@ def test_tries_never_transcribed_are_counted_apart(project, capsys):
     assert summary["refusals"] == {"cut_end": 3} and summary["not_transcribed"] == 2
     assert cli.main(["status", "--project", str(project.root)]) == 0
     assert "2 refused tries never transcribed" in capsys.readouterr().out
+
+
+def test_wave_status_identifies_history(project, capsys):
+    from fullcast.quality.report import format_takes
+
+    assert "all runs" in format_takes(
+        dict(lines=4, mean_attempts=1, below_threshold=1, refusals={})
+    )

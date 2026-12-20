@@ -68,6 +68,14 @@ docker build -t fullcast-engine:dev docker
 packages: it takes a long time and needs the disk space above. The image is not published
 anywhere: you build your own.
 
+The Python packages and the base image are pinned; ffmpeg is not: the build installs the
+Ubuntu 22.04 package current on that day, then checks it is the build every result here was
+measured with (`4.4.2-0ubuntu0.22.04.1`). Once Ubuntu publishes a security update of that
+package, the build stops at that check (a `grep` of `ffmpeg-version.txt` in the
+`Dockerfile` fails). The recorded build is the only one tried. To build anyway, change the
+version in that line of `docker/Dockerfile` to the one the build installed, knowing that
+this ffmpeg was never tried with fullcast.
+
 ## 5. The models
 
 No model is in the image. Each is downloaded from Hugging Face the first time it is needed,
@@ -85,7 +93,13 @@ project, or absolute). On Linux the worker runs as your user while a new Docker 
 owned by root: set `model_cache` to a folder of yours there.
 
 The first command that makes sound therefore waits for the downloads; later ones wait
-for the engine to load (37.5 s measured on the card above).
+for the engine to load (37.5 s measured on the card above). A model is used only once every
+file the engine reads is in the cache: a first download cut short (a stop, a pause, the
+network) is finished by the next run, and with no network the run says in one line that the
+model is incomplete or missing. A complete model is used without any network call. To
+download one model again, remove its folder `models--<owner>--<name>` from the model cache
+(in the Docker volume: `docker run --rm -v fullcast-models:/models <image> rm -rf
+/models/models--openbmb--VoxCPM2`, for example).
 
 ## 6. The Claude Code plugin
 

@@ -48,7 +48,7 @@ from fullcast.annotation.model import Segment
 from fullcast.casting.approval import record_audition
 from fullcast.casting.cast import Cast
 from fullcast.casting.errors import CastingError
-from fullcast.casting.needs import Need, missing_needs
+from fullcast.casting.needs import Need, _Disk, _file_problem, missing_needs, readable
 from fullcast.casting.prepare import slug
 from fullcast.casting.resolve import resolve
 from fullcast.quality.transcript import read_take_record
@@ -121,7 +121,7 @@ def _listening(cast: Cast) -> Cast:
     return dataclasses.replace(cast, voices=voices)
 
 
-def _castable(segment: Segment, cast: Cast) -> bool:
+def _castable(segment: Segment, cast: Cast, disk: _Disk) -> bool:
     """Whether the line can be read: a reference resolved, its files there."""
     if segment.kind in ("break", "silent") or segment.ignore:
         return True
@@ -129,12 +129,8 @@ def _castable(segment: Segment, cast: Cast) -> bool:
         resolution = resolve(segment, cast)
     except CastingError:
         return False
-    if not resolution.ref.is_file():
+    if _file_problem(disk, resolution):
         return False
-    if not resolution.timbre_only:
-        transcript = resolution.transcript
-        if not transcript.is_file() or not transcript.read_text(encoding="utf-8-sig").strip():
-            return False
     lora = resolution.lora
     return lora is None or (lora / "lora_config.json").is_file()
 
@@ -186,8 +182,11 @@ def plan_audition(
     context.cast = listening
     requested: dict[tuple[str, str], str] = {}
     present: list[str] = []
+    reads = readable(real)
     for annotation in annotations:
         for segment in annotation.segments:
+            if not reads(segment):
+                continue
             name = real.voice_name(segment.voice) if segment.voice else None
             if name is None or name not in real.voices:
                 continue
@@ -216,9 +215,12 @@ def plan_audition(
             or (not asked and need.kind in ("voice", "decision"))  # an annotated name, no voice
         )
     ]
+    disk = _Disk(project.root)
     plans = []
     for annotation in annotations:
-        kept = tuple(s for s in annotation.segments if _castable(s, listening))
+        kept = tuple(
+            s for s in annotation.segments if not reads(s) or _castable(s, listening, disk)
+        )
         trimmed = dataclasses.replace(annotation, segments=kept)
         merge = context.settings.merges(annotation.chapter)
         plans.append(plan_chapter(trimmed, context, merge=merge))
@@ -352,7 +354,7 @@ def _borrowed(
         _rank, annotation, segment, why = item
         why = why or length[order(item)[0]]
         forced = dataclasses.replace(segment, ref=key)
-        if not _castable(forced, listening):
+        if not _castable(forced, listening, _Disk(listening.project.root)):
             return None  # the reference itself cannot be read: listed among the needs
         one = dataclasses.replace(annotation, segments=(forced,))
         try:
@@ -469,6 +471,16 @@ def _clear(folder: Path) -> None:
                 path.unlink()
 
 
+def approval_scope(cast: Cast, voice: str, volume: str) -> str | None:
+    """Where the approval of what an audition of ``volume`` let you hear is recorded: the
+    volume's block when it changes the recordings ``voice`` plays (or holds its approval),
+    else the shared part (None). ``cast`` is the cast of that volume."""
+    found = cast.voices.get(voice)
+    if found is None:
+        return None
+    return volume if (found.block_changed or found.approved_in_block) else None
+
+
 def approve_command(voice: str, volume: str | None) -> str:
     quoted = json.dumps(voice, ensure_ascii=False) if (" " in voice or '"' in voice) else voice
     return "fullcast cast approve " + quoted + (f" --volume {volume}" if volume else "")
@@ -534,8 +546,7 @@ def run_audition(
     for voice in folders:
         # the approval that holds for what was heard: the volume's block when it changed
         # the recordings this voice plays, else the shared part
-        block = real.voices[voice].block_changed or real.voices[voice].approved_in_block
-        result.commands[voice] = approve_command(voice, volume if block else None)
+        result.commands[voice] = approve_command(voice, approval_scope(real, voice, volume))
     result.labels = {folders[v]: v for v in folders} if hidden else {}
     _write_listing(project, result, folders, previous, stems)
     return result

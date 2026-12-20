@@ -57,7 +57,9 @@ class Backend(Requests, Protocol):
 
     def prepare(self, source: Path, target: Path) -> None: ...
 
-    def encode(self, wavs: Sequence[Path], targets: Sequence[Path]) -> None: ...
+    def encode(
+        self, wavs: Sequence[Path], targets: Sequence[Path], cancelled: Callable[[], bool]
+    ) -> None: ...
 
     def start_engine(self, steps: int, max_sequences: int, loras: Sequence[Path]) -> Any: ...
 
@@ -167,6 +169,8 @@ def _latents(ctx: Any, lines: list[Line], backend: Backend, stop_engine: Callabl
     broken: dict[Path, str] = {}
     to_encode: list[tuple[Path, Path]] = []
     for reference, sha in by_reference.items():
+        if ctx.cancelled:
+            return [], {}
         latents = cache.reference_latents(root, sha)
         if latents.is_file():
             continue
@@ -179,7 +183,9 @@ def _latents(ctx: Any, lines: list[Line], backend: Backend, stop_engine: Callabl
         to_encode.append((prepared, latents))
     if to_encode:
         stop_engine()  # the encoder and the synthesis engine never share the card
-        backend.encode([w for w, _ in to_encode], [t for _, t in to_encode])
+        backend.encode([w for w, _ in to_encode], [t for _, t in to_encode], lambda: ctx.cancelled)
+        if ctx.cancelled:
+            return [], {}
     kept = []
     for line in lines:
         if line.reference in broken:
@@ -216,6 +222,8 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
         lambda: backend.start_engine(config.steps, config.max_sequences, [Path(f) for f in loras]),
         reuse=lambda found: found.fits(config.steps, config.max_sequences, loras),
     )
+    if ctx.cancelled:
+        return
     judge = backend.judge(worker)
     warm_up = getattr(judge, "warm_up", None)
     loading = warm_up() if warm_up is not None else None

@@ -73,6 +73,7 @@ from fullcast.events import EventLog, Status, read_control
 from fullcast.gpu_activity import GB, Decision, Monitor, legacy_notice
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError, Label
+from fullcast.worker.main import STOP_BOUND
 from fullcast.worker.protocol import (
     ERROR_CODES,
     OPS,
@@ -151,7 +152,7 @@ class Timings:
     tick: float = 0.5  # how often the session looks at control.json, the guard and the clock
     control_poll: float = 2.0
     release_timeout: float = 120.0
-    shutdown_timeout: float = 30.0
+    shutdown_timeout: float = STOP_BOUND
     status_interval: float = 1.0
     # max_sequences after a stall: at most this, and always fewer than before (at least 1)
     reduced_sequences: int = 4
@@ -557,6 +558,11 @@ class WorkerSession:
                     cancel_sent = True
                     worker.send("cancel", id=request_id)
                     self.events.emit("request_cancel", volume=self.volume, reason=Label(cancel))
+                # Nano cannot interrupt startup. No synthesis is in flight during loading.
+                if cancel and loading and spec.name == "synthesize":
+                    worker.note("loading interrupted by " + cancel)
+                    self._kill_worker()
+                    return cancel
                 limit = t.load_timeout if loading else t.hang_timeout
                 if now - last_progress > limit:
                     return "hang"

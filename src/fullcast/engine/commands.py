@@ -21,18 +21,11 @@ from fullcast.engine.take import Plan
 from fullcast.languages.base import TAKE_SECONDS
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError
+from fullcast.text.chapters import volume_chapters as volume_chapters
 
 
 def _project(args: argparse.Namespace) -> Project:
     return Project.load(args.project) if args.project else Project.find()
-
-
-def volume_chapters(project: Project, volume: str) -> list[str]:
-    """Annotated chapters of ``volume`` (``annotations/<vol>/<number>.json``), in order."""
-    project.volume_settings(volume)  # validates the name
-    folder = project.annotations_dir / volume
-    names = [p.stem for p in folder.glob("*.json")] if folder.is_dir() else []
-    return sorted((n for n in names if n.isdigit()), key=int)
 
 
 def plan_volume(
@@ -41,7 +34,12 @@ def plan_volume(
     """Plans of the chapters of ``volume`` (all annotated ones by default). The needs of
     every chapter are checked first and refused together, in one ``PlanError``."""
     context = PlanContext.load(project, volume, rehash=rehash)
-    names = chapters or volume_chapters(project, volume)
+    known = volume_chapters(project, volume)
+    names = chapters or known
+    if any(n not in known for n in names):
+        from fullcast.project import ConfigError
+
+        raise ConfigError("requested chapter is not kept or annotated")
     annotations = [chapter_annotation(project, volume, name) for name in names]
     needs = missing_needs(annotations, context.cast)
     if needs:

@@ -3,7 +3,7 @@ prepared references. Everything heavy is imported inside the methods."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,6 @@ class NanoBackend:
         self.models_dir = models_dir or MODELS_DIR
         self._model_dir: str | None = None
         self._checked = False
-        self._judge: Any = None
 
     def _model(self) -> str:
         if self._model_dir is None:
@@ -41,10 +40,12 @@ class NanoBackend:
 
         prepare_reference(source, target)
 
-    def encode(self, wavs: Sequence[Path], targets: Sequence[Path]) -> None:
+    def encode(
+        self, wavs: Sequence[Path], targets: Sequence[Path], cancelled: Callable[[], bool]
+    ) -> None:
         from fullcast.engine.nano import encode_references
 
-        encode_references(self._model(), wavs, targets)
+        encode_references(self._model(), wavs, targets, cancelled=cancelled)
 
     def start_engine(self, steps: int, max_sequences: int, loras: Sequence[Path]) -> Any:
         from fullcast.engine.nano import NanoEngine
@@ -55,10 +56,8 @@ class NanoBackend:
         from fullcast.worker.checks import shared_models
         from fullcast.worker.judging import TakeJudge
 
-        if self._judge is None:
-            # each call asks for the model engine: one that died is replaced
-            self._judge = TakeJudge(lambda: shared_models(worker))
-        return self._judge
+        over = worker.request_over
+        return TakeJudge(lambda: shared_models(worker, over=over))
 
     def lora_problem(self, folder: Path) -> str | None:
         from fullcast.engine.nano import lora_problem

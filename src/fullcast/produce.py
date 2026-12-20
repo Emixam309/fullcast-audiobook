@@ -65,6 +65,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -77,6 +79,7 @@ from fullcast import spoilers
 from fullcast.events import (
     EventLog,
     Status,
+    _still_running,
     read_control,
     read_events,
     read_status,
@@ -294,6 +297,7 @@ class _Run:
             finally:
                 self._paused += self.clock() - paused
             self.events.emit("resumed", volume=self.volume)
+            self.status("running", STEPS.index(self.progress.step) if self.progress.step else 0)
         if command == "stop":
             self.status("stopped")
             raise StopRequested("stopped as asked in {path}", path=self.project.control_path)
@@ -432,7 +436,7 @@ def _fp_audit(ctx: _Run) -> str | None:
     takes = _takes_print(ctx)
     if takes is None or ctx.state.audit_file is None:
         return None
-    p = Print(ctx.root, "audit", takes)
+    p = Print(ctx.root, "audit-places", takes)
     p.content(ctx.root / ctx.state.audit_file)
     return p.digest()
 
@@ -614,6 +618,7 @@ def _audit(ctx: _Run) -> None:
 def _retakes(ctx: _Run) -> None:
     from fullcast.quality.audit_command import ask_lines
 
+    _compare_retakes(ctx, [t for plan in ctx.plans() for t in plan])
     report = ctx.audit_report
     if report is None:  # the audit step was up to date: read it again, write nothing
         from fullcast.quality.audit import audit_volume
@@ -627,11 +632,58 @@ def _retakes(ctx: _Run) -> None:
         ctx.out(f"retakes: nothing to ask ({len(lines)} line(s) found wrong, each asked once "
                 "already by produce)" if lines else "retakes: no line found wrong")  # fmt: skip
         return
-    ask_lines(ctx.project, ctx.volume, asked)
+    ask_lines(ctx.project, ctx.volume, asked, compare={r.line_key: r.key for r in found})
     # kept before anything is made, partial run or not: a line is never asked twice
     ctx.state.auto_retaken += asked
     ctx.state.save()
     _make_retakes(ctx, len(asked))
+
+
+def _compare_retakes(ctx: _Run, every: list[Any]) -> None:
+    """Keep the earlier take of a line when its automatic retake came out worse.
+
+    ``ask_lines`` noted, for each line it asked again, its earlier retake number and the
+    take the audit found wrong (``pending``). Once every take of the line's retake has a
+    verdict, the worst of them is compared with that take: when the earlier one scored
+    better, the line goes back to its earlier number (its takes are still in the cache, so
+    nothing is made again), and the number tried is remembered so that a later retake gets
+    new seeds. Run after the retake pass and at the next run (a stop may come between)."""
+    from fullcast.engine import cache
+    from fullcast.engine.retakes import Retakes
+    from fullcast.quality.transcript import read_take_record
+
+    if not Retakes.load(ctx.project, ctx.volume).pending:
+        return
+    kept = 0
+    with Retakes.locked(ctx.project, ctx.volume):
+        numbers = Retakes.load(ctx.project, ctx.volume)
+        by_line: dict[str, list[Any]] = {}
+        for take in ctx.wanted(every):
+            if take.line_key in numbers.pending and take.retake == numbers.number(take.line_key):
+                by_line.setdefault(take.line_key, []).append(take)
+        for line, takes in by_line.items():
+            records = [read_take_record(cache.take_audio(ctx.root, t.key)) for t in takes]
+            if any(r is None or r.verdict is None for r in records):
+                continue  # not made yet: compared at the next run
+            number, key = numbers.pending.pop(line)
+            new = min(r.verdict.score for r in records if r is not None and r.verdict)
+            earlier = read_take_record(cache.take_audio(ctx.root, key))
+            if (
+                cache.take_audio(ctx.root, key).is_file()
+                and earlier is not None
+                and earlier.verdict is not None
+                and earlier.verdict.score > new
+            ):
+                numbers.tried[line] = takes[0].retake
+                numbers.numbers[line] = number
+                kept += 1
+        numbers.save()
+    if kept:
+        ctx.out(f"retakes: {kept} line(s) keep their earlier take, which scored better than "
+                "the retake")  # fmt: skip
+        ctx.plans(again=True)
+        ctx.write_plan()
+        ctx.audit()
 
 
 def _make_retakes(ctx: _Run, asked: int) -> None:
@@ -643,6 +695,7 @@ def _make_retakes(ctx: _Run, asked: int) -> None:
         raise ProduceError("{where}: {count} retake(s) failed; see the event log",
                            project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
                            count=sum(made.errors.values()))  # fmt: skip
+    _compare_retakes(ctx, every)
     report, path = ctx.audit()
     # the audit made again after the pass replaces the file the audit step wrote: its counts
     counts = audit_counts(report)
@@ -695,6 +748,11 @@ def _assemble(ctx: _Run) -> None:
         if entry is not None:
             ctx.state.chapter(audio.timeline.chapter)["assembled"] = chapter_print(ctx, entry)
             ctx.state.save()  # a crash later keeps this chapter
+    if not ctx.options.partial:
+        ctx.audit()
+        ctx.files_changed()
+        for step in ("audit", "retakes"):
+            ctx.state.record(step, ctx.fp(step), None)
 
 
 def _relisten(ctx: _Run) -> None:
@@ -806,7 +864,12 @@ def _clear_leftover_stop(ctx: _Run) -> None:
     where = spoilers.public_path(ctx.project, ctx.project.control_path)
     status = read_status(ctx.project)
     ours = status is not None and status.volume == ctx.volume and is_produce_step(status.step)
-    if status is not None and status.state in ACTIVE_STATES and not ours:
+    if (
+        status is not None
+        and status.state in ACTIVE_STATES
+        and not ours
+        and _still_running(ctx.project, status) is not False
+    ):
         raise ProduceError(
             "{path} asks to stop while another command is at work (fullcast status); start "
             "produce once it has stopped, or write {{\"command\": \"run\"}} there",
@@ -822,6 +885,7 @@ def _ask_retakes(ctx: _Run) -> None:
     from fullcast.engine.generate import chapter_names
     from fullcast.engine.retakes import request_retake
 
+    batch = []
     for asked in ctx.options.retakes:
         given, _, segment = asked.partition("/")
         if not given or not segment:
@@ -833,10 +897,13 @@ def _ask_retakes(ctx: _Run) -> None:
                 "named", project=ctx.project, volume=ctx.volume, where=Path(ctx.volume),
                 count=len(found),
             )  # fmt: skip
-        changed = request_retake(ctx.project, ctx.volume, found[0], segment)
+        request_retake(ctx.project, ctx.volume, found[0], segment, validate_only=True)
+        batch.append((found[0], segment))
+    for chapter, segment in batch:
+        changed = request_retake(ctx.project, ctx.volume, chapter, segment)
         count = sum(len(takes) for takes in changed.values())
         # chapter numbers and segment ids are not story text
-        ctx.out(f"retake asked: {ctx.volume}/{found[0]} segment {segment}, {count} take(s) to "
+        ctx.out(f"retake asked: {ctx.volume}/{chapter} segment {segment}, {count} take(s) to "
                 "make again")  # fmt: skip
     ctx.progress.retakes_asked = True
 
@@ -862,6 +929,7 @@ def produce(
         raise ProduceError("unknown step for --until; the steps are: " + ", ".join(STEPS))
     ctx = _Run(project, volume, options, open_session=session or _default_session(), out=out,
                clock=clock, sleep=sleep, progress=progress)  # fmt: skip
+    ctx.chapter_subset()
     steps, notes = _steps(options)
     for note in notes:
         out(f"note: {note}")
@@ -926,7 +994,7 @@ def _chain(ctx: _Run, steps: list[str]) -> Outcome:
     progress.step = None
     outcome.book, outcome.library = ctx.book, ctx.library
     _report(ctx, outcome)
-    ctx.status("finished", len(STEPS))
+    ctx.status("finished", len(steps))
     ctx.events.emit("produce_end", volume=volume, ok=True)
     return outcome
 
@@ -1100,7 +1168,7 @@ def resume_command(args: argparse.Namespace, *, retakes: bool = False) -> str:
         parts += ["--until", args.until]
     if args.project:
         parts += ["--project", str(args.project)]
-    return " ".join(parts)
+    return subprocess.list2cmdline(parts) if sys.platform == "win32" else shlex.join(parts)
 
 
 def _split(value: str | None) -> tuple[str, ...]:
@@ -1117,9 +1185,9 @@ def _run(args: argparse.Namespace) -> int:
         produce(project, args.volume, options, progress=progress)
     except BaseException as error:
         step = progress.step or "start"
-        if isinstance(error, FullcastError):
-            print(f"error: {error.render()}", file=sys.stderr)
         again = resume_command(args, retakes=not progress.retakes_asked)
+        if isinstance(error, FullcastError):
+            print(f"error: {error.render()}", end="; ", file=sys.stderr)
         print(f"produce stopped at step {step}; resume with: {again}", file=sys.stderr)
         if isinstance(error, FullcastError):
             return 1

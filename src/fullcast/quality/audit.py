@@ -145,6 +145,7 @@ class AuditReport:
     not_made: int = 0
     without_words: int = 0
     to_listen: tuple[ToListen, ...] = ()
+    chapter_keys: dict[str, list[str]] = dataclasses.field(default_factory=dict)
 
     def findings(self) -> list[Finding]:
         """Every finding once: those of the lines to retake, then the warnings."""
@@ -396,4 +397,5 @@ def audit_volume(
             else:
                 warnings += findings
     return AuditReport(volume, tuple(retakes), tuple(warnings), audited, not_made,
-                       without_words, tuple(listen))  # fmt: skip
+                       without_words, tuple(listen),
+                       {p.chapter:[t.key for t in p] for p in plans})  # fmt: skip

@@ -20,8 +20,9 @@ From an EPUB to an m4b, one volume at a time:
    back on its own: a line with no reference for its emotion is reported, and a person
    decides.
 4. **Takes.** `fullcast generate` makes every line with the VoxCPM2 speech model, in a
-   Docker container on the GPU. Each take is transcribed by Whisper and checked; a refused
-   take is made again with another seed. Takes are cached: a stopped run resumes without
+   Docker container on the GPU. Each take is checked on its sound and voice, and every take
+   kept is transcribed by Whisper and checked on its words (a try already refused on its sound
+   may be left untranscribed); a refused take is made again with another seed. Takes are cached: a stopped run resumes without
    making again what exists.
 5. **Book.** `fullcast assemble` puts each chapter together, `fullcast audit` finds the
    words said wrong, and `fullcast produce` chains all of it up to the m4b, with chapters,
@@ -140,7 +141,7 @@ The skills check the `fullcast` command, Docker and the engine image as
 |---|---|
 | [install](docs/install.md) | the machine, the tool, the engine image, the models, the plugin |
 | [setup](docs/setup.md) | the checks a Claude Code session makes before its first command |
-| [formats](docs/formats.md) | every file of a work: chapter texts, annotations, chapters, the book |
+| [formats](docs/formats.md) | the files you write or read: chapter texts, annotations, chapters, the audit, the book (not the files a run keeps for itself under `build/`: the event log, the status, the take records, the state of `produce`) |
 | [annotation guide](docs/annotation-guide.md) | how lines are attributed and given an emotion |
 | [checks](docs/checks.md) | `fullcast check`: attributions, lexicon, accepted warnings |
 | [casting](docs/casting.md) | characters, voices, reference recordings, auditions and approval |

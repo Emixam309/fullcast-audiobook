@@ -77,24 +77,27 @@ class Project:
     output_dir: Path | None = None
     engine: EngineSettings = field(default_factory=EngineSettings)
     gpu: GpuSettings = field(default_factory=GpuSettings)
-    volume_overrides: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    volume_overrides: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
 
     # -- loading ---------------------------------------------------------------------------
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> Project:
-        """Load the project in folder ``path`` (or from its ``project.toml``)."""
+    def load(cls, path: str | os.PathLike[str], *, adding: str | None = None) -> Project:
+        """Load the project in folder ``path`` (or from its ``project.toml``). ``adding``: a
+        volume about to be imported, which an ``[engine.volumes]`` block may already name."""
         target = Path(path).resolve()
         config = target if target.is_file() else target / CONFIG_NAME
-        return _parse(config.parent, config)
+        return _parse(config.parent, config, adding)
 
     @classmethod
-    def find(cls, start: str | os.PathLike[str] | None = None) -> Project:
+    def find(
+        cls, start: str | os.PathLike[str] | None = None, *, adding: str | None = None
+    ) -> Project:
         """Load the project containing ``start`` (default: the current folder), walking up."""
         here = Path(start if start is not None else Path.cwd()).resolve()
         for folder in (here, *here.parents):
             if (folder / CONFIG_NAME).is_file():
-                return cls.load(folder)
+                return cls.load(folder, adding=adding)
         raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent folder")
 
     # -- derived paths ---------------------------------------------------------------------
@@ -137,7 +140,9 @@ class Project:
         """Common engine settings, then the exceptions declared for ``volume``."""
         if not _VOLUME_NAME_RE.fullmatch(volume):
             raise ConfigError(f"invalid volume name {volume!r}: expected 'vol' and a number")
-        return dataclasses.replace(self.engine, **self.volume_overrides.get(volume, {}))
+        return dataclasses.replace(
+            self.engine, **self.volume_overrides.get(spoilers.volume_number(volume), {})
+        )
 
     def is_restricted(self, volume: str) -> bool:
         return spoilers.is_restricted(self.read_up_to, volume)
@@ -255,6 +260,8 @@ class _Reader:
         text = self.string(table, key, where)
         if text is None:
             return None
+        if text.startswith("~"):
+            raise self.fail(where + " " + key, "use an absolute path instead of ~")
         if PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute():
             return Path(text)
         return Path(os.path.normpath(root / text))
@@ -263,7 +270,7 @@ class _Reader:
 _ENGINE_KEYS = tuple(f.name for f in dataclasses.fields(EngineSettings))
 
 
-def _parse(root: Path, config: Path) -> Project:
+def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
     reader = _Reader(config)
     try:
         raw = tomllib.loads(config.read_text(encoding="utf-8"))
@@ -301,15 +308,23 @@ def _parse(root: Path, config: Path) -> Project:
     reader.check_keys(engine_table, (*_ENGINE_KEYS, "volumes"), "[engine]")
     engine = EngineSettings(**reader.engine_values(engine_table, "[engine]"))
 
-    overrides: dict[str, dict[str, Any]] = {}
+    # by volume number, as cast.json and read_up_to match volumes: "vol2" is vol02
+    overrides: dict[int, dict[str, Any]] = {}
+    blocks: dict[int, str] = {}
     volumes = reader.table(engine_table.get("volumes", {}), "[engine.volumes]")
     for name, block in volumes.items():
         where = f'[engine.volumes."{name}"]'
-        if not _VOLUME_NAME_RE.fullmatch(name):
+        number = spoilers.volume_number(name) if _VOLUME_NAME_RE.fullmatch(name) else None
+        if number is None:
             raise reader.fail(where, "expected a volume name like 'vol03'")
         table = reader.table(block, where)
         reader.check_keys(table, _ENGINE_KEYS, where)
-        overrides[name] = reader.engine_values(table, where)
+        if number in overrides:
+            raise reader.fail(
+                where, f'the same volume as [engine.volumes."{blocks[number]}"]: keep one block'
+            )
+        overrides[number] = reader.engine_values(table, where)
+        blocks[number] = name
 
     gpu_table = reader.table(raw.get("gpu", {}), "[gpu]")
     reader.check_keys(
@@ -331,7 +346,7 @@ def _parse(root: Path, config: Path) -> Project:
         image=reader.string(gpu_table, "image", "[gpu]") or DEFAULT_IMAGE,
         model_cache=reader.path(root, gpu_table, "model_cache", "[gpu]"),
     )
-    return Project(
+    project = Project(
         root=root,
         title=title,
         language=language,
@@ -342,6 +357,16 @@ def _parse(root: Path, config: Path) -> Project:
         gpu=gpu,
         volume_overrides=overrides,
     )
+    if overrides:
+        known = {spoilers.volume_number(v) for v in [*project.volumes(), adding or ""]}
+        for number, name in blocks.items():
+            if number not in known:
+                raise reader.fail(
+                    f'[engine.volumes."{name}"]',
+                    f"no such volume (no folder text/vol{number:02d} or "
+                    f"annotations/vol{number:02d}); import the volume first, or correct the name",
+                )
+    return project
 
 
 # -- creation ------------------------------------------------------------------------------
@@ -400,6 +425,7 @@ language = {language}
 """
 
 _GITIGNORE = """\
+# Keep this repository private. text/ and annotations/ contain the book.
 # Everything under build/ can be recomputed. Keep retakes/ (retakes asked after listening).
 build/
 # Voice references, source books and covers (covers/<vol>.jpg, put in each volume's m4b) are

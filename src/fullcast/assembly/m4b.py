@@ -24,6 +24,7 @@ only into the book and the worker's work folder under ``build/private/``.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter
+from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter, write_error
 from fullcast.engine.take import Plan
 from fullcast.worker.protocol import ChapterMark, EncodeItem, MetaTag
 
@@ -203,6 +204,13 @@ def same_content(a: Path, b: Path) -> bool:
 def install(part: Path, final: Path) -> Path | None:
     """Put the finished ``part`` at ``final``, the book there before archived first. A book
     the same as the one in place is not archived: the one in place stays, untouched."""
+    try:
+        return _install(part, final)
+    except OSError as error:
+        raise write_error(final, error) from None
+
+
+def _install(part: Path, final: Path) -> Path | None:
     if final.exists() and same_content(part, final):
         part.unlink()
         return None
@@ -228,6 +236,13 @@ def copy_to_library(project: Any, volume: str, book: Path) -> tuple[Path, Path |
     dest = library_path(project, volume)
     if dest is None:
         raise AssemblyError("no output_dir in project.toml", project=project)
+    try:
+        return _copy(book, dest)
+    except OSError as error:
+        raise write_error(dest, error) from None
+
+
+def _copy(book: Path, dest: Path) -> tuple[Path, Path | None]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and same_content(book, dest):
         return dest, None  # already there: nothing copied, nothing archived
@@ -236,6 +251,7 @@ def copy_to_library(project: Any, volume: str, book: Path) -> tuple[Path, Path |
         shutil.copyfile(book, part)
         archived = install(part, dest)
     except BaseException:
-        part.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            part.unlink(missing_ok=True)
         raise
     return dest, archived

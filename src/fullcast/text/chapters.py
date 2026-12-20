@@ -155,11 +155,43 @@ def load_chapters(project: Project, volume: str) -> list[ChapterEntry]:
         raise ConfigError(f"{path}: not a valid chapters file") from None
 
 
+def volume_chapters(project: Project, volume: str, *, checking: bool = False) -> list[str]:
+    """The chapters of ``volume`` that are read, in order: the one list every step uses
+    (``check``, ``plan``, ``generate``, ``audit``, ``assemble``, ``relisten``, ``m4b``,
+    ``produce``).
+
+    With a ``chapters.toml``, only its kept sections count: an annotation of a section with
+    ``kept = false`` is never planned (``fullcast check`` warns about it). Without one, every
+    annotated chapter. The steps that make sound take the annotated chapters among those;
+    ``checking`` (``fullcast check``) also lists the read chapters not annotated yet."""
+    project.volume_settings(volume)  # validates the name
+    folder = project.text_dir / volume
+    annotated = {p.stem for p in (project.annotations_dir / volume).glob("*.json")}
+    if (folder / CHAPTERS_FILE).is_file():
+        names = {Path(e.file).stem for e in load_chapters(project, volume) if e.kept and e.file}
+        if not checking:
+            names &= annotated
+    else:
+        names = set(annotated)
+        if checking:
+            names.update(p.stem for p in folder.glob("*.txt"))
+    return sorted((n for n in names if n.isdigit()), key=lambda n: (int(n), n))
+
+
+def excluded_annotations(project: Project, volume: str) -> list[str]:
+    """Annotated chapters that ``chapters.toml`` does not keep: never read."""
+    if not (project.text_dir / volume / CHAPTERS_FILE).is_file():
+        return []
+    kept = set(volume_chapters(project, volume, checking=True))
+    annotated = (p.stem for p in (project.annotations_dir / volume).glob("*.json"))
+    return sorted((n for n in annotated if n.isdigit() and n not in kept), key=int)
+
+
 def _source_name(project: Project, epub: Path) -> str:
     try:
         return epub.resolve().relative_to(project.root).as_posix()
     except ValueError:
-        return str(epub.resolve())
+        return epub.name
 
 
 @dataclass(frozen=True)
@@ -169,6 +201,9 @@ class ImportResult:
     kept: int
     written: int
     unchanged: bool
+    # files of an earlier import that no longer belong to it, moved there by --force
+    moved: int = 0
+    moved_to: Path | None = None
 
 
 def import_epub(
@@ -198,6 +233,16 @@ def import_epub(
             count=len(changed) + len(stale),
             folder=folder,
         )
+    moved_to = None
+    if stale:
+        # kept, never deleted: an earlier import's chapter may hold hand edits
+        from tempfile import mkdtemp
+
+        backup = project.build_dir / "previous-import" / volume
+        backup.mkdir(parents=True, exist_ok=True)
+        moved_to = Path(mkdtemp(dir=backup))
+        for name in stale:
+            (folder / name).rename(moved_to / name)
     written = 0
     for name, text in files.items():
         target = folder / name
@@ -209,12 +254,18 @@ def import_epub(
         sections=len(entries),
         kept=sum(e.kept for e in entries),
         written=written,
-        unchanged=written == 0,
+        unchanged=written == 0 and not stale,
+        moved=len(stale),
+        moved_to=moved_to,
     )
 
 
 def _run_import(args: argparse.Namespace) -> int:
-    project = Project.load(args.project) if args.project else Project.find()
+    # a block of project.toml may already name the volume being imported
+    if args.project:
+        project = Project.load(args.project, adding=args.volume)
+    else:
+        project = Project.find(adding=args.volume)
     result = import_epub(project, args.epub, args.volume, force=args.force)
     print(
         spoilers.format_message(
@@ -228,6 +279,15 @@ def _run_import(args: argparse.Namespace) -> int:
             ),
         )
     )
+    if result.moved:
+        print(
+            spoilers.format_message(
+                project,
+                "{count} chapter file(s) of the earlier import no longer belong to it: moved "
+                "to {path}",
+                dict(count=result.moved, path=result.moved_to),
+            )
+        )
     for line in sections_table(project, args.volume):
         print(line)
     print("Check the kept sections in that file before annotating.")
