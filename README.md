@@ -149,6 +149,7 @@ The skills check the `fullcast` command, Docker and the engine image as
 | [local page](docs/ui.md) | `fullcast ui`: following a production, answering requests, listening to takes and voices, the guard's switch |
 | [languages](docs/adding-a-language.md) | what every language gets, and how to add rules for one |
 | [performance](docs/performance.md) | what was measured, where the time goes, what each speed change saves |
+| [vault](docs/vault.md) | the vault of a work: what each chapter establishes, dated, its folders, its settings, and the view to open in Obsidian |
 
 ## License
 

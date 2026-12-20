@@ -65,6 +65,11 @@ from fullcast.ui import command as ui  # noqa: E402
 
 COMMAND_MODULES += (ui,)
 
+# the vault
+from fullcast.vault import commands as vault  # noqa: E402
+
+COMMAND_MODULES += (vault,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
