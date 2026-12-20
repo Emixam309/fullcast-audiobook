@@ -58,6 +58,7 @@ def test_step_counts_come_from_project_toml_with_volume_exceptions(tmp_path):
     config.write_text(text, encoding="utf-8")
     from fullcast.project import Project
 
+    (project.text_dir / "vol01").mkdir(parents=True, exist_ok=True)
     project = Project.load(project.root)
     plan = plan_of(project, narr("0001", 0, "Calm words."), quote("0002", 1, '"Hello."'))
     assert steps(plan) == [20, 12]

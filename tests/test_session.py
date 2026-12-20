@@ -1131,3 +1131,34 @@ def test_a_stage_set_by_the_caller_leads_the_step_in_the_status(harness, project
         for _ in session.synthesize(takes(2)):
             seen.append(read_status(project).step)
     assert seen and all(step == "produce.generate:synthesize" for step in seen)
+
+
+def test_normal_shutdown_waits_for_worker_bound():
+    from fullcast.worker.main import STOP_BOUND
+
+    assert Timings().shutdown_timeout >= STOP_BOUND
+
+
+@pytest.mark.parametrize("command", ["stop", "pause"])
+def test_cancel_while_loading(harness, project, command):
+    def control():
+        while not (harness.state / "requests.jsonl").exists():
+            time.sleep(0.02)
+        write_control(project, command)
+        if command == "pause":
+            while not harness.lock_is_free():
+                time.sleep(0.02)
+            write_control(project, "run")
+
+    thread = threading.Thread(target=control, daemon=True)
+    thread.start()
+    with harness.session("load-seconds=2") as session:
+        if command == "stop":
+            with pytest.raises(StopRequested):
+                list(session.synthesize(takes(1)))
+        else:
+            assert len(list(session.synthesize(takes(1)))) == 1
+    thread.join(5)
+    assert len(harness.launches()) == (2 if command == "pause" else 1)
+    assert "loading interrupted" in session.log_path.read_text(encoding="utf8")
+    assert harness.lock_is_free()

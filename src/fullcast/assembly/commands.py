@@ -10,10 +10,13 @@ assembled at once (``assembly.parallel``).
 from __future__ import annotations
 
 import argparse
+import shlex
+import subprocess
+import sys
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.assembly.chapter import ChapterAudio
+from fullcast.assembly.chapter import AssemblyError, ChapterAudio
 from fullcast.assembly.parallel import assemble_chapters
 from fullcast.assembly.relisten import KINDS
 from fullcast.engine.commands import plan_volume
@@ -46,9 +49,25 @@ def summary_line(audio: ChapterAudio, project: Project) -> str:
 def _run(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
     plans = plan_volume(project, args.volume, chapter_names(project, args.volume, args.chapters))
-    for audio in assemble_chapters(plans, project.root, project=project,
-                                   relisten=not args.no_relisten):  # fmt: skip
-        print(summary_line(audio, project), flush=True)
+    try:
+        for audio in assemble_chapters(
+            plans, project.root, project=project, relisten=not args.no_relisten
+        ):
+            print(summary_line(audio, project), flush=True)
+    except AssemblyError as error:
+        parts = [
+            "fullcast",
+            "assemble",
+            args.volume,
+            *args.chapters,
+            "--project",
+            str(project.root),
+        ]
+        parts += ["--no-relisten"] if args.no_relisten else []
+        # quoted for the shell of this system, as produce's resume line
+        again = subprocess.list2cmdline(parts) if sys.platform == "win32" else shlex.join(parts)
+        print(f"error: {error.render()}; retry with: {again}", file=sys.stderr)
+        return 1
     return 0
 
 

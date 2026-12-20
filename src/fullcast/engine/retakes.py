@@ -47,6 +47,8 @@ class Retakes:
     def __init__(self, path: Path | None, numbers: dict[str, int] | None = None) -> None:
         self.path = path
         self.numbers = dict(numbers or {})
+        self.tried: dict[str, int] = {}
+        self.pending: dict[str, tuple[int, str]] = {}
 
     @classmethod
     def path_for(cls, project: Any, volume: str) -> Path:
@@ -97,15 +99,21 @@ class Retakes:
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
             numbers = {str(k): int(v) for k, v in data["retakes"].items()}
+            result = cls(path, numbers)
+            result.tried = {k: int(v) for k, v in data.get("tried", {}).items()}
+            result.pending = {
+                k: (int(n), str(key)) for k, (n, key) in data.get("pending", {}).items()
+            }
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             raise FullcastError("{path}: not a retakes file", path=path) from None
-        return cls(path, numbers)
+        return result
 
     def number(self, line: str) -> int:
         return self.numbers.get(line, 0)
 
     def bump(self, line: str) -> int:
-        self.numbers[line] = self.number(line) + 1
+        self.pending.pop(line, None)
+        self.numbers[line] = max(self.number(line), self.tried.pop(line, 0)) + 1
         return self.numbers[line]
 
     def unused(self, plans: Iterable[Plan]) -> int:
@@ -116,7 +124,12 @@ class Retakes:
     def save(self) -> None:
         if self.path is None:
             return
-        body = json.dumps({"format": 1, "retakes": self.numbers}, sort_keys=True, indent=1)
+        data: dict[str, Any] = {"format": 1, "retakes": self.numbers}
+        if self.tried:
+            data["tried"] = self.tried
+        if self.pending:
+            data["pending"] = self.pending
+        body = json.dumps(data, sort_keys=True, indent=1)
         atomic_write_text(self.path, body + "\n")
 
 
@@ -142,7 +155,7 @@ def unused_note(volume: str, count: int) -> str:
 
 
 def request_retake(
-    project: Any, volume: str, chapter: str, segment_id: str
+    project: Any, volume: str, chapter: str, segment_id: str, *, validate_only: bool = False
 ) -> dict[str, list[Take]]:
     """Ask for a new take of every take of ``chapter`` that reads segment ``segment_id``
     (all pieces of its merged take, all its sentence chunks). Returns, for every chapter of
@@ -159,6 +172,8 @@ def request_retake(
     concerned = [t for t in plan if segment_id in t.segment_ids]
     if not concerned:
         raise _unknown(project, volume, chapter, segment_id)
+    if validate_only:
+        return {}
     lines = list(dict.fromkeys(t.line_key for t in concerned))
     with Retakes.locked(project, volume):  # read, change and write as one step
         retakes = Retakes.load(project, volume)

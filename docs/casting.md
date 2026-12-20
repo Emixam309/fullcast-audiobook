@@ -138,7 +138,8 @@ of a voice must also approve that voice, and every voice borrowing it, with
 `"approved": true` in the block; otherwise they are unapproved in that volume (an `approval`
 need when the voice requires one). A block that changes only `fallbacks` keeps the shared
 approvals. Volumes are matched by
-number: `vol5` and `vol05` name one volume, and two blocks for one volume are refused. Exceptions apply to that volume only; there are no copies of
+number: `vol5` and `vol05` name one volume, and two blocks for one volume are refused (as are
+`[engine.volumes]` blocks of `project.toml`, matched by number too). Exceptions apply to that volume only; there are no copies of
 the cast per volume. A reference may be changed in place, under the same file name: takes
 are keyed by the content of the reference and its transcript, so lines made with the old
 one are made again. The change cancels the voice's approval only when `fullcast cast
@@ -308,7 +309,8 @@ the tool, the last word heard in the cut file the one chosen. Then:
   punctuation (its case then means something); otherwise it is a warning.
 
 The reference is written as `voices/<voice>/<key>.wav`, or `voices/<voice>/volNN/<key>.wav`
-for a `--volume` one (`--file`, relative to the project, to choose): a reference for a
+for a `--volume` one (the voice and the key in the path are made plain: lower-case ASCII
+letters without accents, dashes for spaces, so `Old Marta` gives `voices/old-marta/`) (`--file`, relative to the project, to choose): a reference for a
 volume never replaces a file another part plays. A file that is already the reference of
 another voice, key or volume is refused (two voice names may give one file name). Every
 approval of every part that plays the file written is withdrawn, recorded or written by
@@ -483,4 +485,7 @@ A volume's block that changes the voice's recordings needs its own approval (sec
 says which references were not heard in their current content (no audition made, or the
 reference changed since). `--audition V` reads an anonymous name (`voice-03`) from the
 audition of volume `V`, so a voice past `read_up_to` can be approved without its name being
-shown.
+shown, and approves what that audition let you hear: in the block of `V` when that block
+changes the recordings of the voice (or holds its approval), otherwise in the shared part,
+the same place as the command of the audition's listing. `--volume` still chooses the
+place when given.

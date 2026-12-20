@@ -815,12 +815,12 @@ def test_status_says_a_killed_run_no_longer_runs(work, holder):
     assert "the run that wrote it is no longer running" in format_status(dead)
 
 
-def test_status_of_another_command_is_not_judged(work):
+def test_status_of_another_live_command(work):
     from fullcast.events import EventLog, Status, collect_status, format_status
 
     EventLog(work).write_status(Status(state="running", step="synthesize", volume="vol01"))
     data = collect_status(work)
-    assert data["status"]["running"] is None
+    assert data["status"]["running"] is True
     assert "no longer running" not in format_status(data)
 
 
@@ -990,3 +990,221 @@ def test_a_partial_run_assembles_a_chapter_whose_take_changed(work, engine):
     run(work, engine, lines, chapters=("1",))
     assert "assemble: vol01/01: unchanged" not in lines
     assert any(line.startswith("assemble: vol01/01: ") for line in lines)
+
+
+def test_wave_fresh_places(work, engine):
+    engine.set(heard={wrong_line(work).text: HEARD})
+    run(work, engine)
+    audit = json.loads((work.root / "build/audit/vol01.json").read_text("utf8"))
+    assert "in_chapter" in audit["retakes"][0]["findings"][0]
+    assert ran(run(work, engine)) == []
+
+
+def test_wave_stale_places(work, engine):
+    from fullcast.assembly.chapter import AssemblyError, relisten_chapter
+    from fullcast.engine.retakes import request_retake
+    from fullcast.quality.audit_command import audit_volume, details
+
+    engine.set(heard={wrong_line(work).text: HEARD})
+    run(work, engine)
+    plan = plan_volume(work, "vol01")[0]
+    other = next(t for t in plan if t.key != wrong_line(work).key)
+    request_retake(work, "vol01", "01", other.segment_ids[0])
+    data = details(work, audit_volume(work, "vol01"))
+    assert "01" in data["chapters_without_places"]
+    with pytest.raises(AssemblyError):
+        relisten_chapter(plan_volume(work, "vol01")[0], work.root, project=work)
+
+
+def test_wave_relisten_refuses_stale(work, engine):
+    from fullcast.assembly.chapter import AssemblyError, relisten_chapter
+
+    run(work, engine)
+    line = wrong_line(work)
+    run(work, engine, retakes=("01/" + line.segment_ids[0],), until="generate")
+    with pytest.raises(AssemblyError):
+        relisten_chapter(plan_volume(work, "vol01")[0], work.root, project=work)
+
+
+def test_wave_failed_copy(work, engine, tmp_path, monkeypatch, capsys):
+    (tmp_path / "library").write_bytes(b"occupied")
+    monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
+    assert cli.main(["produce", "vol01", "--project", str(work.root)]) == 1
+    err = capsys.readouterr().err
+    assert "cannot write" in err and "fullcast produce" in err and "Traceback" not in err
+    assert m4b.book_path(work, "vol01").is_file()
+
+
+def test_wave_locked_book(tmp_path):
+    part, final = tmp_path / "part", tmp_path / "final"
+    part.write_bytes(b"done")
+    final.write_bytes(b"old")
+    (tmp_path / "archive").write_bytes(b"blocked")
+    with pytest.raises(m4b.AssemblyError, match="cannot write"):
+        m4b.install(part, final)
+    assert part.read_bytes() == b"done"
+
+
+def test_wave_retake_batch_validated(work, engine):
+    from fullcast.spoilers import FullcastError
+
+    line = wrong_line(work)
+    with pytest.raises(FullcastError):
+        run(work, engine, retakes=("01/" + line.segment_ids[0], "01/9999"))
+    assert Retakes.load(work, "vol01").number(line.line_key) == 0
+
+
+def test_wave_resume_status(work):
+    ctx = produce._Run(
+        work,
+        "vol01",
+        produce.Options(),
+        open_session=None,
+        out=print,
+        clock=lambda: 1,
+        sleep=lambda _: write_control(work, "run"),
+        progress=produce.Progress(step="assemble"),
+    )
+    write_control(work, "pause")
+    ctx.checkpoint()
+    assert read_status(work).state == "running"
+
+
+def test_wave_worse_retake(work, engine):
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine, until="audit")
+    engine.set(heard={line.text: HEARD}, scores={line.text: 0.3})
+    lines = []
+    run(work, engine, lines)
+    assert wrong_line(work).key == line.key
+    assert "better" in " ".join(lines)
+    assert ran(run(work, engine)) == []
+    assert Retakes.load(work, "vol01").bump(line.line_key) == 2
+
+
+def test_wave_resume_quotes():
+    from argparse import Namespace
+
+    args = Namespace(project="My Books", volume="vol01", chapters=None, voices=None, until=None)
+    assert produce.resume_command(args).endswith(('"My Books"', "'My Books'"))
+
+
+def test_wave_bad_state(work):
+    from fullcast.produce_state import STATE_FORMAT, State
+
+    state = State.load(work.root, "vol01")
+    state.path.parent.mkdir(parents=True, exist_ok=True)
+    state.path.write_text(
+        json.dumps(dict(format=STATE_FORMAT, steps=[], chapters=[], auto_retaken=5))
+    )
+    assert State.load(work.root, "vol01").fingerprint("plan") is None
+
+
+def test_wave_unknown_chapter_early(work, engine):
+    from fullcast.engine.generate import GenerateError
+
+    with pytest.raises(GenerateError, match="chapter number"):
+        run(work, engine, chapters=("bad",))
+    assert not kinds(work)
+
+
+def test_wave_partial_status(work, engine):
+    run(work, engine, until="plan")
+    assert read_status(work).done == 2
+
+
+@pytest.mark.parametrize("step", ["synthesize", "assemble", "audition"])
+def test_wave_dead_command(work, engine, step):
+    import subprocess
+    import sys
+
+    from fullcast.events import EventLog, Status, collect_status
+
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
+        child.wait()
+    EventLog(work).write_status(Status("running", step, "vol01"))
+    data = json.loads(work.status_path.read_text("utf8"))
+    data["pid"] = child.pid
+    work.status_path.write_text(json.dumps(data))
+    assert collect_status(work)["status"]["running"] is False
+    write_control(work, "stop")
+    run(work, engine, until="plan")
+
+
+def test_wave_locked_chapter(work, engine, monkeypatch):
+    from fullcast.assembly import chapter
+
+    run(work, engine, until="generate")
+    replace = chapter.os.replace
+
+    def busy(src, dest):
+        if str(dest).endswith("01.wav"):
+            raise PermissionError("busy")
+        return replace(src, dest)
+
+    monkeypatch.setattr(chapter.os, "replace", busy)
+    with pytest.raises(chapter.AssemblyError, match="cannot write"):
+        chapter.assemble_chapter(plan_volume(work, "vol01")[0], work.root, project=work)
+
+
+def test_wave_sound_codes_documented():
+    from pathlib import Path
+
+    from fullcast.quality.verdict import REASONS
+
+    page = (Path(__file__).parents[1] / "docs/checks.md").read_text("utf8")
+    for code in (
+        "cut_end goes_dull noise_onset pitch_high pitch_peak too_long "
+        "voice_drift empty_audio silent_audio nonfinite_audio voice_drift_short "
+        "voice_drift_window slow_pace hiss"
+    ).split():
+        cap = REASONS[code].cap
+        assert f"|`{code}`|{cap if cap is not None else 'note'}|" in page.replace(" ", "")
+
+
+def test_regression_excluded_chapter(work, engine):
+    run(work, engine)
+    path = work.text_dir / "vol01/chapters.toml"
+    path.write_text(
+        '[[section]]\nnumber="01"\nfile="01.txt"\nkept=true\n'
+        '[[section]]\nnumber="02"\nfile="02.txt"\nkept=false\n'
+    )
+    run(work, engine)
+    assert len(book(work)["chapters"]) == 1
+    assert (work.root / "build/chapters/vol01/02.wav").is_file()
+    assert [p.chapter for p in plan_volume(work, "vol01")] == ["01"]
+
+
+def test_a_kept_chapter_not_annotated_yet_is_not_planned(work):
+    # chapters.toml keeps 01 and 02, only 01 is annotated: generation reads 01 (check says
+    # 02 is not annotated); a chapter left out of the kept ones is never planned
+    (work.annotations_dir / "vol01" / "02.json").unlink(missing_ok=True)
+    (work.text_dir / "vol01").mkdir(parents=True, exist_ok=True)
+    (work.text_dir / "vol01" / "chapters.toml").write_text(
+        '[[section]]\nnumber="01"\nfile="01.txt"\nkept=true\n'
+        '[[section]]\nnumber="02"\nfile="02.txt"\nkept=true\n'
+    )
+    assert [p.chapter for p in plan_volume(work, "vol01")] == ["01"]
+
+
+def test_assemble_says_in_one_line_what_it_could_not_write_and_how_to_run_again(
+    work, engine, monkeypatch, capsys
+):
+    from fullcast.assembly import chapter
+    from fullcast.assembly import commands as assemble_command
+
+    run(work, engine, until="generate")
+    target = work.root / "build" / "chapters" / "vol01" / "01.wav"
+
+    def busy(*args, **kwargs):
+        raise chapter.write_error(target, PermissionError(13, "in use"))
+        yield
+
+    monkeypatch.setattr(assemble_command, "assemble_chapters", busy)
+    code = cli.main(["assemble", "vol01", "--project", str(work.root)])
+    err = capsys.readouterr().err
+    assert code == 1 and "Traceback" not in err and "internal error" not in err
+    assert len(err.strip().splitlines()) == 1
+    assert "cannot write" in err and "access denied or file in use" in err
+    assert "retry with: fullcast assemble vol01 --project " in err

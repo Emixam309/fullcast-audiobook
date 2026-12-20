@@ -83,4 +83,4 @@ def format_takes(summary: Mapping[str, Any]) -> str:
     if summary.get("not_transcribed"):
         line += (f"; {summary['not_transcribed']} refused tries never transcribed (refused on "
                  "their sound or voice, their word codes not counted)")  # fmt: skip
-    return line
+    return line + " (all runs, including auditions)"

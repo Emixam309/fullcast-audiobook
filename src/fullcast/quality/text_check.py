@@ -198,7 +198,7 @@ def _score_one(
     # The first word (3 letters or more) must be heard among the first three, with its first
     # two letters.
     first = expected[0] if expected else ""
-    if len(first) >= 3:
+    if judge_start and len(first) >= 3:
         similar = [difflib.SequenceMatcher(None, first, x).ratio() for x in heard[:3]]
         if not any(
             x == first or (x[:2] == first[:2] and s >= 0.75)

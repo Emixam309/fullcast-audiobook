@@ -65,7 +65,7 @@ models answer one call at a time, and a test keeps it so.
 
 | Change | Before | After (measured) |
 |---|---|---|
-| The check models load as soon as the synthesis engine is up | first verdict 19-24 s after the first group started | 15.1 s |
+| The check models load as soon as the synthesis engine is up | first verdict 19-24 s after the first group started | 15.8 s (section 5) |
 | Only the references of the planned takes are encoded (another when a request needs it) | 309 references, first take at 142.8 s | 11 references, first take at 66.0 s |
 | Each take's gain is measured by the worker when it stores it and kept in its record; chapters assembled several at once | assemble 23.3 s and 26.5 s | 6.3 s and 8.8 s |
 | The session that generated stays open through the audit into the retake pass | 59.1 s for 3 lines | 27.9 s for 1 line (the synthesis engine still restarts, about 25 s, when the retake's step count differs from the last group's) |
@@ -209,7 +209,9 @@ was measured on a whole volume.
 
 ## 12. Reading a run
 
-The worker log (`build/logs/` or `build/private/logs/`) holds numbers only:
+The worker log (`build/logs/` or `build/private/logs/`) holds mostly numbers, and the
+tracebacks of the errors it met (which may name files or quote a line's words: past
+`read_up_to` it lives under `build/private/`). The lines to read:
 
 - one `try timing` line per try: `steps`, `try`, `audio_s`, `engine_s` (in the engine),
   `queued_s` (waiting for a judging thread), `judge_s` (the verdict), `transcribe_s` and

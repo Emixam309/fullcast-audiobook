@@ -463,3 +463,89 @@ def test_the_approve_command_of_an_approval_held_by_a_block_names_it(tmp_path):
     result = run_audition(project, "vol01", ["Brann"], session=engine.session)
     listing = (result.folder / "listen.txt").read_text(encoding="utf-8")
     assert "fullcast cast approve Brann --volume vol01" in listing
+
+
+def test_regression_reference_case(work):
+    path = work.root / "cast.json"
+    path.write_text(
+        path.read_text("utf8").replace("voices/brann/calm.wav", "voices/Brann/calm.wav"), "utf8"
+    )
+    assert any(n.kind == "ref_file" for n in plan_audition(work, "vol01", every=True).missing)
+
+
+# -- the approval takes the place the audition computed (final review D/I-1) -------------------
+
+
+def _hidden_vol02(tmp_path, blocks, rename=None):
+    """vol02 past read_up_to, with these blocks of cast.json for it (``rename``: Brann's
+    lines given to another voice), auditioned."""
+    project = english_work(tmp_path, read_up_to="vol01", voices=UNAPPROVED)
+    data = json.loads((project.root / "cast.json").read_text("utf-8"))
+    data["volumes"] = {"vol02": blocks}
+    (project.root / "cast.json").write_text(json.dumps(data), "utf-8")
+    (project.root / "voices/ilse/calm-b.wav").write_bytes(b"RIFF block calm")
+    (project.root / "voices/ilse/calm-b.txt").write_text("Block words.", "utf-8")
+    chapter(project, volume="vol02")
+    if rename:  # Brann is read by another voice from vol02 on
+        people = json.loads((project.root / "characters.json").read_text("utf-8"))
+        people["characters"][1]["voices"] = [
+            {"voice": "Brann", "to": "vol01"},
+            {"voice": rename, "from": "vol02"},
+        ]
+        (project.root / "characters.json").write_text(json.dumps(people), "utf-8")
+    result = run_audition(project, "vol02", session=Engine(project, tmp_path).session)
+    labels = {v: k for k, v in result.labels.items()}
+    return project, labels, result
+
+
+def _cast(project):
+    return json.loads((project.root / "cast.json").read_text("utf-8"))
+
+
+def _approve_by_label(project, label, capsys):
+    argv = ["cast", "approve", label, "--audition", "vol02", "--project", str(project.root)]
+    code = cli.main(argv)
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    return out.out
+
+
+def test_an_anonymous_approval_of_a_shared_voice_goes_to_the_shared_part(tmp_path, capsys):
+    project, labels, _ = _hidden_vol02(tmp_path, {})
+    out = _approve_by_label(project, labels["Brann"], capsys)
+    data = _cast(project)
+    assert data["voices"]["Brann"]["approved"] is True
+    assert "Brann" not in json.dumps(data.get("volumes", {})) and "Brann" not in out
+    assert "in the shared part" in out
+
+
+def test_an_anonymous_approval_of_an_overridden_voice_goes_to_the_block_heard(tmp_path, capsys):
+    # vol02 plays another calm recording for Ilse: the audition let that one be heard, so
+    # the approval is the block's, never the shared part's (whose recording was not heard)
+    project, labels, _ = _hidden_vol02(
+        tmp_path, {"Ilse": {"refs": {"calm": "voices/ilse/calm-b.wav"}}}
+    )
+    out = _approve_by_label(project, labels["Ilse"], capsys)
+    data = _cast(project)
+    assert data["volumes"]["vol02"]["Ilse"]["approved"] is True
+    assert data["voices"]["Ilse"].get("approved") is False
+    assert "in the block of vol02" in out and "Ilse" not in out
+
+
+def test_an_anonymous_approval_of_a_voice_of_the_block_only_goes_to_the_block(tmp_path, capsys):
+    blocks = {"Wren": {"refs": {"calm": "voices/ilse/calm-b.wav"}}}
+    project, labels, _ = _hidden_vol02(tmp_path, blocks, rename="Wren")
+    out = _approve_by_label(project, labels["Wren"], capsys)
+    assert _cast(project)["volumes"]["vol02"]["Wren"]["approved"] is True
+    assert "Wren" not in out
+
+
+def test_the_listing_and_the_anonymous_command_approve_the_same_place(tmp_path):
+    project, _, result = _hidden_vol02(
+        tmp_path, {"Ilse": {"refs": {"calm": "voices/ilse/calm-b.wav"}}}
+    )
+    listing = json.loads((project.root / "build/private/audition-vol02.json").read_text("utf-8"))
+    commands = [line.strip() for line in listing["listing"] if "cast approve" in line]
+    assert "fullcast cast approve Ilse --volume vol02" in commands
+    assert "fullcast cast approve Brann" in commands
+    assert "fullcast cast approve voice-NN --audition vol02" in "\n".join(report(project, result))

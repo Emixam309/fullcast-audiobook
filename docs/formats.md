@@ -69,7 +69,11 @@ characters = 18234
 ```
 
 Every section of the book is listed in reading order. `kept = false` sections are neither
-annotated nor read. Reasons: `chapter` (a chapter in the table of contents), `skipped_title`
+annotated nor read: every step (`check`, `plan`, `generate`, `audit`, `assemble`,
+`relisten`, `m4b`, `produce`) reads the kept sections only. A chapter annotated and then set
+to `kept = false` is left out of the next plan and the next m4b; `fullcast check` warns
+about it (`not_kept`). Its takes and its assembled chapter stay in `build/`, unused, until
+you remove them. Reasons: `chapter` (a chapter in the table of contents), `skipped_title`
 (front or back matter, from its title), `no_text`, `not_in_toc` (before the first entry of
 the table of contents: cover, title page), `toc_page`, `not_linear` (outside the reading
 order). Every entry of the table of contents is listed: as the section it starts, or with the reason
@@ -79,7 +83,9 @@ it starts none: `same_place_as` (the next entry starts at the same place and hol
 the same list as a table, every time (`section | kept | reason | title`; past `read_up_to`
 without the titles). Edit `kept` freely. `fullcast import` never overwrites this file or a chapter text
 that differs from what it would write, unless you pass `--force`; an identical re-import
-writes nothing.
+writes nothing. With `--force`, the chapter texts of the earlier import that the new one
+does not write are moved to `build/previous-import/<vol>/` (never deleted; the command says
+how many and where).
 
 ## 3. The draft (`build/annotate/<vol>/CC_draft.tsv`)
 
@@ -88,7 +94,7 @@ writes nothing.
 ```
 # fullcast draft vol03/07, language en, 9 segments
 # Copy the next line, as is, at the top of the decisions file.
-draft	3a11c9022653
+draft	e4946fc7090e
 # id	kind	text  (kinds: narr, tag = dialogue tag, quote, silent = nothing to say, break = scene break)
 0001	narr	Chapter One: Frost
 
@@ -126,8 +132,8 @@ operations (section 4.4).
 
 Ids are four digits (more for very long chapters). A segment's id never changes meaning:
 corrections, retakes and reports refer to it. The `draft` line identifies the cutting: if the
-chapter text or the cutting rules change, the digest changes and decisions written for the
-old draft are refused.
+chapter text, the cutting rules or the project's language change, the digest changes and
+decisions written for the old draft are refused.
 
 Segments are exact slices of the text: joined, they give the chapter back, to the character.
 Spaces at a cut belong to the segment before it. The listing shows each text without the
@@ -150,7 +156,9 @@ id  voice  family  nuance  intensity  flag  flag ...
 - `family`: one of `calm`, `joy`, `tenderness`, `sadness`, `worry`, `fear`, `anger`,
   `surprise`, `solemn`, `tension`.
 - `nuance`: short free text (`dry teasing`, `forced cheer`). May be empty.
-- `intensity`: `1` (light), `2`, `3` (strong). Empty means `1`.
+- `intensity`: `1` (light), `2`, `3` (strong). Empty means `1`. It is recorded for the
+  review only: no step of generation reads it, and a `3` is not read stronger than a `1`
+  (the family, the nuance and the register flags are what change the reading).
 - flags: zero or more, one per field (section 4.3).
 
 Trailing empty fields may be left out: `0005	Ilse` is a complete line. A field in the middle
@@ -218,13 +226,21 @@ Lines may come in any order; they apply in the order of the segments. One line p
 | `ref=<name>` | a voice reference to use (from the cast) | the same, for the whole run |
 | `pov=<name>` | rarely useful | the run is a passage told by this character; give that character as the voice |
 | `scene` | a new scene starts here | same (automatic after `***` and at the chapter start) |
-| `pause=<seconds>` | extra silence before this segment (0 to 10) | same, this segment only |
+| `pause=<seconds>` | extra silence before this segment (more than 0, at most 10) | same, this segment only |
 | `ignore` | do not read this segment (a translator's note left in the book, a sound that adds nothing) | same, this segment only |
 | `uncertain` | you are not sure of this decision | same, this segment only |
-| `pronounce=<written>><spoken>` | say a word differently in this segment only (`pronounce=blah>uh`) | same, this segment only |
+| `pronounce=<written>><spoken>` | say a word differently in this segment only (`pronounce=blah>uh`); `<written>` as in the book (it wins over the lexicon and the language rules), or as the text is said | same, this segment only |
 
 Register flags, `ref` and `pov` describe a run: on a flags-only line they are refused (give a
 full narration line instead). All other flags concern their own segment only.
+
+`pronounce=` is looked for first in the segment's words as the book writes them: a form the
+lexicon or the language rules would change (a French `Hum` said "Euh", `M.` said
+"Monsieur", a name of `lexicon.tsv`) is replaced there, and nothing else touches what you
+wrote. A form not in the book's words is looked for in the text as it is said, after the
+lexicon and the rules (what you heard while listening: `pronounce=Euh>Hem`). A whole word is
+replaced as a word, any other form wherever it appears. `fullcast check` warns about a
+`pronounce=` found neither way (`pronounce`): it would change nothing.
 
 ### 4.4 Operations: fixing the cutting
 
@@ -273,7 +289,7 @@ run it again.
 For the draft of section 3:
 
 ```
-draft	3a11c9022653
+draft	e4946fc7090e
 split	0006	Typical	he muttered	and hung
 tag	0006b	quote
 tag	0006c	tag
@@ -469,14 +485,17 @@ Words said wrong across a volume, from the transcripts stored with the takes (no
 transcription). The screen shows counts. The details go to `build/audit/<vol>.json`, or to
 `build/private/` past `read_up_to`: each line to retake with its findings, the warnings,
 counts per word and per voice, and the place of each finding in the assembled chapter when the
-chapter is assembled (`in_chapter`, seconds). A finding has a `kind` (`replaced`, `swallowed`,
+chapter is assembled from the current takes (`in_chapter`, seconds). `produce` writes this
+file again once the chapters are assembled, so its places are those of the chapters it
+leaves. A finding has a `kind` (`replaced`, `swallowed`,
 `doubtful`, `extra_start`: words heard before the first word expected), the `expected` and `heard` words, Whisper's `probability` and a `weight`; a take
 whose findings weigh 2 or more is a line to retake. Each finding is listed once; a take heard
 at several places (the same line in two chapters) is audited once and lists them all in
 `places`, and its retake serves all of them. `by_word`, `by_kind` and `by_voice` count the
 findings that weigh. `chapters_without_places` lists the chapters whose audio and timeline do
-not match (an interrupted assembly): their findings have no `in_chapter`, and the screen says
-to assemble them again. Not findings:
+not match (an interrupted assembly), or whose timeline holds other takes than the plan (a
+retake since the assembly): their findings have no `in_chapter`, and the screen says to
+assemble them again. Not findings:
 respelled words (`lexicon.tsv`) heard as any of their forms, accents aside; number words heard
 as digits (the other words of the span still judged), homophones, and interjections heard in
 front of a line, when the language gives them (French does);

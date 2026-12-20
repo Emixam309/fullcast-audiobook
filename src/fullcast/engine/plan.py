@@ -35,6 +35,7 @@ from fullcast.engine.runs import Run, merge_runs
 from fullcast.engine.settings import PlanSettings
 from fullcast.engine.speech import (
     chunks,
+    prepare_again,
     said_at_cut,
     speak,
     without_opening_parenthesis,
@@ -147,6 +148,19 @@ def plan_chapter(annotation: Annotation, context: PlanContext, *, merge: bool = 
 def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dict[str, Any]]:
     """The takes of one merged run, without pause and key yet."""
     language, lexicon, segment = context.language, context.lexicon, run.segment
+    pieces = chunks(segment.text, language)
+    readings = [
+        speak(
+            piece,
+            lexicon,
+            language,
+            segment.pronounce,
+            following=pieces[i + 1] if i + 1 < len(pieces) else "",
+        )
+        for i, piece in enumerate(pieces)
+    ]
+    if not any(readings):
+        return []
     resolution = resolve(segment, context.cast)
     steps = steps_for(segment, resolution.key, context.settings, language, segment.text)
     carrier = ""
@@ -163,7 +177,6 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
         "is_shout": default_register(segment) == "shout",
     }
     out = []
-    pieces = chunks(segment.text, language)
     for number, original_piece in enumerate(pieces):
         tag_text = said_carrier = ""
         original = original_piece
@@ -174,9 +187,10 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
             # carrier and tag are each made ready once (lexicon, rules; the tag's own
             # pronounce= on the tag only), then joined: the cut finds exactly those words
             comma = carriers.joins_with_comma(piece)
-            tag_text = speak(piece, lexicon, language, segment.pronounce)
-            # the carrier's words already went through the lexicon with their line
-            said_carrier = language.prepare(carrier)
+            tag_text = readings[number]
+            # the carrier's words already went through the lexicon with their line (a
+            # respelling's hyphen is no stutter the second time either)
+            said_carrier = prepare_again(carrier, language)
             original = carriers.with_carrier(carrier, original_piece, language, comma)
             if not tag_text or not said_carrier:
                 continue
@@ -184,7 +198,7 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
                 said_carrier = without_opening_parenthesis(said_carrier, language)
             text = carriers.with_carrier(said_carrier, tag_text, language, comma)
         else:
-            text = speak(piece, lexicon, language, segment.pronounce)
+            text = readings[number]
             if not text:
                 continue
         if resolution.timbre_only:

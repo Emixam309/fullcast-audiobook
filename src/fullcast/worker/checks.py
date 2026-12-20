@@ -30,11 +30,18 @@ def read_sound(path: Path) -> Any:
     return Sound(np.ascontiguousarray(samples.mean(axis=1), dtype=np.float32), int(rate))
 
 
-def shared_models(worker: Any, factory: Callable[[], Any] = LocalModels) -> ModelEngine:
+def shared_models(
+    worker: Any, factory: Callable[[], Any] = LocalModels, *, over: Any = None
+) -> ModelEngine:
     """The worker's model engine, started on first use and stopped by ``release``; a stop
     asked while it starts makes its start give up."""
 
     def start() -> ModelEngine:
+        # Under the worker start lock, including after a wait behind another start.
+        if over is not None and over.is_set():
+            from fullcast.worker.models import ModelError
+
+            raise ModelError("the judging request has ended")
         cancel = getattr(worker, "start_cancel", None)
         return ModelEngine(factory, cancel=cancel(ENGINE_NAME) if cancel is not None else None)
 

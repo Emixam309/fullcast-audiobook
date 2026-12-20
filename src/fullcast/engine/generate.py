@@ -36,7 +36,7 @@ from fullcast.events import EventLog
 from fullcast.languages import get_language
 from fullcast.project import Project
 from fullcast.quality.report import not_transcribed, record_take
-from fullcast.quality.verdict import SafetyStop, Verdict
+from fullcast.quality.verdict import SafetyStop
 from fullcast.spoilers import FullcastError
 from fullcast.worker import protocol
 
@@ -115,9 +115,11 @@ def chapter_names(project: Project, volume: str, asked: Iterable[str]) -> list[s
     for value in asked:
         found = [c for c in known if c == value or (value.isdigit() and int(c) == int(value))]
         if not found:
+            if not value.isdigit():
+                raise GenerateError("--chapters expects a chapter number")
             raise GenerateError(
                 "{where}: no annotated chapter {chapter}", where=Path(volume), volume=volume,
-                chapter=int(value) if value.isdigit() else -1, project=project,
+                chapter=int(value), project=project,
             )  # fmt: skip
         out += [c for c in found if c not in out]
     return out
@@ -269,9 +271,6 @@ def make_takes(
                     summary.errors[result.error_code or "failed"] += 1
                     events.emit("take_failed", volume=volume, code=spoilers.Label(
                         result.error_code or "failed"), details=result.error)  # fmt: skip
-                    # a line with no take counts as failed for the safety stop
-                    if safety.add_line(Verdict(0.0), words, take.voice, bool(take.carrier)):
-                        raise safety.error(volume, project)
                     continue
                 if result.data.already_made:
                     summary.already_made += 1

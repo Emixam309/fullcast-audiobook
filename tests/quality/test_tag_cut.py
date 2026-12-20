@@ -284,3 +284,11 @@ def test_a_cut_in_the_pause_before_a_fast_attack_is_not_taken_for_a_cut_into_spe
 def test_the_cut_lands_30_ms_before_the_attack(rate):
     cut = cut_tag(sharp_attack_take(0.0, rate), heard(*SHARP_WORDS), Tag(), EN)
     assert abs(cut.start - (1.3 - 0.03)) < 0.004, cut.start
+
+
+def test_wave_respelled_edges():
+    tag = Tag(tag_text="Zed answered Yuv.")
+    tag.original = '"open," Anna answered Nix.'
+    words = heard(("Anna", 0, 0.2), ("answered", 0.2, 0.4), ("Nix", 0.4, 0.6))
+    assert first_word_missing(words, tag, EN) is None
+    assert last_word_missing(words, tag, EN) is None

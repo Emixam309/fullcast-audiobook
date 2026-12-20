@@ -26,7 +26,7 @@ from fullcast.project import ConfigError, Project
 
 # Version of the cutting rules. Change it whenever a change to this module can move a cut:
 # decisions written for one version are refused by another.
-DRAFT_RULES = 2
+DRAFT_RULES = 3
 # Longest dialogue tag, in words (characters for scripts without spaces).
 MAX_TAG_TOKENS = 8
 
@@ -125,7 +125,7 @@ def _speech_tags(text: str, start: int, end: int, language: Language) -> list[tu
 
 def _is_tag_start(piece: str, quote: str, language: Language) -> bool:
     words = piece.lstrip()
-    if not words:
+    if not words or words.startswith(("(", "（")):
         return False
     if words[0] == "," or words[0].islower():
         return True

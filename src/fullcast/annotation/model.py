@@ -118,7 +118,9 @@ class Draft:
     @property
     def digest(self) -> str:
         """Identifies the cutting: same source text and same cutting rules, same ids."""
-        return hashlib.sha256(f"{self.rules}:{self.source_sha256}".encode()).hexdigest()[:12]
+        return hashlib.sha256(
+            f"{self.language}:{self.rules}:{self.source_sha256}".encode()
+        ).hexdigest()[:12]
 
 
 @dataclass(frozen=True)

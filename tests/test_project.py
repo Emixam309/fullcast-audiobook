@@ -70,6 +70,7 @@ def test_volume_settings_apply_overrides_over_common_settings(tmp_path):
         tmp_path,
         '[engine]\nsteps = 12\n[engine.volumes."vol02"]\nsteps = 20\nseeds = [1, 2]\n',
     )
+    (root / "text/vol02").mkdir(parents=True)
     project = Project.load(root)
     assert project.volume_settings("vol01").steps == 12
     assert project.volume_settings("vol01").seeds == (42, 7, 3)
@@ -324,4 +325,33 @@ def test_the_voice_windows_are_embedded_one_by_one_unless_asked(tmp_path):
     shutil.rmtree(tmp_path / "work")
     root = make(tmp_path, '[engine]\nbatch_voice_windows = "yes"\n')
     with pytest.raises(ConfigError, match="batch_voice_windows"):
+        Project.load(root)
+
+
+def test_regression_numbered_settings(tmp_path):
+    root = make(tmp_path, "[engine.volumes.vol2]\nsteps=16\n")
+    (root / "text/vol02").mkdir(parents=True)
+    assert Project.load(root).volume_settings("vol02").steps == 16
+
+
+@pytest.mark.parametrize("extra", ["", "[engine.volumes.vol02]\nsteps=14\n"])
+def test_regression_unknown_or_duplicate(tmp_path, extra):
+    root = make(tmp_path, "[engine.volumes.vol2]\nsteps=16\n" + extra)
+    if extra:
+        (root / "text/vol02").mkdir(parents=True)
+    with pytest.raises(ConfigError):
+        Project.load(root)
+
+
+def test_regression_home_path(tmp_path):
+    with pytest.raises(ConfigError, match="~"):
+        Project.load(make(tmp_path, 'output_dir="~/library"\n'))
+
+
+def test_two_blocks_for_one_volume_are_named_in_the_refusal(tmp_path):
+    root = make(tmp_path, '[engine.volumes.vol2]\nsteps=16\n[engine.volumes."vol02"]\nsteps=14\n')
+    (root / "text/vol02").mkdir(parents=True)
+    with pytest.raises(
+        ConfigError, match=r'"vol02"\]: the same volume as \[engine\.volumes\."vol2"\]'
+    ):
         Project.load(root)

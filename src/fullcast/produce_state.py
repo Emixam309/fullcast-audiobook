@@ -51,7 +51,18 @@ class State:
         path = Path(root) / STATE_DIR / f"{volume}.json"
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("format") != STATE_FORMAT:
+            if (
+                not isinstance(data, dict)
+                or data.get("format") != STATE_FORMAT
+                or any(
+                    not isinstance(data.get(k, {}), dict)
+                    or not all(isinstance(v, dict) for v in data[k].values())
+                    for k in ("steps", "chapters")
+                    if k in data
+                )
+                or not isinstance(data.get("auto_retaken", []), list)
+                or not all(isinstance(x, str) for x in data.get("auto_retaken", []))
+            ):
                 data = {}
         except (OSError, ValueError):
             data = {}

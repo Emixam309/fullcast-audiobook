@@ -264,7 +264,9 @@ of its own. Write nuances in the language `nuances.tsv` uses.
 **Intensity.** `1`: light or ordinary for the family. `2`: clearly marked. `3`: the peak of the
 scene (a scream, sobbing, rage, terror). The family says which emotion, the intensity how strong;
 the flags say how the line is delivered: a `shout` is usually 2 or 3, a `whisper` can carry any
-family.
+family. The intensity is recorded for whoever reviews the annotation; no step of generation
+reads it yet, so it never makes a line sound stronger: the family, the nuance and the flags
+do.
 
 **Narration.** The narrator's emotion is per scene, not per sentence: write a narration line at
 the start of each scene and at each real change of reading tone. The family of the narration is

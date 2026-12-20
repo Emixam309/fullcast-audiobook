@@ -502,6 +502,10 @@ def status_of(project, volume, state, *, updated=None, step="produce.generate"):
     if updated is not None:
         data = json.loads(project.status_path.read_text(encoding="utf-8"))
         data["updated_at"] = updated
+        # written by a command of before lot 1's fix wave: no pid nor host, so its holder
+        # cannot be told
+        data.pop("pid", None)
+        data.pop("host", None)
         project.status_path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -515,6 +519,13 @@ def test_the_view_says_whether_the_volume_is_at_work(server, project, production
     # a command whose holder cannot be told, its status not updated for an hour: not at work
     status_of(project, "vol01", "paused", step="generate", updated="2020-01-01T00:00:00+00:00")
     assert detail(server, "vol01")["at_work"] is False
+    # a command that recorded its pid (lot 1): this process, alive, so at work; and the page
+    # gives neither the pid nor the machine's hashed name
+    EventLog(project).write_status(Status(state="paused", step="generate", volume="vol01"))
+    data = detail(server, "vol01")
+    assert data["at_work"] is True and data["activity"]["running"] is True
+    assert "pid" not in data["activity"] and "host" not in data["activity"]
+    assert not {"pid", "host"} & set(call(server, "/api/overview").json()["status"])
     production("vol01")
     assert wait_for(lambda: detail(server, "vol01")["at_work"] is True)
 

@@ -345,6 +345,21 @@ def _refuse(plan: Plan, project: Any, message: str, **params: Any) -> AssemblyEr
                          where=Path(plan.volume) / plan.chapter, **params)  # fmt: skip
 
 
+def write_error(target: Path, error: OSError) -> AssemblyError:
+    reason = (
+        "access denied or file in use"
+        if isinstance(error, PermissionError)
+        else (
+            "a file blocks the directory"
+            if isinstance(error, FileExistsError)
+            else "storage unavailable or full"
+        )
+    )
+    return AssemblyError(
+        "cannot write {path} (" + reason + ", OS error {code})", path=target, code=error.errno or 0
+    )
+
+
 def assemble_chapter(
     plan: Plan,
     cache_root: Path,
@@ -428,9 +443,11 @@ def assemble_chapter(
         # the audio first: until the timeline follows, read_chapter refuses the pair
         os.replace(writer.part, out)
         os.replace(part, target)
-    except BaseException:
+    except BaseException as error:
         writer.part.unlink(missing_ok=True)
         timeline_path(out).with_name(timeline_path(out).name + ".part").unlink(missing_ok=True)
+        if isinstance(error, OSError):
+            raise write_error(out, error) from None
         raise
     finally:
         if own_gains:
@@ -458,5 +475,7 @@ def relisten_chapter(
     root = Path(cache_root)
     audio = chapter_path(root, plan.volume, plan.chapter)
     timeline = read_chapter(audio, project)
+    if [e.key for e in timeline.takes] != [t.key for t in plan]:
+        raise _refuse(plan, project, "{where}: chapter uses other takes; assemble it again")
     states = read_take_states(plan, root, project)
     return _with_extracts(plan, timeline, audio, states, root), states

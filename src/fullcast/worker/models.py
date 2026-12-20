@@ -57,12 +57,42 @@ STOP_JOIN = 15.0
 KILL_JOIN = 5.0
 
 
-def find_snapshot(cache: Path, repo_id: str, revision: str) -> Path | None:
+# Runtime files at the revisions in pinned_models. A snapshot directory appears
+# as soon as the first blob is linked, even when the download is interrupted.
+_REQUIRED = {
+    "voxcpm2": (
+        "audiovae.pth",
+        "config.json",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    ),
+    "whisper": (
+        "config.json",
+        "model.bin",
+        "preprocessor_config.json",
+        "tokenizer.json",
+        "vocabulary.json",
+    ),
+    "ecapa": (
+        "hyperparams.yaml",
+        "classifier.ckpt",
+        "embedding_model.ckpt",
+        "mean_var_norm_emb.ckpt",
+        "label_encoder.txt",
+    ),
+}
+
+
+def find_snapshot(
+    cache: Path, repo_id: str, revision: str, required: tuple[str, ...] = ()
+) -> Path | None:
     """A cached snapshot of ``repo_id``'s repository name at ``revision``, whatever its owner."""
     name = repo_id.split("/", 1)[-1]
     for folder in sorted(cache.glob(f"models--*--{name}")):
         snapshot = folder / "snapshots" / revision
-        if snapshot.is_dir():
+        if snapshot.is_dir() and all((snapshot / file).is_file() for file in required):
             return snapshot
     return None
 
@@ -76,11 +106,29 @@ def _pins() -> Any:
 
 
 def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
-    """Local folder of pinned model ``name`` (``whisper``, ``ecapa``)."""
+    """Local folder of pinned model ``name`` (``voxcpm2``, ``whisper``, ``ecapa``)."""
     pins = _pins()
     model = pins.MODELS[name]
-    found = find_snapshot(cache, model.repo_id, model.revision)
-    return str(found) if found else pins.resolve(name, cache)
+    required = _REQUIRED[name]
+    found = find_snapshot(cache, model.repo_id, model.revision, required)
+    if found:
+        return str(found)
+    try:
+        folder = Path(pins.resolve(name, cache))
+        if all((folder / file).is_file() for file in required):
+            return str(folder)
+    except Exception:  # noqa: BLE001 - hub errors may include a multi-line response
+        pass
+    # one plain line: a first download was cut (a stop, the network) and could not be finished
+    if find_snapshot(cache, model.repo_id, model.revision) is not None:
+        raise ModelError(
+            f"the {name} model in the model cache is incomplete (its first download was "
+            "interrupted) and could not be completed now: connect to the network and run again"
+        )
+    raise ModelError(
+        f"the {name} model is not in the model cache and could not be downloaded: connect to "
+        "the network and run again"
+    )
 
 
 _WHISPER_CLASSES: dict[type, type] = {}  # by the library's class

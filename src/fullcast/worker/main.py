@@ -233,6 +233,7 @@ class Worker:
         self._engines: list[Engine] = []
         self._named: dict[str, Engine] = {}
         self._engines_lock = threading.Lock()
+        self.request_over = threading.Event()
         self._start_lock = threading.Lock()  # engines start one at a time
         # the engine starting now, by name: set to ask its start to give up (``start_cancel``)
         self._starting: dict[str, threading.Event] = {}
@@ -315,11 +316,14 @@ class Worker:
                     say(traceback.format_exc().rstrip())
 
     def stop_engines(self) -> None:
+        self.request_over.set()
         with self._engines_lock:
+            for starting in self._starting.values():
+                starting.set()
+        # A concurrent start must finish registering before we take the list.
+        with self._start_lock, self._engines_lock:
             engines, self._engines = self._engines, []
             self._named = {}
-            for starting in self._starting.values():  # one starting now gives up
-                starting.set()
         for engine in reversed(engines):
             try:
                 engine.stop()
@@ -360,6 +364,7 @@ class Worker:
             self.channel.send("error", id=None, code="bad_request", message="request without id")
             return
         cancel = message.get("_cancel") or threading.Event()
+        self.request_over = threading.Event()
         ctx = RequestContext(self, request_id, cancel)
         try:
             if ctx.cancelled:  # cancelled while queued: never started
@@ -386,6 +391,7 @@ class Worker:
             )
             return
         finally:
+            self.request_over.set()
             with self._cancels_lock:
                 flags = self._cancels.get(request_id, [])
                 if cancel in flags:
@@ -488,8 +494,7 @@ LEFTOVER_BUDGET = 1.0
 # loop (``LOOP_JOIN``); the check models 2 s for a running call to end
 # (``worker.models.STOP_CALL_WAIT``), 15 s to end by themselves (``STOP_JOIN``), 5 s after a
 # kill (``KILL_JOIN``); the exit's diagnostic 1 s; plus a margin. The deadline of a normal exit
-# is this; a healthy stop measured on the card takes 1-3 s, and 5-6 s to free the GPU lock on
-# a pause. Kept in step with those constants by a test.
+# is this; steady-state stops and pauses freed the GPU lock in 4.2-6.2 s.
 STOP_BOUND = 30.0 + 5.0 + 2.0 + 15.0 + 5.0 + LEFTOVER_BUDGET + 10.0
 _CONTAINERS = (dict, list, tuple, set, frozenset)
 
