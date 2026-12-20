@@ -655,7 +655,9 @@ answered.
 **Spoilers.** A request on a volume past `read_up_to`, or on no volume while `read_up_to` is
 set, is hidden from the page (which counts it only) unless it is `anonymous`; since the page
 could then never open nor answer it, `fullcast request new` refuses to make one that is not
-`anonymous` (in fixed words, nothing of the request). One made before the boundary was set or
+`anonymous` (in fixed words, nothing of the request). A `voice` request past `read_up_to` is
+refused even when `anonymous`: its voice is answered in the Voices tab, which shows counts only
+for such a volume. One made before the boundary was set or
 lowered stays: in the terminal, `fullcast request list` gives its id, kind, state, volume,
 `anonymous`, creation time and `hidden: true` (no title), and `fullcast request show` its
 id, kind, state and volume only; `show` writes the rest to `build/private/` and prints the path. The same holds for the
@@ -693,8 +695,8 @@ new request for a second round). `answer.json` is written once, whole:
 
 Per item: `skipped`; `chosen`, the opaque names of the variants or the ids of the options
 chosen (`one`: exactly one, or `other` alone; `several`: at least one; `none`: nothing);
-`other`, the owner's own text (a `choice` item that allows it); `defects`, the labels ticked
-per variant; `remark` (may be empty). For an item with variants, `chosen_labels` and
+`other`, the owner's own text (a `choice` item that allows it), at most 10,000 characters;
+`defects`, the labels ticked per variant; `remark` (may be empty), at most 10,000 characters. For an item with variants, `chosen_labels` and
 `defects_by_label` give the same by label, and `key` maps each opaque name to its label, its
 source (relative to the work's folder when inside it) and its place in the order the page
 gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"refused"`.
@@ -709,7 +711,9 @@ gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"
 - `fullcast request show <id> [--json]`: the request and, once submitted, the answer with its
   key. The labels and sources of a blind request appear only once it is answered.
 - `fullcast request wait <id> [--timeout S]`: return when the request is answered (exit code
-  0); exit code 3 when `S` seconds pass first, 1 if it is closed without an answer.
+  0); exit code 3 when `S` seconds pass first, 1 if it is closed without an answer, 4 at once
+  for a request the page hides (past `read_up_to` and not `anonymous`: one made before the
+  boundary moved), which nobody can answer there: ask in chat, then close it.
 - `fullcast request close <id>`: done with it; the page shows it closed and takes no more
   answers. Closing twice changes nothing.
 

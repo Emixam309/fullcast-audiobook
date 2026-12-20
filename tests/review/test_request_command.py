@@ -239,3 +239,17 @@ def test_list_lists_an_unreadable_request_and_the_others(project, capsys, tmp_pa
     assert run(project, "request", "list") == 0
     out = capsys.readouterr().out
     assert bad in out and "unreadable" in out and good in out
+
+
+def test_wait_never_waits_on_a_request_the_page_hides(project, capsys):
+    """Lot 4 corrective round (DE N-2): a request made before the boundary moved is hidden on
+    the page for good: ``wait`` returns at once with its own code and one plain line saying it
+    is to be answered in chat, with no text of the request."""
+    rid = made_before_the_boundary(project, choice_spec(volume="vol03"))
+    started = time.monotonic()
+    # (a timeout so that the test itself never hangs: the answer must come at once)
+    assert run(project, "request", "wait", rid, "--timeout", "3") == commands.EXIT_HIDDEN
+    assert time.monotonic() - started < 2
+    said = capsys.readouterr()
+    assert said.err.count("\n") == 1 and "chat" in said.err and rid in said.err
+    assert "river" not in said.err and "Velmarra" not in said.err

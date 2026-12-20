@@ -8,7 +8,8 @@ audition launched.
   it is now, what ``cast check`` says of it), what ``cast check`` says of the voice, its
   fallbacks written in the cast, its audition examples (``build/audition/<vol>/``), and the
   open ``voice`` requests about it. Then the state of the audition the page started.
-- ``POST /api/volumes/<volume>/voices/<voice>/approve`` ``{}``: lot 1's own
+- ``POST /api/volumes/<volume>/voices/<voice>/approve`` ``{"revision", "sounds"}`` (what the
+  page's players were loaded from: another pair is refused, 409 ``voice_changed``): lot 1's own
   ``approval.approve_voice``, the function ``fullcast cast approve`` calls (the same record:
   the date and the digest of what the voice plays), in the part where the approval holds for
   this volume (its block when the block changes the voice's recordings: the rule of
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 from collections import Counter
@@ -49,6 +51,7 @@ from fullcast.casting.errors import CastingError
 from fullcast.casting.needs import KINDS as NEED_KINDS
 from fullcast.casting.nuances import NUANCES_FILE
 from fullcast.casting.prepare import record_path, slug
+from fullcast.engine.keys import LORA_WEIGHTS
 from fullcast.produce_state import VolumeLock
 from fullcast.project import Project
 from fullcast.review.remarks import RemarkLog, usable_voice_name
@@ -114,6 +117,11 @@ class RefInfo:
     # the file ``fullcast audition`` copies as the reference heard: the prepared reference
     # when there is one, else the recording itself (``run_audition``)
     source: Path | None = None
+    # the volume of the audition on record for it (``auditions.json``), if any
+    heard_in: str | None = None
+    # the newest modification time (ns) of what it plays besides its audio: its transcript
+    # and its LoRA's files; an example older than that cannot have been made from them
+    inputs_mtime: int | None = None
 
 
 @dataclass
@@ -250,15 +258,22 @@ def analyse(project: Project, volume: str) -> Analysis:
             record = heard.get(name, {}).get(key) if isinstance(heard.get(name), dict) else None
             digest = content.refs.get(key, "missing")
             state = "never"
+            heard_in = None
             if isinstance(record, dict):
                 state = "current" if record.get("digest") == digest else "earlier"
+                heard_in = record.get("volume") if isinstance(record.get("volume"), str) else ""
+            inputs = [path.with_suffix(".txt")] if not played.timbre_only else []
+            inputs += _lora_files(cast.lora_path(played))
+            times = [s.st_mtime_ns for s in map(_stat_of, inputs) if s is not None]
             ref_findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
                             if f.voice == played_name and f.key == key]  # fmt: skip
             refs.append(RefInfo(key, path, exists, text, key_lines[(name, key)], state, digest,
-                                ref_findings, source))  # fmt: skip
+                                ref_findings, source, heard_in,
+                                max(times) if times else None))  # fmt: skip
         lora = cast.lora_path(played)
         if lora is not None:
-            paths += [lora, lora / "lora_config.json"]
+            # its weights too, as ``FileHashes.lora`` reads them (D/M-1)
+            paths += [lora, *_lora_files(lora)]
             if not _lora_ok(lora):
                 blocked.append({"code": "lora"})
         findings = []
@@ -301,12 +316,36 @@ def analyse(project: Project, volume: str) -> Analysis:
             findings=findings, blocked=blocked, fallbacks=fallbacks,
         ))  # fmt: skip
     hashes.save()
-    out.unvoiced = [{"code": n.kind, "name": n.voice, "count": n.count} for n in check.needs
-                    if n.kind in ("voice", "decision")]  # fmt: skip
+    # one row per character (and kind), its lines in all: the needs come by emotion too (P-1)
+    unvoiced: dict[tuple[str, Any], int] = {}
+    for need in check.needs:
+        if need.kind in ("voice", "decision"):
+            row = (need.kind, need.voice)
+            unvoiced[row] = unvoiced.get(row, 0) + need.count
+    out.unvoiced = [{"code": kind, "name": voice, "count": count}
+                    for (kind, voice), count in unvoiced.items()]  # fmt: skip
     out.findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
                     if not f.voice]  # fmt: skip
     out.paths = tuple(paths)
     return out
+
+
+def _stat_of(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def _lora_files(folder: Path | None) -> list[Path]:
+    """The files of a LoRA folder that make its sound: its settings and its weights."""
+    if folder is None:
+        return []
+    try:
+        weights = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix in LORA_WEIGHTS)
+    except OSError:
+        weights = []
+    return [folder / "lora_config.json", *weights]
 
 
 def _stat(path: Path) -> tuple[int, ...] | None:
@@ -428,30 +467,52 @@ def _same_file(hashes: Any, one: Path, other: Path | None) -> bool:
         return False
 
 
+def _cannot_tell(volume: str, ref: RefInfo, made: Path) -> bool:
+    """Whether it cannot be told that the file ``made`` of this volume's audition was made
+    from reference ``ref`` as it is now: the audition on record was made for another volume,
+    or the file is older than the reference's transcript or LoRA files (D/I-1)."""
+    if ref.heard_in is not None and ref.heard_in != volume:
+        return True
+    found = _stat_of(made)
+    if found is None or ref.inputs_mtime is None:
+        return False
+    return found.st_mtime_ns < ref.inputs_mtime
+
+
 def examples_of(project: Project, volume: str, info: Analysis) -> dict[str, list[dict[str, Any]]]:
     """Each voice's audition files, by key: ``{"key", "reference", "example", "from",
     "current", "differs"}``; ``from``: for the example of a fallback, the key its lines ask
     for (None otherwise); ``current``: made from the reference as it is now, for this volume
     (the reference file the audition copied is the one the reference gives now, and the
     record of what was heard holds its content: transcript and all); ``differs``: else why
-    (``reference``: another version of the recording; ``not_heard``: no audition recorded
-    the reference as it is now). Folders and stems as ``listen.txt`` names them; a voice it
-    does not name is looked for under the slug of its name only when no other voice of the
-    volume has the same slug (two voices are never guessed into one folder). Files are
+    (``reference``: another version of the recording; ``cannot_tell``: the audition on
+    record was for another volume, or the file is older than the reference's transcript or
+    LoRA; ``not_heard``: no audition recorded the reference as it is now). Folders and stems
+    as ``listen.txt`` names them; a voice it does not name is looked for under the slug of its
+    name only when that folder cannot be another voice's (no other voice of the volume has
+    that slug, or that slug with a ``-N`` lot 1 adds to tell two apart): else nothing is
+    shown rather than another voice's sound. Files are
     written whole by lot 1 (a ``.part`` then a rename): a name that exists is a whole file."""
     folder = audition_folder(project, volume)
     if not folder.is_dir():
         return {}
     listing = _listing(folder)
     claimed = {voice: name for name, voice in listing.voices.items()}
-    slugs = Counter(slug(v.name) for v in info.voices)
     hashes = approval._hashes(project)
     out: dict[str, list[dict[str, Any]]] = {}
+    slugs = {v.name: slug(v.name) for v in info.voices}
     for voice in info.voices:
         name = claimed.get(voice.name)
-        if name is None:
-            guess = slug(voice.name)
-            name = guess if guess not in listing.voices and slugs[guess] == 1 else None
+        if name is None and voice.name not in listing.voices.values():
+            # not named by the listing (an audition of other voices wrote it since): the
+            # folder of its slug, only when it cannot be another voice's (lot 1 gives "Zoe"
+            # and "Zoé" zoe and zoe-2, and "Zoe 2" is zoe-2 too)
+            guess = slugs[voice.name]
+            others = [s for n, s in slugs.items() if n != voice.name]
+            if guess not in listing.voices and not any(
+                guess == s or re.fullmatch(re.escape(s) + r"-[0-9]+", guess) for s in others
+            ):
+                name = guess
         if name is None or not (folder / name).is_dir():
             continue
         stems = {key: stem for (where, stem), key in listing.keys.items() if where == name}
@@ -465,6 +526,8 @@ def examples_of(project: Project, volume: str, info: Analysis) -> dict[str, list
             differs = None
             if not _same_file(hashes, reference, ref.source):
                 differs = "reference"
+            elif _cannot_tell(volume, ref, example if example.is_file() else reference):
+                differs = "cannot_tell"
             elif ref.heard != "current":
                 differs = "not_heard"
             entry = {"key": ref.key, "from": None, "current": differs is None, "differs": differs,
@@ -692,6 +755,11 @@ def post_approve(request: Request) -> dict[str, Any]:
         heard = (body["revision"], body["sounds"])
         if heard != (voice.revision, sounds_of(voice, examples.get(voice.name, []))):
             raise ApiError(409, "voice_changed")
+        # the references with no current example here: not heard, whatever lot 1's record
+        # says (it cannot see a LoRA written again, or an example of another volume)
+        own = examples.get(voice.name, [])
+        here = {e["key"] for e in own if e["current"] and e["from"] is None}
+        not_here = [ref.key for ref in voice.refs if ref.key not in here]
         # the part where an approval holds for this volume: lot 1's rule
         # (``audition.approval_scope``, as ``fullcast cast approve --audition`` applies it)
         part = voice.scope
@@ -709,7 +777,8 @@ def post_approve(request: Request) -> dict[str, Any]:
 
     def answer() -> dict[str, Any]:
         return {"approved": True, "date": done.date, "part": "volume" if part else "shared",
-                "unheard": [key for key, _ in done.unheard], "blocks": blocks,
+                "unheard": list(dict.fromkeys([*(key for key, _ in done.unheard), *not_here])),
+                "blocks": blocks,
                 "blocks_past": blocks_past, "answered": answered}  # fmt: skip
 
     return views.volume_view(project, volume, answer, dict)

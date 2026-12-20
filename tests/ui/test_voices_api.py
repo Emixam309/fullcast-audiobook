@@ -520,7 +520,7 @@ def test_an_approval_goes_in_the_volume_block_that_changed_the_recordings(
     assert voice(server, "Ilse")["approval"]["part"] == "volume"
 
 
-def test_approve_takes_only_an_optional_revision(server, project):
+def test_approve_needs_the_revision_and_the_sounds_heard(server, project):
     for body in ({"zz": 1}, [], {"voice": "Brann"}):
         assert approve(server, "Ilse", body=body).status == 400
     assert "approval" not in cast_data(project)["voices"]["Ilse"]
@@ -820,3 +820,93 @@ def test_an_odd_file_never_breaks_the_voices_routes(server, project, target, sha
             no_secret(answer)
     assert approve(server, "Ilse").status < 500
     assert refuse(server, "Ilse", "Zq a remark.").status < 500
+
+
+# -- corrective round ----------------------------------------------------------------------
+
+
+def _older(path, seconds=60):
+    """``path``'s times set back: made before what is written now."""
+    import os
+
+    stamp = path.stat().st_mtime - seconds
+    os.utime(path, (stamp, stamp))
+
+
+def test_an_example_older_than_the_references_transcript_cannot_be_told_current(server, project):
+    """Corrective round (D/I-1): the transcript changed and an audition elsewhere (--out)
+    recorded the new one; this volume's example is older than the transcript: it cannot be
+    told to be made from the reference as it is now. Not heard; listed as not heard."""
+    folder = audition_files(project)
+    for file in (folder / "ilse").iterdir():
+        _older(file)
+    transcript = project.root / "voices" / "ilse" / "calm.txt"
+    transcript.write_text("Zq other words of the calm reference.", encoding="utf-8")
+    approval.record_audition(project, "vol01", "Ilse", "calm", Cast.load(project, "vol01"))
+    calm = example(server, "calm")
+    assert (calm["current"], calm["differs"]) == (False, "cannot_tell")
+    ref = next(r for r in voice(server, "Ilse")["refs"] if r["key"] == "calm")
+    assert ref["heard"] == "current" and ref["heard_here"] is False
+
+
+def test_an_example_whose_audition_on_record_was_for_another_volume_cannot_be_told_current(
+    server, project
+):
+    """Corrective round (D/I-1): the record of what was heard names the volume of its
+    audition: one made for another volume cannot vouch for this volume's files."""
+    audition_files(project)
+    assert example(server, "anger")["current"] is True
+    approval.record_audition(project, "vol02", "Ilse", "anger", Cast.load(project, "vol01"))
+    anger = example(server, "anger")
+    assert (anger["current"], anger["differs"]) == (False, "cannot_tell")
+
+
+def test_a_lora_retrained_in_place_makes_the_examples_cannot_tell_and_no_permanent_409(
+    server, project
+):
+    """Corrective round (D/I-1, D/M-1): weights written again in place, no other audition:
+    the examples made before cannot be told current (not heard), and the page's memo sees the
+    new weights, so an approval of what is shown now is accepted (no permanent 409)."""
+    lora = project.root / "voices" / "ilse" / "lora"
+    lora.mkdir()
+    (lora / "lora_config.json").write_text('{"lora_config": {"r": 8}}', encoding="utf-8")
+    weights = lora / "adapter.safetensors"
+    weights.write_bytes(b"first weights")
+    data = cast_data(project)
+    data["voices"]["Ilse"]["lora"] = "voices/ilse/lora"
+    write_cast(project, data)
+    folder = audition_files(project)
+    assert example(server, "calm")["current"] is True
+    for file in (folder / "ilse").iterdir():
+        _older(file)
+    stat = weights.stat()
+    weights.write_bytes(b"other weights")  # the same size, written in place
+    import os
+
+    os.utime(weights, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1))
+    calm = example(server, "calm")
+    assert (calm["current"], calm["differs"]) == (False, "cannot_tell")
+    answer = approve(server, "Ilse")
+    assert answer.status == 200, answer.body
+    assert set(answer.json()["unheard"]) >= {"calm", "anger"}
+
+
+def test_a_folder_that_could_be_another_voices_is_never_guessed(server, project):
+    """Corrective round (D/M-3): lot 1 names the folders of "Zoe" and "Zoé" zoe and zoe-2; a
+    third voice "Zoe 2" (slug zoe-2) must never be shown the sounds of folder zoe-2."""
+    rename_voice(project, "Ilse", "Zoe")  # lot 1 would give "Zoe" zoe, a "Zoé" zoe-2
+    rename_voice(project, "Brann", "Zoe 2")
+    folder = audition_files(project, voice="Zoe 2", keys=("calm",))
+    assert voice(server, "Zoe 2")["examples"]  # named by listen.txt: found
+    (folder / "listen.txt").unlink()  # no listing: a folder named like its slug is no proof
+    assert voice(server, "Zoe 2")["examples"] == []
+
+
+def test_a_character_without_a_voice_is_one_row_with_its_total(server, project):
+    """Corrective round (P-1): with no voice for a character, one row per character with its
+    lines in all, not one per emotion that looks the same."""
+    data = cast_data(project)
+    del data["voices"]["Ilse"]
+    write_cast(project, data)
+    rows = [u for u in voices(server)["unvoiced"] if u["name"] == "Ilse"]
+    assert len(rows) == 1 and rows[0]["count"] == 3

@@ -82,6 +82,7 @@ to `kept` in the chapter table. Past the boundary stick to the numbered import r
 With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
 Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
 the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Exit 4 from `request wait`: the page hides that request (made before `read_up_to` moved): ask in chat, then close it.
 Route pending `fullcast remarks list` entries through `listening-feedback`.
 Without the page, keep the same stops and ask in chat.
 

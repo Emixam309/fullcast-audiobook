@@ -121,6 +121,7 @@ A request about a volume past `read_up_to` is only counted, unless the AI marked
 refuses to make such a request unless it is `anonymous`; one made before the boundary was
 set or lowered stays counted here, and its owner answers it in chat.
 
+`fullcast request wait` returns at once on such a request, telling the AI to ask you in chat.
 The AI can wait for submission with `fullcast request wait <id>` or return when you tell
 it you have answered. It reads `fullcast request show <id> --json` and applies your choices.
 Skipping leaves the decision open. For a second round, ask for a new request.
@@ -181,7 +182,8 @@ each with its state in words: approved (on which date, and whether in the shared
 volume's block), to approve (and whether the volume needs its approval: the narrator, main and
 narrating characters), changed since its approval (which references), or cannot be approved yet
 and why. The list is one stop of the Tab key; the arrow keys move from voice to voice, Enter or
-a click opens one. Lines whose character has no voice in the volume are listed above it.
+a click opens one. Characters whose lines have no voice in the volume are listed above it,
+one row each with their lines in all.
 
 - **An open voice** shows its references by key, each with a player, its transcript (the words of
   the recording, read from the `.txt` next to it), how many lines of the volume read with it,
@@ -194,12 +196,19 @@ a click opens one. Lines whose character has no voice in the volume are listed a
   (`build/audition/<vol>/`, as `fullcast audition` writes them and its `listen.txt` names
   them), and, after `fullcast audition --fallbacks`, one line of each key a fallback sends to
   that reference, labelled with the key whose lines it reads. An example is current only when
-  the reference file of this volume's audition is the one the reference gives now and an
-  audition recorded the reference as it is now (its transcript too); any other says that it
-  is older and why, and does not count as heard: one made with an earlier recording, or kept
-  in this volume's folder while a later audition (of another volume, or written elsewhere with
-  `--out`) heard the new one. Two voices whose names give the same folder name are never
-  guessed into one folder: without the listing naming them, neither shows an example. Only
+  the tool can tell it was made from the reference as it is now: the reference file of this
+  volume's audition is the one the reference gives now, the audition on record for it was
+  made for this volume and recorded the reference as it is now (its transcript too), and the
+  example is not older than the reference's transcript or its LoRA's files. Any other says
+  why and does not count as heard (the confirmation and the answer of Approve list it as not
+  heard): made with an earlier recording; "cannot tell: listen again in a new audition" (a
+  transcript or a LoRA written since, or the audition on record made for another volume); or
+  no audition recorded the reference as it is now. A voice that the listing of the folder does
+  not name (an audition of other voices wrote it since) is looked for under the folder of its
+  name only when that folder cannot be another voice's (another voice with the same folder
+  name, or the same followed by `-2`, `-3`...): otherwise it shows no example rather than
+  another voice's sound. When a poll brings other sounds for the open voice, the notice says so
+  until one of its sounds is played, and the confirmation of Approve repeats it. Only
   the open voice has players: a cast of sixty voices builds no
   other sound player, and opening another voice lets the first one's players go. Space plays or
   pauses the sound last played, digits play the first sounds of the open voice.

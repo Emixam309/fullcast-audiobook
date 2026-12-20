@@ -112,6 +112,7 @@ owner wants to compare. Check Follow-up before launching a job from the command 
 With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
 Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
 the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Exit 4 from `request wait`: the page hides that request (made before `read_up_to` moved): ask in chat, then close it.
 Past `read_up_to`, or with no volume while it is set, a request must be `anonymous` to show
 on the page (`request new` refuses it otherwise): check that nothing in it tells the story,
 or ask without the page.

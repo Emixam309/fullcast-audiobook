@@ -100,7 +100,9 @@ decision rules. Never change the machine guard on the owner's behalf.
    names its volume and has no items.
 2. Run `fullcast request new <file.json>` and keep its id. Tell the owner where to look.
    Wait for their word or use `fullcast request wait <id> --timeout 60`. Exit 3 means the
-   wait expired. Exit 1 can mean the request closed unanswered. Neither grants consent.
+   wait expired. Exit 1 can mean the request closed unanswered. Exit 4 means the page hides
+   that request (made before `read_up_to` moved): ask in chat, then close it. None grants
+   consent.
 3. Read `fullcast request show <id> --json`. Use only the submitted answer. Match items
    by id, apply explicit choices once and leave skips unresolved. Record what you applied
    before `fullcast request close <id>`. The page itself writes voice approvals.
