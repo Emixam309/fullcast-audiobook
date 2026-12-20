@@ -28,6 +28,7 @@ from fullcast.review.requests import (
 )
 
 EXIT_TIMEOUT = 3
+EXIT_HIDDEN = 4  # ``wait`` on a request the page hides: to be answered in chat
 POLL_SECONDS = 1.0
 
 
@@ -236,6 +237,15 @@ def _run_wait(args: argparse.Namespace) -> int:
             return 0
         if state == "closed":
             raise ReviewError("this request was closed without an answer")
+        if store.is_hidden(request):
+            # made before read_up_to moved: the page shows nothing of it, so nobody answers it
+            # there; waiting would be for ever
+            print(
+                f"{request.id}: hidden on the page (its volume is past read_up_to and it is "
+                "not anonymous): ask the owner in chat, then close it",
+                file=sys.stderr,
+            )
+            return EXIT_HIDDEN
         if deadline is not None and time.monotonic() >= deadline:
             print(f"{request.id}: timeout, not answered yet", file=sys.stderr)
             return EXIT_TIMEOUT
@@ -327,7 +337,11 @@ def register(subparsers: Any) -> None:
     show.add_argument("id", help="the request id")
     show.add_argument("--json", action="store_true", help="machine-readable output")
     show.set_defaults(handler=_run_show)
-    wait = steps.add_parser("wait", help="wait until a request is answered")
+    wait = steps.add_parser(
+        "wait",
+        help=f"wait until a request is answered (exit code {EXIT_HIDDEN} at once for one the "
+        "page hides: ask in chat)",
+    )
     wait.add_argument("id", help="the request id")
     wait.add_argument(
         "--timeout",

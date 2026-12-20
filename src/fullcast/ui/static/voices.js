@@ -420,7 +420,9 @@ function itemLabel(voice) {
 function updateList(data) {
   const voices = data.restricted ? [] : data.voices ?? [];
   page.list.hidden = data.restricted === true;
-  page.listEmpty.hidden = voices.length > 0 || data.restricted === true;
+  // a cast that cannot be read says so above: not "not annotated"
+  page.listEmpty.hidden = voices.length > 0 || data.restricted === true
+    || data.cast === "unreadable";
   const key = JSON.stringify(voices.map((v) => [v.id, itemLabel(v), v.state]));
   if (page.listKey !== key) {
     page.listKey = key;
@@ -563,6 +565,8 @@ function buildDetail(voice) {
 function playerOf(detail, url, label) {
   const player = createPlayer({ url, label });
   detail.players.push(player);
+  // a sound of the voice as it is now heard: the notice that it changed has done its work
+  player.audio?.addEventListener("play", () => setText(detail.changed, ""));
   return player.element;
 }
 
@@ -646,8 +650,9 @@ function updateSounds(detail, voice) {
   voice.examples.forEach((example, index) => {
     const note = detail.exampleNotes[index];
     if (note) {
-      setText(note, example.current ? "" : t(example.differs === "not_heard"
-        ? "voices.example.not_heard" : "voices.example.old"));
+      const why = { not_heard: "voices.example.not_heard",
+        cannot_tell: "voices.example.cannot_tell" }[example.differs] ?? "voices.example.old";
+      setText(note, example.current ? "" : t(why));
     }
   });
   detail.examplesEmpty.hidden = voice.examples.length > 0;
@@ -731,8 +736,10 @@ function ask(detail, what) {
     return;
   }
   detail.asking = what;
-  setText(detail.changed, ""); // the owner chose to go on with what is shown now
-  detail.confirmText.textContent = what === "approve" ? approveQuestion(voice, page.state.voices)
+  // the sounds changed since the voice was opened, and none was played since: the notice
+  // stays, and the confirmation says it again (it goes once a sound of the voice plays)
+  detail.confirmText.textContent = what === "approve"
+    ? format.sentences([detail.changed.textContent, approveQuestion(voice, page.state.voices)])
     : t("voices.confirm.refuse", { name: voiceName(voice) });
   detail.yes.textContent = t(what === "approve" ? "voices.confirm.yes_approve"
     : "voices.confirm.yes_refuse");

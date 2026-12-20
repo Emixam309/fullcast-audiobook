@@ -206,7 +206,10 @@ function buildBlock(name) {
 
   block.report = element("section", "report");
   const reportTitle = element("h3", null, t("follow.steps.title"));
+  reportTitle.id = `follow-${name}-steps`;
   block.stepsTable = element("table", "steps");
+  // named by the heading above it: the same words are not written twice (P-4)
+  block.stepsTable.setAttribute("aria-labelledby", reportTitle.id);
   const head = element("tr");
   for (const key of ["follow.steps.step", "follow.steps.work", "follow.steps.wait"]) {
     const cell = element("th", null, t(key));
@@ -216,8 +219,7 @@ function buildBlock(name) {
   const thead = element("thead");
   thead.append(head);
   block.stepsBody = element("tbody");
-  block.stepsTable.append(element("caption", "visually-hidden", t("follow.steps.title")), thead,
-    block.stepsBody);
+  block.stepsTable.append(thead, block.stepsBody);
   block.log = element("p", "job-log");
   block.report.append(reportTitle, block.stepsTable, block.log);
   block.report.hidden = true;

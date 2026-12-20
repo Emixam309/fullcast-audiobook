@@ -170,7 +170,10 @@ await settle();
 const warnings = (name) => byClass(panel, "volume-block").find((b) => b.textContent
   .startsWith(name)).all().filter((n) => n.classList.contains("warning"))
   .map((n) => n.textContent).join("|");
-console.log(JSON.stringify({ unknown: warnings("vol01"), gone: warnings("vol02") }));
+const vol02 = byClass(panel, "volume-block").find((b) => b.textContent.startsWith("vol02"));
+console.log(JSON.stringify({ unknown: warnings("vol01"), gone: warnings("vol02"),
+  stepsTitles: vol02.textContent.split("Steps done").length - 1,
+  stale: vol02.textContent }));
 """
 
 
@@ -188,8 +191,15 @@ def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
         "/api/volumes/vol01": block("vol01", activity={"state": "running", "step": "generate",
                                                        "running": None}),
         "/api/volumes/vol02": block("vol02", activity={"state": "running", "step": "generate",
-                                                       "running": False}),
+                                                       "running": False},
+                                    steps=[{"step": "plan", "seconds": 1.0,
+                                            "waited_seconds": 0.0}],
+                                    book={"made": True, "path": "build/m4b/vol02.m4b",
+                                          "copied": False, "library": None, "stale": True}),
     }  # fmt: skip
     seen = run_page(tmp_path, UNKNOWN, answers)
     assert "cannot be told" in seen["unknown"] and "killed" not in seen["unknown"]
     assert "no longer running" in seen["gone"]
+    # P-4: the heading of the steps once; P-6: no cause the tool does not know
+    assert seen["stepsTitles"] == 1
+    assert "older than them" in seen["stale"] and "made again" not in seen["stale"]

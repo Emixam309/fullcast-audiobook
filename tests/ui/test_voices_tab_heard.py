@@ -51,6 +51,13 @@ seen.afterPoll = { confirmShown: !confirm.hidden,
   changed: byClass(detail, "warning").map((n) => n.textContent).join("|") };
 approveButton().fire("click");
 await settle();
+// the notice is not wiped by the click it warns about: the confirmation repeats it
+seen.again = { question: confirm.children[0].textContent,
+  changed: byClass(detail, "warning").map((n) => n.textContent).join("|") };
+// a sound of the voice played: the notice has done its work
+detail.all().find((n) => n.tagName === "AUDIO").play();
+await settle();
+seen.played = byClass(detail, "warning").map((n) => n.textContent).join("|");
 confirm.children[1].fire("click");
 await settle();
 seen.sent = calls.filter((c) => c.method === "POST").map((c) => c.body);
@@ -82,7 +89,45 @@ def test_an_approval_names_what_was_heard_and_says_its_scope_first(tmp_path):
     assert "(not heard here): anger, calm." in seen["question"]
     assert seen["afterPoll"]["confirmShown"] is False  # dropped: the sounds changed
     assert "changed since you opened it" in seen["afterPoll"]["changed"]
+    # corrective round (DE N-1): kept on screen, and said again in the confirmation
+    assert "changed since you opened it" in seen["again"]["changed"]
+    assert "changed since you opened it" in seen["again"]["question"]
+    assert "changed since you opened it" not in seen["played"]
     (sent,) = seen["sent"]
     assert sent == {"revision": ilse["revision"], "sounds": ilse["sounds"]}
     assert sent["sounds"] != seen["loaded"]["sounds"]  # the sounds rebuilt, not the old ones
     assert "vol02" in seen["said"] and "2 volumes" in seen["said"]
+
+
+UNREADABLE = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./voices.mjs");
+tabs.setShownTab("voices");
+const source = tabs.listSources().find(([key]) => key === "voices")[1];
+const tab = tabs.listTabs().find((item) => item.name === "voices");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+state.voices = await source(api, state.voices, state);
+tab.render(panel, state);
+await settle();
+const shown = (n) => {
+  while (n) { if (n.hidden) return false; n = n.parentElement; }
+  return true;
+};
+console.log(JSON.stringify({ text: panel.all().filter((n) => shown(n) && !n.children.length)
+  .map((n) => n.textContent).join("|") }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Voices tab")
+def test_an_unreadable_cast_is_said_without_the_sentence_of_a_volume_not_annotated(tmp_path):
+    """Corrective round (P-2)."""
+    answers = {"/api/volumes/vol01/voices": {
+        "cast": "unreadable", "message": "cast.json: not valid JSON", "voices": [],
+        "unvoiced": [], "findings": [], "audition": None, "production": False,
+        "volume": "vol01", "restricted": False}}  # fmt: skip
+    seen = run_page(tmp_path, UNREADABLE, answers)
+    assert "cast.json: not valid JSON" in seen["text"]
+    assert "No voice reads a line of this volume yet" not in seen["text"]
