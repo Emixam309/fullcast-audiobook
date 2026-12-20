@@ -1392,6 +1392,39 @@ def test_a_retake_without_automatic_retakes_asks_none_and_reports_what_the_audit
     assert "none asked (--no-auto-retakes)" in text
 
 
+def test_a_take_asked_by_the_owner_is_never_retaken_automatically_by_a_later_run(work, engine):
+    """Lot 4 micro-round (I-2): the page's retake, then the whole run that rebuilds the book;
+    its audit finds that take wrong: the take stays (the owner's choice), said in one line.
+    Recorded in the state file: it holds across runs."""
+    line = wrong_line(work)
+    run(work, engine, until="assemble")
+    engine.set(heard={line.text: HEARD})
+    plan = next(p for p in plan_volume(work, "vol01") if line in p)
+    run(work, engine, retakes=(f"{plan.chapter}/{line.segment_ids[0]}",),
+        chapters=(plan.chapter,), auto_retakes=False)  # fmt: skip
+    assert Retakes.load(work, "vol01").number(line.line_key) == 1
+    lines = []
+    run(work, engine, lines)  # "Run the production again": the book rebuilt
+    numbers = Retakes.load(work, "vol01")
+    assert numbers.number(line.line_key) == 1 and not numbers.pending
+    assert "1 line(s) found wrong keep the take you asked for" in "\n".join(lines)
+    run(work, engine)  # and the one after
+    assert Retakes.load(work, "vol01").number(line.line_key) == 1
+
+
+def test_a_plain_run_after_one_without_automatic_retakes_does_the_retake_pass(work, engine):
+    """Lot 4 micro-round (I-1): --no-auto-retakes is part of what the retake pass reads: the
+    next plain run does the pass it would have done."""
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    lines = []
+    run(work, engine, lines, auto_retakes=False)
+    assert "none asked (--no-auto-retakes)" in "\n".join(lines)
+    assert Retakes.load(work, "vol01").number(line.line_key) == 0
+    run(work, engine)
+    assert Retakes.load(work, "vol01").number(line.line_key) == 1
+
+
 def test_a_retake_in_which_no_word_is_heard_never_replaces_a_take_with_words(work, engine):
     # the audit cannot judge a take it hears no word in: the worst finding, never the best
     line = wrong_line(work)

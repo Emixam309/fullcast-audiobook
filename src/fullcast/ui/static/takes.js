@@ -395,7 +395,9 @@ function buildDetail() {
   detail.retakeButton.addEventListener("click", () => {
     detail.confirm.hidden = false;
     detail.retakeButton.hidden = true;
-    detail.confirmYes.focus();
+    // not confirmable until the confirmation says what else runs (showCost)
+    detail.confirmYes.disabled = true;
+    detail.confirmNo.focus();
     showCost(detail);
   });
   const cancel = () => {
@@ -912,8 +914,10 @@ async function showCost(detail) {
   const data = page.state?.takes;
   const take = data?.chapter?.takes?.[chosen.take];
   const values = { chapter: data?.chapter?.chapter ?? "" };
+  const opening = {}; // this opening of the confirmation: a later one makes it stale
+  detail.costOpening = opening;
   let cost = "takes.retake.cost.unknown";
-  let waiting = t("takes.retake.waiting_unknown");
+  let waiting = t("takes.retake.waiting_counting");
   const show = () => {
     detail.confirmText.textContent = format.sentences([t(cost, values), waiting]);
   };
@@ -924,9 +928,13 @@ async function showCost(detail) {
   if (typeof gpu.value?.project_guarded === "boolean") {
     cost = gpu.value.project_guarded ? "takes.retake.cost.guarded" : "takes.retake.cost.unguarded";
   }
+  if (detail.costOpening !== opening) return; // an answer for an earlier opening
   const count = retake.value?.waiting;
   if (Number.isInteger(count)) waiting = count > 0 ? tn("takes.retake.waiting", count) : "";
+  else waiting = t("takes.retake.waiting_unknown");
   show();
+  detail.confirmYes.disabled = false;
+  if (!detail.confirm.hidden) detail.confirmYes.focus();
 }
 
 async function sendRemark() {
@@ -963,7 +971,7 @@ async function askRetake() {
   const detail = page.detail;
   const data = page.state?.takes;
   const take = data?.chapter?.takes?.[chosen.take];
-  if (!take || detail.busy) return;
+  if (!take || detail.busy || detail.confirmYes.disabled) return; // the count not shown yet
   detail.busy = true;
   detail.confirmYes.disabled = detail.confirmNo.disabled = true;
   setText(detail.retakeError, "");

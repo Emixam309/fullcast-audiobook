@@ -284,8 +284,9 @@ def _event_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 def _still_running(project: Project, status: Status) -> bool | None:
     """Whether the command that wrote an at-work status still runs: a ``produce`` by its
     volume lock; another by its pid and when that process started (``pid_started``: a pid
-    alone may belong to another program after a reboot). None when it cannot be told (another
-    machine, a status without its start, a system where it cannot be read)."""
+    alone may belong to another program after a reboot; a start that was not recorded or
+    cannot be read leaves the live pid's answer). None when the pid cannot be checked
+    (another machine, no right to look at it)."""
     from fullcast.produce import ACTIVE_STATES, is_produce_step
     from fullcast.produce_state import VolumeLock
 
@@ -318,11 +319,13 @@ def _still_running(project: Project, status: Status) -> bool | None:
             return False
         except OSError:
             return None
+    # the pid is alive: the writer unless its start, recorded and read now, says another
+    # process got its pid (after a reboot); a start that cannot be read keeps the pid's answer
     if status.pid_started is None:
-        return None
+        return True
     started = _process_started(status.pid)
     if started is None:
-        return None
+        return True
     return started == status.pid_started
 
 

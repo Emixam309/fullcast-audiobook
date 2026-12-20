@@ -41,6 +41,13 @@ class State:
         self.steps: dict[str, dict[str, Any]] = data.get("steps", {})
         self.chapters: dict[str, dict[str, Any]] = data.get("chapters", {})
         self.auto_retaken: list[str] = list(data.get("auto_retaken", []))
+        # the lines whose take the owner asked for (--retake), with the retake number asked:
+        # never retaken automatically while that number is the line's (a new field)
+        owner = data.get("owner_retaken", {})
+        self.owner_retaken: dict[str, int] = {
+            k: v for k, v in (owner.items() if isinstance(owner, dict) else ())
+            if isinstance(k, str) and type(v) is int
+        }  # fmt: skip
         self.audit_file: str | None = data.get("audit_file")
         # the counts of the audit file as the last whole-volume audit left it (warnings,
         # lines still to retake, speech tags spoken alone), for the report of a later run
@@ -74,6 +81,7 @@ class State:
             "steps": self.steps,
             "chapters": self.chapters,
             "auto_retaken": self.auto_retaken,
+            "owner_retaken": self.owner_retaken,
             "audit_file": self.audit_file,
             "audit_counts": self.audit_counts,
         }

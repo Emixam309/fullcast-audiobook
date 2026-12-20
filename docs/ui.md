@@ -161,7 +161,8 @@ audio and timeline do not match, says so).
   --retake <CC>/<segment> --chapters <CC> --no-auto-retakes` as the Follow-up tab starts a
   production: it takes the GPU, makes that take again with other seeds, checks it and
   assembles its chapter again, with its extracts to listen to. The check only reports what it
-  finds: no automatic retake is asked, so none can replace the take you asked for. The run
+  finds: no automatic retake is asked, now or by a later run of the production while that
+  take is in place, so none can replace the take you asked for. The run
   also makes the other takes of that chapter that are not made yet, such as lines whose text,
   voice or settings changed since the chapter was assembled: the confirmation says how many,
   before anything starts (nothing when there are none). No other chapter is made, and the book
