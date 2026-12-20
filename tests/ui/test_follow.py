@@ -643,6 +643,18 @@ def test_a_leftover_pause_of_a_command_that_cannot_be_told_is_not_cleared(
     assert read_control(project) == "pause"
 
 
+def test_a_leftover_stop_of_a_command_that_cannot_be_told_is_cleared(server, project, stand_in):
+    """Corrective round (C N-1): a stop of such a command, once its status is old, is cleared
+    as before: kept, it would make every start from the page end at once (lot 1 refuses to
+    start under a stop meant for a command at work)."""
+    for volume in ("vol01", "vol02"):
+        make_volume(project, volume)
+    status_of(project, "vol01", "running", step="generate", updated="2020-01-01T00:00:00+00:00")
+    write_control(project, "stop")
+    assert post_json(server, "/api/volumes/vol02/produce", {}).status == 202
+    assert read_control(project) == "run"
+
+
 def test_a_start_that_fails_is_reported_and_written_in_the_jobs_log(
     server, project, stand_in, monkeypatch, capsys
 ):

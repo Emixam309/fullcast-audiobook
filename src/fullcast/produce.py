@@ -47,7 +47,9 @@ fingerprints as a whole run does: a chapter whose takes and files did not change
 assembled again, nor are its extracts. ``--chapters`` stops after
 the extracts, ``--voices`` after the retake pass. ``--until`` stops after the step named.
 ``--retake <chapter>/<segment>`` asks a retake before the steps
-(``engine.retakes.request_retake``). ``--dry-run`` makes and writes nothing.
+(``engine.retakes.request_retake``). ``--no-auto-retakes``: the retake pass asks nothing and
+only says how many lines the audit found wrong (the page's retake: no automatic retake may
+replace the take the owner asked for). ``--dry-run`` makes and writes nothing.
 
 **Stop and pause** (``build/control.json``) are honoured between steps and chapters, and
 inside the worker. A stop left by an earlier run is cleared at the start, and said; a stop
@@ -113,6 +115,7 @@ class Options:
     retakes: tuple[str, ...] = ()  # "<chapter>/<segment id>"
     until: str | None = None
     dry_run: bool = False
+    auto_retakes: bool = True  # False: the retake pass asks nothing (--no-auto-retakes)
 
     @property
     def partial(self) -> bool:
@@ -627,6 +630,10 @@ def _retakes(ctx: _Run) -> None:
         report = audit_volume(ctx.project, ctx.volume, ctx.plans())
     found = [r for r in report.retakes if not ctx.options.voices or r.voice in ctx.options.voices]
     lines = list(dict.fromkeys(r.line_key for r in found))
+    if not ctx.options.auto_retakes:  # the owner's retake alone: what is found is said only
+        ctx.worker.release_gpu()
+        ctx.out(f"retakes: {len(lines)} line(s) found wrong, none asked (--no-auto-retakes)")
+        return
     asked = [line for line in lines if line not in ctx.state.auto_retaken]
     if not asked:
         ctx.worker.release_gpu()  # kept for a retake pass that has nothing to make
@@ -1194,6 +1201,8 @@ def resume_command(args: argparse.Namespace, *, retakes: bool = False) -> str:
         parts += ["--voices", args.voices]
     for asked in (args.retake or []) if retakes else []:
         parts += ["--retake", asked]
+    if getattr(args, "no_auto_retakes", False):
+        parts += ["--no-auto-retakes"]
     if args.until:
         parts += ["--until", args.until]
     if args.project:
@@ -1209,7 +1218,8 @@ def _run(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
     options = Options(chapters=_split(args.chapters), voices=_split(args.voices),
                       retakes=tuple(args.retake or ()), until=args.until,
-                      dry_run=args.dry_run)  # fmt: skip
+                      dry_run=args.dry_run,
+                      auto_retakes=not args.no_auto_retakes)  # fmt: skip
     progress = Progress()
     try:
         produce(project, args.volume, options, progress=progress)
@@ -1236,6 +1246,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--voices", help="only these voices, comma-separated (no assembly)")
     parser.add_argument("--retake", action="append", metavar="CHAPTER/SEGMENT",
                         help="ask a retake of a line first, e.g. 07/0042 (repeatable)")  # fmt: skip
+    parser.add_argument("--no-auto-retakes", action="store_true",
+                        help="the retake pass asks no retake; it only says what the audit "
+                        "found")  # fmt: skip
     parser.add_argument("--until", choices=STEPS, help="stop after this step")
     parser.add_argument("--dry-run", action="store_true",
                         help="say what would run and the takes to make; make nothing")  # fmt: skip

@@ -18,12 +18,16 @@ left on a take, a take made again.
   ``review/remarks.jsonl`` (``RemarkLog``) with the take's key, the mark of its audio and its
   part of a line cut in several takes: the page and ``fullcast remarks list`` then tell when
   that take was made again since.
+- ``GET /api/volumes/<volume>/chapters/<chapter>/retake?segment=<id>``: ``{"waiting": n}``,
+  how many other takes of the chapter, as its annotation is now, are not made: a retake makes
+  them too (null: cannot be told now). The page's confirmation says it before anything starts.
 - ``POST /api/volumes/<volume>/retake`` ``{"chapter", "segment"}``: starts ``fullcast produce
-  <volume> --retake <chapter>/<segment> --chapters <chapter>`` detached: that take made again,
-  checked, and its chapter assembled again, nothing else (no other chapter, no book, no copy
-  to the library: the book is rebuilt by the owner's own "Run the production again"). Started
-  as the Follow-up tab starts a production (``follow.start_production``: one volume of the
-  work at a time).
+  <volume> --retake <chapter>/<segment> --chapters <chapter> --no-auto-retakes`` detached: that
+  take made again, checked (the audit reports, asks no automatic retake), and its chapter
+  assembled again, with the chapter's takes whose plan changed since it was assembled (counted
+  above). No other chapter, no book, no copy to the library: the book is rebuilt by the
+  owner's own "Run the production again". Started as the Follow-up tab starts a production
+  (``follow.start_production``: one volume of the work at a time).
 
 **Files read, never written** (lot 1's): ``build/chapters/<vol>/<CC>.wav`` and its
 ``.timeline.json`` (checked as ``read_chapter`` checks them: the timeline must name its
@@ -599,17 +603,42 @@ def _summary(project: Project, volume: str, name: str,
             "revision": revision_of(project, volume, chapter, audit)}  # fmt: skip
 
 
+def _shown_remark(record: dict[str, Any]) -> dict[str, Any]:
+    at, text = record.get("at"), record.get("text")
+    return {"id": record["id"], "at": at if isinstance(at, str) else None,
+            "text": text if isinstance(text, str) else "", "done": record["done"]}  # fmt: skip
+
+
+def _remarks_elsewhere(project: Project, volume: str, listed: set[str]) -> list[dict[str, Any]]:
+    """The remarks on takes of ``volume`` whose chapter the tab no longer lists (not kept by
+    ``chapters.toml`` any more, or no longer annotated): shown under the volume, apart, with
+    the chapter and segment they named. A remark is never hidden."""
+    found = []
+    for record in RemarkLog(project).records():
+        chapter, segment = record.get("chapter"), record.get("segment_id")
+        if record.get("volume") != volume or not isinstance(chapter, str) or chapter in listed:
+            continue
+        found.append({**_shown_remark(record), "chapter": chapter,
+                      "segment": segment if isinstance(segment, str) else None})  # fmt: skip
+    return found
+
+
 @route("GET", "/api/volumes/<volume>/chapters")
 def get_chapters(request: Request) -> dict[str, Any]:
     volume = _known_volume(request)
     project = request.project
     _, audit = audit_of(project, volume)
-    chapters = [_summary(project, volume, name, audit) for name in chapter_names(project, volume)]
+    names = chapter_names(project, volume)
+    chapters = [_summary(project, volume, name, audit) for name in names]
 
     def view() -> dict[str, Any]:
         return {"chapters": chapters}
 
-    return views.volume_view(project, volume, view, view, fields=FIELDS)
+    def readable() -> dict[str, Any]:
+        elsewhere = _remarks_elsewhere(project, volume, set(names))
+        return {"chapters": chapters, "elsewhere_remarks": elsewhere}
+
+    return views.volume_view(project, volume, readable, view, fields=FIELDS)
 
 
 def _part_of(takes: tuple[Take, ...]) -> list[list[int] | None]:
@@ -650,9 +679,7 @@ def _remarks(project: Project, volume: str, chapter: Chapter) -> tuple[dict[int,
     for record in RemarkLog(project).records():
         if record.get("volume") != volume or record.get("chapter") != chapter.name:
             continue
-        shown = {"id": record["id"], "at": record.get("at") if isinstance(record.get("at"), str)
-                 else None, "text": record.get("text") if isinstance(record.get("text"), str)
-                 else "", "done": record["done"]}  # fmt: skip
+        shown = _shown_remark(record)
         index, changed = take_of_remark(chapter.takes, record)
         segment = record.get("segment_id")
         if index is None:
@@ -685,7 +712,8 @@ def get_chapter(request: Request) -> dict[str, Any]:
 
     def readable() -> dict[str, Any]:
         segments = segments_of(project, volume, name)
-        remarks, others = _remarks(project, volume, chapter) if chapter.assembled else ({}, [])
+        # a chapter not assembled (any more): its remarks fit no take, listed apart
+        remarks, others = _remarks(project, volume, chapter)
         whole = relisten_of(project, volume, name)
         takes = []
         for take, part in zip(chapter.takes, _part_of(chapter.takes), strict=True):
@@ -823,6 +851,41 @@ def post_remark(request: Request) -> Reply:
         return {"id": remark}
 
     return Reply(201, views.volume_view(project, volume, answer, dict))
+
+
+def waiting_takes(project: Project, volume: str, chapter: str, segment: str) -> int | None:
+    """How many takes of ``chapter``, as its annotation is now, are not made, besides those
+    that read ``segment``: what a retake from the page makes too (its run makes the chapter's
+    missing takes). None when the chapter cannot be planned now (its run would say why). The
+    plan is made in memory: nothing is written (lot 1's file hashes are not saved)."""
+    from fullcast.engine.plan import PlanContext, build_plan
+
+    try:
+        plan = build_plan(project, volume, chapter, context=PlanContext.load(project, volume))
+    except (FullcastError, OSError, ValueError):
+        return None
+    root = Path(project.root)
+    keys = {t.key for t in plan if segment not in t.segment_ids}
+    return sum(not cache.is_made(root, key) for key in keys)
+
+
+@route("GET", "/api/volumes/<volume>/chapters/<chapter>/retake")
+def get_retake_cost(request: Request) -> dict[str, Any]:
+    """``?segment=<id>``: ``{"waiting": n}``, the other takes of the chapter a retake of that
+    take would make too (``waiting_takes``; null: cannot be told now)."""
+    volume = _known_volume(request)
+    project = request.project
+    _refuse_if_restricted(project, volume)
+    chapter = _assembled(project, volume, request.params["chapter"])
+    segment = request.query.get("segment", "")
+    if not _SEGMENT.fullmatch(segment) or not any(segment in t.segments for t in chapter.takes):
+        raise ApiError(404, "unknown_take")
+    waiting = waiting_takes(project, volume, chapter.name, segment)
+
+    def answer() -> dict[str, Any]:
+        return {"waiting": waiting}
+
+    return views.volume_view(project, volume, answer, answer, fields=FIELDS)
 
 
 @route("POST", "/api/volumes/<volume>/retake")

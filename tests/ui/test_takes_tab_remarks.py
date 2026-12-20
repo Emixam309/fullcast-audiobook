@@ -81,6 +81,8 @@ def test_remarks_on_takes_made_again_or_gone_are_said_and_the_choice_follows_its
             "/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
             "/api/volumes/vol01/to-listen")}  # fmt: skip
     answers["/api/gpu"] = {"project_guarded": False}
+    answers["/api/volumes/vol01/chapters/01/retake"] = {"waiting": 2, "volume": "vol01",
+                                                        "restricted": False}  # fmt: skip
     seen = run_page(tmp_path / "page", STEPS, answers)
     assert "Too fast." in seen["remarks"] and "made again since" in seen["remarks"]
     assert seen["others"]["shown"] is True
@@ -88,5 +90,49 @@ def test_remarks_on_takes_made_again_or_gone_are_said_and_the_choice_follows_its
     # the same take chosen (now the fourth), and its draft kept
     assert seen["after"] == {"pressed": 3, "key": True, "draft": "half typed"}
     assert "chapter 01" in seen["cost"] and "the book is neither rebuilt" in seen["cost"]
-    assert "nothing else" in seen["cost"]
+    # what else runs is said: the chapter's other takes waiting, no automatic retake
+    assert "nothing else" not in seen["cost"]
+    assert "This also makes 2 other takes of this chapter" in seen["cost"]
+    assert "asks no retake of its own" in seen["cost"]
     json.dumps(seen)
+
+
+ELSEWHERE = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+tabs.setShownTab("takes");
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+state.takes = await source(api, state.takes, state);
+tab.render(panel, state);
+await settle();
+const elsewhere = byClass(panel, "elsewhere-remarks")[0];
+const others = byClass(panel, "other-remarks")[0];
+console.log(JSON.stringify({ shown: !elsewhere.hidden, text: elsewhere.textContent,
+  others: others.textContent }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_remarks_of_a_chapter_no_longer_listed_are_shown_under_the_volume(tmp_path):
+    """Corrective round (C N-3, C N-4): remarks on a chapter that left the list are shown
+    apart, with their chapter and segment; a remark without a segment says so in words."""
+    project = work(tmp_path / "work")
+    assembled(project)
+    with make_server(project, port=0, token=TOKEN) as server:
+        answers = {path: call(server, path).json() for path in (
+            "/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
+            "/api/volumes/vol01/to-listen")}  # fmt: skip
+    remark = {"id": "r1", "at": None, "text": "Zq gone chapter.", "done": False}
+    answers["/api/volumes/vol01/chapters"]["elsewhere_remarks"] = [
+        {**remark, "chapter": "07", "segment": "0042"}]  # fmt: skip
+    answers["/api/volumes/vol01/chapters/01"]["other_remarks"] = [
+        {**remark, "id": "r2", "text": "Zq no segment.", "segment": None}]  # fmt: skip
+    seen = run_page(tmp_path / "page", ELSEWHERE, answers)
+    assert seen["shown"] is True
+    assert "Zq gone chapter." in seen["text"] and "chapter 07, segment 0042" in seen["text"]
+    assert "unknown segment" in seen["others"]

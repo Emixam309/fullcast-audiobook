@@ -315,7 +315,18 @@ function buildPage(panel) {
     page.stripHelp,
     page.strip, page.legend, page.detail.root, page.others);
 
-  panel.replaceChildren(head, page.counts, page.listen, page.chapter, shortcutHelp());
+  // the remarks of chapters the list no longer holds (not kept, or no longer annotated)
+  page.elsewhere = element("section", "elsewhere-remarks");
+  const elsewhereTitle = element("h2", null, t("takes.remarks.elsewhere"));
+  elsewhereTitle.id = nextId("takes-elsewhere-remarks");
+  page.elsewhere.setAttribute("aria-labelledby", elsewhereTitle.id);
+  page.elsewhereList = element("ul", "remarks");
+  page.elsewhere.append(elsewhereTitle, element("p", "hint", t("takes.remarks.elsewhere_hint")),
+    page.elsewhereList);
+  page.elsewhere.hidden = true;
+
+  panel.replaceChildren(head, page.counts, page.listen, page.chapter, page.elsewhere,
+    shortcutHelp());
 }
 
 function buildDetail() {
@@ -802,16 +813,34 @@ function remarkItem(remark, where = null) {
   return item;
 }
 
-// The remarks of the chapter that fit none of its takes now (its lines merged or split since):
-// listed apart under the chapter, with the segment they named, never hidden.
+function segmentWords(remark) {
+  return remark.segment ? t("takes.remark.segment", { segment: remark.segment })
+    : t("takes.remark.segment_unknown");
+}
+
+// The remarks of the chapter that fit none of its takes now (its lines merged or split since,
+// or the chapter no longer assembled): listed apart under the chapter, with the segment they
+// named, never hidden.
 function updateOtherRemarks(chapter) {
   const others = chapter?.other_remarks ?? [];
   const key = JSON.stringify(others);
   if (page.othersKey === key) return;
   page.othersKey = key;
   page.othersList.replaceChildren(...others.map((remark) => remarkItem(remark,
-    t("takes.remark.segment", { segment: remark.segment ?? t("takes.unknown") }))));
+    segmentWords(remark))));
   page.others.hidden = others.length === 0;
+}
+
+// The remarks of chapters the list no longer holds: under the volume, with their chapter.
+function updateElsewhere(data) {
+  const found = data.chapters?.restricted ? [] : data.chapters?.elsewhere_remarks ?? [];
+  const key = JSON.stringify(found);
+  if (page.elsewhereKey === key) return;
+  page.elsewhereKey = key;
+  page.elsewhereList.replaceChildren(...found.map((remark) => remarkItem(remark,
+    remark.segment ? t("takes.remark.chapter_segment", { chapter: remark.chapter,
+      segment: remark.segment }) : t("takes.remark.chapter", { chapter: remark.chapter }))));
+  page.elsewhere.hidden = found.length === 0;
 }
 
 function clearDetail() {
@@ -863,7 +892,7 @@ function updateChapter(data) {
     else if (chosen.take !== null && chosen.take >= (chapter.takes ?? []).length) chosen.take = null;
   }
   remember(chapter);
-  updateOtherRemarks(assembled ? chapter : null);
+  updateOtherRemarks(chapter);
   if (!assembled) {
     clearDetail();
     return;
@@ -877,18 +906,27 @@ function updateChapter(data) {
 
 // What a retake costs, as the GPU guard that applies to this work stands now (the Guard tab's
 // own read, without a live probe): it pauses for other programs only when the guard is on.
+// Then what else it makes: the chapter's other takes whose plan changed since it was
+// assembled (the server counts them; none: nothing more is said).
 async function showCost(detail) {
-  const values = { chapter: page.state?.takes?.chapter?.chapter ?? "" };
-  detail.confirmText.textContent = t("takes.retake.cost.unknown", values);
-  try {
-    const gpu = await api.get("/api/gpu");
-    if (typeof gpu?.project_guarded === "boolean") {
-      detail.confirmText.textContent = t(gpu.project_guarded ? "takes.retake.cost.guarded"
-        : "takes.retake.cost.unguarded", values);
-    }
-  } catch {
-    // the sentence that does not say
+  const data = page.state?.takes;
+  const take = data?.chapter?.takes?.[chosen.take];
+  const values = { chapter: data?.chapter?.chapter ?? "" };
+  let cost = "takes.retake.cost.unknown";
+  let waiting = t("takes.retake.waiting_unknown");
+  const show = () => {
+    detail.confirmText.textContent = format.sentences([t(cost, values), waiting]);
+  };
+  show();
+  const segment = encodeURIComponent(take?.segments?.[0] ?? "");
+  const [gpu, retake] = await Promise.allSettled([api.get("/api/gpu"),
+    api.get(`/api/volumes/${data?.volume}/chapters/${values.chapter}/retake?segment=${segment}`)]);
+  if (typeof gpu.value?.project_guarded === "boolean") {
+    cost = gpu.value.project_guarded ? "takes.retake.cost.guarded" : "takes.retake.cost.unguarded";
   }
+  const count = retake.value?.waiting;
+  if (Number.isInteger(count)) waiting = count > 0 ? tn("takes.retake.waiting", count) : "";
+  show();
 }
 
 async function sendRemark() {
@@ -984,6 +1022,7 @@ function render(panel, state) {
   updateCounts(data);
   updateListen(data);
   updateChapter(data);
+  updateElsewhere(data);
   if (data.chapters && !data.chapters.restricted && (data.chapters.chapters ?? []).length
     && (data.chapters.chapters ?? []).every((c) => c.state === "not_assembled")) {
     setText(page.chapterState, t("takes.none_assembled"));
