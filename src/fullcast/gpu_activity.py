@@ -366,12 +366,18 @@ def _output(run: Runner, argv: list[str]) -> str | None:
         return data.decode(locale.getpreferredencoding(False), errors="replace")
 
 
-def _cgroup(pid: int) -> str | None:
-    """The process's control groups; "" when it is gone; None when they cannot be read."""
+def _read_proc(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def _cgroup(pid: int, *, read: Callable[[str], str] = _read_proc) -> str | None:
+    """The control groups of a process ``nvidia-smi`` has just listed; None when they cannot
+    be read. A file that is not there counts as "cannot be read" too: under ``hidepid=2``
+    another user's process is invisible in /proc (our engine's, run by the container's
+    user), and taking it for a process that ended would count our engine as another program;
+    a process that really ended costs one blind reading."""
     try:
-        return Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8", errors="replace")
-    except (FileNotFoundError, ProcessLookupError):
-        return ""
+        return read(f"/proc/{pid}/cgroup")
     except OSError:
         return None
 
@@ -543,8 +549,21 @@ def legacy_notice(gpu: GpuSettings) -> str | None:
 
 def guard_active(settings: GuardSettings, gpu: GpuSettings) -> bool:
     """Whether the guard is on for a run of a project: the machine's switch once set, else
-    the project's old ``pause_for_games``."""
+    the project's old ``pause_for_games``. A settings file that exists but cannot be read is
+    not "never set": until it is fixed, the guard is on with the default rule."""
+    if settings.unreadable is not None:
+        return True
     return settings.enabled if settings.enabled is not None else gpu.pause_for_games
+
+
+def unreadable_settings_line(settings: GuardSettings, path: Path) -> str | None:
+    """The one line a run prints when the machine's settings file cannot be read."""
+    if settings.unreadable is None:
+        return None
+    return (
+        f"{path}: the machine's settings file cannot be read ({settings.unreadable}): until "
+        "it is corrected (or deleted), the guard is on with its default rule"
+    )
 
 
 def effective_rule(settings: GuardSettings, gpu: GpuSettings) -> GuardRule:
@@ -663,7 +682,10 @@ def watch(
         sleep(rule.interval)
 
 
-def _switch_text(enabled: bool | None) -> str:
+def _switch_text(settings: GuardSettings) -> str:
+    if settings.unreadable is not None:
+        return "on with its default rule, until the settings file below can be read"
+    enabled = settings.enabled
     if enabled is None:
         return "never set (a project with [gpu] pause_for_games = true is guarded)"
     return "on" if enabled else "off"
@@ -686,8 +708,8 @@ def _unreadable_line(settings: GuardSettings) -> str | None:
     if settings.unreadable is None:
         return None
     return (
-        f"the machine's settings file cannot be read ({settings.unreadable}): the defaults "
-        "are in force; correct or delete it"
+        f"the machine's settings file cannot be read ({settings.unreadable}): the guard is on "
+        "with its default rule; correct or delete it"
     )
 
 
@@ -695,7 +717,7 @@ def _run_status(args: argparse.Namespace) -> int:
     settings = machine.guard_settings()
     project = _project_of(args)
     rule = effective_rule(settings, project.gpu if project is not None else GpuSettings())
-    print(f"GPU guard: {_switch_text(settings.enabled)}")
+    print(f"GPU guard: {_switch_text(settings)}")
     unreadable = _unreadable_line(settings)
     print(f"Settings: {machine.settings_path()}" + (f" ({unreadable})" if unreadable else ""))
     print(

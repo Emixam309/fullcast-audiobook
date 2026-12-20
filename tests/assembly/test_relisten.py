@@ -270,3 +270,27 @@ def test_a_failure_while_writing_extracts_leaves_none_and_keeps_the_changes(tmp_
     assert not list(folder.glob("*.wav")) and not (folder / "relisten.json").exists()
     assert (folder / "listened.json").read_text(encoding="utf-8") == listened
     assert [p for p in folder.parent.iterdir() if p.name != folder.name] == []
+
+
+def test_an_extract_being_played_while_it_is_replaced_is_replaced_once_freed(tmp_path, monkeypatch):
+    """UI lot corrective round (AB N-3): on Windows the replace of an extract fails while the
+    page plays it; it is tried again for a moment, as the chapter's own replace is."""
+    import os
+
+    project, plan = made(tmp_path)
+    assemble_chapter(plan, project.root)
+    real = os.replace
+    refused = []
+
+    def held(src, dst):
+        moved_in = "relisten" in str(dst) and os.path.basename(os.path.dirname(dst)) == "01"
+        if moved_in and str(dst).endswith(".wav") and len(refused) < 4:
+            refused.append(dst)
+            raise PermissionError(13, "in use by another process")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    store(project.root, plan.takes[3].key, tone(1.7))
+    audio = assemble_chapter(plan, project.root)
+    assert len(refused) == 4
+    assert audio.extracts and all(p.is_file() for p in audio.extracts)

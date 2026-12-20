@@ -13,6 +13,7 @@ import math
 import os
 import re
 import socket
+import sys
 import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
@@ -47,6 +48,36 @@ def _valid_timestamp(value: object) -> bool:
 
 def _machine() -> str:
     return hashlib.sha256(socket.gethostname().encode()).hexdigest()
+
+
+def _process_started(pid: int) -> int | None:
+    """When process ``pid`` started, as the system counts it (Windows: its creation time in
+    100 ns units; Linux: its start in clock ticks since boot), or None when it cannot be read
+    (no such process, no right to look, another system). With the pid, it tells a process
+    from a later one given the same pid (after a reboot)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(wintypes.HANDLE(handle), *map(ctypes.byref, times)):
+                return None
+            return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+            return int(text.rsplit(")", 1)[1].split()[19])  # field 22: starttime
+        except (OSError, IndexError, ValueError):
+            return None
+    return None
 
 
 def _now() -> str:
@@ -124,9 +155,9 @@ class EventLog:
 
     def write_status(self, status: Status) -> None:
         """Replace ``build/status.json`` atomically."""
-        stamped = Status(
-            **{**asdict(status), "updated_at": _now(), "pid": os.getpid(), "host": _machine()}
-        )
+        pid = os.getpid()
+        stamped = Status(**{**asdict(status), "updated_at": _now(), "pid": pid,
+                            "host": _machine(), "pid_started": _process_started(pid)})  # fmt: skip
         text = json.dumps(asdict(stamped), ensure_ascii=False, indent=2)
         atomic_write_text(self.project.status_path, text + "\n")
 
@@ -147,6 +178,8 @@ class Status:
     guard: str | None = None
     pid: int | None = None
     host: str | None = None
+    # when the writer started (``_process_started``): a pid alone does not prove it lives
+    pid_started: int | None = None
 
     def __post_init__(self) -> None:
         check_label(self.state, "state")
@@ -161,6 +194,9 @@ class Status:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer")
+        started = self.pid_started
+        if started is not None and (type(started) is not int or started < 0):
+            raise ValueError("pid_started must be a non-negative integer")
 
 
 def _read_json_object(path: Path) -> dict[str, Any] | None:
@@ -246,8 +282,10 @@ def _event_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _still_running(project: Project, status: Status) -> bool | None:
-    """Whether the ``produce`` that wrote an at-work status still runs (its volume lock is
-    held); None for any other status, or when it cannot be told."""
+    """Whether the command that wrote an at-work status still runs: a ``produce`` by its
+    volume lock; another by its pid and when that process started (``pid_started``: a pid
+    alone may belong to another program after a reboot). None when it cannot be told (another
+    machine, a status without its start, a system where it cannot be read)."""
     from fullcast.produce import ACTIVE_STATES, is_produce_step
     from fullcast.produce_state import VolumeLock
 
@@ -268,16 +306,24 @@ def _still_running(project: Project, status: Status) -> bool | None:
             return False if ctypes.get_last_error() == 87 else None
         try:
             result = kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0)
-            return {0: False, 258: True}.get(result)
+            alive = {0: False, 258: True}.get(result)
         finally:
             kernel.CloseHandle(wintypes.HANDLE(handle))
-    try:
-        os.kill(status.pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
+        if alive is not True:
+            return alive
+    else:
+        try:
+            os.kill(status.pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return None
+    if status.pid_started is None:
         return None
-    return True
+    started = _process_started(status.pid)
+    if started is None:
+        return None
+    return started == status.pid_started
 
 
 def collect_status(project: Project, volume: str | None = None) -> dict[str, Any]:
@@ -291,6 +337,7 @@ def collect_status(project: Project, volume: str | None = None) -> dict[str, Any
         shown = {**asdict(status), "running": _still_running(project, status)}
         shown.pop("host")
         shown.pop("pid")
+        shown.pop("pid_started")
     return {
         "project": {
             "title": project.title,

@@ -129,7 +129,8 @@ async function setSwitch(enabled) {
 }
 
 function switchText(data) {
-  if (data.switch === true) return t("guard.switch.is_on");
+  // a settings file that cannot be read: the runs are guarded with the default rule
+  if (data.switch === true || data.settings_unreadable === true) return t("guard.switch.is_on");
   if (data.switch === false) return t("guard.switch.is_off");
   return t(data.project_guarded ? "guard.switch.never_guarded" : "guard.switch.never_unguarded");
 }
@@ -157,7 +158,11 @@ function updateReading(reading) {
     ? t("guard.reading.production", { volume: reading.volume ?? "" })
     : t("guard.reading.server", { time: format.time(reading.at) }));
   const stateKey = `guard.state.${reading.state}`;
-  setText(page.readingState, t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
+  // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
+  // (never "nothing else uses the GPU")
+  const seen = reading.state === "clear" && reading.busy_process;
+  setText(page.readingState, seen ? t("guard.state.seen", { name: reading.busy_process })
+    : t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
   setText(page.blind, reading.blind ? blindText(reading.blind) : "");
   setText(page.message, reading.message ?? "");
   const processes = reading.processes ?? [];
@@ -168,7 +173,9 @@ function updateReading(reading) {
     page.processRows.replaceChildren(...processes.map(processRow));
   }
   const parts = [];
-  if (reading.busy_process) parts.push(t("guard.reading.busy_process", { name: reading.busy_process }));
+  if (reading.busy_process && !seen) {
+    parts.push(t("guard.reading.busy_process", { name: reading.busy_process }));
+  }
   if (reading.engine) {
     parts.push(t("guard.reading.engine", { percent: format.number(reading.engine.percent),
       memory: format.number(reading.engine.memory_gb) }));
@@ -181,7 +188,7 @@ function updateReading(reading) {
       memory: format.number(pause.memory_gb ?? 0),
     }));
   }
-  setText(page.engine, parts.join(" "));
+  setText(page.engine, format.sentences(parts));
 }
 
 // One process of the reading: its name is the machine's, shown as text.

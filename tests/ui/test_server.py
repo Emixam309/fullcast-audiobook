@@ -695,10 +695,16 @@ def test_a_project_file_that_cannot_be_read_restricts_every_volume(server, proje
     (project.text_dir / "vol01").mkdir(parents=True)
     path, _ = write_sound(project)
     url = server.app.media_url(path, volume="vol01")
+    original = project.config_path.read_text(encoding="utf-8")
     if text is None:
         project.config_path.unlink()
     else:
         project.config_path.write_text(text, encoding="utf-8")
-    assert overview_of(server)["volumes"][0]["restricted"] is True
+    overview = overview_of(server)
+    assert overview["volumes"][0]["restricted"] is True
+    # C N-2: the page says why (the file's name only), and recovers by itself
+    assert overview["project"]["unreadable"] is True
     assert call(server, url, token=None).status == 404
     assert server.app.media_url(path, volume="vol01") is None
+    project.config_path.write_text(original + "\n", encoding="utf-8")
+    assert overview_of(server)["project"]["unreadable"] is False

@@ -342,3 +342,29 @@ def test_an_event_holding_what_python_takes_for_a_line_break_is_read(project):
     log.emit("tick", volume="vol01", note="a\u2028b\x85c\u2029d")
     log.emit("tick", volume="vol01", note="next")
     assert [e["note"] for e in read_events(project)] == ["a\u2028b\x85c\u2029d", "next"]
+
+
+def test_a_writer_is_told_alive_by_its_pid_and_its_start_not_its_pid_alone(project):
+    """Lot 4 corrective round (AB N-1): after a reboot the pid of a killed writer may belong
+    to another program. The status records when its writer started, and both must match;
+    a status with a pid alone (an older one) cannot be told alive."""
+    import dataclasses
+
+    from fullcast.events import _still_running
+
+    EventLog(project).write_status(Status(state="running", step="generate", volume="vol01"))
+    status = read_status(project)
+    assert status.pid == os.getpid()
+    if status.pid_started is None:  # neither Windows nor Linux: nothing to compare
+        assert _still_running(project, status) is None
+        return
+    assert _still_running(project, status) is True
+    # the same pid, now another process (started at another time): not the writer
+    other = dataclasses.replace(status, pid_started=status.pid_started + 1)
+    assert _still_running(project, other) is False
+    # a pid alone: cannot be told
+    assert _still_running(project, dataclasses.replace(status, pid_started=None)) is None
+    # fullcast status shows neither
+    from fullcast.events import collect_status
+
+    assert "pid_started" not in collect_status(project)["status"]

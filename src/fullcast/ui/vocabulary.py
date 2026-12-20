@@ -26,7 +26,8 @@ from fullcast.worker.protocol import ERROR_CODES, OPS
 # ``EventLog.emit("<kind>", ...)`` across the code
 EVENT_KINDS = frozenset({
     "generate_end", "generate_start", "gpu_acquired", "gpu_released", "gpu_wait",
-    "guard_blind", "guard_paused", "guard_project_keys", "guard_resumed", "paused",
+    "guard_blind", "guard_paused", "guard_project_keys", "guard_resumed",
+    "guard_settings_unreadable", "paused",
     "produce_end", "produce_start", "produce_step", "request_cancel", "resumed",
     "session_end", "session_start", "stopped", "take_failed", "take_kept", "take_refused",
     "worker_close_failed", "worker_crash", "worker_cuda_leak", "worker_hang", "worker_ready",

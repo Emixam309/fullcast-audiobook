@@ -138,3 +138,10 @@ def test_the_floors_and_ceilings_themselves_are_accepted(tmp_path):
     rule = guard_settings(path).rule
     assert (rule.interval, rule.busy_percent, rule.busy_memory_gb) == (1.0, 1.0, 0.1)
     assert (rule.busy_memory_percent, rule.busy_readings, rule.clear_seconds) == (0.0, 1, 0.0)
+
+
+def test_a_file_saved_with_a_byte_order_mark_is_read(tmp_path):
+    """Ledger (AB re-review): an editor that saves UTF-8 with a BOM leaves a valid file."""
+    path = tmp_path / "machine.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"guard": {"enabled": True}}).encode())
+    assert guard_settings(path).unreadable is None and guard_enabled(path) is True

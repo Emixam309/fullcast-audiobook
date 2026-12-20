@@ -1259,17 +1259,18 @@ def test_a_comparison_left_to_the_next_run_leaves_nothing_to_run_after_it(work, 
 def test_an_extract_open_in_a_player_is_said_in_one_line(work, engine, monkeypatch, capsys):
     # produce re-makes the extracts to relisten while one is open in a player (Windows
     # refuses to replace it): one plain line, the command to resume, nothing lost
-    from fullcast.assembly import relisten
+    # (the extracts' replace is retried for about a second: spoilers.replace_file)
+    import os
 
     run(work, engine, until="assemble")
-    replace = relisten.os.replace
+    replace = os.replace
 
     def busy(src, dest):
-        if str(dest).endswith(".wav"):
+        if "relisten" in str(dest) and str(dest).endswith(".wav"):
             raise PermissionError(13, "in use")
         return replace(src, dest)
 
-    monkeypatch.setattr(relisten.os, "replace", busy)
+    monkeypatch.setattr(os, "replace", busy)
     monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
     assert cli.main(["produce", "vol01", "--project", str(work.root)]) == 1
     err = capsys.readouterr().err

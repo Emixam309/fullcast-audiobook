@@ -116,9 +116,12 @@ uses it.
 the status is no longer running (killed, or the machine stopped), it says so under the
 activity line, and `fullcast status --json` gives `"running": false` (`true` while it runs;
 `null` when it cannot be told). The same holds for the status of `generate`, `assemble` or
-`audition`: the status records the process that wrote it, so a command killed in the middle
-is shown as no longer running (and a stop it left in `build/control.json` no longer keeps
-`produce` from starting).
+`audition`: the status records the process that wrote it and when that process started, so
+a command killed in the middle is shown as no longer running (and a stop it left in
+`build/control.json` no longer keeps `produce` from starting), even when its process number
+was given to another program since (after a restart of the machine). Where the start of a
+process cannot be read (a system other than Windows and Linux, or a status written by an
+older version), it cannot be told: `null`.
 
 ## The GPU guard: a game pauses the work
 
@@ -132,9 +135,11 @@ progress finish, the GPU is freed, and the work resumes once the program has bee
   15) and is read at every reading, so a run already going follows it within seconds.
 - `fullcast guard status [--project <folder>]`: the switch, the thresholds, whether the
   probe can see the card; with a project (or from its folder), the rule its runs apply and
-  what its old `[gpu]` keys still do. A settings file that cannot be read is said there: its
-  defaults are in force, and `fullcast guard on|off` refuses to write over it until you
-  correct or delete it.
+  what its old `[gpu]` keys still do. A settings file that cannot be read is said there, and
+  by every run when it starts (`note: ...` and the event `guard_settings_unreadable`): it is
+  not taken as "never set": until you correct or delete it, the guard is on with its default
+  rule, and `fullcast guard on|off` refuses to write over it. A file that cannot be written
+  (read-only) is refused in one line too, and the switch is left as it was.
 - `fullcast guard watch [--seconds S] [--project <folder>]`: prints each reading live (every 3 s): the programs on
   the card with their use and memory, those left out, our engine's own use, and what the rule
   decides (`clear`, `busy`, `blind`). Run it while playing to see where your games stand.
@@ -173,7 +178,8 @@ guard off, nothing pauses, that list included); to stop that, remove the `games`
 says so once (`note: ...` and the event `guard_project_keys`), and `fullcast guard status`,
 `fullcast guard watch` and the page's Guard tab show the same rule as the run. The guard's events: `guard_paused` (the program in `details`, its
 `pid`, `percent`, `memory_gb`), `guard_resumed` (`seconds`, `switched_off`), `guard_blind`
-(`reason`).
+(`reason`), `guard_settings_unreadable` (at a run's start: the machine's settings file
+cannot be read, the guard is on with its default rule).
 
 ## Options
 

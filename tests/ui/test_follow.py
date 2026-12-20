@@ -570,8 +570,8 @@ def test_the_view_says_whether_the_volume_is_at_work(server, project, production
     EventLog(project).write_status(Status(state="paused", step="generate", volume="vol01"))
     data = detail(server, "vol01")
     assert data["at_work"] is True and data["activity"]["running"] is True
-    assert "pid" not in data["activity"] and "host" not in data["activity"]
-    assert not {"pid", "host"} & set(call(server, "/api/overview").json()["status"])
+    assert not {"pid", "host", "pid_started"} & set(data["activity"])
+    assert not {"pid", "host", "pid_started"} & set(call(server, "/api/overview").json()["status"])
     production("vol01")
     assert wait_for(lambda: detail(server, "vol01")["at_work"] is True)
 
