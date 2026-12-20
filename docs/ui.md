@@ -179,20 +179,36 @@ a click opens one. Lines whose character has no voice in the volume are listed a
   reference and no fallback, an approval needed or written by hand...), the fallbacks written
   for it in `cast.json` with the lines they read, and its audition examples: for each key, the
   reference as the engine hears it and one line of the volume read with it
-  (`build/audition/<vol>/`, as `fullcast audition` writes them; one made with an earlier version
-  of the reference says so). Only the open voice has players: a cast of sixty voices builds no
+  (`build/audition/<vol>/`, as `fullcast audition` writes them and its `listen.txt` names
+  them), and, after `fullcast audition --fallbacks`, one line of each key a fallback sends to
+  that reference, labelled with the key whose lines it reads. An example is current only when
+  the reference file of this volume's audition is the one the reference gives now and an
+  audition recorded the reference as it is now (its transcript too); any other says that it
+  is older and why, and does not count as heard: one made with an earlier recording, or kept
+  in this volume's folder while a later audition (of another volume, or written elsewhere with
+  `--out`) heard the new one. Two voices whose names give the same folder name are never
+  guessed into one folder: without the listing naming them, neither shows an example. Only
+  the open voice has players: a cast of sixty voices builds no
   other sound player, and opening another voice lets the first one's players go. Space plays or
   pauses the sound last played, digits play the first sounds of the open voice.
 - **Approve**, confirmed on the page, is the act of `fullcast cast approve <voice>`: the same
   function writes `"approved": true` and its record (the date and a digest of every reference,
   transcript and LoRA) in `cast.json`, in the shared part, or in the volume's block when that
-  block changes what the voice plays (where `fullcast audition`'s approve commands write it).
-  If the references, adapter or approval scope changed after you clicked **Approve**, the
-  page asks you to listen again before confirming. The page then says which references were
-  not heard in an audition as they are now (never a reason to refuse) and which other
-  volumes' blocks need their own approval. Approval is not
-  offered for a voice whose references cannot be heard: a recording or a transcript missing, a
-  format the page cannot play, a LoRA folder without `lora_config.json`, or no reference at all.
+  block changes what the voice plays (lot 1's own rule, the one `fullcast cast approve
+  --audition` applies). The confirmation says first where the approval holds (this volume
+  only, or every volume whose block does not change the voice) and which references have no
+  current audition example in this volume (not heard here: never a reason to refuse). What is
+  approved is what was played: the page sends what its players were loaded from (the voice's
+  revision and its sounds); when a poll brings other sounds for the open voice (a reference or
+  an audition written again), the page says that the voice changed since you opened it, drops
+  a pending confirmation and loads the new sounds, and the server refuses an approval of
+  anything but what it would play now. After writing, the page says which references were not
+  heard in an audition as they are now and which other volumes' blocks need their own
+  approval: a volume you have read by name, the others past `read_up_to` as a count only.
+  Approval is not offered for a voice whose references cannot be heard: a recording or a
+  transcript missing, a format the page cannot play, a recording outside the work's folder (a
+  linked voice library: the page plays files of the work only), a LoRA folder without
+  `lora_config.json`, or no reference at all.
 - **Refuse** needs a remark and is confirmed on the page: the remark is appended to
   `review/remarks.jsonl` with the volume and the voice ([formats](formats.md), section 14), for
   the AI to read with `fullcast remarks list`. It approves nothing and withdraws nothing.
@@ -206,8 +222,11 @@ a click opens one. Lines whose character has no voice in the volume are listed a
   starts a production: detached, its output under `build/jobs/`. The confirmation says what it
   costs: it waits for the GPU and takes it (lot 1's own lock and queue), and whether it pauses
   for other programs, as the GPU guard stands. A second audition of the volume, or one while a
-  production of the volume runs, is refused. The page also refuses to start production or a
-  retake during its audition of that volume. Examples appear in the tab as they are written,
+  production of the volume runs, is refused, and so is one while another volume of the work is
+  at work (one volume at a time, see Follow-up). The page also refuses to start production or
+  a retake during its audition of that volume. A voice whose name in `cast.json` the command
+  line cannot be given (a leading dash, a comma) cannot be auditioned from the page, and one
+  whose name is over 200 characters cannot be refused with a remark: the page says so. Examples appear in the tab as they are written,
   without a reload.
 
 For a volume past `read_up_to`, the tab counts its voices by state: no name, no transcript, no

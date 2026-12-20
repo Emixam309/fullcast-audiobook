@@ -36,8 +36,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import shutil
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -457,7 +457,8 @@ def _copy(source: Path, target: Path) -> None:
     temporary = target.with_name(target.name + ".part")
     try:
         shutil.copyfile(source, temporary)
-        os.replace(temporary, target)
+        # the page may be playing the file: Windows refuses the replace while it reads
+        spoilers.replace_file(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -468,7 +469,14 @@ def _clear(folder: Path) -> None:
     if folder.is_dir():
         for path in folder.iterdir():
             if path.is_file() and path.name.endswith((".reference.wav", ".example.wav")):
-                path.unlink()
+                for attempt in range(10):  # held open for a moment by the page playing it
+                    try:
+                        path.unlink()
+                        break
+                    except PermissionError:
+                        if attempt == 9:
+                            raise
+                        time.sleep(0.02 * (attempt + 1))
 
 
 def approval_scope(cast: Cast, voice: str, volume: str) -> str | None:

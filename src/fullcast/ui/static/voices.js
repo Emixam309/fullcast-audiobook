@@ -144,26 +144,27 @@ function nextId(prefix) {
 function findingText(finding) {
   const text = word("voices.finding", finding.code, { key: finding.key ?? "" });
   const level = t(finding.level === "error" ? "voices.level.error" : "voices.level.warning");
-  const lines = typeof finding.count === "number" ? ` (${tn("count.lines", finding.count)})` : "";
-  return `${level} ${text}${lines}`;
+  const said = format.sentences([level, text]);
+  return typeof finding.count === "number" ? format.aside(said, tn("count.lines", finding.count))
+    : said;
 }
 
 function blockedText(voice) {
-  return (voice.blocked ?? []).map((item) => word("voices.blocked", item.code,
-    { key: item.key ?? "" })).join("; ");
+  return format.items((voice.blocked ?? []).map((item) => word("voices.blocked", item.code,
+    { key: item.key ?? "" })));
 }
 
 // The state of a voice in a sentence.
 function stateText(voice) {
-  const part = voice.approval?.part === "volume" ? ` ${t("voices.part.volume")}` : "";
   if (voice.state === "approved") {
     if (!voice.approval?.recorded) return t("voices.state_long.approved_by_hand");
-    return t("voices.state_long.approved_on", { date: voice.approval.date }) + part;
+    return format.sentences([t("voices.state_long.approved_on", { date: voice.approval.date }),
+      voice.approval?.part === "volume" ? t("voices.part.volume") : ""]);
   }
   if (voice.state === "blocked") return t("voices.state_long.blocked", { reasons: blockedText(voice) });
   if (voice.state === "changed") {
     return t("voices.state_long.changed", { date: voice.approval?.date ?? "",
-      keys: (voice.changed ?? []).join(", ") });
+      keys: format.list(voice.changed ?? []) });
   }
   return t(voice.required ? "voices.state_long.to_approve" : "voices.state_long.optional");
 }
@@ -380,7 +381,7 @@ function updateAuditionState(data) {
   let text = "";
   if (data.production) text = t("voices.production");
   else if (job?.running) {
-    text = job.voices ? t("voices.audition.running", { voices: job.voices.join(", ") })
+    text = job.voices ? t("voices.audition.running", { voices: format.list(job.voices) })
       : t("voices.audition.running_all");
   } else if (job && job.code === 0) text = t("voices.audition.done");
   else if (job && typeof job.code === "number") text = t("voices.audition.failed", { code: job.code });
@@ -395,8 +396,9 @@ function updateAuditionState(data) {
 
 function updateUnvoiced(data) {
   const rows = [
-    ...(data.unvoiced ?? []).map((item) => `${item.name ? t(`voices.unvoiced.${item.code}`,
-      { name: item.name }) : t("voices.unvoiced.unnamed")} (${tn("count.lines", item.count)})`),
+    ...(data.unvoiced ?? []).map((item) => format.aside(item.name
+      ? t(`voices.unvoiced.${item.code}`, { name: item.name }) : t("voices.unvoiced.unnamed"),
+    tn("count.lines", item.count))),
     ...(data.findings ?? []).map(findingText),
   ];
   const key = JSON.stringify(rows);
@@ -412,7 +414,7 @@ function itemLabel(voice) {
   const parts = [voiceName(voice), word("voices.state", voice.state)];
   if (voice.required && voice.state !== "approved") parts.push(t("voices.required"));
   parts.push(tn("count.lines", voice.lines));
-  return parts.join(" \u2013 ");
+  return format.dashed(parts);
 }
 
 function updateList(data) {
@@ -485,6 +487,9 @@ function buildDetail(voice) {
   detail.notes = element("ul", "hint voice-notes");
   detail.requests = element("p", "action-said");
   detail.requests.hidden = true;
+  detail.changed = element("p", "warning");
+  detail.changed.setAttribute("role", "status");
+  detail.changed.hidden = true;
 
   detail.refsTitle = element("h3", null, t("voices.refs.title"));
   detail.refs = element("div", "voice-refs");
@@ -547,7 +552,7 @@ function buildDetail(voice) {
   detail.yes.addEventListener("click", () => decide(detail));
   detail.audition = buildAudition(voice.id);
 
-  box.replaceChildren(detail.title, detail.state, detail.notes, detail.requests,
+  box.replaceChildren(detail.title, detail.state, detail.notes, detail.requests, detail.changed,
     detail.refsTitle, detail.refs, detail.findingsTitle, detail.findings,
     detail.fallbacksTitle, detail.fallbacks, detail.examplesTitle, detail.examplesEmpty,
     detail.examples, detail.form, detail.audition.root);
@@ -564,10 +569,19 @@ function playerOf(detail, url, label) {
 // The sounds of the open voice: built again only when one of them changes (a reference or an
 // example written again gets a new address), so a poll never stops one playing.
 function updateSounds(detail, voice) {
-  const key = JSON.stringify([voice.revision, voice.refs.map((r) => [r.key, r.audio]),
-    voice.examples.map((e) => [e.key, e.reference, e.example])]);
+  const key = JSON.stringify([voice.revision, voice.sounds, voice.refs.map((r) => [r.key, r.audio]),
+    voice.examples.map((e) => [e.key, e.from, e.reference, e.example])]);
   if (detail.soundsKey !== key) {
+    // what the players are built from is what an approval names (the server refuses another):
+    // built again under the owner's ears, the voice says so, and a pending approval is dropped
+    const again = detail.soundsKey !== null;
     detail.soundsKey = key;
+    detail.loaded = { revision: voice.revision, sounds: voice.sounds };
+    setText(detail.changed, again ? t("voices.changed_since_opened") : "");
+    if (again && detail.asking === "approve") {
+      detail.asking = null;
+      detail.confirm.hidden = true;
+    }
     for (const player of detail.players) player.destroy();
     detail.players.length = 0;
     const name = voiceName(voice);
@@ -587,6 +601,15 @@ function updateSounds(detail, voice) {
     detail.examples.replaceChildren(...voice.examples.map((example) => {
       const item = element("section", "voice-example");
       item.append(element("h4", null, example.key));
+      if (example.from) { // the example of a fallback: a line of another key, read with this one
+        item.append(element("p", "hint", t("voices.example.fallback", { from: example.from })),
+          playerOf(detail, example.example, t("voices.example.fallback_player",
+            { from: example.from, key: example.key, name })));
+        const old = element("p", "hint voice-example-old");
+        detail.exampleNotes.push(old);
+        item.append(old);
+        return item;
+      }
       if (example.reference) {
         item.append(element("p", "hint", t("voices.example.reference")),
           playerOf(detail, example.reference, t("voices.example.reference_player",
@@ -607,8 +630,9 @@ function updateSounds(detail, voice) {
   voice.refs.forEach((ref, index) => {
     const nodes = detail.refNodes[index];
     if (!nodes) return;
-    setText(nodes.facts, [tn("count.ref_lines", ref.lines), t(`voices.ref.heard.${ref.heard}`)]
-      .join(" "));
+    setText(nodes.facts, format.sentences([tn("count.ref_lines", ref.lines),
+      t(`voices.ref.heard.${ref.heard}`),
+      t(ref.heard_here ? "voices.ref.heard_here.yes" : "voices.ref.heard_here.no")]));
     setText(nodes.transcript, voice.timbre_only ? t("voices.timbre_only")
       : ref.transcript ? t("voices.ref.transcript", { text: ref.transcript })
         : t("voices.ref.no_transcript"));
@@ -621,7 +645,10 @@ function updateSounds(detail, voice) {
   });
   voice.examples.forEach((example, index) => {
     const note = detail.exampleNotes[index];
-    if (note) setText(note, example.current ? "" : t("voices.example.old"));
+    if (note) {
+      setText(note, example.current ? "" : t(example.differs === "not_heard"
+        ? "voices.example.not_heard" : "voices.example.old"));
+    }
   });
   detail.examplesEmpty.hidden = voice.examples.length > 0;
 }
@@ -652,9 +679,9 @@ function updateDetail(data) {
   }
   detail.notes.hidden = notes.length === 0;
   // the requests this decision answers; the one the owner came from, if it is no longer open
-  const titles = (voice.requests ?? []).map((r) => `\u201c${r.title}\u201d`);
+  const titles = (voice.requests ?? []).map((r) => format.quoted(r.title));
   let requests = titles.length ? tn("voices.requests", titles.length,
-    { titles: titles.join(", ") }) : "";
+    { titles: format.list(titles) }) : "";
   if (arrived?.request && arrived.voice === voice.name
     && !(voice.requests ?? []).some((r) => r.id === arrived.request)) {
     requests = t("voices.request_gone");
@@ -667,8 +694,8 @@ function updateDetail(data) {
     detail.findings.replaceChildren(...rows.map((text) => element("li", null, text)));
   }
   detail.findings.hidden = detail.findingsTitle.hidden = rows.length === 0;
-  const fallbacks = voice.fallbacks.map((f) => `${t("voices.fallback", { from: f.from, to: f.to })} `
-    + `(${tn("count.lines", f.lines)})`);
+  const fallbacks = voice.fallbacks.map((f) => format.aside(t("voices.fallback",
+    { from: f.from, to: f.to }), tn("count.lines", f.lines)));
   if (detail.fallbacks.dataset.key !== JSON.stringify(fallbacks)) {
     detail.fallbacks.dataset.key = JSON.stringify(fallbacks);
     detail.fallbacks.replaceChildren(...fallbacks.map((text) => element("li", null, text)));
@@ -704,13 +731,24 @@ function ask(detail, what) {
     return;
   }
   detail.asking = what;
-  detail.revision = voice.revision;
-  detail.confirmText.textContent = t(what === "approve" ? "voices.confirm.approve"
-    : "voices.confirm.refuse", { name: voiceName(voice) });
+  setText(detail.changed, ""); // the owner chose to go on with what is shown now
+  detail.confirmText.textContent = what === "approve" ? approveQuestion(voice, page.state.voices)
+    : t("voices.confirm.refuse", { name: voiceName(voice) });
   detail.yes.textContent = t(what === "approve" ? "voices.confirm.yes_approve"
     : "voices.confirm.yes_refuse");
   detail.confirm.hidden = false;
   detail.yes.focus();
+}
+
+// The approval asked about, before anything is written: where it holds, and which references
+// were not heard here as they are now (D/M-5).
+function approveQuestion(voice, data) {
+  const scope = voice.block ? t("voices.confirm.scope.volume", { volume: data.volume })
+    : t("voices.confirm.scope.shared");
+  const unheard = voice.refs.filter((ref) => !ref.heard_here).map((ref) => ref.key);
+  return format.sentences([t("voices.confirm.approve", { name: voiceName(voice),
+    scope_text: scope }), unheard.length ? t("voices.confirm.unheard",
+    { keys: format.list(unheard) }) : ""]);
 }
 
 function currentVoice() {
@@ -718,12 +756,21 @@ function currentVoice() {
 }
 
 function approvedText(answer) {
-  const parts = [t("voices.approved.said", { date: answer.date })
-    + (answer.part === "volume" ? ` ${t("voices.part.volume")}` : "")];
-  if (answer.unheard?.length) parts.push(t("voices.approved.unheard", { keys: answer.unheard.join(", ") }));
-  if (answer.blocks?.length) parts.push(t("voices.approved.blocks", { volumes: answer.blocks.join(", ") }));
+  const parts = [t("voices.approved.said", { date: answer.date }),
+    answer.part === "volume" ? t("voices.part.volume") : ""];
+  if (answer.unheard?.length) {
+    parts.push(t("voices.approved.unheard", { keys: format.list(answer.unheard) }));
+  }
+  if (answer.blocks?.length) {
+    parts.push(t("voices.approved.blocks", { volumes: format.list(answer.blocks) }));
+  }
+  // past the owner's reading: how many, never which (a spoiler)
+  if (answer.blocks_past) {
+    parts.push(t("voices.approved.blocks_past",
+      { count_text: tn("count.volumes", answer.blocks_past) }));
+  }
   if (answer.answered) parts.push(tn("count.requests_answered", answer.answered));
-  return parts.join(" ");
+  return format.sentences(parts);
 }
 
 async function decide(detail) {
@@ -735,8 +782,9 @@ async function decide(detail) {
   detail.yes.disabled = detail.no.disabled = true;
   try {
     if (what === "approve") {
+      // what was played: the revision and the sounds the players were built from
       const answer = await api.post(`/api/volumes/${data.volume}/voices/${voice.id}/approve`,
-        { revision: detail.revision });
+        { revision: detail.loaded.revision, sounds: detail.loaded.sounds });
       setText(detail.said, approvedText(answer));
     } else {
       const answer = await api.post(`/api/volumes/${data.volume}/voices/${voice.id}/refuse`,
@@ -744,7 +792,7 @@ async function decide(detail) {
       detail.input.value = "";
       const parts = [t("voices.refused.said")];
       if (answer.answered) parts.push(tn("count.requests_answered", answer.answered));
-      setText(detail.said, parts.join(" "));
+      setText(detail.said, format.sentences(parts));
     }
     detail.asking = null;
     detail.confirm.hidden = true;

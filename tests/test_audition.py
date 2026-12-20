@@ -549,3 +549,40 @@ def test_the_listing_and_the_anonymous_command_approve_the_same_place(tmp_path):
     assert "fullcast cast approve Ilse --volume vol02" in commands
     assert "fullcast cast approve Brann" in commands
     assert "fullcast cast approve voice-NN --audition vol02" in "\n".join(report(project, result))
+
+
+def test_an_audition_file_the_page_is_playing_is_replaced_once_freed(tmp_path, monkeypatch):
+    """Lot 4 (area D): the Voices tab may be reading a reference or an example while an
+    audition writes it again; on Windows the replace (and the removal of the old files) is
+    refused while the file is open: tried again for a moment, as the chapter's is."""
+    import os
+
+    from fullcast.casting import audition
+
+    source = tmp_path / "source.wav"
+    source.write_bytes(b"RIFF new")
+    target = tmp_path / "voice" / "calm.example.wav"
+    target.parent.mkdir()
+    target.write_bytes(b"RIFF old")
+    real_replace, real_unlink = os.replace, os.unlink
+    refused = []
+
+    def held(src, dst):
+        if str(dst) == str(target) and len(refused) < 3:
+            refused.append("replace")
+            raise PermissionError(13, "in use by another process")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    audition._copy(source, target)
+    assert target.read_bytes() == b"RIFF new" and refused == ["replace"] * 3
+
+    def held_unlink(path, *args, **kwargs):
+        if str(path) == str(target) and len(refused) < 5:
+            refused.append("unlink")
+            raise PermissionError(13, "in use by another process")
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", held_unlink)
+    audition._clear(target.parent)
+    assert not target.exists() and refused.count("unlink") == 2

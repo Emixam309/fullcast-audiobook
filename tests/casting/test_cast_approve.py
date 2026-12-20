@@ -135,3 +135,23 @@ def test_an_odd_record_of_auditions_reads_as_nothing_heard(cast, odd):
     assert done.unheard == [("anger", "no audition"), ("calm", "no audition")]
     record_audition(cast, "vol01", "Ilse", "calm", Cast.load(cast, "vol01"))
     assert approve_voice(cast, "Ilse").unheard == [("anger", "no audition")]
+
+
+def test_the_blocks_still_to_approve_name_only_the_volumes_read(cast, capsys):
+    """Lot 4, D/I-3 (spoiler): a volume past ``read_up_to`` whose block changes the voice is
+    counted, never named, by ``fullcast cast approve`` and the page alike (one function)."""
+    from fullcast.casting.approval import blocks_shown
+
+    entry = data(cast)
+    entry["volumes"] = {v: {"Ilse": {"refs": {"calm": f"voices/ilse/calm-{v}.wav"}}}
+                        for v in ("vol01", "vol03")}  # fmt: skip
+    (cast.root / "cast.json").write_text(json.dumps(entry), encoding="utf-8")
+    for volume in ("vol01", "vol03"):
+        (cast.root / "voices" / "ilse" / f"calm-{volume}.wav").write_bytes(b"RIFF calm")
+        (cast.root / "voices" / "ilse" / f"calm-{volume}.txt").write_text("Two.", "utf-8")
+    assert cast.read_up_to == "vol02"
+    assert blocks_shown(cast, ["vol01", "vol03"]) == (["vol01"], 1)
+    assert cli.main(["cast", "approve", "Ilse", "--project", str(cast.root)]) == 0
+    out = capsys.readouterr().out
+    assert "vol01" in out and "vol03" not in out
+    assert "1 more past read_up_to" in out

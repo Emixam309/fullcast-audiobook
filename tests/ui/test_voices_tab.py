@@ -217,9 +217,9 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     voices = answers["/api/volumes/vol01/voices"]["voices"]
     ilse = voices[1]
     assert seen["items"] == [
-        "narrator \u2013 approved \u2013 2 lines",
-        "Ilse \u2013 to approve \u2013 its approval is needed \u2013 3 lines",
-        "Brann \u2013 to approve \u2013 1 line",
+        "narrator \u2014 approved \u2014 2 lines",
+        "Ilse \u2014 to approve \u2014 its approval is needed \u2014 3 lines",
+        "Brann \u2014 to approve \u2014 1 line",
     ]
     assert seen["stops"] == [0, -1, -1]  # one stop of the Tab key
     assert seen["audiosClosed"] == 0  # no player before a voice is opened
@@ -243,10 +243,14 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     refuse_path = f"/api/volumes/vol01/voices/{ilse['id']}/refuse"
     assert [refuse_path, {"text": "Zq too sleepy <b>here</b>."}] in seen["refused"]
     assert any("kept for the AI" in s for s in seen["refusedSaid"])
-    assert "Approve the voice Ilse?" in seen["approveConfirm"]
+    # D/M-5: the confirmation says where the approval holds and what was not heard here
+    assert "Approve the voice Ilse for every volume whose block" in seen["approveConfirm"]
+    assert "not heard here" not in seen["approveConfirm"]  # both heard in this audition
+    # D/I-2: what the players were built from
     assert seen["approved"] == [
-        [f"/api/volumes/vol01/voices/{ilse['id']}/approve", {"revision": ilse["revision"]}]
-    ]
+        [f"/api/volumes/vol01/voices/{ilse['id']}/approve",
+         {"revision": ilse["revision"], "sounds": ilse["sounds"]}]
+    ]  # fmt: skip
     assert any("Approved on 2026-12-18" in s and "anger" in s for s in seen["approvedSaid"])
     assert "guard is on" in seen["cost"]
     assert seen["audition"] == [["/api/volumes/vol01/audition", {"voices": [ilse["id"]]}]]

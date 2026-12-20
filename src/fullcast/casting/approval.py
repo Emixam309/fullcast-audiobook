@@ -172,6 +172,15 @@ def _blocks_changing(project: Any, name: str) -> list[str]:
     return out
 
 
+def blocks_shown(project: Any, blocks: list[str]) -> tuple[list[str], int]:
+    """What may be said of ``blocks`` (``Approved.blocks_to_approve``): the volumes the owner
+    has read, by name, and how many others lie past ``read_up_to`` (a count only: that a voice
+    speaks with other recordings in a volume not read yet is a spoiler). The one rule of
+    ``fullcast cast approve`` and of the page's Voices tab."""
+    shown = [b for b in blocks if not project.is_restricted(b)]
+    return shown, len(blocks) - len(shown)
+
+
 def approve_voice(
     project: Any,
     name: str,

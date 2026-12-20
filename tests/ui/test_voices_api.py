@@ -115,9 +115,23 @@ def vid(name):
     return voices_api.voice_id(name)
 
 
+def heard(server, name, volume="vol01"):
+    """What the page sends with an approval: the revision and the sounds it loaded (D/I-2)."""
+    found = next((v for v in voices(server, volume).get("voices", []) if v["name"] == name),
+                 None)  # fmt: skip
+    if found is None:
+        return {"revision": "0" * 64, "sounds": "0" * 24}
+    return {"revision": found["revision"], "sounds": found["sounds"]}
+
+
 def approve(server, name, volume="vol01", body=None):
-    return post_json(server, f"/api/volumes/{volume}/voices/{vid(name)}/approve",
-                     {} if body is None else body)  # fmt: skip
+    if body is None:
+        body = (
+            heard(server, name, volume)
+            if volume == "vol01"
+            else {"revision": "0" * 64, "sounds": "0" * 24}
+        )
+    return post_json(server, f"/api/volumes/{volume}/voices/{vid(name)}/approve", body)
 
 
 def refuse(server, name, text, volume="vol01"):
@@ -204,7 +218,7 @@ def test_missing_reference_blocks_a_legacy_approval(server, project):
 
 
 def test_approval_rechecks_the_content_it_will_record(server, project, monkeypatch):
-    revision = voice(server, "Ilse")["revision"]
+    shown = heard(server, "Ilse")
     original = approval.approve_voice
 
     def replace_before_write(*args, **kwargs):
@@ -212,19 +226,18 @@ def test_approval_rechecks_the_content_it_will_record(server, project, monkeypat
         return original(*args, **kwargs)
 
     monkeypatch.setattr(approval, "approve_voice", replace_before_write)
-    refused = approve(server, "Ilse", body={"revision": revision})
+    refused = approve(server, "Ilse", body=shown)
     assert refused.status == 409 and refused.json() == {"error": "voice_changed"}
     assert "approval" not in cast_data(project)["voices"]["Ilse"]
 
 
 def test_approval_checks_the_version_shown_on_the_page(server, project):
-    old = voice(server, "Ilse")["revision"]
+    old = heard(server, "Ilse")
     write_wav(project.root / "voices/ilse/calm.wav", hz=440.0)
-    refused = approve(server, "Ilse", body={"revision": old})
+    refused = approve(server, "Ilse", body=old)
     assert refused.status == 409 and refused.json() == {"error": "voice_changed"}
     assert "approval" not in cast_data(project)["voices"]["Ilse"]
-    new = voice(server, "Ilse")["revision"]
-    assert approve(server, "Ilse", body={"revision": new}).status == 200
+    assert approve(server, "Ilse", body=heard(server, "Ilse")).status == 200
 
 
 def test_an_approval_shows_its_date_and_a_change_of_a_reference_cancels_it(server, project):
@@ -238,31 +251,177 @@ def test_an_approval_shows_its_date_and_a_change_of_a_reference_cancels_it(serve
     assert ilse["approval"]["date"] == DAY
 
 
+def rename_voice(project, old, new):
+    """The voice ``old`` of cast.json named ``new``, and its character read by it."""
+    data = cast_data(project)
+    data["voices"][new] = data["voices"].pop(old)
+    write_cast(project, data)
+    path = project.root / "characters.json"
+    characters = json.loads(path.read_text(encoding="utf-8"))
+    for character in characters["characters"]:
+        if character.get("voices") == old:
+            character["voices"] = new
+    path.write_text(json.dumps(characters), encoding="utf-8")
+
+
+def example(server, key, name="Ilse", source=None):
+    return next(e for e in voice(server, name)["examples"]
+                if e["key"] == key and e["from"] == source)  # fmt: skip
+
+
 def test_audition_examples_are_listed_when_they_exist(server, project):
     assert voice(server, "Ilse")["examples"] == []
-    folder = audition_files(project)
+    folder = audition_files(project, record=False)  # written, but no audition recorded
     (folder / "ilse" / "joy.example.wav.part").write_bytes(b"RIFF half")  # being written
-    approval.record_audition(project, "vol01", "Ilse", "calm", Cast.load(project, "vol01"))
     ilse = voice(server, "Ilse")
     assert [e["key"] for e in ilse["examples"]] == ["anger", "calm"]
-    calm = next(e for e in ilse["examples"] if e["key"] == "calm")
+    calm = example(server, "calm")
     assert calm["reference"].startswith("/media/") and calm["example"].startswith("/media/")
-    assert calm["current"] is True
-    assert next(e for e in ilse["examples"] if e["key"] == "anger")["current"] is False
-    assert next(r for r in ilse["refs"] if r["key"] == "calm")["heard"] == "current"
+    assert (calm["current"], calm["differs"]) == (False, "not_heard")
+    approval.record_audition(project, "vol01", "Ilse", "calm", Cast.load(project, "vol01"))
+    calm = example(server, "calm")
+    assert (calm["current"], calm["differs"]) == (True, None)
+    assert example(server, "anger")["current"] is False
+    refs = {r["key"]: r for r in voice(server, "Ilse")["refs"]}
+    assert refs["calm"]["heard"] == "current" and refs["calm"]["heard_here"] is True
+    assert refs["anger"]["heard_here"] is False
     # the reference changed since: the example was made with its earlier content
     write_wav(project.root / "voices" / "ilse" / "calm.wav", hz=500.0)
+    calm = example(server, "calm")
+    assert (calm["current"], calm["differs"]) == (False, "reference")
+    calm_ref = next(r for r in voice(server, "Ilse")["refs"] if r["key"] == "calm")
+    assert calm_ref["heard"] == "earlier"
+
+
+@pytest.mark.parametrize("elsewhere", ["out", "vol02"])
+def test_an_example_made_from_another_version_of_the_reference_is_never_current(
+    server, project, elsewhere
+):
+    """D/I-1: the record of what was heard is per voice and key; an audition with --out, or of
+    another volume, records the new reference while this volume's folder keeps the files made
+    from the old one: those are older, whatever the record says."""
+    audition_files(project)  # made with reference A, recorded
+    assert example(server, "calm")["current"] is True
+    write_wav(project.root / "voices" / "ilse" / "calm.wav", hz=520.0)  # re-cut: B
+    record_volume = "vol01" if elsewhere == "out" else "vol02"
+    approval.record_audition(project, record_volume, "Ilse", "calm", Cast.load(project, "vol01"))
+    ref = next(r for r in voice(server, "Ilse")["refs"] if r["key"] == "calm")
+    assert ref["heard"] == "current"  # B was heard, somewhere
+    calm = example(server, "calm")
+    assert (calm["current"], calm["differs"]) == (False, "reference")
+    assert ref["heard_here"] is False  # what this tab plays is A: never counted as heard
+
+
+def test_the_example_of_a_fallback_is_listed_under_its_key_with_the_lines_it_reads(server, project):
+    """D/M-2: ``audition --fallbacks`` writes one example more per fallback the voice's lines
+    use; it is listed under the reference it reads with, and says whose lines it reads."""
+    audition_files(project, voice="Brann", keys=("calm",), via=(("anger", "calm"),))
+    examples = voice(server, "Brann")["examples"]
+    assert [(e["key"], e["from"]) for e in examples] == [("calm", None), ("calm", "anger")]
+    plain, through = examples
+    assert through["reference"] is None and through["example"].startswith("/media/")
+    assert through["example"] != plain["example"] and through["current"] is True
+
+
+def test_two_voices_of_one_slug_are_never_guessed_into_one_folder(server, project):
+    """D/M-3: with no listing naming them, the folder of the slug is nobody's."""
+    rename_voice(project, "Brann", "Ilsé")  # slug "ilse", as Ilse's
+    folder = audition_files(project)
+    assert voice(server, "Ilse")["examples"]  # named by listen.txt: found
+    (folder / "listen.txt").unlink()  # a later run of another voice: no listing of these
+    assert voice(server, "Ilse")["examples"] == [] and voice(server, "Ilsé")["examples"] == []
+
+
+def test_a_reference_outside_the_work_cannot_be_approved(server, project, tmp_path):
+    """D/M-4: the page plays files of the work only: a reference that resolves outside it (a
+    voice library linked into the work) cannot be heard here, so it cannot be approved."""
+    import os
+
+    outside = tmp_path / "library" / "calm.wav"
+    write_wav(outside)
+    target = project.root / "voices" / "ilse" / "calm.wav"
+    target.unlink()
+    try:
+        os.symlink(outside, target)
+    except OSError:
+        pytest.skip("this machine makes no symbolic link")
     ilse = voice(server, "Ilse")
-    assert next(e for e in ilse["examples"] if e["key"] == "calm")["current"] is False
-    assert next(r for r in ilse["refs"] if r["key"] == "calm")["heard"] == "earlier"
+    assert ilse["state"] == "blocked"
+    assert {"code": "ref_not_playable", "key": "calm"} in ilse["blocked"]
+    assert next(r for r in ilse["refs"] if r["key"] == "calm")["audio"] is None
+    assert approve(server, "Ilse").json() == {"error": "cannot_approve"}
+
+
+def test_a_reference_replaced_by_one_of_the_same_size_and_time_is_seen(server, project):
+    """D/M-1: the page's memo reads the same stamp as lot 1's hashes (change time, file id):
+    never a permanent 409 voice_changed."""
+    import os
+
+    path = project.root / "voices" / "ilse" / "calm.wav"
+    before = voice(server, "Ilse")["revision"]
+    stat = path.stat()
+    replacement = path.with_name("new.wav")
+    write_wav(replacement, hz=600.0)  # the same length: the same size
+    assert replacement.stat().st_size == stat.st_size
+    os.replace(replacement, path)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert voice(server, "Ilse")["revision"] != before
+    assert approve(server, "Ilse").status == 200
+
+
+def test_an_example_written_again_after_the_page_loaded_it_is_not_approved(server, project):
+    """D/I-2: what is approved is what was played: the sounds the page loaded."""
+    folder = audition_files(project)
+    loaded = heard(server, "Ilse")
+    write_wav(folder / "ilse" / "calm.example.wav", hz=700.0, seconds=0.4)  # a new audition
+    refused = approve(server, "Ilse", body=loaded)
+    assert refused.status == 409 and refused.json() == {"error": "voice_changed"}
+    assert "approval" not in cast_data(project)["voices"]["Ilse"]
+    assert approve(server, "Ilse", body=heard(server, "Ilse")).status == 200
+
+
+def test_an_approval_names_the_other_blocks_read_and_counts_the_others(server, project):
+    """D/I-3 (spoiler): a volume past read_up_to whose block changes the voice is a count."""
+    data = cast_data(project)
+    data["volumes"] = {v: {"Ilse": {"refs": {"calm": f"voices/ilse/{v}/calm.wav"}}}
+                       for v in ("vol02", "vol03")}  # fmt: skip
+    write_cast(project, data)
+    for v in ("vol02", "vol03"):
+        write_wav(project.root / "voices" / "ilse" / v / "calm.wav")
+        (project.root / "voices" / "ilse" / v / "calm.txt").write_text("Zq x.", "utf-8")
+    answer = approve(server, "Ilse")
+    assert answer.status == 200, answer.body
+    body = answer.json()
+    assert body["blocks"] == ["vol02"] and body["blocks_past"] == 1
+    assert "vol03" not in answer.body.decode("utf-8")
+
+
+@pytest.mark.parametrize("name", ["-dash", "a,b"])
+def test_a_voice_name_that_audition_cannot_take_is_refused_plainly(
+    server, project, stand_in, capsys, name
+):
+    """D/M-6: no 500, no internal-error report: a refusal with its own sentence."""
+    rename_voice(project, "Brann", name)
+    answer = audition(server, {"voices": [vid(name)]})
+    assert (answer.status, answer.json()) == (409, {"error": "unusable_voice_name"})
+    assert "internal error" not in capsys.readouterr().err
+
+
+def test_a_voice_name_a_remark_cannot_name_is_not_blamed_on_the_owners_text(server, project):
+    """D/M-6: a voice name over 200 characters: the remark is refused for the name."""
+    name = "Zq" + "x" * 250
+    rename_voice(project, "Brann", name)
+    answer = refuse(server, name, "Too young.")
+    assert (answer.status, answer.json()) == (409, {"error": "unusable_voice_name"})
 
 
 def test_an_unknown_volume_or_voice_is_not_found(server, project):
     assert call(server, "/api/volumes/vol09/voices").json() == {"error": "unknown_volume"}
+    body = {"revision": "0" * 64, "sounds": "0" * 24}
     for bad in ("0123456789abcdef", "Ilse", "..", "%2E%2E"):
-        answer = post_json(server, f"/api/volumes/vol01/voices/{bad}/approve", {})
+        answer = post_json(server, f"/api/volumes/vol01/voices/{bad}/approve", body)
         assert answer.status == 404, bad
-    answer = post_json(server, "/api/volumes/vol01/voices/0123456789abcdef/approve", {})
+    answer = post_json(server, "/api/volumes/vol01/voices/0123456789abcdef/approve", body)
     assert answer.json() == {"error": "unknown_voice"}
     # a voice of cast.json that reads no line of the volume is not one of its voices
     assert approve(server, "Gate guard").status == 404
