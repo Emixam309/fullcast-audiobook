@@ -355,16 +355,29 @@ def test_a_writer_is_told_alive_by_its_pid_and_its_start_not_its_pid_alone(proje
     EventLog(project).write_status(Status(state="running", step="generate", volume="vol01"))
     status = read_status(project)
     assert status.pid == os.getpid()
-    if status.pid_started is None:  # neither Windows nor Linux: nothing to compare
-        assert _still_running(project, status) is None
+    if status.pid_started is None:  # neither Windows nor Linux: the live pid is enough
+        assert _still_running(project, status) is True
         return
     assert _still_running(project, status) is True
     # the same pid, now another process (started at another time): not the writer
     other = dataclasses.replace(status, pid_started=status.pid_started + 1)
     assert _still_running(project, other) is False
-    # a pid alone: cannot be told
-    assert _still_running(project, dataclasses.replace(status, pid_started=None)) is None
+    # micro-round (M-1): a start not recorded (an older status), or one that cannot be read
+    # now (macOS, a refusal), with the pid alive: at work, as before; never "cannot tell"
+    assert _still_running(project, dataclasses.replace(status, pid_started=None)) is True
     # fullcast status shows neither
     from fullcast.events import collect_status
 
     assert "pid_started" not in collect_status(project)["status"]
+
+
+def test_a_live_writer_whose_start_cannot_be_read_is_at_work(project, monkeypatch):
+    """Lot 4 micro-round (M-1): where a process's start cannot be read but its pid is alive,
+    its status's writer is at work: a live run never stops holding back the page."""
+    from fullcast import events
+    from fullcast.events import _still_running
+
+    EventLog(project).write_status(Status(state="paused", step="generate", volume="vol01"))
+    status = read_status(project)
+    monkeypatch.setattr(events, "_process_started", lambda pid: None)
+    assert _still_running(project, status) is True

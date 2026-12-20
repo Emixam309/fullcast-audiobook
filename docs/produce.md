@@ -52,7 +52,11 @@ findings weigh less stays, and the take check's score only breaks a tie. A line 
 its earlier take (still in the cache: nothing is made again) is counted in the pass's line
 `N line(s) keep their earlier take: their retake is found wrong too (… with a heavier
 finding, … as heavy and scored lower)`; a later retake of it gets new seeds. A retake you
-ask for (`--retake`, `fullcast audit --retake`) always replaces. To ask again, after
+ask for (`--retake`, `fullcast audit --retake`) always replaces. A line whose take you asked
+for with `produce --retake` (the local page's "Make it again now" included) is never retaken
+automatically by a later run while that take is the one in place (noted in the state file;
+a new plan of the line, or a new `--retake` of yours, ends it): the audit still reports it,
+and the pass says `N line(s) found wrong keep the take you asked for`. To ask again, after
 listening, use `--retake`.
 
 ## Resuming
@@ -120,8 +124,8 @@ activity line, and `fullcast status --json` gives `"running": false` (`true` whi
 a command killed in the middle is shown as no longer running (and a stop it left in
 `build/control.json` no longer keeps `produce` from starting), even when its process number
 was given to another program since (after a restart of the machine). Where the start of a
-process cannot be read (a system other than Windows and Linux, or a status written by an
-older version), it cannot be told: `null`.
+process cannot be read (a system other than Windows and Linux, a refusal, or a status
+written by an older version), a live process number is taken as the writer, as before.
 
 ## The GPU guard: a game pauses the work
 

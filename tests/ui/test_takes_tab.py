@@ -202,11 +202,15 @@ seen.remarkCleared = remark.value;
 const retakeButton = byClass("retake")[0].children[0];
 retakeButton.fire("click");
 const confirm = byClass("confirm")[0];
+// not confirmable until the count of the chapter's other takes is shown (micro-round M-2)
 seen.confirm = { shown: !confirm.hidden, askHidden: retakeButton.hidden,
-  yesFocused: document.activeElement === confirm.children[1] };
+  yesDisabled: confirm.children[1].disabled };
+await settle();
+seen.confirm.yesFocused = document.activeElement === confirm.children[1];
 confirm.fire("keydown", confirm, { key: "Escape" });
 seen.escaped = { hidden: confirm.hidden, back: document.activeElement === retakeButton };
 retakeButton.fire("click");
+await settle();
 const posts = calls.length;
 confirm.children[1].fire("click");
 await settle();
@@ -384,7 +388,8 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
                                                     "text": "Too <b>fast</b>."}]  # fmt: skip
     assert ["GET", "/api/volumes/vol01/chapters/01", None] in again  # read again
     assert seen["remarkCleared"] == ""
-    assert seen["confirm"] == {"shown": True, "askHidden": True, "yesFocused": True}
+    assert seen["confirm"] == {"shown": True, "askHidden": True, "yesDisabled": True,
+                               "yesFocused": True}  # fmt: skip
     assert seen["escaped"] == {"hidden": True, "back": True}
     assert seen["retake"] == [["POST", "/api/volumes/vol01/retake",
                                {"chapter": "01", "segment": takes[3]["segments"][0]}]]  # fmt: skip

@@ -136,3 +136,77 @@ def test_remarks_of_a_chapter_no_longer_listed_are_shown_under_the_volume(tmp_pa
     assert seen["shown"] is True
     assert "Zq gone chapter." in seen["text"] and "chapter 07, segment 0042" in seen["text"]
     assert "unknown segment" in seen["others"]
+
+
+COUNT_PENDING = r"""
+const held = [];
+const plainFetch = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  const path = new URL(url).pathname;
+  if (options.method !== "POST" && path.endsWith("/retake")) {
+    const segment = new URL(url).searchParams.get("segment");
+    return new Promise((resolve) => held.push({ segment, go: () => resolve(plainFetch(url,
+      options).then((r) => ({ ...r, json: async () => ({ waiting: segment === "0001" ? 7 : 3,
+        volume: "vol01", restricted: false }) }))) }));
+  }
+  return plainFetch(url, options);
+};
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+tabs.setShownTab("takes");
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+state.takes = await source(api, state.takes, state);
+tab.render(panel, state);
+await settle();
+const cells = () => byClass(panel, "take-cell");
+const strip = byClass(panel, "take-strip")[0];
+const confirm = () => byClass(panel, "confirm")[0];
+const seen = {};
+strip.fire("click", cells()[0]);
+await settle();
+byClass(panel, "retake")[0].children[0].fire("click");
+await settle();
+seen.pending = { disabled: confirm().children[1].disabled,
+  text: confirm().children[0].textContent };
+confirm().children[1].fire("click"); // Yes, before the count: nothing starts
+await settle();
+seen.postsBefore = calls.filter((c) => c.method === "POST").length;
+// Go back, open it again on another take: the first answer, arriving last, is ignored
+confirm().children[2].fire("click");
+strip.fire("click", cells()[2]);
+await settle();
+byClass(panel, "retake")[0].children[0].fire("click");
+await settle();
+held[1].go();
+await settle();
+held[0].go();
+await settle();
+seen.after = { disabled: confirm().children[1].disabled, text: confirm().children[0].textContent };
+console.log(JSON.stringify(seen));
+process.exit(0); // the started job's page timers would keep node alive
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_the_retake_cannot_be_confirmed_before_its_count_and_a_late_answer_is_ignored(tmp_path):
+    """Lot 4 micro-round (M-2)."""
+    project = work(tmp_path / "work")
+    assembled(project)
+    with make_server(project, port=0, token=TOKEN) as server:
+        answers = {path: call(server, path).json() for path in (
+            "/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
+            "/api/volumes/vol01/to-listen")}  # fmt: skip
+    answers["/api/gpu"] = {"project_guarded": False}
+    answers["/api/volumes/vol01/chapters/01/retake"] = {"waiting": 0}
+    posts = {"/api/volumes/vol01/retake": [202, {"started": True}]}
+    seen = run_page(tmp_path / "page", COUNT_PENDING, answers, posts)
+    assert seen["pending"]["disabled"] is True
+    assert "Counting" in seen["pending"]["text"]
+    assert seen["postsBefore"] == 0
+    assert seen["after"]["disabled"] is False
+    assert "3 other takes" in seen["after"]["text"] and "7 other" not in seen["after"]["text"]

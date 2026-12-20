@@ -448,7 +448,10 @@ def _fp_audit(ctx: _Run) -> str | None:
 def _fp_retakes(ctx: _Run) -> str | None:
     if ctx.state.audit_file is None:
         return None
-    p = Print(ctx.root, "retakes", sorted(ctx.state.auto_retaken))
+    # what the pass asks depends on these too: a run without automatic retakes, and the lines
+    # whose take the owner asked for
+    p = Print(ctx.root, "retakes", [sorted(ctx.state.auto_retaken), ctx.options.auto_retakes,
+                                    sorted(ctx.state.owner_retaken.items())])  # fmt: skip
     p.content(ctx.root / ctx.state.audit_file)
     p.content(_retakes_file(ctx))
     return p.digest()
@@ -634,6 +637,17 @@ def _retakes(ctx: _Run) -> None:
         ctx.worker.release_gpu()
         ctx.out(f"retakes: {len(lines)} line(s) found wrong, none asked (--no-auto-retakes)")
         return
+    # a take the owner asked for is his choice: its line is never retaken automatically while
+    # that take is the one in place (a new plan of the line gives it another key)
+    from fullcast.engine.retakes import Retakes
+
+    numbers = Retakes.load(ctx.project, ctx.volume)
+    owned = [line for line in lines
+             if ctx.state.owner_retaken.get(line, -1) == numbers.number(line)]  # fmt: skip
+    if owned:
+        ctx.out(f"retakes: {len(owned)} line(s) found wrong keep the take you asked for "
+                "(--retake); not asked again")  # fmt: skip
+        lines = [line for line in lines if line not in owned]
     asked = [line for line in lines if line not in ctx.state.auto_retaken]
     if not asked:
         ctx.worker.release_gpu()  # kept for a retake pass that has nothing to make
@@ -936,9 +950,16 @@ def _ask_retakes(ctx: _Run) -> None:
             )  # fmt: skip
         request_retake(ctx.project, ctx.volume, found[0], segment, validate_only=True)
         batch.append((found[0], segment))
+    from fullcast.engine.retakes import Retakes
+
     for chapter, segment in batch:
         changed = request_retake(ctx.project, ctx.volume, chapter, segment)
         count = sum(len(takes) for takes in changed.values())
+        # the owner's choice, recorded: no later run retakes these lines automatically
+        numbers = Retakes.load(ctx.project, ctx.volume)
+        for take in (t for takes in changed.values() for t in takes):
+            ctx.state.owner_retaken[take.line_key] = numbers.number(take.line_key)
+        ctx.state.save()
         # chapter numbers and segment ids are not story text
         ctx.out(f"retake asked: {ctx.volume}/{chapter} segment {segment}, {count} take(s) to "
                 "make again")  # fmt: skip
