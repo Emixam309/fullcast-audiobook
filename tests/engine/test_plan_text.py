@@ -1,5 +1,7 @@
 """Text sent to the engine: lexicon, then language rules, then the segment's own respelling."""
 
+import pytest
+
 from fullcast.engine.speech import chunks, speak
 from fullcast.languages import get_language
 from fullcast.text.lexicon import Lexicon
@@ -294,3 +296,36 @@ def test_every_line_an_override_already_reached_sends_the_same_bytes():
         for text, pronounce in cases:
             said = speak(text, lexicon, language, pronounce)
             assert said.encode() == _before_the_fix(text, lexicon, language, pronounce).encode()
+
+
+def test_a_merged_take_resolved_on_an_emptied_sound_still_needs_its_reference(tmp_path):
+    # Brann has no fear reference. « Grrrrrrr… » (fear) says nothing on its own, but merged
+    # with « Non. » it is the longest piece: the take is read with fear. The needs judge
+    # what the plan resolves, so the missing reference is listed, never a bare error.
+    from fullcast.casting.cast import Cast
+    from fullcast.casting.needs import missing_needs
+    from fullcast.engine.plan import PlanError
+    from plan_builder import write_chapter
+
+    project = _french_work(tmp_path)
+    growl = quote("0001", 1, "« Grrrrrrr… »", voice="Brann", family="fear")
+    no = quote("0002", 1, "« Non. »", voice="Brann", family="calm")
+    with pytest.raises(PlanError) as raised:
+        plan_of(project, growl, no)
+    assert [(n.voice, n.key) for n in raised.value.needs] == [("Brann", "fear")]
+    write_chapter(project, growl, no)
+    from fullcast.casting.commands import volume_annotations
+
+    needs = missing_needs(volume_annotations(project, "vol01"), Cast.load(project, "vol01"))
+    assert [n.key for n in needs if n.voice == "Brann"] == ["fear"]
+
+
+def test_an_emptied_sound_merged_under_a_longer_line_needs_nothing(tmp_path):
+    from plan_builder import write_chapter
+
+    project = _french_work(tmp_path)
+    growl = quote("0001", 1, "« Grrr… »", voice="Brann", family="fear")
+    line = quote("0002", 1, "« Non, je ne viendrai pas. »", voice="Brann", family="calm")
+    plan = plan_of(project, growl, line)
+    assert len(plan.takes) == 1
+    write_chapter(project, growl, line)

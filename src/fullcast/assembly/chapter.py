@@ -54,6 +54,11 @@ class AssemblyError(FullcastError):
     pass
 
 
+class WriteError(AssemblyError):
+    """A file that could not be written or replaced (a share offline, a file open in a
+    player): running the same command again once it is free finishes the work."""
+
+
 class MissingTakes(AssemblyError):
     """Takes of the chapter not made: ``keys``, in plan order (counted past the boundary)."""
 
@@ -344,19 +349,49 @@ def _refuse(plan: Plan, project: Any, message: str, **params: Any) -> AssemblyEr
                          where=Path(plan.volume) / plan.chapter, **params)  # fmt: skip
 
 
-def write_error(target: Path, error: OSError) -> AssemblyError:
-    reason = (
-        "access denied or file in use"
-        if isinstance(error, PermissionError)
-        else (
-            "a file blocks the directory"
-            if isinstance(error, FileExistsError)
-            else "storage unavailable or full"
-        )
+def _os_reason(error: OSError) -> str:
+    if isinstance(error, PermissionError):
+        return "access denied or file in use"
+    if isinstance(error, FileExistsError):
+        return "a file blocks the directory"
+    if isinstance(error, FileNotFoundError):
+        return "not found"
+    return "storage unavailable or full"
+
+
+def write_error(target: Path, error: OSError, what: str = "write") -> WriteError:
+    """One plain line: what could not be written (``what``: write, replace...) and why."""
+    return WriteError(
+        "cannot " + what + " {path} (" + _os_reason(error) + ", OS error {code}); close any "
+        "program that has it open, or reconnect the storage",
+        path=target,
+        code=error.errno or 0,
     )
-    return AssemblyError(
-        "cannot write {path} (" + reason + ", OS error {code})", path=target, code=error.errno or 0
-    )
+
+
+def _read_take(plan: Plan, project: Any, root: Path, key: str) -> bytes:
+    """A take's audio, or one line saying it could not be read (never "cannot write")."""
+    path = cache.take_audio(root, key)
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise _refuse(
+            plan, project, "{where}: take {path} could not be read (" + _os_reason(error) +
+            ", OS error {code}); make it again with fullcast generate, or check the disk",
+            path=path, code=error.errno or 0,
+        ) from None  # fmt: skip
+
+
+def clear_extracts_of(plan: Plan, root: Path) -> None:
+    """The chapter's extracts to relisten removed, or one line naming the folder (an extract
+    open in a player)."""
+    from fullcast.assembly import relisten as relistening
+
+    folder = relistening.folder_for(root, plan)
+    try:
+        relistening.clear_extracts(folder)
+    except OSError as error:
+        raise write_error(folder, error, "replace the extracts to relisten in") from None
 
 
 def assemble_chapter(
@@ -380,7 +415,6 @@ def assemble_chapter(
     changed since they were offered stay to be offered next time. ``project`` is used for
     messages only.
     """
-    from fullcast.assembly import relisten as relistening
 
     if not plan.takes:
         raise _refuse(plan, project, "{where}: no takes to assemble")
@@ -409,7 +443,7 @@ def assemble_chapter(
                 measured[key] = value
                 return value
             if raw is None:
-                raw = cache.take_audio(root, key).read_bytes()
+                raw = _read_take(plan, project, root, key)
             samples, _ = wav.samples_from_bytes(raw, cache.take_audio(root, key))
             measured[key] = gains.gain(key, audio_mark(raw), samples, rate)
         return measured[key]
@@ -422,7 +456,7 @@ def assemble_chapter(
             for index, (take, pause) in enumerate(zip(plan, pauses, strict=True)):
                 writer.write_silence(pause)
                 start = writer.count
-                raw = cache.take_audio(root, take.key).read_bytes()
+                raw = _read_take(plan, project, root, take.key)
                 samples, _ = wav.samples_from_bytes(raw, cache.take_audio(root, take.key))
                 mark = audio_mark(raw)
                 own = gain_of(take.key, raw)
@@ -452,7 +486,7 @@ def assemble_chapter(
         if own_gains:
             gains.save()
     if not relisten:
-        relistening.clear_extracts(relistening.folder_for(root, plan))
+        clear_extracts_of(plan, root)
         return ChapterAudio(out, timeline)
     return _with_extracts(plan, timeline, out, states, root)
 
@@ -462,7 +496,11 @@ def _with_extracts(plan: Plan, timeline: Timeline, audio: Path, states: dict[str
     from fullcast.assembly import relisten as relistening
 
     folder = relistening.folder_for(root, plan)
-    result = relistening.write_extracts(plan, timeline, audio, states, folder)
+    try:
+        result = relistening.write_extracts(plan, timeline, audio, states, folder)
+    except OSError as error:
+        # an extract open in a player: the chapter itself is written; nothing is lost
+        raise write_error(folder, error, "replace the extracts to relisten in") from None
     return ChapterAudio(audio, timeline, result.paths, result)
 
 

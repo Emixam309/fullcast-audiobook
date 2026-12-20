@@ -116,9 +116,10 @@ def chapter_names(project: Project, volume: str, asked: Iterable[str]) -> list[s
         found = [c for c in known if c == value or (value.isdigit() and int(c) == int(value))]
         if not found:
             if not value.isdigit():
-                raise GenerateError("--chapters expects a chapter number")
+                raise GenerateError("a chapter is given by its number")
             raise GenerateError(
-                "{where}: no annotated chapter {chapter}", where=Path(volume), volume=volume,
+                "{where}: no chapter {chapter} to read (not annotated, or kept = false in "
+                "chapters.toml)", where=Path(volume), volume=volume,
                 chapter=int(value), project=project,
             )  # fmt: skip
         out += [c for c in found if c not in out]
@@ -271,6 +272,10 @@ def make_takes(
                     summary.errors[result.error_code or "failed"] += 1
                     events.emit("take_failed", volume=volume, code=spoilers.Label(
                         result.error_code or "failed"), details=result.error)  # fmt: skip
+                    # not a refusal (no verdict), never blamed on a voice: a stop of its own
+                    if safety.add_failed(failure_kind(result.error_code, result.error),
+                                         result.error):  # fmt: skip
+                        raise safety.error(volume, project)
                     continue
                 if result.data.already_made:
                     summary.already_made += 1
@@ -288,6 +293,17 @@ def make_takes(
             command=spoilers.Label(command), **pace.fields(),
         )  # fmt: skip
     return summary
+
+
+# What a failed take's message says failed, as the worker writes it (scheduler.py)
+_FAILURE_KINDS = {"judging failed": "judging_failed", "generation failed": "generation_failed"}
+
+
+def failure_kind(code: str | None, message: str | None) -> str:
+    """A code for what made a take fail: the worker's message prefix when it is a known
+    one (the message itself may hold story text), else the item's error code."""
+    head = (message or "").split(":", 1)[0].strip()
+    return _FAILURE_KINDS.get(head, code or "failed")
 
 
 @dataclass

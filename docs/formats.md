@@ -229,18 +229,21 @@ Lines may come in any order; they apply in the order of the segments. One line p
 | `pause=<seconds>` | extra silence before this segment (more than 0, at most 10) | same, this segment only |
 | `ignore` | do not read this segment (a translator's note left in the book, a sound that adds nothing) | same, this segment only |
 | `uncertain` | you are not sure of this decision | same, this segment only |
-| `pronounce=<written>><spoken>` | say a word differently in this segment only (`pronounce=blah>uh`); `<written>` as in the book (it wins over the lexicon and the language rules), or as the text is said | same, this segment only |
+| `pronounce=<written>><spoken>` | say a word differently in this segment only (`pronounce=blah>uh`); `<written>` as the text is said, or as the book writes it (it then wins over the lexicon and the language rules) | same, this segment only |
 
 Register flags, `ref` and `pov` describe a run: on a flags-only line they are refused (give a
 full narration line instead). All other flags concern their own segment only.
 
-`pronounce=` is looked for first in the segment's words as the book writes them: a form the
-lexicon or the language rules would change (a French `Hum` said "Euh", `M.` said
-"Monsieur", a name of `lexicon.tsv`) is replaced there, and nothing else touches what you
-wrote. A form not in the book's words is looked for in the text as it is said, after the
-lexicon and the rules (what you heard while listening: `pronounce=Euh>Hem`). A whole word is
-replaced as a word, any other form wherever it appears. `fullcast check` warns about a
-`pronounce=` found neither way (`pronounce`): it would change nothing.
+`pronounce=` is looked for first in the text as it is said, after the lexicon and the
+language rules (what you heard while listening: `pronounce=Euh>Hem`), and replaced there,
+last, as it always was. A form the text as said does not hold, because the lexicon or the
+rules changed it (a French `Hum` said "Euh", `M.` said "Monsieur", a name of
+`lexicon.tsv`), is replaced in the segment's words as the book writes them: the rest of the
+line is then read as it would be without it (`M. Siobhan` with `Siobhan>Chivonne` is said
+"Monsieur Chivonne"; a stutter on the word is written out on the spoken form), and the
+lexicon never rewrites what you wrote. A whole word is replaced as a word, any other form
+wherever it appears. `fullcast check` warns about a `pronounce=` found neither way
+(`pronounce`): it would change nothing.
 
 ### 4.4 Operations: fixing the cutting
 

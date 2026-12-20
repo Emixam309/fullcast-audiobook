@@ -6,7 +6,7 @@ try that may still be the line's best (one when its tries are transcribed; with 
 on their sound left untranscribed, up to one per seed of the line, fallback seeds included).
 A stored line keeps its verdicts and nothing else.
 
-Timing, in the worker log (numbers only): one ``try timing`` line per judged try (seconds in
+Timing, in the worker log (numbers): one ``try timing`` line per judged try (seconds in
 the engine, waiting for a judging thread, judging, in the check models, from leaving the
 engine to the verdict; ``unheard`` 1 for a try judged without its transcription), one
 ``transcribed later`` line when tries left untranscribed are transcribed because their line

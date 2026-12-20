@@ -235,6 +235,7 @@ class Worker:
         self._engines_lock = threading.Lock()
         self.request_over = threading.Event()
         self._start_lock = threading.Lock()  # engines start one at a time
+        self._start_owner: int | None = None  # the thread holding ``_start_lock`` in engine()
         # the engine starting now, by name: set to ask its start to give up (``start_cancel``)
         self._starting: dict[str, threading.Event] = {}
         # Cancel flags of requests queued or running, by id. The reader registers a request's
@@ -262,34 +263,50 @@ class Worker:
         one is stopped first. One start at a time; ``start`` may read ``start_cancel(name)``,
         set when the engine is asked to stop while it starts."""
         with self._start_lock:
-            with self._engines_lock:
-                found = self._named.get(name)
-            if (
-                found is not None
-                and getattr(found, "alive", True)
-                and (reuse is None or reuse(found))
-            ):
-                return found
-            if found is not None:
-                with self._engines_lock:
-                    self._named.pop(name, None)
-                    if found in self._engines:
-                        self._engines.remove(found)
-                try:
-                    found.stop()
-                except Exception:  # noqa: BLE001 - it is dead already
-                    say(traceback.format_exc().rstrip())
-            with self._engines_lock:
-                self._starting[name] = threading.Event()
+            self._start_owner = threading.get_ident()
             try:
-                engine = start()
+                return self._engine(name, start, reuse)
             finally:
-                with self._engines_lock:
-                    self._starting.pop(name, None)
+                self._start_owner = None
+
+    def _engine(
+        self, name: str, start: Callable[[], Engine], reuse: Callable[[Any], bool] | None
+    ) -> Any:
+        with self._engines_lock:
+            found = self._named.get(name)
+        if found is not None and getattr(found, "alive", True) and (reuse is None or reuse(found)):
+            return found
+        if found is not None:
             with self._engines_lock:
-                self._engines.append(engine)
-                self._named[name] = engine
-            return engine
+                self._named.pop(name, None)
+                if found in self._engines:
+                    self._engines.remove(found)
+            try:
+                found.stop()
+            except Exception:  # noqa: BLE001 - it is dead already
+                say(traceback.format_exc().rstrip())
+        with self._engines_lock:
+            self._starting[name] = threading.Event()
+        try:
+            engine = start()
+        finally:
+            with self._engines_lock:
+                self._starting.pop(name, None)
+        with self._engines_lock:
+            self._engines.append(engine)
+            self._named[name] = engine
+        return engine
+
+    def must_start(self, name: str, reuse: Callable[[Any], bool] | None = None) -> bool:
+        """Whether ``engine(name, …, reuse)`` would start an engine now (none running, a
+        dead one, or one ``reuse`` refuses)."""
+        with self._engines_lock:
+            found = self._named.get(name)
+        return (
+            found is None
+            or not getattr(found, "alive", True)
+            or not (reuse is None or reuse(found))
+        )
 
     def start_cancel(self, name: str) -> threading.Event | None:
         """While the engine called ``name`` starts: the event set when it is asked to stop
@@ -320,10 +337,16 @@ class Worker:
         with self._engines_lock:
             for starting in self._starting.values():
                 starting.set()
-        # A concurrent start must finish registering before we take the list.
-        with self._start_lock, self._engines_lock:
-            engines, self._engines = self._engines, []
-            self._named = {}
+        # A concurrent start must finish registering before we take the list; but a signal
+        # handled on the thread that is starting an engine must not wait for its own start.
+        if self._start_owner == threading.get_ident():
+            with self._engines_lock:
+                engines, self._engines = self._engines, []
+                self._named = {}
+        else:
+            with self._start_lock, self._engines_lock:
+                engines, self._engines = self._engines, []
+                self._named = {}
         for engine in reversed(engines):
             try:
                 engine.stop()
@@ -494,7 +517,8 @@ LEFTOVER_BUDGET = 1.0
 # loop (``LOOP_JOIN``); the check models 2 s for a running call to end
 # (``worker.models.STOP_CALL_WAIT``), 15 s to end by themselves (``STOP_JOIN``), 5 s after a
 # kill (``KILL_JOIN``); the exit's diagnostic 1 s; plus a margin. The deadline of a normal exit
-# is this; steady-state stops and pauses freed the GPU lock in 4.2-6.2 s.
+# is this, kept in step with those constants by a test (``test_worker_main``); measured on the
+# card, steady-state stops and pauses freed the GPU lock in 4.2-6.2 s.
 STOP_BOUND = 30.0 + 5.0 + 2.0 + 15.0 + 5.0 + LEFTOVER_BUDGET + 10.0
 _CONTAINERS = (dict, list, tuple, set, frozenset)
 

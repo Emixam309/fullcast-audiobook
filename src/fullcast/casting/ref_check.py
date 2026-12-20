@@ -43,7 +43,8 @@ def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> l
     from fullcast.casting.needs import readable
     from fullcast.casting.resolve import resolve
 
-    reads = readable(cast)
+    annotations = list(annotations)
+    reads = readable(cast, annotations)
     language = get_language(project.language)
     used: dict[Path, tuple[str, str, bool]] = {}
     names: set[str] = set()  # by name: a Windows path compares without case
@@ -140,7 +141,8 @@ def approval_findings(annotations: Iterable[Any], cast: Any) -> list[RefFinding]
     from fullcast.casting.audition import approve_command
     from fullcast.casting.needs import readable
 
-    reads = readable(cast)
+    annotations = list(annotations)
+    reads = readable(cast, annotations)
     names: list[str] = []
     for annotation in annotations:
         for segment in annotation.segments:

@@ -142,7 +142,7 @@ def test_planning_a_chapter_that_does_not_exist_fails_clearly(tmp_path, capsys):
     code = cli.main(["plan", "vol01", "07", "--project", str(project.root)])
     captured = capsys.readouterr()
     assert code == 1
-    assert "07" in captured.err and "no annotated chapter" in captured.err
+    assert "07" in captured.err and "not a chapter to read" in captured.err
     assert "take(s)" not in captured.out
 
 

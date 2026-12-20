@@ -28,6 +28,7 @@ and place in the chapter, and ``whole_chapter``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -234,7 +235,8 @@ def write_extracts(
         for name in names:
             os.replace(staging / name, folder / name)
     except BaseException:
-        clear_extracts(folder)
+        with contextlib.suppress(OSError):  # the first error is the one to tell
+            clear_extracts(folder)
         raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)

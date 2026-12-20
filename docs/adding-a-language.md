@@ -61,6 +61,13 @@ The message gives the refusal codes behind the stop (`wrong_language`, `text_mis
 the voice is in the error's details, never in the message, for the spoiler boundary. These
 numbers were set from the logs of an earlier tool on French volumes.
 
+A take that could not be made or judged at all (the check models cannot load, the engine
+fails on it) is not a refusal and never counts for those two rules. It has a stop of its
+own: 8 such takes in a row, or more than 30 of the last 50 takes. Its message names what
+failed (`judging_failed`, `generation_failed`, `missing_file`...), never a voice, and says to
+read the worker log, fix the cause and run the same command again; the takes already kept
+stay. A judged take, even refused, ends a row of failed ones.
+
 ## 3. Announced limits
 
 - **References in the book's language.** The engine continues its reference: a reference in

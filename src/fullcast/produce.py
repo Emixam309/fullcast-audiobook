@@ -640,50 +640,78 @@ def _retakes(ctx: _Run) -> None:
 
 
 def _compare_retakes(ctx: _Run, every: list[Any]) -> None:
-    """Keep the earlier take of a line when its automatic retake came out worse.
+    """Keep the earlier take of a line when its automatic retake did not do better.
 
-    ``ask_lines`` noted, for each line it asked again, its earlier retake number and the
-    take the audit found wrong (``pending``). Once every take of the line's retake has a
-    verdict, the worst of them is compared with that take: when the earlier one scored
-    better, the line goes back to its earlier number (its takes are still in the cache, so
-    nothing is made again), and the number tried is remembered so that a later retake gets
-    new seeds. Run after the retake pass and at the next run (a stop may come between)."""
+    What asked for the retake decides: the audit. ``ask_lines`` noted, for each line it
+    asked again, its earlier retake number and the take the audit found wrong (``pending``).
+    Once the retake has a verdict, both are audited: a retake the audit no longer finds wrong
+    always replaces; when both are still found wrong, the one whose findings weigh less
+    stays, and the take check's score only breaks a tie. The earlier take is still in the
+    cache, so going back to it makes nothing again; the number tried is remembered so that
+    a later retake gets new seeds. A retake asked by the owner (``--retake``, ``fullcast
+    audit --retake``) is never noted, so it always replaces. Run after the retake pass and at
+    the next run (a stop may come between)."""
     from fullcast.engine import cache
     from fullcast.engine.retakes import Retakes
+    from fullcast.languages import get_language
+    from fullcast.quality.audit import RETAKE_WEIGHT, audit_take
     from fullcast.quality.transcript import read_take_record
+    from fullcast.text.lexicon import Lexicon
 
     if not Retakes.load(ctx.project, ctx.volume).pending:
         return
-    kept = 0
+    language, lexicon = get_language(ctx.project.language), Lexicon.load(ctx.project)
+
+    def weight(take: Any, record: Any) -> int:
+        """What the audit finds wrong in ``record``, heard for ``take``'s text."""
+        if not record.transcript.words:
+            return 0  # not audited: nothing found
+        found = audit_take(take, record.transcript, language, lexicon, "")
+        return sum(f.weight for f in found)
+
+    heavier = tie = 0
+    changed = False
     with Retakes.locked(ctx.project, ctx.volume):
         numbers = Retakes.load(ctx.project, ctx.volume)
-        by_line: dict[str, list[Any]] = {}
+        by_line: dict[str, Any] = {}
         for take in ctx.wanted(every):
             if take.line_key in numbers.pending and take.retake == numbers.number(take.line_key):
-                by_line.setdefault(take.line_key, []).append(take)
-        for line, takes in by_line.items():
-            records = [read_take_record(cache.take_audio(ctx.root, t.key)) for t in takes]
-            if any(r is None or r.verdict is None for r in records):
+                by_line.setdefault(take.line_key, take)  # one key per line key
+        for line, take in by_line.items():
+            new = read_take_record(cache.take_audio(ctx.root, take.key))
+            if new is None or new.verdict is None:
                 continue  # not made yet: compared at the next run
             number, key = numbers.pending.pop(line)
-            new = min(r.verdict.score for r in records if r is not None and r.verdict)
+            changed = True
             earlier = read_take_record(cache.take_audio(ctx.root, key))
-            if (
-                cache.take_audio(ctx.root, key).is_file()
-                and earlier is not None
-                and earlier.verdict is not None
-                and earlier.verdict.score > new
-            ):
-                numbers.tried[line] = takes[0].retake
-                numbers.numbers[line] = number
-                kept += 1
-        numbers.save()
-    if kept:
-        ctx.out(f"retakes: {kept} line(s) keep their earlier take, which scored better than "
-                "the retake")  # fmt: skip
+            if earlier is None or earlier.verdict is None:
+                continue  # the earlier take is gone: the retake stays
+            new_weight = weight(take, new)
+            if new_weight < RETAKE_WEIGHT:
+                continue  # no longer found wrong: the retake replaces
+            old_weight = weight(take, earlier)
+            if old_weight < new_weight:
+                heavier += 1
+            elif old_weight == new_weight and earlier.verdict.score > new.verdict.score:
+                tie += 1
+            else:
+                continue
+            numbers.tried[line] = take.retake
+            numbers.numbers[line] = number
+        if changed:
+            numbers.save()
+    if heavier or tie:
+        ctx.out(f"retakes: {heavier + tie} line(s) keep their earlier take: their retake is "
+                f"found wrong too ({heavier} with a heavier finding, {tie} as heavy and scored "
+                "lower)")  # fmt: skip
         ctx.plans(again=True)
         ctx.write_plan()
         ctx.audit()
+    if changed and not ctx.options.partial:
+        # the retakes file changed: what the plan reads, recorded as it is now
+        ctx.files_changed()
+        for step in ("plan", "generate", "audit"):
+            ctx.state.record(step, ctx.fp(step), None)
 
 
 def _make_retakes(ctx: _Run, asked: int) -> None:

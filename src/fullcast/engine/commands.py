@@ -83,8 +83,8 @@ def _run(args: argparse.Namespace) -> int:
         chapter = next((c for c in known if _same_chapter(c, args.chapter)), None)
         if chapter is None:
             raise FullcastError(
-                "{where}: no annotated chapter there (no annotations/{where}.json); "
-                "{count} annotated chapter(s) in this volume",
+                "{where}: not a chapter to read (not annotated, or kept = false in "
+                "chapters.toml); {count} chapter(s) to read in this volume",
                 project=project,
                 volume=args.volume,
                 where=Path(args.volume) / args.chapter,

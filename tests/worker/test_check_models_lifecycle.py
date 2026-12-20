@@ -297,3 +297,28 @@ def test_a_model_never_downloaded_and_unreachable_is_said_in_one_line(tmp_path, 
     with pytest.raises(ModelError) as raised:
         models.model_dir("whisper", tmp_path)
     assert "not in the model cache" in str(raised.value) and "\n" not in str(raised.value)
+
+
+def test_a_signal_during_an_engine_start_stops_the_engines_at_once(worker):
+    # the signal handler runs on the thread that holds the start lock (the engine's start):
+    # stop_engines must not wait on that lock (it would wait for the 15 s grace)
+    import threading
+
+    class Engine:
+        stopped = False
+
+        def stop(self):
+            Engine.stopped = True
+
+    worker.engine("other", Engine)  # an engine already running, to be stopped cleanly
+    done = threading.Event()
+
+    def start():
+        worker.stop_engines()  # as on_signal -> exit_now, on this same thread
+        done.set()
+        return Engine()
+
+    thread = threading.Thread(target=lambda: worker.engine("speech", start), daemon=True)
+    thread.start()
+    assert done.wait(3), "stop_engines waited on the start lock its own thread holds"
+    assert Engine.stopped

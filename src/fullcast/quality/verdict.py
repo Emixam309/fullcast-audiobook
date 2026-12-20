@@ -364,6 +364,9 @@ WINDOW_LINES = 50
 MAX_FAILED_SHARE = 0.60  # more than 30 failed lines in any 50: 20 points above the worst seen
 VOICE_FIRST_LINES = 10
 VOICE_MAX_FAILED = 8  # 8 failed among a voice's first 10 lines: a bad reference (worst seen: 6)
+# Takes that could not be made or judged at all (the check models cannot load, the engine
+# fails): not refusals. 8 in a row, or more than 30 in any 50 takes, stop the run.
+FAILED_IN_A_ROW = 8
 
 
 class SafetyStop:
@@ -375,6 +378,11 @@ class SafetyStop:
     cannot judge are not counted. Trips when more than ``max_share`` of the last ``window``
     counted lines failed, at any point of the run, or when one voice fails ``voice_max`` of
     its first ``voice_first`` lines (a bad reference is the most common cause).
+
+    Apart from those, ``add_failed`` counts the takes that could not be made or judged at all
+    (an item error: no verdict). They are never taken for refusals, and a judged take, even
+    refused, is never taken for one of them. Trips on ``FAILED_IN_A_ROW`` of them in a row,
+    or more than ``max_share`` of the last ``window`` takes.
     """
 
     def __init__(
@@ -398,11 +406,17 @@ class SafetyStop:
         self.reasons: Counter[str] = Counter()  # refusal codes of the failures behind the stop
         self._recent: deque[tuple[bool, tuple[str, ...]]] = deque(maxlen=window)
         self._voices: dict[str, list[tuple[bool, tuple[str, ...]]]] = {}
+        # every take answered: the kind of error of one that failed, None for one judged
+        self._takes: deque[str | None] = deque(maxlen=window)
+        self._in_a_row = 0
+        self.first_error: str | None = None  # may hold story text: details only
 
     def add_line(self, kept: Verdict, words: int, voice: str, is_tag: bool = False) -> bool:
         """Count one line by its kept take; returns whether the run must stop."""
         if self.tripped:
             return True
+        self._takes.append(None)
+        self._in_a_row = 0
         if words < self.min_words or is_tag or not kept.judged:
             return False
         self.counted += 1
@@ -416,6 +430,20 @@ class SafetyStop:
             first.append(entry)
             if not self.tripped and sum(bad for bad, _ in first) >= self.voice_max:
                 self._trip("voice", first, voice)
+        return self.tripped
+
+    def add_failed(self, kind: str, message: str | None = None) -> bool:
+        """Count one take that could not be made or judged (``kind``: what failed, a code);
+        returns whether the run must stop."""
+        if self.tripped:
+            return True
+        self.first_error = self.first_error or message
+        self._takes.append(kind)
+        self._in_a_row += 1
+        failed = [k for k in self._takes if k is not None]
+        if self._in_a_row >= FAILED_IN_A_ROW or len(failed) > self.limit:
+            self.tripped, self.reason, self.voice = True, "failed", None
+            self.reasons = Counter(failed)
         return self.tripped
 
     def _trip(self, reason: str, entries: list, voice: str | None) -> None:
@@ -435,6 +463,16 @@ class SafetyStop:
                 f"stopped: more than {self.limit} of the last {self.window} lines failed "
                 f"(refusals: {codes}); check the engine, the language and the references"
             )
+        if self.reason == "failed":
+            failed = sum(self.reasons.values())
+            text = (
+                f"stopped: {failed} takes could not be made or judged (errors: {codes}), "
+                "nothing kept for them; the worker log (build/logs/, or build/private/logs/) "
+                "says why: fix that, then run the same command again (the takes already kept "
+                "stay)"
+            )
+            details = {"first error": self.first_error} if self.first_error else None
+            return SafetyStopped(text, details, volume=volume, project=project)
         details = {"voice": self.voice} if self.voice is not None else None
         return SafetyStopped(text, details, volume=volume, project=project)
 

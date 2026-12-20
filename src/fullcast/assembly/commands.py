@@ -16,7 +16,7 @@ import sys
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.assembly.chapter import AssemblyError, ChapterAudio
+from fullcast.assembly.chapter import ChapterAudio, WriteError
 from fullcast.assembly.parallel import assemble_chapters
 from fullcast.assembly.relisten import KINDS
 from fullcast.engine.commands import plan_volume
@@ -54,7 +54,7 @@ def _run(args: argparse.Namespace) -> int:
             plans, project.root, project=project, relisten=not args.no_relisten
         ):
             print(summary_line(audio, project), flush=True)
-    except AssemblyError as error:
+    except WriteError as error:  # a file busy or a share offline: running again finishes
         parts = [
             "fullcast",
             "assemble",

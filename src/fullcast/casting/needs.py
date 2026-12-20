@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from fullcast.annotation.model import Annotation, Segment, strip_marks
 from fullcast.casting.cast import Cast
@@ -150,10 +151,16 @@ def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] 
     return ("transcript", path, CASE_HINT if found == "case" else "") if empty else None
 
 
-def readable(cast: Cast) -> Callable[[Segment], bool]:
-    """Whether a segment is read aloud: not a break, silent or ignored, and something left
-    to say once the lexicon and the language rules ran (a French "Pff…" alone is skipped by
-    the plan, so it needs no voice, reference or approval). Built once per pass."""
+def readable(cast: Cast, annotations: Iterable[Annotation]) -> Callable[[Segment], bool]:
+    """Whether the plan resolves a reference for a segment of ``annotations``: what the
+    plan will resolve is what the needs judge (one rule for both). Not a break, silent or
+    ignored, and either something left to say once the lexicon and the language rules ran
+    (a French "Pff…" alone is skipped by the plan: no voice, reference or approval), or the
+    longest piece of a merged take that says something (« Grrr… » merged with « Non. »: the
+    take is read with the growl's emotion, so its reference is needed). Built once per
+    pass, from the same annotation objects the pass reads."""
+    from fullcast.engine.runs import merge_runs
+    from fullcast.engine.settings import PlanSettings
     from fullcast.engine.speech import speak, spoken_words
     from fullcast.languages import get_language
     from fullcast.text.lexicon import Lexicon, LexiconError
@@ -164,12 +171,28 @@ def readable(cast: Cast) -> Callable[[Segment], bool]:
     except LexiconError:
         lexicon = Lexicon()  # check reports the file separately
 
+    def says(segment: Segment, text: str) -> bool:
+        return bool(speak(text, lexicon, language, segment.pronounce))
+
+    resolved: set[int] = set()  # the longest pieces of merged takes that say something
+    settings: dict[str, Any] = {}
+    for annotation in annotations:
+        volume = annotation.volume
+        if volume not in settings:
+            try:
+                settings[volume] = PlanSettings.for_volume(cast.project, volume)
+            except Exception:  # noqa: BLE001 - a bad project file is reported elsewhere
+                settings[volume] = None
+        found = settings[volume]
+        merge = found.merges(annotation.chapter) if found is not None else True
+        for run in merge_runs(annotation.segments, language, merge=merge):
+            if run.is_read and len(run.pieces) > 1 and says(run.segment, run.segment.text):
+                resolved.add(id(run.longest))
+
     def reads(segment: Segment) -> bool:
-        return (
-            segment.kind not in ("break", "silent")
-            and not segment.ignore
-            and bool(speak(spoken_words(segment, language), lexicon, language, segment.pronounce))
-        )
+        if segment.kind in ("break", "silent") or segment.ignore:
+            return False
+        return id(segment) in resolved or says(segment, spoken_words(segment, language))
 
     return reads
 
@@ -194,7 +217,8 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
         tally = tallies.setdefault((kind, voice, key), _Tally(path=shown))
         tally.add(ident, text, hint)
 
-    reads = readable(cast)
+    annotations = list(annotations)
+    reads = readable(cast, annotations)
     for annotation in annotations:
         for segment in annotation.segments:
             if not reads(segment):
@@ -249,7 +273,8 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
 def fallback_lines(annotations: Iterable[Annotation], cast: Cast) -> Counter[str]:
     """Lines that use a fallback written in cast.json, by the voice that carries them."""
     counts: Counter[str] = Counter()
-    reads = readable(cast)
+    annotations = list(annotations)
+    reads = readable(cast, annotations)
     for annotation in annotations:
         for segment in annotation.segments:
             if not reads(segment):

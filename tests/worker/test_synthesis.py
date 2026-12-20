@@ -532,3 +532,18 @@ def test_the_judging_settings_of_the_request_go_to_the_judge_with_each_try(run):
         synthesis.synthesize(ctx, params, backend)
     asked = [(info["batch_voice_windows"], info["defer"]) for _, _, info in backend.judged]
     assert asked == [(False, True), (False, True), (True, True), (True, True)]
+
+
+def test_only_an_engine_start_or_an_encoding_is_announced_as_starting(run):
+    # the host removes the worker on a stop or pause during "starting" only: a request
+    # whose engine already runs and whose references are encoded never says it
+    def phases(messages):
+        return [m["phase"] for m in messages if m["type"] == "progress"]
+
+    backend = FakeBackend()
+    first = phases(run.request(backend, [line(run, "k1", "One.")], steps=10))
+    second = phases(run.request(backend, [line(run, "k2", "Two.")], steps=10))
+    third = phases(run.request(backend, [line(run, "k3", "Three.")], steps=25))
+    assert first[:3] == ["loading", "starting", "starting"]  # encoded, then the engine
+    assert "starting" not in second and second[:2] == ["loading", "loading"]
+    assert "starting" in third  # another step count: the engine starts again
