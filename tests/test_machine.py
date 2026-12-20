@@ -44,11 +44,51 @@ def test_on_and_off_round_trip_and_keep_the_other_keys(tmp_path):
 
 def test_a_half_written_or_wrong_file_never_raises(tmp_path):
     path = tmp_path / "machine.json"
-    for text in ('{"guard": {"enabled": tr', "[1, 2]", "", '{"guard": "on"}', "\x00\xff"):
+    for text in ('{"guard": {"enabled": tr', "[1, 2]", "", "\x00\xff"):
         path.write_text(text, encoding="utf-8", errors="replace")
-        assert guard_settings(path) == GuardSettings()
-    set_guard(True, path)  # a broken file is replaced, not a crash
+        read = guard_settings(path)
+        assert (read.enabled, read.rule) == (None, GuardRule())
+        assert read.unreadable  # B2: said, not taken for "never set"
+    path.write_text('{"guard": "on"}', encoding="utf-8")
+    assert guard_settings(path) == GuardSettings()  # read; its guard value is the defaults
+    set_guard(True, path)
     assert guard_enabled(path) is True
+
+
+def test_the_switch_never_writes_over_a_file_it_cannot_read(tmp_path):
+    """B2: a hand edit that does not parse keeps the owner's thresholds and lists: the
+    switch refuses, with the file and what to do."""
+    path = tmp_path / "machine.json"
+    broken = '{"guard": {"busy_percent": 40, "always_busy": ["game.exe"],}}'
+    path.write_text(broken, encoding="utf-8")
+    with pytest.raises(machine.MachineSettingsError) as refused:
+        set_guard(True, path)
+    said = refused.value.render()
+    assert path.as_posix() in said and "nothing was written" in said
+    assert path.read_text(encoding="utf-8") == broken
+
+
+def test_a_file_held_by_another_writer_is_read_once_freed(tmp_path, monkeypatch):
+    """B2: a sharing race (Windows) is tried again long enough, then said, never read as
+    empty and written over."""
+    path = tmp_path / "machine.json"
+    path.write_text(json.dumps({"guard": {"busy_percent": 40}}), encoding="utf-8")
+    real = machine.Path.read_text
+    busy = [5]
+
+    def held(self, *args, **kwargs):
+        if self == path and busy[0]:
+            busy[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(machine.Path, "read_text", held)
+    monkeypatch.setattr(machine.time, "sleep", lambda s: None)
+    assert guard_settings(path).rule.busy_percent == 40.0
+    busy[0] = 1000
+    assert guard_settings(path).unreadable
+    with pytest.raises(machine.MachineSettingsError):
+        set_guard(True, path)
 
 
 def test_a_wrong_value_falls_back_to_its_default_only(tmp_path):

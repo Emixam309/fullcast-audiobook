@@ -63,10 +63,10 @@ const PHRASES = {
   take_kept: [["attempts", "count.tries", "tries_text"]],
   worker_hang: [["left", "count.takes_left", "left_text"]],
 };
-// Codes in words, by field (a cancel's reason has words of its own; a blind reason is said
-// on the Guard tab).
+// Codes in words, by field (a cancel's reason has words of its own; a blind reason is the
+// Guard tab's sentence for it).
 const WORDS = { step: "step", reason: "refusal", code: "refusal" };
-const REASON_WORDS = { request_cancel: "cancel", guard_blind: null };
+const REASON_WORDS = { request_cancel: "cancel", guard_blind: "guard.blind" };
 
 // One sentence for an event. Text of the book never comes here for a hidden event: the
 // server sends its counts and fixed words only.

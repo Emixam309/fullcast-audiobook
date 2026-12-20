@@ -764,9 +764,13 @@ is optional:
   names in a project's old `[gpu] games` are compared the same way.
 
 Running work reads the file at each reading. It is written atomically and the keys a writer
-does not know are kept. A missing or half-written file, or a wrong value, counts as the
-default for what cannot be read, never as an error; so does a number outside its range
-(`busy_percent: 0` would pause for ever, an interval near 0 would never rest).
+does not know are kept. A missing file, or a wrong value, counts as the default for what
+cannot be read, never as an error; so does a number outside its range (`busy_percent: 0`
+would pause for ever, an interval near 0 would never rest). A file that exists but cannot be
+read (it does not parse, it is no JSON object, another program keeps it open) counts as the
+defaults too, and `fullcast guard status` and the page's Guard tab say so; the switch
+(`fullcast guard on|off`, the page) then refuses to write, so that nothing the file holds is
+lost: correct the file, or delete it to start from the defaults.
 
 ## 16. Commands started from the local page (`build/jobs/<job id>.log`)
 

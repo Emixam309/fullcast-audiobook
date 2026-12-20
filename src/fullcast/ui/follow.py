@@ -177,5 +177,8 @@ def post_guard(request: Request) -> dict[str, Any]:
     enabled = _body(request, ("enabled",)).get("enabled")
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_body")
-    machine.set_guard(enabled)
+    try:
+        machine.set_guard(enabled)
+    except machine.MachineSettingsError:  # never written over: the owner's settings are kept
+        raise ApiError(409, "settings_unreadable") from None
     return {"switch": machine.guard_enabled()}

@@ -82,6 +82,8 @@ seen.oneToMake = describe(ev("generate_start", { takes: 1 }), t, format);
 seen.step = describe(ev("produce_step", { step: "generate", ran: true, seconds: 3 }), t, format);
 seen.refusal = describe(ev("take_refused", { reason: "cut_end", value: 1 }), t, format);
 seen.newCode = describe(ev("take_refused", { reason: "brand_new_code" }), t, format);
+seen.blind = describe(ev("guard_blind", { reason: "probe_failed" }), t, format);
+seen.blindWords = t("guard.blind.probe_failed");
 seen.words = { generate: t("step.generate"), cut_end: t("refusal.cut_end"),
   text_mismatch: t("refusal.text_mismatch") };
 
@@ -178,6 +180,8 @@ def test_the_journal_shows_each_event_once_in_a_sentence(tmp_path, language):
     assert words["generate"] in seen["step"] and "generate" not in seen["step"]
     assert words["cut_end"] in seen["refusal"] and "cut_end" not in seen["refusal"]
     assert "brand_new_code" in seen["newCode"]
+    # a blind reason in the Guard tab's own words, never its code (ledger, area B)
+    assert seen["blindWords"] in seen["blind"] and "probe_failed" not in seen["blind"]
     # folded: course events once each; the tries of a stretch in one line updated in place
     first, second, third, fourth = seen["fold"]
     assert [kind for _, kind in first["append"]] == ["event", "event", "event", "tries"]

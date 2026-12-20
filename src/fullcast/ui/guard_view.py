@@ -3,12 +3,17 @@ queue, the last reading, the history of the guard's pauses.
 
 **Which reading.** While a production of this work runs, its own guard reads the GPU every
 few seconds and writes what it decided to ``status.json`` (``guard``) and to the log
-(``guard_paused``, ``guard_blind``): the page shows that, and the server reads nothing
-itself. Otherwise, and only when the Guard tab asks (``live``), the server reads the probe
-once per interval of the rule at most (a reading costs about 2 ms; the first one after
-opening the counters waits 1 s, once an hour), so that the owner sees what the guard would
-see. Process names and percentages come from the machine, not from the book: they are
-shown, as text. The name of the program behind a pause is in the event's ``details``, so
+(``guard_paused``, ``guard_blind``): the page shows that state and the program behind a
+pause, and the server reads nothing itself. Otherwise, and only when the Guard tab asks
+(``live``), the server reads the probe once per interval of the rule at most (a reading
+costs about 20 ms; the first one after opening the counters 1 to 2 s, once an hour), and
+runs these readings through a ``Guard`` of its own, so that the owner sees what the guard
+would decide: busy only after the readings in a row the rule asks for.
+
+**The rule shown** is the one a run of this work applies (``gpu_activity.effective_rule``:
+the machine's, with the project's old ``[gpu] games`` list as names always busy), and the
+guard is on for this work as ``gpu_activity.guard_active`` says. Process names and
+percentages come from the machine, not from the book: they are shown, as text. The name of the program behind a pause is in the event's ``details``, so
 it shows only for a volume read (``views._event_view``).
 
 **The lock.** Whether the GPU lock is held is tried as ``produce_state.VolumeLock`` does
@@ -30,7 +35,7 @@ from typing import Any
 
 from fullcast import events as event_log
 from fullcast import gpu, gpu_activity, machine
-from fullcast.gpu_activity import GB, MAX_PERCENT, Reading
+from fullcast.gpu_activity import GB, MAX_PERCENT, Decision, Guard, Reading
 from fullcast.project import Project
 from fullcast.ui import views
 
@@ -41,37 +46,45 @@ TICKET_TTL = 60.0  # seconds: a ticket not refreshed for this long is dead (gpu.
 _TICKET = re.compile(r"([0-9]+)_([0-9]+)")
 
 _lock = threading.Lock()
-_last: tuple[float, Reading, str] | None = None
+_last: tuple[float, Reading, str, Decision] | None = None
+_guard: Guard | None = None  # the server's own readings, through the rule (busy on N in a row)
 
 
 def forget_reading() -> None:
-    """Drop the reading kept for the interval (tests)."""
-    global _last
+    """Drop the reading kept for the interval, and the server's guard (tests)."""
+    global _last, _guard
     with _lock:
-        _last = None
+        _last = _guard = None
 
 
-def _server_reading(interval: float) -> tuple[Reading, str]:
-    """The probe's reading, read at most once per ``interval``; and when it was read."""
-    global _last
+def _server_reading(rule: machine.GuardRule) -> tuple[Reading, str, Decision]:
+    """The probe's reading, read at most once per ``rule.interval``; when it was read; and
+    what a guard fed with the server's readings decides."""
+    global _last, _guard
     with _lock:
         now = time.monotonic()
-        if _last is not None and now - _last[0] < interval:
-            return _last[1], _last[2]
+        if _last is not None and now - _last[0] < rule.interval:
+            return _last[1], _last[2], _last[3]
         try:
             reading = gpu_activity.default_probe().read()
         except Exception as error:  # noqa: BLE001 - as in the session: blind, never an error
             reading = Reading.cannot_see("probe_failed", f"{type(error).__name__}: {error}")
+        if _guard is None or (_last is not None and now - _last[0] > 2 * rule.clear_seconds):
+            _guard = Guard(rule)  # readings far apart (the tab was not shown) are no series
+        _guard.rule = rule
+        decision = _guard.update(reading, now)
         at = datetime.now(UTC).isoformat(timespec="seconds")
-        _last = (now, reading, at)
-        return reading, at
+        _last = (now, reading, at, decision)
+        return reading, at, decision
 
 
 def _gb(memory: int) -> float:
     return round(memory / GB, 2)
 
 
-def _server_view(reading: Reading, at: str, rule: machine.GuardRule) -> dict[str, Any]:
+def _server_view(
+    reading: Reading, at: str, decision: Decision, rule: machine.GuardRule
+) -> dict[str, Any]:
     shown = sorted(
         (p for p in reading.processes if p.percent >= 0.5 or p.memory >= 100_000_000),
         key=lambda p: (-p.percent, -p.memory),
@@ -81,7 +94,7 @@ def _server_view(reading: Reading, at: str, rule: machine.GuardRule) -> dict[str
     return {
         "source": "server",
         "at": at,
-        "state": "blind" if reading.blind and busy is None else "busy" if busy else "clear",
+        "state": decision.state,
         "blind": reading.blind,
         "message": reading.message if reading.blind else None,
         "processes": [
@@ -95,6 +108,7 @@ def _server_view(reading: Reading, at: str, rule: machine.GuardRule) -> dict[str
             }
             for p in shown
         ],  # fmt: skip
+        # over the thresholds in this one reading (busy only after enough readings in a row)
         "busy_process": busy.name if busy else None,
         "engine": {
             "percent": round(own_percent, 1),
@@ -165,7 +179,7 @@ def gpu_view(project: Project, *, live: bool) -> dict[str, Any]:
     """The Guard tab's data (module docstring). ``live``: the tab is shown; only then does
     the server read the probe and the lock itself."""
     settings = machine.guard_settings()
-    rule = settings.rule
+    rule = gpu_activity.effective_rule(settings, project.gpu)
     status = event_log.read_status(project)
     running = event_log._still_running(project, status) if status is not None else None
     working = views.at_work(status, running)
@@ -178,13 +192,13 @@ def gpu_view(project: Project, *, live: bool) -> dict[str, Any]:
         # guard reads the GPU; the server does not read beside it
         reading = {"source": "skipped", "reason": "lock_held"}
     elif live:
-        reading = _server_view(*_server_reading(rule.interval), rule)
+        reading = _server_view(*_server_reading(rule), rule)
     history = [
         views._event_view(project, record)
         for record in views.event_cache(project).read()
         if record.get("kind") in GUARD_KINDS
     ][-HISTORY:]
-    guarded = settings.enabled if settings.enabled is not None else project.gpu.pause_for_games
+    guarded = gpu_activity.guard_active(settings, project.gpu)
     work = None
     if working and status is not None:
         shown = asdict(status)
@@ -192,8 +206,11 @@ def gpu_view(project: Project, *, live: bool) -> dict[str, Any]:
                 "running": running}  # fmt: skip
     return {
         "switch": settings.enabled,
+        "settings_unreadable": settings.unreadable is not None,
         "project_guarded": guarded,
         "legacy_keys": gpu_activity.legacy_notice(project.gpu) is not None,
+        # the project's old list of program names: always busy while the guard is on
+        "legacy_games": list(project.gpu.games),
         "rule": {
             "interval_seconds": rule.interval,
             "busy_percent": rule.busy_percent,

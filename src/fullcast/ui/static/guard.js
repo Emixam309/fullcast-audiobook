@@ -60,11 +60,13 @@ function buildPage(panel) {
     group.append(label);
     page.radios[value] = input;
   }
+  page.unreadable = element("p", "warning", t("guard.switch.unreadable"));
+  page.unreadable.hidden = true;
   page.switchSaid = element("p", "action-error");
   page.switchSaid.setAttribute("role", "alert");
   page.switchSaid.hidden = true;
-  switchBox.append(page.switchState, group, element("p", "hint", t("guard.switch.hint")),
-    page.switchSaid);
+  switchBox.append(page.switchState, page.unreadable, group,
+    element("p", "hint", t("guard.switch.hint")), page.switchSaid);
 
   const readingBox = section(root, "guard.reading.title", "guard-reading-title");
   page.readingSource = element("p", "reading-source");
@@ -90,7 +92,8 @@ function buildPage(panel) {
 
   const ruleBox = section(root, "guard.rule.title", "guard-rule-title");
   page.rule = element("ul", "rule");
-  ruleBox.append(page.rule);
+  page.legacy = element("p", "warning");
+  ruleBox.append(page.rule, page.legacy);
 
   const lockBox = section(root, "guard.lock.title", "guard-lock-title");
   page.lock = element("p", "lock-state");
@@ -255,6 +258,9 @@ function render(panel, state) {
   page.root.hidden = !data;
   if (!data) return;
   setText(page.switchState, switchText(data));
+  page.unreadable.hidden = data.settings_unreadable !== true;
+  const legacy = data.legacy_games ?? [];
+  setText(page.legacy, legacy.length ? t("guard.rule.legacy_games", { names: legacy.join(", ") }) : "");
   if (!page.busy) {
     page.radios.on.checked = data.switch === true;
     page.radios.off.checked = data.switch === false;

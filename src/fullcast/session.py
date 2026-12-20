@@ -56,6 +56,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import os
+import re
 import signal
 import sys
 import threading
@@ -72,7 +73,7 @@ from fullcast.container import EXITED, ContainerLauncher, Launcher, WorkerProces
 from fullcast.events import EventLog, Status, read_control
 from fullcast.gpu_activity import GB, Decision, Monitor, legacy_notice
 from fullcast.project import Project
-from fullcast.spoilers import FullcastError, Label
+from fullcast.spoilers import FullcastError, Label, is_label
 from fullcast.worker.main import STOP_BOUND
 from fullcast.worker.protocol import (
     ERROR_CODES,
@@ -696,7 +697,9 @@ class WorkerSession:
                 )
             if not taken:
                 self._stop()
-            if self._guard_poll(self._clock()).state == "busy":  # started during the wait
+            # a program may have started during the wait: its first busy reading is confirmed
+            # (or not) before the engine is loaded; a confirmed one frees the lock again
+            if self._settle_guard().state == "busy":
                 self.lock.release()
                 continue
             self.events.emit("gpu_acquired", volume=self.volume)
@@ -884,7 +887,9 @@ class WorkerSession:
     def _guard_poll(self, now: float, *, force: bool = False) -> Decision:
         decision = self.guard.poll(now, force=force)
         self._guard_state = None if decision.state == "off" else decision.state
-        if decision.state == "blind" and decision.reason != self._guard_blind:
+        if decision.state != "blind":
+            self._guard_blind = None  # seen again: a later blindness is said again
+        elif decision.reason != self._guard_blind:
             self._guard_blind = decision.reason  # said once per reason, never a pause
             self.events.emit(
                 "guard_blind",
@@ -894,12 +899,12 @@ class WorkerSession:
             )
         return decision
 
-    def _wait_for_guard(self) -> None:
-        """Wait while the guard says another program uses the GPU (counted as waiting). A
-        reading that may still turn busy is confirmed first, a few seconds at most."""
+    def _settle_guard(self) -> Decision:
+        """The guard's decision once it can be trusted: a reading that may still turn busy
+        is confirmed first, a few seconds at most (counted as waiting)."""
         decision = self._guard_poll(self._clock())
         if decision.state == "off":
-            return
+            return decision
         with self._idle():
             while not self.guard.settled(self._clock()):
                 if read_control(self.project) == "stop":
@@ -907,8 +912,14 @@ class WorkerSession:
                 self._sleep(self.guard.interval)
                 decision = self._guard_poll(self._clock(), force=True)
                 if decision.state == "off":
-                    return
-            if decision.state == "busy":
+                    break
+        return decision
+
+    def _wait_for_guard(self) -> None:
+        """Wait while the guard says another program uses the GPU (counted as waiting)."""
+        decision = self._settle_guard()
+        if decision.state == "busy":
+            with self._idle():
                 self._wait_out_guard(decision)
 
     def _wait_out_guard(self, decision: Decision) -> None:
@@ -920,7 +931,7 @@ class WorkerSession:
             pid=process.pid if process else 0,
             percent=round(process.percent, 1) if process else 0.0,
             memory_gb=round(process.memory / GB, 2) if process else 0.0,
-            use=Label(process.kind.lower() if process else "unknown"),
+            use=Label(_use_label(process.kind) if process else "unknown"),
             details={"program": process.name if process else ""},
         )
         self._status("paused_game", force=True)
@@ -1051,6 +1062,13 @@ class WorkerSession:
 
 
 _NOTICE_SHOWN: set[Path] = set()
+
+
+def _use_label(kind: str) -> str:
+    """A probe's kind of use as an event label: ``3D``, ``C``, ``G``, and ``C+G`` or ``M+C``
+    (nvidia-smi pmon) as ``c_g``, ``m_c``; anything else that is no label as ``unknown``."""
+    text = re.sub(r"[^a-z0-9_.:-]", "_", kind.strip().lower())
+    return text if is_label(text) else "unknown"
 
 
 def _print_legacy_notice(project: Project) -> None:
