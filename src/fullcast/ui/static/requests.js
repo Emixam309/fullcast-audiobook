@@ -37,7 +37,7 @@ registerSource("requests", async (client) => {
   for (const [id, block] of blocks) seqs[id] = mark(block); // nothing was written since
   const data = await client.get("/api/requests");
   return { ...data, seqs };
-});
+}, { tab: "requests" });
 
 registerTab("requests", render, {
   badge: (state) => (state.requests?.open ?? []).filter((request) => request.answerable).length || null,

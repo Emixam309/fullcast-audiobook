@@ -96,6 +96,7 @@ h1 {
 }
 
 .connection[data-state="disconnected"],
+.connection[data-state="failed"],
 .connection[data-state="unauthorized"] {
   color: var(--warn);
   font-weight: 600;
@@ -231,6 +232,7 @@ h3 {
 }
 
 .warning,
+.tab-failure,
 .action-error {
   color: var(--warn);
   font-weight: 600;

@@ -121,13 +121,27 @@ def volume_view(
 # -- the overview -------------------------------------------------------------------------
 
 
-def _known_volumes(project: Project, status_volume: str | None) -> list[str]:
+_UNREAD: Any = object()
+
+
+def known_volumes(project: Project, status_volume: str | None = _UNREAD) -> list[str]:
+    """The volumes of the work, the one list the overview and every tab's route use: those
+    with a text or an annotations folder (``Project.volumes``), with a ``produce`` state file,
+    with a folder of assembled chapters, and the volume of the status. ``status_volume``: the
+    status's volume when the caller has read it already."""
+    from fullcast.assembly.chapter import CHAPTERS_DIR
+
+    if status_volume is _UNREAD:
+        status = event_log.read_status(project)
+        status_volume = status.volume if status else None
     names = set(project.volumes())
-    folder = project.root / STATE_DIR
-    if folder.is_dir():
-        names.update(p.stem for p in folder.glob("*.json") if is_volume_name(p.stem))
+    for folder, pick in ((project.root / STATE_DIR, "file"), (project.root / CHAPTERS_DIR, "dir")):
+        if folder.is_dir():
+            names.update(p.stem for p in folder.iterdir()
+                         if is_volume_name(p.stem)
+                         and (p.suffix == ".json" if pick == "file" else p.is_dir()))  # fmt: skip
     if is_volume_name(status_volume):
-        names.add(status_volume)  # type: ignore[arg-type]
+        names.add(status_volume)
     return sorted(names, key=lambda n: volume_number(n) or 0)
 
 
@@ -186,7 +200,7 @@ def overview(project: Project) -> dict[str, Any]:
         if isinstance(volume, str):
             by_volume.setdefault(volume, []).append(event)
     volumes = []
-    for name in _known_volumes(project, status_volume):
+    for name in known_volumes(project, status_volume):
         activity = shown if shown and status_volume == name else None
         own = by_volume.get(name, [])
 

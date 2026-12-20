@@ -19,12 +19,15 @@ fullcast ui
 The command prints the address of the page, such as `http://127.0.0.1:53817/#token=...`, and
 opens it in your browser. `fullcast ui --no-open` prints the address without opening a
 browser; `fullcast ui --port 8765` uses that port instead of a free one (a port already taken
-is refused with a message that says so). Press Ctrl+C to stop the page: the productions
-started from it keep running.
+is refused with a message that says so; on Linux and macOS, the port of a run just stopped can
+stay refused for about a minute). Press Ctrl+C to stop the page: the productions started from
+it keep running.
 
 The page has five tabs: Follow-up, Requests, Takes, Voices and Guard. It asks the server for
 news every two seconds while it is shown, pauses while it is hidden, and says when the server
-no longer answers. Its strings are in English and in French, chosen from your browser's
+no longer answers, or answers with an error. When only one tab's data cannot be read (a volume
+the route refuses, an error on the server), that tab says so above what it showed last, and
+the other tabs go on. Its strings are in English and in French, chosen from your browser's
 language; light or dark follows your system's setting.
 
 ## Follow-up
@@ -221,7 +224,8 @@ computer.
   (never in a cookie) and sends it with every call. Another web page open in the same browser
   does not know it. Keep the printed address to yourself while the server runs.
 - To open the page, the address with its key is handed to your browser: other programs run
-  by the same user can see it there, and the browser's history keeps it. The key dies when
+  by the same user can see it there (on Linux, other users of the machine too, in the
+  arguments of the browser started for it), and the browser's history keeps it. The key dies when
   the server stops: an address kept from an earlier run opens nothing.
 - Every request must name the server itself (`127.0.0.1:<port>` or `localhost:<port>`), and a
   request sent by a page of another site is refused.
@@ -230,8 +234,10 @@ computer.
   good for listening only. It names the file as it was listed: a file written again since (a
   chapter assembled again) gets a new address, and the old one is no longer served. A part of
   a sound is read whole and the file let go before it is sent; a whole sound is sent in such
-  parts, each read through its own short opening, so that the page playing a chapter never
-  keeps fullcast from assembling it again. If the file changes while it is being sent, the
+  parts, each read through its own short opening (a `HEAD` reads no byte but opens the file
+  for a moment too). On Windows a file open there cannot be replaced: the assembly of a
+  chapter tries its replace again for about a second, so that the page playing a chapter does
+  not keep fullcast from assembling it again. If the file changes while it is being sent, the
   server ends the connection rather than send the rest of another file.
 - For a volume past `read_up_to` in `project.toml`, the page shows counts and fixed words
   (states, step names, refusal codes), never text or a name, and plays no sound (the same

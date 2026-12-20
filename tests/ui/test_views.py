@@ -440,3 +440,42 @@ def test_a_line_still_being_written_is_counted_once_complete(project):
     with project.events_path.open("a", encoding="utf-8") as handle:
         handle.write(line[20:] + "\n")
     assert views.overview(project)["events"]["count"] == 2
+
+
+# -- A/I-1: one list of the work's volumes ----------------------------------------------------
+
+
+def test_every_volume_the_overview_lists_is_known_to_each_tabs_route(project):
+    """A volume whose text and annotations were moved away, of which only a state file, a
+    folder of assembled chapters or the status is left: the overview lists it, so the
+    Follow-up, Voices and Takes routes answer for it (an empty list), never a 404 that would
+    stop the page's loop."""
+    from ui_client import TOKEN, call
+
+    from fullcast.events import EventLog, Status
+    from fullcast.produce_state import STATE_DIR
+    from fullcast.ui.server import make_server
+
+    state = project.root / STATE_DIR / "vol01.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("{}", encoding="utf-8")
+    (project.root / "build" / "chapters" / "vol02").mkdir(parents=True)
+    EventLog(project).write_status(Status(state="finished", volume="vol05"))
+    running = make_server(project, port=0, token=TOKEN).start()
+    try:
+        listed = [v["volume"] for v in call(running, "/api/overview").json()["volumes"]]
+        assert listed == ["vol01", "vol02", "vol05"]
+        assert views.known_volumes(project) == listed
+        for volume in listed:
+            for path in (f"/api/volumes/{volume}", f"/api/volumes/{volume}/voices",
+                         f"/api/volumes/{volume}/chapters"):  # fmt: skip
+                answer = call(running, path)
+                assert answer.status == 200, (path, answer.body[:200])
+        voices = call(running, "/api/volumes/vol01/voices").json()
+        assert voices["voices"] == [] and voices["annotated"] is False
+        # a volume no route knows is still refused, the same way by each
+        for path in ("/api/volumes/vol09", "/api/volumes/vol09/voices",
+                     "/api/volumes/vol09/chapters"):  # fmt: skip
+            assert call(running, path).status == 404, path
+    finally:
+        running.stop()

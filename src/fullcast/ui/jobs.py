@@ -69,8 +69,10 @@ def forget(name: str) -> None:
 
 def launcher() -> list[str]:
     """The program and arguments that run ``fullcast``: this interpreter, the package, its
-    output unbuffered (``-u``) so that the log keeps the order things were said in."""
-    return [sys.executable, "-u", "-m", "fullcast"]
+    output unbuffered (``-u``) so that the log keeps the order things were said in, and
+    without the work folder (its current folder) on ``sys.path`` (``-P``), so that a ``json.py``
+    or a ``fullcast`` folder left in the work is never imported in place of the real one."""
+    return [sys.executable, "-u", "-P", "-m", "fullcast"]
 
 
 @dataclass

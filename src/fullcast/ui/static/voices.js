@@ -55,7 +55,7 @@ registerSource("voices", async (client, previous, state) => {
   if (shownTab() !== "voices") return previous ?? null;
   followFocus(state);
   return load(client, state.overview);
-});
+}, { tab: "voices" });
 
 registerTab("voices", render, {
   badge: (state) => {

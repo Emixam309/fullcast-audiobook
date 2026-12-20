@@ -147,6 +147,19 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
+def replace_file(source: Path, target: Path, *, attempts: int = 10) -> None:
+    """``os.replace``, tried again for a moment while Windows refuses it because another
+    process holds ``target`` open (a reader such as the review page; about 1 s in all)."""
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     """Write ``path`` atomically (unique temp file in the same folder, then replace).
 
@@ -159,14 +172,7 @@ def atomic_write_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        for attempt in range(10):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.02 * (attempt + 1))
+        replace_file(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

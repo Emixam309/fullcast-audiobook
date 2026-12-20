@@ -4,9 +4,11 @@
 //   registerTab("takes", render, { badge })   render(panel, state): fill or update the panel
 //                                              (emptyState / leaveEmptyState below)
 //                                              badge(state): a number shown on the tab, or null
-//   registerSource("requests", fetch)         fetch(api, previous, state): the new value of
-//                                              state.requests, on every turn of the loop, in
-//                                              the order registered (sources.js first)
+//   registerSource("requests", fetch,         fetch(api, previous, state): the new value of
+//                  { tab: "requests" })        state.requests, on every turn of the loop, in
+//                                              the order registered (sources.js first); tab:
+//                                              the tab that shows its failure (a source with
+//                                              no tab is shared: its failure fails the turn)
 //   shownTab()                                the name of the tab shown: a source that is
 //                                              costly fetches only while its tab is shown
 //   openTab("voices", { voice, volume })      show another tab, with what it should show
@@ -30,8 +32,17 @@ export function registerTab(name, render, options = {}) {
   else tabs.push(tab);
 }
 
-export function registerSource(key, fetch) {
+const sourceTabs = new Map();
+
+export function registerSource(key, fetch, options = {}) {
   sources.set(key, fetch);
+  if (options.tab) sourceTabs.set(key, options.tab);
+  else sourceTabs.delete(key);
+}
+
+// The tab that shows a failure of source `key`, or null for a shared source.
+export function sourceTab(key) {
+  return sourceTabs.get(key) ?? null;
 }
 
 let opener = null;

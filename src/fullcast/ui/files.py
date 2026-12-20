@@ -24,7 +24,8 @@ HTTP lets a server answer with less than the range asked. A request for the whol
 each read through its own short open that checks the file is still the one listed
 (``iter_pieces``): if it changed after the headers went, the server ends the connection
 before the promised length, which a client sees as a cut answer, never as a mix of two files.
-A HEAD reads nothing.
+A HEAD reads no byte, but opens the file for a moment to check it. Short as they are, these
+opens can still meet a replace: the assembly retries it (``spoilers.replace_file``).
 """
 
 from __future__ import annotations

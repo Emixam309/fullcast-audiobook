@@ -89,7 +89,7 @@ registerSource("takes", async (client, previous, state) => {
   if (shownTab() !== "takes") return previous ?? null;
   followFocus(state);
   return load(client, previous, state.overview);
-});
+}, { tab: "takes" });
 
 registerTab("takes", render, {
   badge: (state) => (state.takes?.listen?.count || null),

@@ -1,6 +1,7 @@
 """A chapter put together from its stored takes: pauses, loudness, timeline, refusals."""
 
 import json
+import os
 
 import pytest
 
@@ -194,14 +195,14 @@ def test_a_crash_between_the_audio_and_its_timeline_is_seen(tmp_path, monkeypatc
     project, plan = made(tmp_path)
     assemble_chapter(plan, project.root)
     store(project.root, plan.takes[0].key, tone(1.7))  # the next assembly is longer
-    real = chapters.os.replace
+    real = os.replace
 
     def crash(src, dst):
         if str(dst).endswith(".timeline.json"):
             raise KeyboardInterrupt
         real(src, dst)
 
-    monkeypatch.setattr(chapters.os, "replace", crash)
+    monkeypatch.setattr(os, "replace", crash)
     with pytest.raises(KeyboardInterrupt):
         assemble_chapter(plan, project.root)
     monkeypatch.undo()
@@ -270,3 +271,24 @@ def test_a_tag_with_no_narration_of_its_voice_in_the_chapter_is_evened_alone(tmp
     audio = assemble_chapter(plan, project.root)
     assert _loudness_of(audio, audio.timeline.takes[1]) == pytest.approx(TAKE_LOUDNESS_LUFS,
                                                                            abs=0.1)  # fmt: skip
+
+
+def test_a_chapter_being_read_while_it_is_replaced_is_replaced_once_freed(tmp_path, monkeypatch):
+    """UI lot A/M-1: on Windows the replace fails while a reader (the page playing the
+    chapter) holds the file open; it is tried again for a moment, as atomic_write_text does."""
+    project, plan = made(tmp_path)
+    assemble_chapter(plan, project.root)
+    real = os.replace
+    refused = []
+
+    def held(src, dst):
+        if str(dst).endswith(("01.wav", ".timeline.json")) and len(refused) < 4:
+            refused.append(dst)
+            raise PermissionError(13, "in use by another process")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    store(project.root, plan.takes[0].key, tone(1.7))
+    audio = assemble_chapter(plan, project.root)
+    assert len(refused) == 4
+    assert audio.timeline.takes[0].end == 1.7

@@ -11,12 +11,16 @@
 //                          return "stop" to end the loop (an invalid session key)
 //   isHidden()             true while the page is hidden: no timer is armed then
 //   timers                 { setTimeout, clearTimeout } (the tests give their own)
+//
+// restart() (a new session key) during a turn: that turn's outcome belongs to the old key and
+// is dropped (a refusal of the old key must not stop the loop); a new turn starts at once.
 
 export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000, timers = globalThis }) {
   let timer = null;
   let delay = base;
   let running = false;
   let stopped = false;
+  let generation = 0; // counts restart(): a turn's outcome counts only in its own generation
 
   function cancel() {
     if (timer !== null) timers.clearTimeout(timer);
@@ -32,14 +36,23 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
     cancel();
     if (running || stopped || isHidden()) return;
     running = true;
+    const mine = generation;
+    let failure = null;
+    let failed = false;
     try {
       await turn();
-      delay = base;
     } catch (error) {
-      delay = Math.min(delay * 2, max);
-      if (onError(error, delay) === "stop") stopped = true;
+      failed = true;
+      failure = error;
     } finally {
       running = false;
+    }
+    if (mine !== generation) return run(); // restarted meanwhile: the old key's outcome
+    if (failed) {
+      delay = Math.min(delay * 2, max);
+      if (onError(failure, delay) === "stop") stopped = true;
+    } else {
+      delay = base;
     }
     arm(delay);
   }
@@ -54,6 +67,7 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
     pause: cancel,
     // a new session key: the loop starts again even after a refusal stopped it
     restart() {
+      generation += 1;
       stopped = false;
       delay = base;
       return run();
@@ -63,4 +77,24 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
       cancel();
     },
   };
+}
+
+// One turn's data: each source in order (sources: [key, fetch(client, previous, state)]).
+// A source in `shared` (the overview, the events: every tab needs them) must answer, and so
+// must the server: a failure of a shared source, no answer at all (status 0) or a refused key
+// (401) fails the turn. Any other failure of a tab's source (a 404, a 500, a fault of the
+// page's own code) is that tab's: its last value is kept, the error is kept in
+// failures[key] for its tab to show, and the next sources are still fetched. A source that
+// answers again has its failure removed.
+export async function fetchSources(sources, client, state, shared, failures) {
+  for (const [key, fetch] of sources) {
+    try {
+      state[key] = await fetch(client, state[key], state);
+      delete failures[key];
+    } catch (error) {
+      const status = error?.status;
+      if (shared.has(key) || status === 0 || status === 401) throw error;
+      failures[key] = error;
+    }
+  }
 }

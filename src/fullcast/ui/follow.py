@@ -39,10 +39,7 @@ _start_lock = threading.Lock()
 
 
 def _known(project: Project, volume: str) -> bool:
-    if not views.is_volume_name(volume):
-        return False
-    status = event_log.read_status(project)
-    return volume in views._known_volumes(project, status.volume if status else None)
+    return views.is_volume_name(volume) and volume in views.known_volumes(project)
 
 
 def _volume(request: Request, *, with_text: bool = False) -> str:
