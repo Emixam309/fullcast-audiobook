@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import shutil
 from collections import Counter
 from dataclasses import dataclass
@@ -39,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 from fullcast.engine import wav
 from fullcast.engine.take import Plan
-from fullcast.spoilers import atomic_write_text
+from fullcast.spoilers import atomic_write_text, replace_file
 
 if TYPE_CHECKING:
     from fullcast.assembly.chapter import TakeState, Timeline
@@ -232,8 +231,8 @@ def write_extracts(
                     "end": round(extract.end_sample / timeline.rate, 3),
                 }
             )
-        for name in names:
-            os.replace(staging / name, folder / name)
+        for name in names:  # the page may be playing one: tried again while Windows refuses
+            replace_file(staging / name, folder / name)
     except BaseException:
         with contextlib.suppress(OSError):  # the first error is the one to tell
             clear_extracts(folder)

@@ -1256,3 +1256,20 @@ def test_a_pause_while_a_request_only_reads_its_inputs_keeps_the_worker(harness,
     thread.join(5)
     assert len(harness.launches()) == 1
     assert "loading interrupted" not in session.log_path.read_text(encoding="utf8")
+
+
+def test_a_run_says_once_that_the_machine_settings_cannot_be_read_and_stays_guarded(
+    project, harness, capsys
+):
+    """Lot 4 corrective round (B2 a): an unreadable machine.json is not "never set": the run
+    says it in one plain line and an event when it starts, and guards with the default rule
+    until it is fixed."""
+    path = machine.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"guard": {"enabled": false,}}', encoding="utf-8")  # a trailing comma
+    with harness.session() as session:
+        assert session.guard.poll(0.0).state != "off"  # guarded, as if the switch were on
+    err = capsys.readouterr().err
+    assert err.count("cannot be read") == 1 and str(path) in err
+    assert "the guard is on with its default rule" in err
+    assert "guard_settings_unreadable" in [e["kind"] for e in read_events(project)]

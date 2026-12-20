@@ -32,7 +32,8 @@ from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "bad_body", "bad_command", "not_running", "already_running",
-               "another_running", "start_failed")  # fmt: skip
+               "another_running", "start_failed", "settings_unreadable",
+               "settings_unwritable")  # fmt: skip
 CONTROL = ("run", "pause", "stop")
 ACTION_FIELDS = ("started",)
 _start_lock = threading.Lock()
@@ -218,6 +219,8 @@ def post_guard(request: Request) -> dict[str, Any]:
         raise ApiError(400, "bad_body")
     try:
         machine.set_guard(enabled)
+    except machine.MachineSettingsUnwritable:  # read-only: nothing changed
+        raise ApiError(409, "settings_unwritable") from None
     except machine.MachineSettingsError:  # never written over: the owner's settings are kept
         raise ApiError(409, "settings_unreadable") from None
     return {"switch": machine.guard_enabled()}

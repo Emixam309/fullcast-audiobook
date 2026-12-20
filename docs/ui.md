@@ -258,8 +258,10 @@ rule asks for, as a run would, and names a program over the thresholds in one re
 such. When the guard cannot see the GPU, the tab says why. The thresholds shown are those a
 run of this work applies: when its `project.toml` still has an old `[gpu] games` list, the
 tab names it, says that it pauses the work while the guard is on, and how to remove it. When
-the machine's settings file cannot be read, the tab says that its defaults are in force, and
-the switch refuses to write over it.
+the machine's settings file cannot be read, the tab says that productions are guarded with
+the default rule until it is corrected, and the switch refuses to write over it (or, for a
+file that cannot be written, says so). A program over the thresholds in one reading is said as
+seen and not confirmed yet, never as "nothing else uses the GPU".
 
 ### Calibrating the guard
 

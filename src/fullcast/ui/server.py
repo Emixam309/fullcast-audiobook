@@ -112,7 +112,7 @@ def static_files() -> dict[str, bytes]:
 
 # what ``read_up_to`` reads while the project file cannot be read: no volume compares with it,
 # so every volume is restricted and anything of no volume hidden (``spoilers.is_restricted``)
-UNREADABLE_BOUNDARY = "unreadable"
+from fullcast.ui.views import UNREADABLE_BOUNDARY  # noqa: E402
 
 
 def _config_stamp(path: Path) -> tuple[int, ...] | None:

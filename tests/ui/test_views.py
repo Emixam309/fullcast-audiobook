@@ -153,7 +153,7 @@ def test_a_leak_through_a_route_answers_500_without_the_text(project):
 def test_overview_of_a_fresh_work(project):
     data = views.overview(project)
     assert data["project"] == {"title": "Test Work", "author": "Someone", "language": "en",
-                               "read_up_to": "vol02"}  # fmt: skip
+                               "read_up_to": "vol02", "unreadable": False}  # fmt: skip
     assert data["control"] == "run"
     assert data["status"] is None
     assert data["volumes"] == []
@@ -205,7 +205,8 @@ def test_overview_and_status_read_the_same_facts(project):
     EventLog(project).emit("take_kept", volume="vol01", attempts=2, accepted=True)
     data = views.overview(project)
     status = collect_status(project)
-    assert data["project"] == status["project"]
+    # the page adds whether project.toml can be read now (C N-2)
+    assert {k: v for k, v in data["project"].items() if k != "unreadable"} == status["project"]
     assert data["events"] == status["events"]
 
 

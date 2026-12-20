@@ -168,7 +168,7 @@ def test_one_polling_loop_paused_when_hidden_and_backing_off(static):
     assert "visibilitychange" in app and "poller.pause()" in app and "poller.retry()" in app
     assert re.search(r"POLL_MS = 2000", app)
     assert re.search(r"Math\.min\(delay \* 2, max\)", poller)
-    assert '"disconnected"' in app
+    assert "failureKind(error)" in app and '"disconnected"' in static["api.js"]
 
 
 def test_the_count_on_a_tab_is_read_as_a_sentence(static):
@@ -471,7 +471,8 @@ def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(stati
     assert "{ tab:" not in static["sources.js"]  # the overview and the events are shared
     app = static["app.js"]
     assert "fetchSources(listSources(), api, state, shared, failures)" in app
-    assert 'showConnection("failed"' in app and "tab-failure" in app
+    # the kinds of failure are told by api.failureKind (run under node by test_shell.py)
+    assert "showConnection(kind," in app and "tab-failure" in app
 
 
 def test_the_requests_and_guard_tabs_take_their_separators_from_the_table(static):

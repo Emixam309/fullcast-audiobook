@@ -82,8 +82,8 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
 // One turn's data: each source in order (sources: [key, fetch(client, previous, state)]).
 // A source in `shared` (the overview, the events: every tab needs them) must answer, and so
 // must the server: a failure of a shared source, no answer at all (status 0) or a refused key
-// (401) fails the turn. Any other failure of a tab's source (a 404, a 500, a fault of the
-// page's own code) is that tab's: its last value is kept, the error is kept in
+// (401) fails the turn. Any other failure of a tab's source (a 404, a 500, no answer in time
+// from that route, a fault of the page's own code) is that tab's: its last value is kept, the error is kept in
 // failures[key] for its tab to show, and the next sources are still fetched. A source that
 // answers again has its failure removed.
 export async function fetchSources(sources, client, state, shared, failures) {
@@ -93,7 +93,8 @@ export async function fetchSources(sources, client, state, shared, failures) {
       delete failures[key];
     } catch (error) {
       const status = error?.status;
-      if (shared.has(key) || status === 0 || status === 401) throw error;
+      const silent = status === 0 && error?.code !== "timeout"; // the server is gone
+      if (shared.has(key) || silent || status === 401) throw error;
       failures[key] = error;
     }
   }

@@ -179,8 +179,8 @@ def status_view(status: event_log.Status, running: bool | None) -> dict[str, Any
     """A status as the page shows it: as ``fullcast status`` prints it (without the pid and
     the machine's hashed name that lot 1 records to tell a killed run), and whether it runs."""
     shown = {**asdict(status), "running": running}
-    shown.pop("pid", None)
-    shown.pop("host", None)
+    for name in ("pid", "host", "pid_started"):
+        shown.pop(name, None)
     return shown
 
 
@@ -214,6 +214,8 @@ def overview(project: Project) -> dict[str, Any]:
             "author": project.author,
             "language": project.language,
             "read_up_to": project.read_up_to,
+            # project.toml cannot be read now: every volume is restricted (``ProjectFile``)
+            "unreadable": project.read_up_to == UNREADABLE_BOUNDARY,
         },
         "control": event_log.read_control(project),
         # a volume at work (one at a time): the page offers no other start meanwhile
@@ -233,6 +235,9 @@ DETAIL_FIELDS = (
     "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "finished", "book",
     "copied", "job", "at_work", "generating", "retake", "elsewhere", "what", "stale",
 )  # fmt: skip
+# the boundary of a work whose project.toml cannot be read now: it compares with no volume,
+# so every volume is restricted (``server.ProjectFile``)
+UNREADABLE_BOUNDARY = "unreadable"
 STALE_STATUS = 600.0  # seconds: a status of a command whose run cannot be told alive
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # a chapter key as lot 1 writes it (``CC``)
 STATE_NONE, STATE_OK, STATE_UNREADABLE = Label("none"), Label("ok"), Label("unreadable")

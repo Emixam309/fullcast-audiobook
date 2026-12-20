@@ -152,3 +152,44 @@ def test_a_journal_time_written_on_another_day_than_today_carries_its_date(tmp_p
     seen = run_page(tmp_path, CLOCK, {})
     assert len(seen["after"]) > len(seen["before"])  # the date is written with the time
     assert len(seen["again"]) > len(seen["before"])  # a new line too: the page was loaded before
+
+
+UNKNOWN = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./follow.mjs");
+tabs.setShownTab("followup");
+const source = tabs.listSources().find(([key]) => key === "volumes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "followup");
+const state = { overview: answers["/api/overview"], events: [] };
+const panel = new El("section");
+document.body.append(panel);
+state.volumes = await source(api, state.volumes, state);
+tab.render(panel, state);
+await settle();
+const warnings = (name) => byClass(panel, "volume-block").find((b) => b.textContent
+  .startsWith(name)).all().filter((n) => n.classList.contains("warning"))
+  .map((n) => n.textContent).join("|");
+console.log(JSON.stringify({ unknown: warnings("vol01"), gone: warnings("vol02") }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
+    """Corrective round (AB N-1): a status whose writer cannot be told alive stops blocking
+    after a bound; the page then says that run's state is unknown, never that it died."""
+    volumes = [{"volume": v, "restricted": False, "activity": None, "events": {"last_at": NOW}}
+               for v in ("vol01", "vol02")]  # fmt: skip
+    overview = {"project": {"title": "T", "author": "", "language": "en", "read_up_to": None},
+                "control": "run", "status": None, "events": {}, "at_work": None,
+                "volumes": volumes}  # fmt: skip
+    answers = {
+        "/api/overview": overview,
+        "/api/volumes/vol01": block("vol01", activity={"state": "running", "step": "generate",
+                                                       "running": None}),
+        "/api/volumes/vol02": block("vol02", activity={"state": "running", "step": "generate",
+                                                       "running": False}),
+    }  # fmt: skip
+    seen = run_page(tmp_path, UNKNOWN, answers)
+    assert "cannot be told" in seen["unknown"] and "killed" not in seen["unknown"]
+    assert "no longer running" in seen["gone"]

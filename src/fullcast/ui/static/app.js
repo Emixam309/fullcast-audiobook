@@ -2,9 +2,9 @@
 // The tabs' own modules are imported here, after tabs.js and sources.js (the overview and the
 // events, fetched first in each turn), and register themselves.
 
-import { api, ApiError, initToken, watchToken } from "./api.js";
+import { api, ApiError, failureKind, initToken, watchToken } from "./api.js";
 import { createPoller, fetchSources } from "./poller.js";
-import { t, tn, translatePage } from "./strings.js";
+import { pageTitle, projectNotice, t, tn, translatePage } from "./strings.js";
 import { listSources, listTabs, setShownTab, setTabOpener, sourceTab } from "./tabs.js";
 import "./sources.js";
 import "./follow.js";
@@ -148,14 +148,19 @@ function showConnection(kind, seconds, code = "") {
   box.dataset.state = kind;
   const text = document.getElementById("connection-text");
   text.textContent = t(`connection.${kind}`, { seconds, code });
-  document.getElementById("retry").hidden = kind !== "disconnected" && kind !== "failed";
+  document.getElementById("retry").hidden = kind === "connected" || kind === "connecting"
+    || kind === "unauthorized";
 }
 
 function showWork() {
-  const title = state.overview?.project?.title;
+  const project = state.overview?.project;
   const heading = document.getElementById("work-title");
-  heading.textContent = title || t("app.title");
-  document.title = title ? `${title} \u2013 ${t("app.title")}` : t("app.title");
+  heading.textContent = project?.title || t("app.title");
+  document.title = pageTitle(project?.title);
+  const notice = document.getElementById("work-notice");
+  const text = projectNotice(project);
+  if (notice.textContent !== text) notice.textContent = text;
+  notice.hidden = text === "";
 }
 
 // -- the polling loop ---------------------------------------------------------------------
@@ -171,18 +176,15 @@ async function turn() {
   renderActive();
 }
 
+// "Disconnected" only when the server gave no answer (in time); an error answer says its code;
+// a fault of the page's own code (while drawing a tab) is said as the page's.
 function failed(error, delay) {
-  if (error instanceof ApiError && error.status === 401) {
+  const kind = failureKind(error);
+  if (kind === "unauthorized") {
     showConnection("unauthorized");
     return "stop";
   }
-  const seconds = Math.round(delay / 1000);
-  if (error instanceof ApiError && error.status > 0) {
-    // the server answered, with an error: it is there, the page could not read its data
-    showConnection("failed", seconds, error.code);
-  } else {
-    showConnection("disconnected", seconds);
-  }
+  showConnection(kind, Math.round(delay / 1000), error?.code ?? "");
   return "again";
 }
 

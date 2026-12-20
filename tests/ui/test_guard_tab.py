@@ -244,6 +244,20 @@ def test_an_unreadable_settings_file_is_said_and_the_switch_refuses_to_write_ove
     assert path.read_text(encoding="utf-8") == broken
 
 
+def test_a_settings_file_that_cannot_be_written_is_refused_plainly(server, monkeypatch):
+    """Corrective round (B2 b): a read-only machine.json: 409, not a 500."""
+    path = machine.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"guard": {"enabled": false}}', encoding="utf-8")
+
+    def refused(target, text):
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(machine, "atomic_write_text", refused)
+    answer = post_json(server, "/api/guard", {"enabled": True})
+    assert (answer.status, answer.json()) == (409, {"error": "settings_unwritable"})
+
+
 def test_the_tab_shows_the_rule_a_run_of_this_work_applies(project):
     """B7: the old [gpu] games list of the project is in the rule shown and named apart."""
     config = project.root / "project.toml"

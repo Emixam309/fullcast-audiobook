@@ -29,6 +29,10 @@ const STRINGS = {
     "tab.failed": "This tab could not be brought up to date: {reason} What it shows is from before; it is tried again at each turn.",
     "error.page_fault": "The page itself failed while reading this tab's data.",
     "error.generic": "Something went wrong (code {code}).",
+    "error.timeout": "The server took too long to answer for this tab.",
+    "connection.page_fault": "The page met a fault of its own while showing the work (the server answered). Next try in {seconds} s.",
+    "work.project_unreadable": "{file} cannot be read (missing, or it does not parse): every volume is treated as past read_up_to until it reads again. Correct it: the page follows by itself.",
+    "format.page_title": "{work} \u2013 {app}",
     "duration.hours": "{hours} h {minutes} min",
     "duration.minutes": "{minutes} min {seconds} s",
     "duration.seconds": "{seconds} s",
@@ -74,6 +78,7 @@ const STRINGS = {
     "follow.said.produce": "Started: the production appears here as soon as it reports its first step.",
     "follow.warning.state_file": "The production state of this volume (build/produce/) could not be read: the steps done are not known. The next run of fullcast produce rewrites it.",
     "follow.warning.not_running": "The run that wrote this state is no longer running (killed or crashed): starting the production again resumes it.",
+    "follow.warning.unknown_run": "Whether the run that wrote this state still runs cannot be told, and it has given no news for ten minutes: its state is unknown. A start is no longer held back by it.",
     "follow.warning.guard_blind": "The GPU guard cannot see the GPU's activity: it will not pause this production for a game.",
     "follow.steps.title": "Steps done",
     "follow.steps.step": "Step",
@@ -101,6 +106,7 @@ const STRINGS = {
     "journal.guard_resumed.clear": "Work resumes: the GPU has been free for a while (paused for {seconds}).",
     "journal.guard_resumed.off": "Work resumes: the GPU guard was switched off (paused for {seconds}).",
     "journal.guard_project_keys": "The project's [gpu] game keys are superseded by the machine's GPU guard.",
+    "journal.guard_settings_unreadable": "The machine's settings file cannot be read: until it is corrected, the GPU guard is on with its default rule.",
     "journal.paused": "Paused, as asked.",
     "journal.resumed": "Resumed.",
     "journal.stopped": "Stopped, as asked.",
@@ -143,6 +149,7 @@ const STRINGS = {
     "guard.reading.engine": "Our engine: {percent}\u00a0%, {memory} GB (never counted).",
     "guard.reading.pause": "Paused for {name} ({percent}\u00a0%, {memory} GB).",
     "guard.state.clear": "Clear: nothing else uses the GPU.",
+    "guard.state.seen": "Not busy yet: {name} is over the thresholds in this reading, not confirmed yet (busy only after the readings in a row the rule asks for).",
     "guard.state.busy": "Busy: another program uses the GPU.",
     "guard.state.blind": "Blind: the guard cannot see the GPU's activity.",
     "guard.state.off": "Off for this run.",
@@ -169,7 +176,8 @@ const STRINGS = {
     "guard.rule.ignore": "Never counted: {names}.",
     "guard.rule.always_busy": "Busy whenever they run: {names}.",
     "guard.rule.legacy_games": "This work\u2019s project.toml still has an old list of program names ([gpu] games: {names}): while the guard is on, each of them pauses this work\u2019s productions as long as it runs, whatever it uses of the GPU. To stop that, remove the games line from [gpu] in project.toml. With the guard off, nothing pauses, that list included.",
-    "guard.switch.unreadable": "The machine\u2019s settings file cannot be read: the defaults are in force, and the switch cannot be set until the file is corrected or deleted (fullcast guard status gives its place).",
+    "guard.switch.unreadable": "The machine\u2019s settings file cannot be read: until it is corrected or deleted, productions are guarded with the default rule, and the switch cannot be set (fullcast guard status gives its place).",
+    "error.settings_unwritable": "The switch was not set: the machine\u2019s settings file cannot be written (read-only?). Make it writable (fullcast guard status gives its place), then try again.",
     "error.settings_unreadable": "The switch was not set: the machine\u2019s settings file cannot be read, and writing it would lose what it holds. Correct or delete it (fullcast guard status gives its place), then try again.",
     "guard.lock.title": "The GPU lock",
     "guard.lock.held": "Held: a GPU job runs on this machine.",
@@ -648,6 +656,10 @@ const STRINGS = {
     "tab.failed": "Cet onglet n’a pas pu être mis à jour : {reason} Ce qu’il montre date d’avant ; nouvel essai à chaque tour.",
     "error.page_fault": "La page elle-même a échoué en lisant les données de cet onglet.",
     "error.generic": "Une erreur est survenue (code {code}).",
+    "error.timeout": "Le serveur a mis trop de temps à répondre pour cet onglet.",
+    "connection.page_fault": "La page a rencontré une erreur qui lui est propre en montrant l\u2019œuvre (le serveur a répondu). Nouvel essai dans {seconds}\u00a0s.",
+    "work.project_unreadable": "{file} ne peut pas être lu (absent, ou illisible)\u00a0: tous les volumes sont traités comme au-delà de read_up_to jusqu\u2019à ce qu\u2019il se lise de nouveau. Corrigez-le\u00a0: la page suit d\u2019elle-même.",
+    "format.page_title": "{work} \u2013 {app}",
     "duration.hours": "{hours}\u00a0h {minutes}\u00a0min",
     "duration.minutes": "{minutes}\u00a0min {seconds}\u00a0s",
     "duration.seconds": "{seconds}\u00a0s",
@@ -693,6 +705,7 @@ const STRINGS = {
     "follow.said.produce": "Lancée\u00a0: la production apparaît ici dès qu\u2019elle annonce sa première étape.",
     "follow.warning.state_file": "L\u2019état de production de ce tome (build/produce/) n\u2019a pas pu être lu\u00a0: les étapes faites ne sont pas connues. Le prochain passage de fullcast produce le réécrit.",
     "follow.warning.not_running": "Le passage qui a écrit cet état ne tourne plus (tué ou planté)\u00a0: relancer la production le reprend.",
+    "follow.warning.unknown_run": "On ne peut pas savoir si le passage qui a écrit cet état tourne encore, et il n\u2019a pas donné de nouvelles depuis dix minutes\u00a0: son état est inconnu. Il ne retient plus un démarrage.",
     "follow.warning.guard_blind": "La garde ne voit pas l\u2019activité de la carte graphique\u00a0: elle ne mettra pas cette production en pause pour un jeu.",
     "follow.steps.title": "Étapes faites",
     "follow.steps.step": "Étape",
@@ -720,6 +733,7 @@ const STRINGS = {
     "journal.guard_resumed.clear": "Le travail reprend\u00a0: la carte graphique est libre depuis un moment (pause de {seconds}).",
     "journal.guard_resumed.off": "Le travail reprend\u00a0: la garde a été coupée (pause de {seconds}).",
     "journal.guard_project_keys": "Les clés de jeux [gpu] du projet sont remplacées par la garde de la machine.",
+    "journal.guard_settings_unreadable": "Le fichier de réglages de la machine ne peut pas être lu\u00a0: jusqu\u2019à ce qu\u2019il soit corrigé, la garde GPU est active avec sa règle par défaut.",
     "journal.paused": "En pause, comme demandé.",
     "journal.resumed": "Reprise.",
     "journal.stopped": "Arrêté, comme demandé.",
@@ -762,6 +776,7 @@ const STRINGS = {
     "guard.reading.engine": "Notre moteur\u00a0: {percent}\u00a0%, {memory}\u00a0Go (jamais compté).",
     "guard.reading.pause": "En pause pour {name} ({percent}\u00a0%, {memory}\u00a0Go).",
     "guard.state.clear": "Libre\u00a0: rien d\u2019autre n\u2019utilise la carte graphique.",
+    "guard.state.seen": "Pas encore occupée\u00a0: {name} est au-dessus des seuils dans cette lecture, sans confirmation pour l\u2019instant (occupée seulement après les lectures d\u2019affilée que demande la règle).",
     "guard.state.busy": "Occupée\u00a0: un autre programme utilise la carte graphique.",
     "guard.state.blind": "Aveugle\u00a0: la garde ne voit pas l\u2019activité de la carte graphique.",
     "guard.state.off": "Coupée pour ce passage.",
@@ -788,7 +803,8 @@ const STRINGS = {
     "guard.rule.ignore": "Jamais comptés\u00a0: {names}.",
     "guard.rule.always_busy": "Occupée dès qu\u2019ils tournent\u00a0: {names}.",
     "guard.rule.legacy_games": "Le project.toml de cette œuvre garde une ancienne liste de noms de programmes ([gpu] games\u00a0: {names})\u00a0: tant que la garde est activée, chacun d\u2019eux met en pause les productions de cette œuvre tant qu\u2019il tourne, quoi qu\u2019il utilise de la carte graphique. Pour que cela cesse, retirez la ligne games de [gpu] dans project.toml. Garde coupée, rien ne met en pause, cette liste comprise.",
-    "guard.switch.unreadable": "Le fichier des réglages de la machine est illisible\u00a0: les valeurs par défaut s\u2019appliquent, et l\u2019interrupteur ne peut pas être réglé tant que le fichier n\u2019est pas corrigé ou supprimé (fullcast guard status donne son emplacement).",
+    "guard.switch.unreadable": "Le fichier des réglages de la machine est illisible\u00a0: tant qu\u2019il n\u2019est pas corrigé ou supprimé, les productions sont gardées avec la règle par défaut, et l\u2019interrupteur ne peut pas être réglé (fullcast guard status donne son emplacement).",
+    "error.settings_unwritable": "L\u2019interrupteur n\u2019a pas été réglé\u00a0: le fichier des réglages de la machine ne peut pas être écrit (en lecture seule\u00a0?). Rendez-le modifiable (fullcast guard status donne son emplacement), puis réessayez.",
     "error.settings_unreadable": "L\u2019interrupteur n\u2019a pas été réglé\u00a0: le fichier des réglages de la machine est illisible, et l\u2019écrire perdrait ce qu\u2019il contient. Corrigez-le ou supprimez-le (fullcast guard status donne son emplacement), puis réessayez.",
     "guard.lock.title": "Le verrou de la carte graphique",
     "guard.lock.held": "Pris\u00a0: un travail sur la carte graphique tourne sur cette machine.",
@@ -1316,6 +1332,17 @@ export const format = {
   aside: (text, aside) => t("format.aside", { text, aside }),
   quoted: (text) => t("format.quoted", { text }),
 };
+
+// The page's title: the work's, then the tool's (the separator from the table).
+export function pageTitle(title) {
+  return title ? t("format.page_title", { work: title, app: t("app.title") }) : t("app.title");
+}
+
+// What the header says of the work itself: its project.toml that cannot be read (every
+// volume then counts as past the boundary), with the file's name only.
+export function projectNotice(project) {
+  return project?.unreadable === true ? t("work.project_unreadable", { file: "project.toml" }) : "";
+}
 
 // The values a refusal's sentence names, from the fixed words of the server's answer: the
 // volume at work and what runs there (error.another_running).

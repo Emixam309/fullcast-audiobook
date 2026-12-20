@@ -102,6 +102,10 @@ class MachineSettingsError(FullcastError):
     """The machine's settings file exists but cannot be read: nothing is written over it."""
 
 
+class MachineSettingsUnwritable(MachineSettingsError):
+    """The machine's settings file cannot be written (read-only, refused): nothing changed."""
+
+
 # key in the file -> (field of GuardRule, smallest, largest value allowed). Out of range is
 # read as the default: an interval near 0 would turn the wait into a busy loop, a busy
 # threshold of 0 % would pause for ever.
@@ -125,7 +129,7 @@ def _read_raw(path: Path) -> tuple[dict[str, Any], str | None]:
     absent). Never raises."""
     for attempt in range(READ_ATTEMPTS):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             return {}, None
         except PermissionError:  # being replaced right now on Windows
@@ -193,5 +197,15 @@ def set_guard(enabled: bool, path: Path | None = None) -> Path:
         )
     table = raw.get("guard")
     raw["guard"] = {**(table if isinstance(table, dict) else {}), "enabled": bool(enabled)}
-    atomic_write_text(target, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
+    try:
+        atomic_write_text(target, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
+    except OSError as error:
+        raise MachineSettingsUnwritable(
+            "{path}: the machine's settings file cannot be written ("
+            + type(error).__name__
+            + "); the switch is unchanged. Make the file writable, then turn the guard "
+            + ("on" if enabled else "off")
+            + " again.",
+            path=target,
+        ) from None
     return target

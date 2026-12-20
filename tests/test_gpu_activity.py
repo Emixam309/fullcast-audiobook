@@ -596,6 +596,34 @@ def test_without_a_readable_control_group_the_linux_probe_cannot_see():
     assert gone.blind is None  # a cgroup read as empty (the process ended) is no blindness
 
 
+def test_the_real_control_group_reader_cannot_see_a_process_proc_hides():
+    """Corrective round (B3, Linux half): ``_cgroup`` itself, with a reader of /proc injected.
+    Under hidepid=2 another user's /proc/<pid> is not there (ENOENT) although nvidia-smi has
+    just listed that pid: "cannot see", never "not ours" (it would count our own engine);
+    hidepid=1 (EACCES) likewise; a readable file is classified as before."""
+    run = linux_run({"nvidia-smi": PMON, "ps": ""})
+
+    def proc(found):
+        def read(path):
+            pid = int(str(path).split("/")[2])
+            value = found.get(pid, FileNotFoundError(2, "No such file or directory"))
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        return lambda pid: gpu_activity._cgroup(pid, read=read)
+
+    hidden = LinuxProbe(run=run, cgroup=proc({})).read()
+    assert hidden.blind == "probe_failed" and hidden.processes == ()
+    pids = (1200, 4321, 5555, 6666, 7777)
+    denied = LinuxProbe(run=run, cgroup=proc({p: PermissionError(13, "denied")
+                                              for p in pids})).read()  # fmt: skip
+    assert denied.blind == "probe_failed"
+    seen = LinuxProbe(run=run, cgroup=proc({p: CGROUPS.get(p, "0::/user.slice\n")
+                                            for p in pids})).read()  # fmt: skip
+    assert seen.blind is None and 5555 not in [p.pid for p in seen.processes]
+
+
 def test_the_project_list_of_games_is_in_the_rule_everyone_shows():
     """B7: the run, the page and the commands use one rule: the project's old games list
     counts as always busy in each."""
@@ -657,8 +685,29 @@ def test_an_unreadable_settings_file_is_said_and_never_written_over(capsys):
     broken = '{"guard": {"busy_percent": 40, "always_busy": ["game.exe"],}}'
     path.write_text(broken, encoding="utf-8")
     assert main(["guard", "status"]) == 0
-    assert "cannot be read" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "cannot be read" in shown
+    # corrective round: an unreadable file is not "never set": the runs are guarded
+    assert "GPU guard: on with its default rule" in shown and "never set" not in shown
+    assert gpu_activity.guard_active(machine.guard_settings(), GpuSettings()) is True
     assert main(["guard", "on"]) == 1
     said = capsys.readouterr().err
     assert path.as_posix() in said and "nothing was written" in said
     assert path.read_text(encoding="utf-8") == broken
+
+
+def test_a_settings_file_that_cannot_be_written_is_refused_in_one_plain_line(capsys, monkeypatch):
+    """Corrective round (B2 b): a read-only machine.json: the switch says so, names the file
+    and writes nothing; no internal-error report."""
+    path = machine.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"guard": {"enabled": false}}', encoding="utf-8")
+
+    def refused(target, text):
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(machine, "atomic_write_text", refused)
+    assert main(["guard", "on"]) == 1
+    said = capsys.readouterr().err
+    assert said.startswith("error: ") and path.as_posix() in said and "cannot be written" in said
+    assert "internal error" not in said and "Traceback" not in said

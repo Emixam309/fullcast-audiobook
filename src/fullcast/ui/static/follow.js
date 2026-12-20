@@ -281,7 +281,10 @@ function updateBlock(block, data) {
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
   if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
     .includes(activity.state)) {
-    warnings.push(t("follow.warning.not_running"));
+    // a run that cannot be told alive (another machine, an older status) is not said dead:
+    // it no longer holds back a start after ten minutes without news, its state is unknown
+    warnings.push(t(activity.running === null ? "follow.warning.unknown_run"
+      : "follow.warning.not_running"));
   }
   if (data.at_work && activity?.guard === "blind") warnings.push(t("follow.warning.guard_blind"));
   setText(block.warning, format.sentences(warnings));

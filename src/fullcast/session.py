@@ -70,10 +70,16 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import Any
 
-from fullcast import gpu
+from fullcast import gpu, machine
 from fullcast.container import EXITED, ContainerLauncher, Launcher, WorkerProcess
 from fullcast.events import EventLog, Status, read_control
-from fullcast.gpu_activity import GB, Decision, Monitor, legacy_notice
+from fullcast.gpu_activity import (
+    GB,
+    Decision,
+    Monitor,
+    legacy_notice,
+    unreadable_settings_line,
+)
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError, Label, is_label
 from fullcast.worker.main import STOP_BOUND
@@ -268,6 +274,11 @@ class WorkerSession:
         if legacy_notice(self.project.gpu):
             self.events.emit("guard_project_keys", volume=self.volume)
             _print_legacy_notice(self.project)
+        path = machine.settings_path()
+        line = unreadable_settings_line(machine.guard_settings(path), path)
+        if line is not None:  # guarded with the default rule meanwhile (``guard_active``)
+            self.events.emit("guard_settings_unreadable", volume=self.volume)
+            print(f"note: {line}", file=sys.stderr)
         return self
 
     def __exit__(self, exc_type: type | None, exc: BaseException | None, tb: object) -> None:

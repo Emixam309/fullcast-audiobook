@@ -74,7 +74,8 @@ async function call(method, path, { params, body } = {}) {
   try {
     response = await fetch(url, options);
   } catch {
-    throw new ApiError(0, "unreachable");
+    // no answer within the time: "timeout" (one slow route), else none at all
+    throw new ApiError(0, controller.signal.aborted ? "timeout" : "unreachable");
   } finally {
     clearTimeout(timer);
   }
@@ -89,6 +90,14 @@ async function call(method, path, { params, body } = {}) {
     throw new ApiError(response.status, data?.error ?? "error", message, data);
   }
   return data;
+}
+
+// What a failed turn says in the header: a refused key, an error answer of the server, no
+// answer at all (or none in time), or a fault of the page's own code (the server answered).
+export function failureKind(error) {
+  if (!(error instanceof ApiError)) return "page_fault";
+  if (error.status === 401) return "unauthorized";
+  return error.status > 0 ? "failed" : "disconnected";
 }
 
 export const api = {
