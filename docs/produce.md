@@ -46,10 +46,14 @@ tag is not kept; the next run makes it again.
 **One retake pass per line.** The retake pass asks each line once. The lines it asked are
 noted before anything is made, in a `--chapters` or `--voices` run too, so a run stopped in
 the middle of the pass, or run again later, never asks them a second time. A line still wrong
-after its retake is reported. A line whose retake scored worse than the take the audit found
-wrong keeps that earlier take (it is still in the cache: nothing is made again), and the pass
-says how many (`N line(s) keep their earlier take`); a later retake of it gets new seeds. To
-ask again, after listening, use `--retake`.
+after its retake is reported. The audit decides which take stays: a retake it no longer finds
+wrong always replaces the earlier take; when both are still found wrong, the one whose
+findings weigh less stays, and the take check's score only breaks a tie. A line that keeps
+its earlier take (still in the cache: nothing is made again) is counted in the pass's line
+`N line(s) keep their earlier take: their retake is found wrong too (… with a heavier
+finding, … as heavy and scored lower)`; a later retake of it gets new seeds. A retake you
+ask for (`--retake`, `fullcast audit --retake`) always replaces. To ask again, after
+listening, use `--retake`.
 
 ## Resuming
 
@@ -284,4 +288,6 @@ under `build/private/`), and these lines:
   stop or pause came while the worker encoded references or started the speech engine,
   which cannot be interrupted. Nothing is being made then, and every reference already encoded is kept:
   the worker's container is removed at once, which frees the GPU within seconds, and the
-  next run (or the end of the pause) starts it again.
+  next run (or the end of the pause) starts it again. A request whose engine already runs
+  and whose references are encoded is never removed this way: the worker honours the stop
+  or pause itself.

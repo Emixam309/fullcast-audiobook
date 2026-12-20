@@ -36,7 +36,9 @@ What the session takes care of:
   whole call.
 - **Pause and stop** (``build/control.json``), honoured between items: pause finishes the
   items in progress, frees the GPU and waits; stop finishes them and raises
-  ``StopRequested`` with every result already given out.
+  ``StopRequested`` with every result already given out. During the ``starting`` phase
+  (references encoded, the speech engine started: nothing can be interrupted, nothing is
+  being made) the worker is removed at once instead, and started again when work resumes.
 - **The GPU guard** (``fullcast.gpu_activity``; the machine's switch, ``fullcast guard
   on|off``, or while it was never set a project's ``[gpu] pause_for_games``): another program
   using the GPU (a game) acts like a pause; work resumes after it has been quiet for a while
@@ -540,7 +542,7 @@ class WorkerSession:
         worker = self._worker
         assert worker is not None
         now = self._clock()
-        last_progress, loading = now, False
+        last_progress, loading, starting = now, False, False
         next_control = now
         cancel: str | None = None
         cancel_sent = False
@@ -559,8 +561,10 @@ class WorkerSession:
                     cancel_sent = True
                     worker.send("cancel", id=request_id)
                     self.events.emit("request_cancel", volume=self.volume, reason=Label(cancel))
-                # Nano cannot interrupt startup. No synthesis is in flight during loading.
-                if cancel and loading and spec.name == "synthesize":
+                # The speech engine's start and the encoding of references cannot be
+                # interrupted, and nothing is made then: the worker is removed. A request
+                # whose engine already runs only reads its inputs ("loading"): waited for.
+                if cancel and starting and spec.name == "synthesize":
                     worker.note("loading interrupted by " + cancel)
                     self._kill_worker()
                     return cancel
@@ -575,10 +579,11 @@ class WorkerSession:
                 kind, same = message["type"], message.get("id") == request_id
                 if kind == "progress" and same:
                     # an op without the GPU loads no model: its silence is never a load
-                    loading = spec.gpu and message.get("phase") == "loading"
+                    loading = spec.gpu and message.get("phase") in ("loading", "starting")
+                    starting = loading and message.get("phase") == "starting"
                     last_progress = now
                 elif kind in ("result", "item_error") and same:
-                    last_progress, loading = now, False
+                    last_progress, loading, starting = now, False, False
                     key = message.get("item")
                     if not isinstance(key, str) or key not in pending:
                         worker.note(f"ignored a {kind} for an unknown item")

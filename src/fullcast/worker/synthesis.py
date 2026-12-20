@@ -182,6 +182,9 @@ def _latents(ctx: Any, lines: list[Line], backend: Backend, stop_engine: Callabl
             continue
         to_encode.append((prepared, latents))
     if to_encode:
+        # nothing can be interrupted from here until the engine runs: the host removes the
+        # worker on a stop or a pause
+        ctx.progress(0, len(lines), "starting")
         stop_engine()  # the encoder and the synthesis engine never share the card
         backend.encode([w for w, _ in to_encode], [t for _, t in to_encode], lambda: ctx.cancelled)
         if ctx.cancelled:
@@ -216,11 +219,16 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
         )
     if not lines or ctx.cancelled:
         return
-    ctx.progress(0, total, "loading")
+
+    def fits(found: Any) -> bool:
+        return found.fits(config.steps, config.max_sequences, loras)
+
+    starting = getattr(worker, "must_start", lambda *_: True)(ENGINE_NAME, fits)
+    ctx.progress(0, total, "starting" if starting else "loading")
     engine = worker.engine(
         ENGINE_NAME,
         lambda: backend.start_engine(config.steps, config.max_sequences, [Path(f) for f in loras]),
-        reuse=lambda found: found.fits(config.steps, config.max_sequences, loras),
+        reuse=fits,
     )
     if ctx.cancelled:
         return

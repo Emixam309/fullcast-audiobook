@@ -303,14 +303,55 @@ def test_takes_made_by_another_run_while_this_one_waited_are_not_made_again(work
     assert summary.missing == 0 and summary.made == 0 and session.calls == []
 
 
-def test_failed_without_verdict_does_not_blame_voice(tmp_path):
-    from fullcast.session import ItemResult
-
+def _failing_work(tmp_path, count=20):
     project = english_work(tmp_path)
     write_chapter(project, *[narr(f"{n:04d}", n, f"Narrated line number {n} here.")
-                             for n in range(1, 12)])  # fmt: skip
-    session = Recorder(lambda take: ItemResult(take.id, take, error_code="failed", error="x"))
-    assert generate(project, "vol01", session=session).errors["failed"] == 11
+                             for n in range(1, count + 1)])  # fmt: skip
+    return project
+
+
+def test_takes_that_could_not_be_judged_stop_the_run_early_and_say_why(tmp_path):
+    # the check models cannot load (a cut download, no network): every line fails; the run
+    # stops after a few lines instead of synthesizing the whole volume for nothing, and it
+    # blames the judging, never a voice's reference
+    from fullcast.events import read_events
+    from fullcast.session import ItemResult
+
+    project = _failing_work(tmp_path)
+    error = "judging failed: ModelError: the whisper model is not in the model cache"
+    session = Recorder(lambda take: ItemResult(take.id, take, error_code="failed", error=error))
+    with pytest.raises(SafetyStopped) as caught:
+        generate(project, "vol01", session=session)
+    failed = [e for e in read_events(project) if e["kind"] == "take_failed"]
+    assert len(failed) == 8  # a small bounded number, not the 20 lines of the volume
+    text = caught.value.render()
+    assert "could not be made or judged" in text and "judging_failed 8" in text
+    assert "run the same command again" in text and "reference" not in text
+    assert "\n" not in str(caught.value)
+    assert caught.value.details == {"first error": error}
+
+
+def test_a_few_failed_takes_among_judged_ones_do_not_stop_the_run():
+    from fullcast.quality.verdict import SafetyStop, Verdict
+
+    safety = SafetyStop()
+    refused = Verdict(0.4)
+    for n in range(40):  # one take in two fails, the others judged (even refused)
+        if n % 2:
+            assert not safety.add_failed("judging_failed")
+        else:
+            assert not safety.add_line(refused, 2, "narrator")  # short: not counted for lines
+    assert not safety.tripped
+
+
+def test_judged_refusals_never_feed_the_stop_on_failed_takes():
+    from fullcast.quality.verdict import SafetyStop, Verdict
+
+    safety = SafetyStop()
+    for _ in range(7):
+        safety.add_failed("judging_failed")
+    safety.add_line(Verdict(0.2), 2, "narrator")  # judged and refused: judging works
+    assert not safety.add_failed("judging_failed")  # 8 failures, but not 8 of the last 10
 
 
 def test_the_session_gets_every_voice_and_the_references_of_the_planned_takes(work):

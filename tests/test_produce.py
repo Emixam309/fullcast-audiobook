@@ -1078,9 +1078,37 @@ def test_wave_worse_retake(work, engine):
     lines = []
     run(work, engine, lines)
     assert wrong_line(work).key == line.key
-    assert "better" in " ".join(lines)
+    # both found wrong as much: the take-check score breaks the tie
+    assert "1 line(s) keep their earlier take" in " ".join(lines)
+    assert "0 with a heavier finding, 1 as heavy and scored lower" in " ".join(lines)
     assert ran(run(work, engine)) == []
     assert Retakes.load(work, "vol01").bump(line.line_key) == 2
+
+
+def test_a_retake_the_audit_no_longer_finds_wrong_always_replaces(work, engine):
+    # the take the audit found wrong scored high on the take check (0.95: a word missed in a
+    # long line passes it); its retake is heard right but scores a little lower (0.9)
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine, until="audit")
+    engine.set(scores={line.text: 0.9})
+    lines = []
+    run(work, engine, lines)
+    assert wrong_line(work).key != line.key  # the retake is in the book
+    assert "keep their earlier take" not in " ".join(lines)
+    assert "0 take(s) still found wrong" in " ".join(lines)
+
+
+def test_a_retake_asked_by_the_owner_always_replaces(work, engine):
+    line = wrong_line(work)
+    run(work, engine)
+    engine.set(heard={line.text: HEARD}, scores={line.text: 0.3})
+    lines = []
+    # worse in every way (heard wrong, score 0.3): asked by the owner, it replaces anyway
+    run(work, engine, lines, retakes=("01/" + line.segment_ids[0],), until="generate")
+    assert wrong_line(work).key != line.key and wrong_line(work).retake == 1
+    assert not Retakes.load(work, "vol01").pending
+    assert "keep their earlier take" not in " ".join(lines)
 
 
 def test_wave_resume_quotes():
@@ -1104,7 +1132,7 @@ def test_wave_bad_state(work):
 def test_wave_unknown_chapter_early(work, engine):
     from fullcast.engine.generate import GenerateError
 
-    with pytest.raises(GenerateError, match="chapter number"):
+    with pytest.raises(GenerateError, match="by its number"):
         run(work, engine, chapters=("bad",))
     assert not kinds(work)
 
@@ -1210,3 +1238,101 @@ def test_assemble_says_in_one_line_what_it_could_not_write_and_how_to_run_again(
     assert len(err.strip().splitlines()) == 1
     assert "cannot write" in err and "access denied or file in use" in err
     assert "retry with: fullcast assemble vol01 --project " in err
+
+
+def test_a_comparison_left_to_the_next_run_leaves_nothing_to_run_after_it(work, engine):
+    # a stop came between the retakes made and their comparison: the next run compares
+    # first; the run after it finds every step up to date
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine)
+    path = Retakes.path_for(work, "vol01")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["pending"] = {line.line_key: [0, line.key]}  # as if the comparison never ran
+    path.write_text(json.dumps(data), encoding="utf-8")
+    run(work, engine)
+    assert not Retakes.load(work, "vol01").pending
+    assert ran(run(work, engine)) == []
+
+
+def test_an_extract_open_in_a_player_is_said_in_one_line(work, engine, monkeypatch, capsys):
+    # produce re-makes the extracts to relisten while one is open in a player (Windows
+    # refuses to replace it): one plain line, the command to resume, nothing lost
+    from fullcast.assembly import relisten
+
+    run(work, engine, until="assemble")
+    replace = relisten.os.replace
+
+    def busy(src, dest):
+        if str(dest).endswith(".wav"):
+            raise PermissionError(13, "in use")
+        return replace(src, dest)
+
+    monkeypatch.setattr(relisten.os, "replace", busy)
+    monkeypatch.setattr(produce, "_default_session", lambda: engine.session)
+    assert cli.main(["produce", "vol01", "--project", str(work.root)]) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "internal error" not in err
+    assert "cannot replace the extracts to relisten in" in err
+    assert "access denied or file in use" in err and "resume with: fullcast produce" in err
+    assert (work.root / "build/chapters/vol01/01.wav").is_file()
+
+
+def test_extracts_that_cannot_be_removed_are_named(work, engine, monkeypatch):
+    from pathlib import Path
+
+    from fullcast.assembly import chapter, relisten
+
+    run(work, engine, until="assemble")
+    plan = plan_volume(work, "vol01")[0]
+    folder = relisten.folder_for(work.root, plan)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "001-tag.wav").write_bytes(b"RIFF an extract open in a player")
+    unlink = Path.unlink
+
+    def busy(self, *args, **kwargs):
+        if "relisten" in self.parts and self.suffix == ".wav":
+            raise PermissionError(13, "in use")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    with pytest.raises(chapter.WriteError, match="cannot replace the extracts to relisten"):
+        chapter.assemble_chapter(plan, work.root, project=work, relisten=False)
+
+
+def test_a_take_that_cannot_be_read_is_not_called_a_write(work, engine, monkeypatch):
+    from pathlib import Path
+
+    from fullcast.assembly import chapter
+
+    run(work, engine, until="generate")
+    read = Path.read_bytes
+
+    def denied(self):
+        if "takes" in self.parts and self.suffix == ".wav":
+            raise PermissionError(13, "denied")
+        return read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    with pytest.raises(chapter.AssemblyError) as raised:
+        chapter.assemble_chapter(plan_volume(work, "vol01")[0], work.root, project=work)
+    assert not isinstance(raised.value, chapter.WriteError)
+    assert "could not be read" in str(raised.value) and "cannot write" not in str(raised.value)
+
+
+def test_assemble_offers_no_retry_for_a_refusal_a_retry_cannot_cure(
+    work, engine, monkeypatch, capsys
+):
+    from fullcast.assembly import chapter
+    from fullcast.assembly import commands as assemble_command
+
+    run(work, engine, until="generate")
+
+    def refused(*args, **kwargs):
+        raise chapter.AssemblyError("the takes have 2 different sample rates")
+        yield
+
+    monkeypatch.setattr(assemble_command, "assemble_chapters", refused)
+    assert cli.main(["assemble", "vol01", "--project", str(work.root)]) == 1
+    err = capsys.readouterr().err
+    assert "sample rates" in err and "retry with" not in err

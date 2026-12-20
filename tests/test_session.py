@@ -1152,7 +1152,7 @@ def test_cancel_while_loading(harness, project, command):
 
     thread = threading.Thread(target=control, daemon=True)
     thread.start()
-    with harness.session("load-seconds=2") as session:
+    with harness.session("start-seconds=2") as session:
         if command == "stop":
             with pytest.raises(StopRequested):
                 list(session.synthesize(takes(1)))
@@ -1236,3 +1236,23 @@ def test_a_blindness_that_comes_back_after_a_recovery_is_said_again(harness, pro
             time.sleep(0.03)
     said = [e for e in read_events(project) if e["kind"] == "guard_blind"]
     assert len(said) == 2
+
+
+def test_a_pause_while_a_request_only_reads_its_inputs_keeps_the_worker(harness, project):
+    # "loading" without an engine start (the engine already runs): the worker honours the
+    # pause itself within seconds; removing it would cost a container and an engine start
+    def control():
+        while not (harness.state / "requests.jsonl").exists():
+            time.sleep(0.02)
+        write_control(project, "pause")
+        while not harness.lock_is_free():
+            time.sleep(0.02)
+        write_control(project, "run")
+
+    thread = threading.Thread(target=control, daemon=True)
+    thread.start()
+    with harness.session("load-seconds=1") as session:
+        assert len(list(session.synthesize(takes(1)))) == 1
+    thread.join(5)
+    assert len(harness.launches()) == 1
+    assert "loading interrupted" not in session.log_path.read_text(encoding="utf8")

@@ -117,8 +117,9 @@ def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
         folder = Path(pins.resolve(name, cache))
         if all((folder / file).is_file() for file in required):
             return str(folder)
-    except Exception:  # noqa: BLE001 - hub errors may include a multi-line response
-        pass
+    except Exception as error:  # noqa: BLE001 - hub errors may include a multi-line response
+        # the type only, on one line: the diagnosis of a disk full or a denied write
+        say(f"model cache: {name}: completing the download failed: {type(error).__name__}")
     # one plain line: a first download was cut (a stop, the network) and could not be finished
     if find_snapshot(cache, model.repo_id, model.revision) is not None:
         raise ModelError(

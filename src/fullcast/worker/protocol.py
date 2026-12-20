@@ -30,8 +30,11 @@ Host to worker
 Worker to host
 --------------
 ``ready``      ``{"protocol", "version", "pid"}``. First message, once the worker listens.
-``progress``   ``{"id", "phase", "done", "total"}``. ``phase`` is ``loading`` while an engine
-               starts (the host allows it a longer silence), ``working`` otherwise. Sent at
+``progress``   ``{"id", "phase", "done", "total"}``. ``phase`` is ``loading`` while a request
+               reads its inputs or an engine starts (the host allows it a longer silence),
+               ``starting`` while references are encoded or the speech engine really starts
+               (the same, and nothing can be interrupted: a stop or pause removes the
+               worker), ``working`` otherwise. Sent at
                least once per item; the host takes a long silence as a stalled engine.
 ``result``     ``{"id", "item", "data"}``. One item finished; ``data`` is the ``to_dict`` of
                the op's result class. Sent as soon as the item is done, so a crash loses

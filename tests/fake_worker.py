@@ -11,6 +11,7 @@ Scenarios (comma-separated; counters are per process unless stated):
   hang-after=N     stop answering after N results (never returns)
   once             hang only in the first launch of this state folder
   load-seconds=S   stay S seconds in the "loading" phase before working
+  start-seconds=S  then S seconds in the "starting" phase (an engine start)
   item-error=ID    report item ID as failed
   large            a 4 MB result and 8 MB of stderr
   stderr-text=T    print T on stderr at start
@@ -110,6 +111,9 @@ def main() -> None:
         ctx.progress(0, len(items), "loading")
         if "load-seconds" in scenario:
             time.sleep(float(scenario["load-seconds"]))
+        if "start-seconds" in scenario:  # an engine that really starts
+            ctx.progress(0, len(items), "starting")
+            time.sleep(float(scenario["start-seconds"]))
         ctx.progress(0, len(items))
         for done, item in enumerate(items):
             if ctx.cancelled:

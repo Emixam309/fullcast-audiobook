@@ -182,7 +182,7 @@ def plan_audition(
     context.cast = listening
     requested: dict[tuple[str, str], str] = {}
     present: list[str] = []
-    reads = readable(real)
+    reads = readable(real, annotations)
     for annotation in annotations:
         for segment in annotation.segments:
             if not reads(segment):
