@@ -60,7 +60,7 @@ from fullcast.ui.routing import ApiError, Reply, Request, route
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "unknown_voice", "bad_body", "bad_remark", "restricted_volume",
                "cannot_approve", "voice_changed", "cast_unreadable", "already_running",
-               "audition_running",
+               "audition_running", "another_running",
                "start_failed")  # fmt: skip
 STATES = ("approved", "to_approve", "changed", "blocked")
 # why a voice cannot be approved yet: one of its references cannot be heard as it would be
@@ -692,6 +692,9 @@ def post_audition(request: Request) -> Reply:
             return Reply(409, {"error": "audition_running"})
         if _production_running(project, volume):
             return Reply(409, {"error": "already_running"})
+        refused = follow.refuse_if_elsewhere(project, volume)
+        if refused is not None:
+            return refused
         try:
             jobs.start(project, ["audition", volume, *extra], key=key)
         except (jobs.JobRefused, OSError) as error:

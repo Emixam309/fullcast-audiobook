@@ -64,7 +64,8 @@ const t = (key, values = {}) => {
 const lang = readFileSync("language.txt", "utf-8");
 const rules = new Intl.PluralRules(lang);
 const format = { number: (n) => String(n), duration: (s) => `${s} s`,
-  plural: (n) => rules.select(n) };
+  plural: (n) => rules.select(n), list: (items) => items.join(t("separator.list")),
+  sentences: (parts) => parts.filter((p) => p).join(t("separator.sentence")) };
 seen.sentences = {};
 for (const kind of JSON.parse(readFileSync("kinds.json", "utf-8"))) {
   seen.sentences[kind] = describe(ev(kind, { attempts: 2, accepted: false, ok: true, ran: true,

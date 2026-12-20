@@ -714,16 +714,23 @@ gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"
 
 ## 14. Remarks on takes and voices (`review/remarks.jsonl`)
 
-A remark is a free text the owner leaves on one take or one voice in the page. The page appends it to
-`review/remarks.jsonl`, one JSON object per line, oldest first:
+A remark is a free text the owner leaves on one take or one voice in the page. The page's
+server is the file's only author: it writes `review/remarks.jsonl` whole, atomically, with
+the new remark last (one JSON object per line, oldest first). Nothing else writes to it, not
+even by appending a line:
 
 ```json
-{"id": "20261219-150210-004211-1c7e", "at": "2026-12-19T15:02:10+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "text": "The miller sounds sleepy here."}
+{"id": "20261219-150210-004211-1c7e", "at": "2026-12-19T15:02:10+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "take": "9f2c41d07a3be861", "mark": "5ad0e2c94f17b380", "text": "The miller sounds sleepy here."}
 ```
 
 `volume` is `vol` and a number, `chapter` its number as written in the annotations (`07`),
-`segment_id` the segment the take starts with, `text` at most 10,000 characters. A truncated
-last line is skipped when read.
+`segment_id` the segment the take starts with, `text` at most 10,000 characters. `take` is the
+key of the take the remark was left on, as the chapter's timeline names it (section 9), and
+`mark` the mark of its audio there; `part` (from 1) is added for a take that is one part of a
+line cut into several takes. With them the page and `fullcast remarks list` tell when the take
+was made again since the remark. A line written before these three fields keeps working: its
+take is the first one that starts with `segment_id`. A truncated last line, or one without a
+volume, is skipped when read.
 
 A remark on a voice (the Voices tab, when the owner refuses a voice) names the volume and the
 voice as `cast.json` names it, and no chapter or segment:
@@ -739,7 +746,10 @@ then marks it done; done ids go to `review/remarks_done.json` (`{"done": [ids]}`
 page's file is never rewritten by the agent.
 
 - `fullcast remarks list [--json]`: the remarks not marked done (a remark on a voice is listed
-  as `vol03 voice <name>`). For a volume past `read_up_to`, the text (and a voice's name) is
+  as `vol03 voice <name>`). A remark on a take whose take was made again since (another key or
+  mark in the timeline now, or no take of the chapter left for it) says so on its line
+  (`take_changed`: true in JSON; false when it is the same take, null when the remark names no
+  take or its chapter cannot be read). For a volume past `read_up_to`, the text (and a voice's name) is
   written to `build/private/` and the line gives its path (`text_file` in JSON) instead.
 - `fullcast remarks done <id>`: mark one done; twice changes nothing.
 

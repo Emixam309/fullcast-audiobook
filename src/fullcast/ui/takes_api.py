@@ -1,10 +1,11 @@
 """The routes of the Takes tab: a chapter heard take by take, what deserves an ear, a remark
 left on a take, a take made again.
 
-- ``GET /api/volumes/<volume>/chapters``: each chapter of the volume (annotated or assembled)
-  with its state (``assembled``, ``not_assembled``, ``unmatched``: its audio and timeline do
-  not belong together, ``unreadable``), its number of takes, its length, how many of its takes
-  are to listen to, and a ``version`` that changes when it is assembled again.
+- ``GET /api/volumes/<volume>/chapters``: each chapter of the volume (lot 1's list: kept by
+  ``chapters.toml`` and annotated) with its state (``assembled``, ``not_assembled``,
+  ``unmatched``: its audio and timeline do not belong together, ``unreadable``), its number
+  of takes, its length, how many of its takes are to listen to, and a ``version`` that changes
+  when it is assembled again.
 - ``GET /api/volumes/<volume>/chapters/<chapter>``: the chapter's audio (one address, the
   assembled WAV, served in parts) and each take in reading order: its place (``start``,
   ``end``, ``pause`` in seconds of the chapter), its segments, and for a volume read its text,
@@ -12,11 +13,17 @@ left on a take, a take made again.
 - ``GET /api/volumes/<volume>/to-listen``: lot 1's three lists in one (the extracts to relisten
   written at assembly, the takes kept under the threshold, the speech tags spoken alone), each
   take once, each entry with why and a sound that plays it in context.
-- ``POST /api/remarks`` ``{"volume", "chapter", "segment", "text"}``: a remark on the take that
-  starts with that segment, appended to ``review/remarks.jsonl`` (``RemarkLog``).
+- ``POST /api/remarks`` ``{"volume", "chapter", "segment", "take", "text"}``: a remark on that
+  take (its key; without it, the first take that starts with the segment), written to
+  ``review/remarks.jsonl`` (``RemarkLog``) with the take's key, the mark of its audio and its
+  part of a line cut in several takes: the page and ``fullcast remarks list`` then tell when
+  that take was made again since.
 - ``POST /api/volumes/<volume>/retake`` ``{"chapter", "segment"}``: starts ``fullcast produce
-  <volume> --retake <chapter>/<segment>`` detached, as the Follow-up tab starts a production
-  (``follow.start_production``: one per volume).
+  <volume> --retake <chapter>/<segment> --chapters <chapter>`` detached: that take made again,
+  checked, and its chapter assembled again, nothing else (no other chapter, no book, no copy
+  to the library: the book is rebuilt by the owner's own "Run the production again"). Started
+  as the Follow-up tab starts a production (``follow.start_production``: one volume of the
+  work at a time).
 
 **Files read, never written** (lot 1's): ``build/chapters/<vol>/<CC>.wav`` and its
 ``.timeline.json`` (checked as ``read_chapter`` checks them: the timeline must name its
@@ -56,15 +63,16 @@ from fullcast.quality.audit import LISTEN_NOTES
 from fullcast.quality.audit_command import AUDIT_DIR
 from fullcast.quality.transcript import transcript_path
 from fullcast.quality.verdict import REASONS, THRESHOLD
-from fullcast.review.remarks import RemarkLog
+from fullcast.review.remarks import RemarkLog, take_of_remark
 from fullcast.review.requests import MAX_TEXT, ReviewError
-from fullcast.spoilers import Label
+from fullcast.spoilers import FullcastError, Label
 from fullcast.ui import follow, views
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "unknown_chapter", "not_assembled", "unknown_take", "bad_body",
-               "bad_remark", "restricted_volume", "already_running", "start_failed")  # fmt: skip
+               "bad_remark", "restricted_volume", "already_running", "another_running",
+               "start_failed")  # fmt: skip
 # why a take is to listen to: lot 1's extract kinds (relisten.KINDS), then the audit's notes
 LISTEN_REASONS = (*KINDS, *LISTEN_NOTES)
 STATES = ("assembled", "not_assembled", "unmatched", "unreadable")
@@ -75,6 +83,7 @@ FIELDS = ("chapters", "chapter", "state", "seconds", "to_listen", "version", "re
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # as review/remarks.py and lot 1's annotations name them
 _SEGMENT = re.compile(r"[0-9]{4,24}[a-z]{0,8}")  # annotation.model.ID_RE, ASCII digits only
 _KEY = re.compile(r"[0-9a-f]{8,64}")
+_MARK = re.compile(r"[0-9a-f]{1,64}")
 _EXTRACT = re.compile(r"[0-9]{3,6}-[a-z_+]{1,64}\.wav")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 MAX_TIMELINE_BYTES = 64 << 20  # about 250,000 takes: far past any chapter
@@ -88,6 +97,7 @@ class Take:
     start_sample: int
     end_sample: int
     pause_samples: int
+    mark: str = ""  # a mark of the take's audio (lot 1's ``audio_mark``): "" when unreadable
 
 
 @dataclass(frozen=True)
@@ -233,24 +243,24 @@ def _parse(volume: str, name: str, audio: Path, timeline: Path, sound: tuple[int
             raise _Unfit("segments")
         if not (_whole(start) and _whole(end) and previous <= start < end <= count):
             raise _Unfit("place")  # backwards, overlapping, negative, or past the file's end
-        takes.append(Take(index, key, tuple(ids), start, end, start - previous))
+        mark = item.get("mark")
+        mark = mark if isinstance(mark, str) and _MARK.fullmatch(mark) else ""
+        takes.append(Take(index, key, tuple(ids), start, end, start - previous, mark))
         previous = end
     return Chapter(name, "assembled", rate, tuple(takes), audio, line[1] // 1000)
 
 
 def chapter_names(project: Project, volume: str) -> list[str]:
-    """The chapters annotated or assembled, in order."""
-    names: set[str] = set()
-    folder = project.annotations_dir / volume
-    if folder.is_dir():
-        names.update(p.stem for p in folder.glob("*.json") if _CHAPTER.fullmatch(p.stem))
-    built = chapter_path(project.root, volume, "00").parent
-    if built.is_dir():
-        for path in built.iterdir():
-            stem = path.name.split(".", 1)[0]
-            if _CHAPTER.fullmatch(stem):
-                names.add(stem)
-    return sorted(names, key=lambda n: (int(n), n))
+    """The chapters of the volume, in order: lot 1's one list (``text.chapters
+    .volume_chapters``: those ``chapters.toml`` keeps, annotated), ASCII digits only. A
+    ``chapters.toml`` that cannot be read lists none (``fullcast check`` says why)."""
+    from fullcast.text.chapters import volume_chapters
+
+    try:
+        names = volume_chapters(project, volume)
+    except (FullcastError, OSError, ValueError):
+        return []
+    return [n for n in names if _CHAPTER.fullmatch(n)]
 
 
 @dataclass(frozen=True)
@@ -632,14 +642,9 @@ def _words(take: Take, segments: dict[str, SegmentInfo]) -> dict[str, Any]:
 
 
 def _remarks(project: Project, volume: str, chapter: Chapter) -> tuple[dict[int, list], list]:
-    """The remarks on the chapter's takes, by take (the first take that starts with the
-    remark's segment, else the first that reads it); the others of the chapter apart."""
-    starts: dict[str, int] = {}
-    reads: dict[str, int] = {}
-    for take in chapter.takes:
-        starts.setdefault(take.segments[0], take.index)
-        for segment in take.segments:
-            reads.setdefault(segment, take.index)
+    """The remarks on the chapter's takes, by take (``take_of_remark``), each saying whether
+    its take changed since; those that fit no take of the chapter now, apart: a remark is never
+    hidden."""
     by_take: dict[int, list] = {}
     others = []
     for record in RemarkLog(project).records():
@@ -648,12 +653,12 @@ def _remarks(project: Project, volume: str, chapter: Chapter) -> tuple[dict[int,
         shown = {"id": record["id"], "at": record.get("at") if isinstance(record.get("at"), str)
                  else None, "text": record.get("text") if isinstance(record.get("text"), str)
                  else "", "done": record["done"]}  # fmt: skip
+        index, changed = take_of_remark(chapter.takes, record)
         segment = record.get("segment_id")
-        index = starts.get(segment, reads.get(segment)) if isinstance(segment, str) else None
         if index is None:
             others.append({**shown, "segment": segment if isinstance(segment, str) else None})
         else:
-            by_take.setdefault(index, []).append(shown)
+            by_take.setdefault(index, []).append({**shown, "changed": changed is True})
     return by_take, others
 
 
@@ -687,6 +692,7 @@ def get_chapter(request: Request) -> dict[str, Any]:
             record = record_of(project, take.key)
             takes.append({
                 "index": take.index,
+                "key": take.key,
                 "start": chapter.seconds(take.start_sample),
                 "end": chapter.seconds(take.end_sample),
                 "pause": chapter.seconds(take.pause_samples),
@@ -779,7 +785,8 @@ def _refuse_if_restricted(project: Project, volume: str) -> None:
 @route("POST", "/api/remarks")
 def post_remark(request: Request) -> Reply:
     body = request.body
-    if not isinstance(body, dict) or set(body) != {"volume", "chapter", "segment", "text"}:
+    needed = {"volume", "chapter", "segment", "text"}
+    if not isinstance(body, dict) or not needed <= set(body) <= needed | {"take"}:
         raise ApiError(400, "bad_body")
     volume = body["volume"]
     if not isinstance(volume, str) or not views.is_volume_name(volume):
@@ -790,13 +797,25 @@ def post_remark(request: Request) -> Reply:
     chapter_name, segment, text = body["chapter"], body["segment"], body["text"]
     if not all(isinstance(value, str) for value in (chapter_name, segment, text)):
         raise ApiError(400, "bad_body")
+    if not isinstance(body.get("take", ""), str):
+        raise ApiError(400, "bad_body")
     chapter = _assembled(project, volume, chapter_name)
-    if not _SEGMENT.fullmatch(segment) or segment not in {t.segments[0] for t in chapter.takes}:
+    if not _SEGMENT.fullmatch(segment):
+        raise ApiError(404, "unknown_take")
+    # the take the owner chose (the page names it: a line cut in several takes has one
+    # segment for all its parts); without it, the first that starts with the segment
+    starting = [t for t in chapter.takes if t.segments[0] == segment]
+    key = body.get("take", starting[0].key if starting else None)
+    take = next((t for t in starting if t.key == key), None)
+    if take is None:
         raise ApiError(404, "unknown_take")
     if not text.strip() or len(text) > MAX_TEXT or _CONTROL.search(text):
         raise ApiError(400, "bad_remark")
+    parts = _part_of(chapter.takes)[take.index]
     try:
-        remark = RemarkLog(project).add(volume, chapter.name, segment, text)
+        remark = RemarkLog(project).add(volume, chapter.name, segment, text, take=take.key,
+                                        mark=take.mark or None,
+                                        part=parts[0] if parts else None)  # fmt: skip
     except ReviewError:
         raise ApiError(400, "bad_remark") from None
 
@@ -823,7 +842,7 @@ def post_retake(request: Request) -> Reply:
     argument = f"{chapter.name}/{segment}"
     if not follow.RETAKE_ARGUMENT.fullmatch(argument):  # the same rule as the job's check
         raise ApiError(404, "unknown_take")
-    refused = follow.start_production(project, volume, ("--retake", argument))
+    refused = follow.start_production(project, volume, follow.retake_arguments(argument))
     if refused is not None:
         return refused
 

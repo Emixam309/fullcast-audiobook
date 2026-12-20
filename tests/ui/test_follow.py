@@ -262,10 +262,29 @@ def test_a_finished_volume_shows_its_report_and_where_its_book_is(server, projec
     assert read["finished"] is True and read["run"]["ok"] is True
     assert read["run"]["ended_at"] == TS.format(9)
     assert read["book"] == {"made": True, "path": "build/m4b/vol01.m4b", "copied": False,
-                            "library": None}  # fmt: skip
+                            "library": None, "stale": False}  # fmt: skip
     hidden = detail(server, "vol03")
     assert hidden["finished"] is True
-    assert hidden["book"] == {"made": True, "copied": False}
+    assert hidden["book"] == {"made": True, "copied": False, "stale": False}
+
+
+def test_a_book_older_than_a_chapter_assembled_since_is_said(server, project):
+    """C/I-1: a retake from the Takes tab assembles its chapter only; the book stays as it
+    was, and the block says it is older than its chapters (rebuilding it is the owner's)."""
+    import os
+
+    for volume in ("vol01", "vol03"):
+        make_volume(project, volume)
+        book = project.root / "build" / "m4b" / f"{volume}.m4b"
+        book.parent.mkdir(parents=True, exist_ok=True)
+        book.write_bytes(b"m4b")
+        chapter = project.root / "build" / "chapters" / volume / "01.wav"
+        chapter.parent.mkdir(parents=True, exist_ok=True)
+        chapter.write_bytes(b"wav")
+        os.utime(chapter, ns=(book.stat().st_mtime_ns - 10**9,) * 2)
+        assert detail(server, volume)["book"]["stale"] is False
+        os.utime(chapter, ns=(book.stat().st_mtime_ns + 10**9,) * 2)  # a retake since
+        assert detail(server, volume)["book"]["stale"] is True
 
 
 def test_an_estimate_comes_from_the_pace_of_the_run(server, project):
@@ -280,6 +299,33 @@ def test_an_estimate_comes_from_the_pace_of_the_run(server, project):
     write_events(project, [{"ts": TS.format(30), "kind": "generate_end", "volume": "vol01",
                             "made": 10}])  # fmt: skip
     assert detail(server, "vol01")["estimate_seconds"] is None
+
+
+@pytest.mark.parametrize("wait", [("paused", "resumed"), ("guard_paused", "guard_resumed"),
+                                  ("gpu_wait", "gpu_acquired")])  # fmt: skip
+def test_the_estimate_counts_working_time_only(server, project, wait):
+    """C/I-4: 10 takes at 2 s each, then a wait of an hour (a pause, the guard pausing for a
+    game, the GPU lock held by another job), then 5 takes at 2 s: 15 left at 2 s each."""
+    from datetime import UTC, datetime, timedelta
+
+    make_volume(project, "vol01")
+    zero = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
+
+    def at(seconds, kind, **fields):
+        stamp = (zero + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+        return {"ts": stamp, "kind": kind, "volume": "vol01", **fields}
+
+    kept = {"attempts": 1, "score": 0.9, "accepted": True}
+    records = [at(0, "generate_start", takes=30)]
+    records += [at(1 + i * 2, "take_kept", **kept) for i in range(10)]
+    records += [at(20, wait[0])]
+    write_events(project, records)
+    # during the wait: what was measured before it, nothing of the wait itself
+    assert detail(server, "vol01")["estimate_seconds"] == pytest.approx(40.0)
+    records = [at(3620, wait[1])]
+    records += [at(3622 + i * 2, "take_kept", **kept) for i in range(5)]
+    write_events(project, records)
+    assert detail(server, "vol01")["estimate_seconds"] == pytest.approx(30.0)
 
 
 # -- pause, resume, stop ------------------------------------------------------------------
@@ -550,11 +596,49 @@ def test_a_control_left_behind_does_not_stall_the_next_start(server, project, st
     assert read_control(project) == "run"
 
 
-def test_a_pause_meant_for_a_volume_at_work_is_kept(server, project, production, stand_in):
+def test_a_second_volume_is_refused_while_one_is_at_work(server, project, production, stand_in):
+    """C/I-2: one control file and one status per work: while a volume is at work, starting
+    another (production, retake, audition) is refused, naming what runs; nothing is written."""
     production("vol01")
     assert wait_for(lambda: detail(server, "vol01")["at_work"] is True)
     write_control(project, "pause")
     make_volume(project, "vol02")
+    refused = {"error": "another_running", "volume": "vol01", "what": "production"}
+    answer = post_json(server, "/api/volumes/vol02/produce", {})
+    assert answer.status == 409 and answer.json() == refused
+    answer = post_json(server, "/api/volumes/vol02/audition", {})
+    assert answer.status == 409 and answer.json() == refused
+    assert read_control(project) == "pause"  # kept for vol01, which it was meant for
+    assert not (project.root / "argv.json").exists()
+    # the volume's block says it before any click; the overview says what is at work
+    assert detail(server, "vol02")["elsewhere"] == {"volume": "vol01", "what": "production"}
+    assert detail(server, "vol01")["elsewhere"] is None
+    assert call(server, "/api/overview").json()["at_work"] == {"volume": "vol01",
+                                                              "what": "production"}  # fmt: skip
+
+
+def test_a_job_of_the_page_counts_as_at_work_and_a_retake_says_so(server, project, stand_in):
+    for volume in ("vol01", "vol02"):
+        make_volume(project, volume)
+    stand_in(3.0)
+    from fullcast.ui.follow import retake_arguments
+
+    assert jobs.start(project, ["produce", "vol01", *retake_arguments("01/0001")],
+                      key="produce:vol01")  # fmt: skip
+    answer = post_json(server, "/api/volumes/vol02/produce", {})
+    assert answer.status == 409
+    assert answer.json() == {"error": "another_running", "volume": "vol01", "what": "retake"}
+
+
+def test_a_leftover_pause_of_a_command_that_cannot_be_told_is_not_cleared(
+    server, project, stand_in
+):
+    """Ledger (Task 4): a status of a command whose holder cannot be told, not updated for a
+    while, is no longer at work for the page; its pause is still never set back to run."""
+    for volume in ("vol01", "vol02"):
+        make_volume(project, volume)
+    status_of(project, "vol01", "paused", step="generate", updated="2020-01-01T00:00:00+00:00")
+    write_control(project, "pause")
     assert post_json(server, "/api/volumes/vol02/produce", {}).status == 202
     assert read_control(project) == "pause"
 

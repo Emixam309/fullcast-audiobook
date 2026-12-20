@@ -488,3 +488,12 @@ def test_the_skills_that_make_requests_say_when_one_must_be_anonymous():
                          r"must be `anonymous`", text), name  # fmt: skip
     setup = (ROOT / "docs" / "setup.md").read_text(encoding="utf-8")
     assert "refuses it unless it is" in setup and "`anonymous`" in setup
+
+
+def test_listening_feedback_never_retakes_blindly_a_take_made_again_since_its_remark():
+    """Lot 4, C/I-5: a remark names its take; ``remarks list`` says when that take was made
+    again since (from the page): the skill asks the owner before acting on it."""
+    text = flat(section(body("listening-feedback"), "Applying"))
+    assert "the take was made again since this remark" in text
+    assert re.search(r"Never retake it blindly: ask the owner", text)
+

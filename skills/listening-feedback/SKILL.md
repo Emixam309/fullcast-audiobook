@@ -47,6 +47,10 @@ to, make the change there, with a test, as that repository asks.
 - **Find the line.** The extracts in `build/relisten/<vol>/<CC>/` and
   `build/chapters/<vol>/<CC>.timeline.json` give segment ids; or read
   `annotations/<vol>/<CC>.json` in parts with the file-reading tool.
+- **A remark whose take was made again since** (`fullcast remarks list` says "the take was
+  made again since this remark", often from the page's "Make it again now"): the owner may have
+  heard the new take already. Never retake it blindly: ask the owner whether the new take still
+  has the defect, and only then act on the remark or mark it done.
 - **After a rule of the work**, lines already made keep the old reading until they are made
   again: `fullcast produce <vol> --dry-run` shows what a change remakes; run
   `fullcast produce <vol>` for the volumes the owner wants redone.

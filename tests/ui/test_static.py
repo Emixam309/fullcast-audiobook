@@ -99,7 +99,8 @@ def test_both_languages_have_the_same_strings(static):
     assert set(table["en"]) == set(table["fr"])
     for language, strings in table.items():
         for key, text in strings.items():
-            assert text.strip(), (language, key)
+            # a separator may be a space alone (between sentences); any other string says something
+            assert text.strip() or (key.startswith("separator.") and text), (language, key)
             # the same {names} in both languages
             assert set(re.findall(r"\{\w+\}", text)) == set(
                 re.findall(r"\{\w+\}", table["en"][key])

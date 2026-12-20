@@ -1336,3 +1336,33 @@ def test_assemble_offers_no_retry_for_a_refusal_a_retry_cannot_cure(
     assert cli.main(["assemble", "vol01", "--project", str(work.root)]) == 1
     err = capsys.readouterr().err
     assert "sample rates" in err and "retry with" not in err
+
+
+def test_a_retake_of_one_take_and_its_chapter_leaves_the_rest_and_the_book_alone(
+    work, engine, tmp_path
+):
+    """The page's retake (lot 4, C/I-1): ``--retake CC/id --chapters CC``. It makes that take
+    again, checks it and assembles its chapter: no other chapter, no book, no copy. The next
+    whole run rebuilds the book and copies it."""
+    run(work, engine)
+    library = tmp_path / "library" / "Oeuvre - vol01.m4b"
+    book_path = m4b.book_path(work, "vol01")
+    stamps = {p: p.stat().st_mtime_ns for p in (book_path, library,
+              work.root / "build/chapters/vol01/02.wav")}  # fmt: skip
+    chapter = work.root / "build/chapters/vol01/01.wav"
+    before = chapter.stat().st_mtime_ns
+    take = next(t for t in plan_volume(work, "vol01")[0] if t.voice == "Odile")
+    generated = len(engine.read("generated.jsonl"))
+    outcome = run(work, engine, retakes=(f"01/{take.segment_ids[0]}",), chapters=("01",))
+    assert "m4b" not in ran(outcome) and "copy" not in ran(outcome)
+    assert len(engine.read("generated.jsonl")) > generated  # the take made again
+    assert chapter.stat().st_mtime_ns != before  # its chapter assembled again
+    assert all(p.stat().st_mtime_ns == t for p, t in stamps.items())  # nothing else
+    assert Retakes.load(work, "vol01").number(take.line_key) == 1
+    # asked by the owner: it replaces, whatever the audit finds (lot 1's corrective round)
+    assert not Retakes.load(work, "vol01").pending
+    # the next whole run: the book is older than its chapter, so it is made again, and the
+    # library holds that book (the fake engine makes the same sound again: the same bytes)
+    outcome = run(work, engine)
+    assert "m4b" in ran(outcome)
+    assert library.read_bytes() == book_path.read_bytes()

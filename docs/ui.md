@@ -35,10 +35,16 @@ language; light or dark follows your system's setting.
 The page opens on this tab. Each volume at work, or with news in the last three days, has a
 block: its state as the production reports it (at work, waiting for the GPU, paused, paused
 by the guard, stopped, finished), the step it is on, the takes made out of those to make in
-this generation and in the volume's whole plan, the tries per take, its working and waiting
-time, an estimate of the time left at the pace of the generation so far (once ten takes are
-made), and the number of takes kept below the threshold, with a button that opens them in the
-Takes tab. A finished volume shows its steps with their times and where its book is.
+this generation and in the volume's whole plan, the tries per take and the takes below the
+threshold of the last run (after a retake, those of that one take: the block says so; `fullcast
+status` counts the volume's whole history), its working and waiting time, an estimate of the
+time left at the pace of the generation so far (once ten takes are made; working time only:
+the stretches that hold a pause, a pause of the GPU guard or a wait for the GPU lock are left
+out), and the number of takes kept below the threshold, with a button that opens them in the
+Takes tab. A finished volume shows its steps with their times and where its book is; when a
+chapter was assembled again after the book was made (a retake from the Takes tab), it says
+that the book is older than its chapters: running the production again rebuilds it and copies
+it.
 
 Each block offers only the actions that apply to the state the production reports:
 
@@ -53,10 +59,18 @@ Each block offers only the actions that apply to the state the production report
   window: closing the page or stopping `fullcast ui` does not stop it. Its output goes to
   `build/jobs/` ([formats](formats.md), section 16). A second start while a production of the
   volume runs is refused, with the volume lock's message when that lock is what refuses it. A
-  pause or a stop left in the control file by a run that ended is cleared first.
+  pause or a stop left in the control file by a run that ended is cleared first; a pause left
+  by a command whose run cannot be told alive (one of another machine, or of an older
+  version) is kept: the production then waits paused, and Resume goes on. A refusal shown
+  under a block goes once the state it refused changes.
 - While a generation runs, its progress; once finished, the volume's totals and where its book
   is.
-- Another volume of the work can be started from the section under the blocks.
+- **One volume of the work at a time.** The control file (pause, stop) and the status are the
+  work's, not a volume's: while a volume is at work (a production, a retake, an audition,
+  started from the page or from a terminal), the page offers no start for another one, says
+  which volume is at work and why, and refuses such a start (and a retake or an audition of
+  another volume) with that sentence. A volume without a block can be started from the section
+  under the blocks once nothing is at work.
 - **The journal** tells the course of each production (steps, the GPU taken and released,
   pauses and why, errors, the end), the tries of the takes folded into one line per stretch
   ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest
@@ -127,13 +141,22 @@ audio and timeline do not match, says so).
   text, voice, emotion, verdict in words, tries, the remarks left on it; "Play the chapter
   from here" plays on from its start. The arrows move from take to take. When the chapter is
   assembled again (after a retake), the page says so and the player loads the new file.
-- **A remark** is appended to `review/remarks.jsonl` (section 14) with the volume, the chapter
-  and the segment the take starts with; the AI reads it with `fullcast remarks list`.
+- **A remark** is written to `review/remarks.jsonl` (section 14) with the volume, the chapter,
+  the segment the take starts with and the take itself (its part, for a line cut into several
+  takes); the AI reads it with `fullcast remarks list`, which says when that take was made
+  again since. A remark on a take made again since says so beside it; remarks that fit no take
+  of the chapter any more (its lines merged or split since) are listed under the chapter with
+  the segment they named. The take chosen stays chosen when the chapter is assembled again:
+  the same take, or the one that now reads its line; a draft remark follows it.
 - **Make it again now** asks you to confirm on the page, then runs `fullcast produce <vol>
-  --retake <CC>/<segment>` as the Follow-up tab starts a production (one per volume): it takes
-  the GPU, makes the take again with other seeds, and assembles the chapter again; it pauses
-  while another program uses the card only if the GPU guard is on (the confirmation says
-  which). The take you hear is replaced only if the new one is kept. Follow it in the
+  --retake <CC>/<segment> --chapters <CC>` as the Follow-up tab starts a production: it takes
+  the GPU, makes that take again with other seeds, checks it and assembles its chapter again,
+  with its extracts to listen to, and nothing else. No other chapter is made, and the book is
+  neither rebuilt nor copied to the library: the Follow-up block then says that the book is
+  older than its chapters, and running the production again there rebuilds and copies it. It
+  pauses while another program uses the card only if the GPU guard is on (the confirmation
+  says which). Asked by you, the new take replaces the one you hear whatever the audit finds:
+  listen to it once made. Refused while another volume of the work is at work. Follow it in the
   Follow-up tab, whose figures are then those of that run.
 
 For a volume past `read_up_to`, the tab shows its chapters as counts only (takes, length, takes
@@ -220,7 +243,8 @@ says busy. If a game goes unnoticed or another program triggers a pause, see the
 The guard has been measured on a Windows desktop and with the engine running. A real game
 and the Linux activity probe still need testing. A blind probe cannot detect load. Music
 transition requests cannot be answered here. Keep the server running for new answers.
-Closing it leaves detached jobs running, and restarting it requires the new address.
+Closing it leaves detached jobs running, and restarting it requires the new address. A change
+of `project.toml` needs no restart: the page reads it again at the next answer.
 
 ## Security
 
@@ -250,5 +274,8 @@ computer.
   server ends the connection rather than send the rest of another file.
 - For a volume past `read_up_to` in `project.toml`, the page shows counts and fixed words
   (states, step names, refusal codes), never text or a name, and plays no sound (the same
-  rule as `fullcast status`); a voice's address in the page is a digest of its name, and the
+  rule as `fullcast status`). The boundary is the one `project.toml` holds now, not at launch:
+  setting or lowering `read_up_to` while the page is open applies to its next answer (the
+  addresses of sounds of a volume now past it stop playing), with no restart; while
+  `project.toml` cannot be read, every volume is treated as past the boundary; a voice's address in the page is a digest of its name, and the
   routes that act on a voice refuse such a volume before looking the voice up.

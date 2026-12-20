@@ -19,7 +19,7 @@ from typing import Any
 
 from fullcast import spoilers
 from fullcast.project import Project
-from fullcast.review.remarks import RemarkLog
+from fullcast.review.remarks import RemarkLog, take_changed
 from fullcast.review.requests import (
     VARIANT_KINDS,
     Request,
@@ -270,11 +270,16 @@ def _run_remarks_list(args: argparse.Namespace) -> int:
     rows = []
     places = []
     for remark in RemarkLog(project).pending():
+        if not isinstance(remark.get("volume"), str) or not remark["volume"]:
+            continue  # a line edited by hand that names no volume: nothing to act on
         row = dict(remark)
         if "voice" in remark and "chapter" not in remark:  # a remark on a voice (Voices tab)
             place = f"{row['volume']} voice {row['voice']}"
-        else:  # a remark on a take
+        else:  # a remark on a take: did that take change since (made again from the page)?
             place = f"{row['volume']} {row.get('chapter')} {row.get('segment_id')}"
+            row["take_changed"] = take_changed(project, remark)
+            if row["take_changed"]:
+                place += " [the take was made again since this remark: hear it as it is now]"
         if spoilers.is_hidden(project, remark.get("volume")):
             row.pop("text", None)
             if "voice" in row:  # a voice's name is story information too
