@@ -164,8 +164,9 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
     resolution = resolve(segment, context.cast)
     steps = steps_for(segment, resolution.key, context.settings, language, segment.text)
     carrier = ""
+    kept: list[str] = []  # what an override of the line before wrote on the book's words
     if carriers.has_carrier(previous, run, language):
-        carrier = carriers.carrier_for(previous, lexicon, language)  # type: ignore[arg-type]
+        carrier = carriers.carrier_for(previous, lexicon, language, kept)  # type: ignore[arg-type]
     shared = {
         "segment_ids": run.ids,
         "voice": resolution.voice,
@@ -190,7 +191,7 @@ def _run_takes(run: Run, previous: Run | None, context: PlanContext) -> list[dic
             tag_text = readings[number]
             # the carrier's words already went through the lexicon with their line (a
             # respelling's hyphen is no stutter the second time either)
-            said_carrier = prepare_again(carrier, language)
+            said_carrier = prepare_again(carrier, language, kept)
             original = carriers.with_carrier(carrier, original_piece, language, comma)
             if not tag_text or not said_carrier:
                 continue

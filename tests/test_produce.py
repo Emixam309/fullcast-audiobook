@@ -1091,7 +1091,7 @@ def test_a_retake_the_audit_no_longer_finds_wrong_always_replaces(work, engine):
     line = wrong_line(work)
     engine.set(heard={line.text: HEARD})
     run(work, engine, until="audit")
-    engine.set(scores={line.text: 0.9})
+    engine.set(heard={line.text: line.text}, scores={line.text: 0.9})  # heard right
     lines = []
     run(work, engine, lines)
     assert wrong_line(work).key != line.key  # the retake is in the book
@@ -1366,3 +1366,16 @@ def test_a_retake_of_one_take_and_its_chapter_leaves_the_rest_and_the_book_alone
     outcome = run(work, engine)
     assert "m4b" in ran(outcome)
     assert library.read_bytes() == book_path.read_bytes()
+
+
+def test_a_retake_in_which_no_word_is_heard_never_replaces_a_take_with_words(work, engine):
+    # the audit cannot judge a take it hears no word in: the worst finding, never the best
+    line = wrong_line(work)
+    engine.set(heard={line.text: HEARD})
+    run(work, engine, until="audit")
+    engine.set(heard={line.text: ""})  # every seed of the retake heard as nothing
+    lines = []
+    run(work, engine, lines)
+    assert wrong_line(work).key == line.key
+    assert "1 line(s) keep their earlier take" in " ".join(lines)
+    assert "1 with a heavier finding" in " ".join(lines)

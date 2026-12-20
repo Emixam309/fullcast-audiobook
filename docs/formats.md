@@ -242,8 +242,9 @@ rules changed it (a French `Hum` said "Euh", `M.` said "Monsieur", a name of
 line is then read as it would be without it (`M. Siobhan` with `Siobhan>Chivonne` is said
 "Monsieur Chivonne"; a stutter on the word is written out on the spoken form), and the
 lexicon never rewrites what you wrote. A whole word is replaced as a word, any other form
-wherever it appears. `fullcast check` warns about a `pronounce=` found neither way
-(`pronounce`): it would change nothing.
+wherever it appears. A line holding only that word keeps its own punctuation (`Pff…` with
+`Pff>Pfff` is said "Pfff…"). `fullcast check` warns about a `pronounce=` found neither way,
+or one the line could not take (`pronounce`): it would change nothing.
 
 ### 4.4 Operations: fixing the cutting
 

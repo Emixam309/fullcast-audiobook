@@ -20,7 +20,7 @@ findings of the others: an unreadable chapter, a faulty `lexicon.tsv` or a malfo
 | Chapters | `not_annotated` (a kept chapter with no `CC.json`), `no_text`, `unreadable`, `no_chapter`, `chapters_file`, `characters_file`, `language` (an annotation made for another language than the project's); `not_kept` (an annotated chapter that `chapters.toml` does not keep: never read) | error; warning |
 | Annotation | the codes of `fullcast annotate validate` ([formats](formats.md), section 7) | error or warning |
 | Attributions | `name`, `first_person`, `gender`, `agreement` | warning |
-| Lexicon | `variant`, `elision`, `capitals`, `lexicon_slow`, `pronounce` (a segment's `pronounce=` whose written form is found neither in its words nor in its text as said: it changes nothing); `lexicon_file` | warning; error |
+| Lexicon | `variant`, `elision`, `capitals`, `lexicon_slow`, `pronounce` (a segment's `pronounce=` that changes nothing: its written form is found neither in its words nor in its text as said, or the line could not take it); `lexicon_file` | warning; error |
 | Voices | `cast_voice`, `cast_ref`, `cast_family`, `cast_ref_file`, `cast_transcript`, `cast_lora`, `cast_approval`, `cast_decision` (the needs of `fullcast cast check`, [casting](casting.md)), `cast_file`; `cast_stray_block` | error; warning |
 | Settled warnings | `accepted_file` (a faulty line); `accepted_unused` | error; warning |
 

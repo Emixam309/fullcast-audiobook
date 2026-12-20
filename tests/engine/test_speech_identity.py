@@ -136,3 +136,81 @@ def test_a_seeded_batch_differs_only_in_the_two_announced_cases(language):
     for lexicon in (Lexicon(), LEXICON):
         for text, pronounce in lines(seed=1207, count=1500):
             check(text, lexicon, language, pronounce)
+
+
+# -- a line that holds only the override (final-rereview-2, N-1) ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "pronounce", "expected"),
+    [
+        ("Hum !", (("Hum", "Hum"),), "Hum!"),
+        ("Un !", (("Un", "Un"),), "Un!"),
+        ("Tss.", (("Tss", "Tss"),), "Tss."),
+        ("Pff…", (("Pff", "Pfff"),), "Pfff…"),
+        ("Snif.", (("Snif", "Sniff"),), "Sniff."),
+        # the same words inside a longer line
+        ("Elle souffla : Hum ! Puis rien.", (("Hum", "Hum"),), "Elle souffla: Hum! Puis rien."),
+        ("Un ! Un jour, enfin.", (("Un", "Un"),), "Un! Un jour, enfin."),
+        ("Il fit Tss. Elle rit.", (("Tss", "Tss"),), "Il fit Tss. Elle rit."),
+        ("Pff… tant pis.", (("Pff", "Pfff"),), "Pfff… tant pis."),
+    ],
+)
+def test_an_override_on_a_word_the_rules_change_is_said_even_alone(text, pronounce, expected):
+    gave_up = []
+    assert check(text, Lexicon(), FRENCH, pronounce) == expected
+    assert speak(text, Lexicon(), FRENCH, pronounce, gave_up=gave_up) == expected
+    assert gave_up == []
+
+
+def test_a_one_word_override_is_kept_in_the_carrier_of_a_speech_tag(tmp_path):
+    from fullcast.project import Project
+    from plan_builder import english_work, plan_of, quote, tag
+
+    project = english_work(tmp_path)
+    config = project.config_path
+    config.write_text(
+        config.read_text(encoding="utf-8").replace('language = "en"', 'language = "fr"', 1),
+        encoding="utf-8",
+    )
+    project = Project.load(project.root)
+    plan = plan_of(
+        project,
+        quote("0001", 1, "« Hum ! »", pronounce=(("Hum", "Hum"),)),
+        tag("0002", 1, "fit-il."),
+    )
+    line, tagged = plan.takes
+    assert line.text == "Hum!"
+    assert "Hum" in tagged.carrier and "Hmm" not in tagged.carrier
+
+
+class _DroppingRules:
+    """French, whose rules drop every letter they do not know: a stand-in cannot survive."""
+
+    def __init__(self, base):
+        self._base = base
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def prepare(self, text):
+        return re.sub(r"[\u05d0-\u05ea\ue000-\uf8ff]", "", self._base.prepare(text))
+
+
+def test_an_override_the_line_cannot_take_is_reported_never_dropped_in_silence():
+    from fullcast.annotation.model import Segment
+    from fullcast.engine.speech import unmatched
+
+    language = _DroppingRules(FRENCH)
+    gave_up = []
+    said = speak("Hum, vite.", Lexicon(), language, (("Hum", "Hum"),), gave_up=gave_up)
+    assert said == FRENCH.prepare("Hum, vite.") and gave_up == ["Hum"]  # said as before
+    segment = Segment(
+        "0001", 1, "narr", "Hum, vite.", voice="narrator", pronounce=(("Hum", "Hum"),)
+    )
+    assert unmatched(segment, Lexicon(), language) == ["Hum"]
+
+
+def test_an_emptied_word_leaves_one_space():
+    lexicon = Lexicon.parse("\\bSiobhan\\b\tShivawn\n")
+    assert speak("M. Siobhan vint.", lexicon, FRENCH, (("Siobhan", ""),)) == "M. vint."

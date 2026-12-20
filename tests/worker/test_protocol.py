@@ -123,3 +123,14 @@ def test_a_take_output_carries_the_verdict_of_the_kept_take():
         from_dict(TakeOutput, {"output": "a.wav", "duration_s": 1.0, "sample_rate": 8000}).verdict
         is None
     )
+
+
+def test_every_phase_the_worker_sends_is_a_phase_of_the_protocol():
+    import re
+    from pathlib import Path
+
+    from fullcast.worker import protocol
+
+    source = Path(protocol.__file__).with_name("synthesis.py").read_text(encoding="utf-8")
+    sent = set(re.findall(r'"(loading|starting|working)"', source))
+    assert sent and sent <= set(protocol.PHASES) and "starting" in protocol.PHASES

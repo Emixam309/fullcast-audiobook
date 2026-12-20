@@ -63,12 +63,16 @@ def carrier_words(prepared: str, language: Language) -> str:
     return text.strip()[-count:]
 
 
-def carrier_for(previous: Run, lexicon: Lexicon, language: Language) -> str:
+def carrier_for(
+    previous: Run, lexicon: Lexicon, language: Language, from_book: list[str] | None = None
+) -> str:
     """The carrier for a tag after ``previous``, between straight quotation marks, as it is
     written in front of the tag (before the language rules); "" when nothing is sayable.
     The words are said as in their own line, its ``pronounce=`` included: the cut looks
     for the end of the line as it was heard."""
-    said = speak(previous.segment.text, lexicon, language, previous.segment.pronounce)
+    said = speak(
+        previous.segment.text, lexicon, language, previous.segment.pronounce, from_book=from_book
+    )
     words = carrier_words(said, language)
     return f'"{words}"' if words else ""
 

@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import shlex
 import subprocess
 import sys
@@ -662,10 +663,11 @@ def _compare_retakes(ctx: _Run, every: list[Any]) -> None:
         return
     language, lexicon = get_language(ctx.project.language), Lexicon.load(ctx.project)
 
-    def weight(take: Any, record: Any) -> int:
-        """What the audit finds wrong in ``record``, heard for ``take``'s text."""
+    def weight(take: Any, record: Any) -> float:
+        """What the audit finds wrong in ``record``, heard for ``take``'s text. A take it hears
+        no word in cannot be judged: the worst finding, never the best."""
         if not record.transcript.words:
-            return 0  # not audited: nothing found
+            return math.inf
         found = audit_take(take, record.transcript, language, lexicon, "")
         return sum(f.weight for f in found)
 
