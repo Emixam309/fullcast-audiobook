@@ -8,16 +8,19 @@ kept apart (``Reading.own``) and never counted.
 
 - **Windows** (``WindowsProbe``): the performance counters ``\\GPU Engine(*)\\Utilization
   Percentage`` and ``\\GPU Process Memory(*)\\Dedicated Usage``, read through PDH with
-  ``ctypes``; the query is opened once and kept open (about 2 ms per reading), reopened every
-  hour and after a failure. Instance names carry the pid, the adapter's luid and the engine
+  ``ctypes``; the query is opened once and kept open, reopened every hour and after a
+  failure. A reading costs about 20 ms (PDH about 2 ms, the snapshot of the process names the
+  rest), 1 to 2 s for the first one. Instance names carry the pid, the adapter's luid and the engine
   type. Only NVIDIA adapters count: their luids come from DXGI (every adapter whose vendor
   id is NVIDIA's, so two NVIDIA cards both count). CUDA work shows as engine type ``3D``
   there; the other engine types (video decoding, copies...) are ignored. Process names come
   from a Toolhelp snapshot, which names protected processes too. Our engine runs in the
-  WSL2 virtual machine and shows as ``vmwp.exe``: that is ``own``.
+  WSL2 virtual machine and shows as ``vmwp.exe``: that is ``own``. Without the names, our
+  engine could not be told apart: the probe then cannot see (``probe_failed``).
 - **Linux** (``LinuxProbe``, never run on real hardware): ``nvidia-smi pmon -c 1 -s um``
   gives per process (host pids) the SM use and the memory; a process in a container
-  (``/proc/<pid>/cgroup``) is ``own``.
+  (``/proc/<pid>/cgroup``) is ``own``. A control group that cannot be read (``/proc``
+  mounted ``hidepid``) makes the probe blind: our engine could not be told apart.
 - Elsewhere (``NoProbe``): cannot see.
 
 The rule
@@ -120,12 +123,14 @@ class Probe(Protocol):
 
 
 class ProbeBlind(Exception):
-    """The probe cannot see: ``reason`` is a short code, ``message`` says why."""
+    """The probe cannot see: ``reason`` is a short code, ``message`` says why. ``keep_open``:
+    the counters themselves were read; the query need not be opened again."""
 
-    def __init__(self, reason: str, message: str) -> None:
+    def __init__(self, reason: str, message: str, *, keep_open: bool = False) -> None:
         super().__init__(message)
         self.reason = reason
         self.message = message
+        self.keep_open = keep_open
 
 
 # -- Windows -------------------------------------------------------------------------------------
@@ -169,7 +174,8 @@ class WindowsProbe:
             rows = self._reader.sample()
             reading = parse_counters(rows, self.OWN)
         except ProbeBlind as blind:
-            self.close()  # opened again at a later reading
+            if not blind.keep_open:
+                self.close()  # opened again at a later reading
             return Reading.cannot_see(blind.reason, blind.message, _running_names())
         except Exception as error:  # noqa: BLE001 - a probe never stops the work
             self.close()
@@ -288,8 +294,10 @@ class PdhReader:
             raise blind from error
         try:
             names = win.process_names()
-        except Exception:  # noqa: BLE001 - unnamed pids still count, as "pid <n>"
-            names = {}
+        except Exception as error:  # noqa: BLE001
+            # without names our own engine (vmwp.exe) would count as another program
+            message = f"the names of the processes cannot be read: {error}"
+            raise ProbeBlind("probe_failed", message, keep_open=True) from error
         return CounterSample(engine, memory, names, self._nvidia)
 
     def lost(self, blind: ProbeBlind) -> None:
@@ -358,11 +366,14 @@ def _output(run: Runner, argv: list[str]) -> str | None:
         return data.decode(locale.getpreferredencoding(False), errors="replace")
 
 
-def _cgroup(pid: int) -> str:
+def _cgroup(pid: int) -> str | None:
+    """The process's control groups; "" when it is gone; None when they cannot be read."""
     try:
         return Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except (FileNotFoundError, ProcessLookupError):
         return ""
+    except OSError:
+        return None
 
 
 def _number(text: str) -> float:
@@ -375,7 +386,9 @@ def _number(text: str) -> float:
 class LinuxProbe:
     """Readings from ``nvidia-smi pmon`` (host pids); container processes are ``own``."""
 
-    def __init__(self, *, run: Runner = subprocess.run, cgroup: Callable[[int], str] = _cgroup):
+    def __init__(
+        self, *, run: Runner = subprocess.run, cgroup: Callable[[int], str | None] = _cgroup
+    ):
         self._run = run
         self._cgroup = cgroup
 
@@ -407,6 +420,9 @@ class LinuxProbe:
         for pid, (name, kind, percent, memory) in sorted(use.items()):
             process = ProcessUse(name, pid, kind, min(percent, MAX_PERCENT), int(memory))
             group = self._cgroup(pid)
+            if group is None:  # our engine could not be told apart from another program
+                message = f"the control group of process {pid} cannot be read"
+                return Reading.cannot_see("probe_failed", message, running)
             (ours if any(m in group for m in CONTAINER_MARKS) else counted).append(process)
         return Reading(tuple(counted), tuple(ours), running)
 
@@ -510,12 +526,38 @@ def legacy_notice(gpu: GpuSettings) -> str | None:
     """What a project's superseded ``[gpu]`` keys still do, or None when it has none."""
     if not gpu.pause_for_games and not gpu.games:
         return None
-    return (
+    text = (
         "[gpu] pause_for_games and games in project.toml are superseded by the machine's GPU "
         "guard (fullcast guard on|off). While that switch was never set, pause_for_games = "
-        "true still turns the guard on for this project's runs; once set, the switch wins. "
-        "The names in games count as busy while they run."
+        "true still turns the guard on for this project's runs; once set, the switch wins."
     )
+    if gpu.games:
+        text += (
+            f" This project still carries an old list of program names (games: "
+            f"{', '.join(gpu.games)}): while the guard is on, each of them pauses this "
+            "project's work as long as it runs, whatever it uses of the GPU. To stop that, "
+            "remove the games line from [gpu] in project.toml."
+        )
+    return text + " While the guard is off, nothing pauses, that list included."
+
+
+def guard_active(settings: GuardSettings, gpu: GpuSettings) -> bool:
+    """Whether the guard is on for a run of a project: the machine's switch once set, else
+    the project's old ``pause_for_games``."""
+    return settings.enabled if settings.enabled is not None else gpu.pause_for_games
+
+
+def effective_rule(settings: GuardSettings, gpu: GpuSettings) -> GuardRule:
+    """The rule a run of a project applies: the machine's, with the project's old ``games``
+    as names always busy. The page and ``fullcast guard`` show this one."""
+    names = settings.rule.always_busy
+    known = {bare(n) for n in names}
+    extra: list[str] = []
+    for game in gpu.games:
+        if bare(game) not in known:
+            known.add(bare(game))
+            extra.append(game.lower())
+    return replace(settings.rule, always_busy=names + tuple(extra))
 
 
 class Monitor:
@@ -542,22 +584,15 @@ class Monitor:
     def interval(self) -> float:
         return self.guard.rule.interval
 
-    def _rule(self, settings: GuardSettings) -> GuardRule:
-        names = settings.rule.always_busy
-        known = {bare(n) for n in names}
-        extra = tuple(g.lower() for g in self.gpu.games if bare(g) not in known)
-        return replace(settings.rule, always_busy=names + extra)
-
     def poll(self, now: float, *, force: bool = False) -> Decision:
         """The guard's decision: a new reading once ``interval`` has passed (or ``force``),
         the last decision otherwise."""
         if not force and now < self._next:
             return self.decision
         settings = self._settings()
-        self.guard.rule = self._rule(settings)
+        self.guard.rule = effective_rule(settings, self.gpu)
         self._next = now + self.interval
-        enabled = settings.enabled
-        self.active = enabled if enabled is not None else self.gpu.pause_for_games
+        self.active = guard_active(settings, self.gpu)
         if not self.active:
             self.guard.reset()
             self._last = None
@@ -634,13 +669,35 @@ def _switch_text(enabled: bool | None) -> str:
     return "on" if enabled else "off"
 
 
-def _run_status(args: argparse.Namespace) -> int:
+def _project_of(args: argparse.Namespace) -> Any:
+    """The project named by ``--project`` (a wrong folder is said: ``FullcastError``), else
+    the one of the current folder, if any."""
     from fullcast.project import Project
 
+    if getattr(args, "project", None):
+        return Project.load(args.project)
+    try:
+        return Project.find()
+    except FullcastError:
+        return None
+
+
+def _unreadable_line(settings: GuardSettings) -> str | None:
+    if settings.unreadable is None:
+        return None
+    return (
+        f"the machine's settings file cannot be read ({settings.unreadable}): the defaults "
+        "are in force; correct or delete it"
+    )
+
+
+def _run_status(args: argparse.Namespace) -> int:
     settings = machine.guard_settings()
-    rule = settings.rule
+    project = _project_of(args)
+    rule = effective_rule(settings, project.gpu if project is not None else GpuSettings())
     print(f"GPU guard: {_switch_text(settings.enabled)}")
-    print(f"Settings: {machine.settings_path()}")
+    unreadable = _unreadable_line(settings)
+    print(f"Settings: {machine.settings_path()}" + (f" ({unreadable})" if unreadable else ""))
     print(
         f"Busy: one process at {rule.busy_percent:g} % or more, or {rule.busy_memory_gb:g} GB "
         f"with {rule.busy_memory_percent:g} %, on {rule.busy_readings} readings in a row "
@@ -652,11 +709,7 @@ def _run_status(args: argparse.Namespace) -> int:
         print(f"Always busy: {', '.join(rule.always_busy)}")
     reading = default_probe().read()
     print("Probe: " + (f"cannot see, {reading.message}" if reading.blind else "sees the GPU"))
-    try:
-        project = Project.load(args.project) if args.project else Project.find()
-    except FullcastError:
-        return 0
-    notice = legacy_notice(project.gpu)
+    notice = legacy_notice(project.gpu) if project is not None else None
     if notice:
         print(f"Project {project.root}: {notice}")
     return 0
@@ -669,8 +722,14 @@ def _run_switch(args: argparse.Namespace) -> int:
 
 
 def _run_watch(args: argparse.Namespace) -> int:
+    settings = machine.guard_settings()
+    project = _project_of(args)
+    gpu = project.gpu if project is not None else GpuSettings()
+    for line in (_unreadable_line(settings), legacy_notice(gpu)):
+        if line:
+            print(f"note: {line}", flush=True)
     try:
-        watch(default_probe(), machine.guard_settings().rule, seconds=args.seconds)
+        watch(default_probe(), effective_rule(settings, gpu), seconds=args.seconds)
     except KeyboardInterrupt:
         pass
     return 0
@@ -703,5 +762,6 @@ def register(subparsers: Any) -> None:
         )
     watching = commands.add_parser("watch", help="print the readings live, to calibrate")
     watching.add_argument("--seconds", type=float, help="stop after this long (default: Ctrl+C)")
+    watching.add_argument("--project", help="also apply this project's [gpu] games list")
     watching.set_defaults(handler=_run_guard)
     parser.set_defaults(handler=_run_guard, guard_parser=parser)

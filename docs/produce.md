@@ -127,8 +127,11 @@ progress finish, the GPU is freed, and the work resumes once the program has bee
   this machine. It lives in the machine's settings file (see [formats](formats.md), section
   15) and is read at every reading, so a run already going follows it within seconds.
 - `fullcast guard status [--project <folder>]`: the switch, the thresholds, whether the
-  probe can see the card; with a project, what its old `[gpu]` keys still do.
-- `fullcast guard watch [--seconds S]`: prints each reading live (every 3 s): the programs on
+  probe can see the card; with a project (or from its folder), the rule its runs apply and
+  what its old `[gpu]` keys still do. A settings file that cannot be read is said there: its
+  defaults are in force, and `fullcast guard on|off` refuses to write over it until you
+  correct or delete it.
+- `fullcast guard watch [--seconds S] [--project <folder>]`: prints each reading live (every 3 s): the programs on
   the card with their use and memory, those left out, our engine's own use, and what the rule
   decides (`clear`, `busy`, `blind`). Run it while playing to see where your games stand.
 
@@ -143,22 +146,28 @@ or a program pauses the work for nothing, change the thresholds, or name the pro
 
 **When it cannot see** (the counters are missing, no NVIDIA card, a system without a probe),
 the guard says so once (event `guard_blind`, `guard: "blind"` in the status, a line under
-the activity in `fullcast status`) and never pauses for it. The names in `always_busy` still
-count while they run.
+the activity in `fullcast status`) and never pauses for it; a blindness that comes back
+after the guard could see again is said again. The names in `always_busy` still count while
+they run. Without the names of the processes (Windows) or the control group of a process on
+the card (Linux), our own engine could not be told apart: the guard is blind then too.
 
 **How it reads the card.** On Windows, the performance counters of the GPU (no
 administrator rights), on the NVIDIA adapters only: our engine runs in the WSL2 virtual
 machine and shows as `vmwp.exe`, which is left out with everything else in WSL2. On Linux,
 `nvidia-smi pmon`, with the processes of containers left out (any container, not only
 ours, as WSL2 is on Windows): **not tested on real hardware**. When the probe fails, the
-guard is blind and tries again once a minute; the work goes on.
+guard is blind and tries again (once a minute on Windows, at every reading on Linux); the
+work goes on. After a wait for the GPU lock, a program that started meanwhile is confirmed
+over the readings the rule asks for before the engine is started.
 
 **Older projects.** `pause_for_games` and `games` under `[gpu]` in `project.toml` are
 superseded and still read without error. While the machine's switch was never set,
 `pause_for_games = true` turns the guard on for that project's runs (it keeps its
 protection); once you set the switch, on or off, it wins over every project. The names in
-`games` count as busy while they run. A run says so once (`note: ...` and the event
-`guard_project_keys`). The guard's events: `guard_paused` (the program in `details`, its
+`games` still pause that project's work while they run, whenever the guard is on (with the
+guard off, nothing pauses, that list included); to stop that, remove the `games` line. A run
+says so once (`note: ...` and the event `guard_project_keys`), and `fullcast guard status`,
+`fullcast guard watch` and the page's Guard tab show the same rule as the run. The guard's events: `guard_paused` (the program in `details`, its
 `pid`, `percent`, `memory_gb`), `guard_resumed` (`seconds`, `switched_off`), `guard_blind`
 (`reason`).
 

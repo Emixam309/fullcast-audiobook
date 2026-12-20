@@ -7,9 +7,13 @@ The file is read at every check by running productions and written by ``fullcast
 on|off`` (and later by the review page), so:
 
 - **writes are atomic** (a temp file in the same folder, then a replace), and keep the keys
-  the writer does not know;
+  the writer does not know; a file that exists but cannot be read (it does not parse, it is
+  no JSON object, it stays held by another program) is never written over: the switch
+  refuses (``MachineSettingsError``) with the file and what to do;
 - **reads are tolerant**: a missing, half-written or wrong file, or one wrong value, gives
-  the default for what cannot be read, never an error in the middle of a night's work.
+  the default for what cannot be read, never an error in the middle of a night's work; a
+  file that cannot be read says so (``GuardSettings.unreadable``), for ``fullcast guard
+  status`` and the page to say that the defaults are in force.
 
 The switch has three states: never set (``None``), on, off. While it was never set, a
 project's ``[gpu] pause_for_games = true`` still turns the guard on for that project's runs;
@@ -32,13 +36,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fullcast.spoilers import atomic_write_text
+from fullcast.spoilers import FullcastError, atomic_write_text
 
 SETTINGS_NAME = "machine.json"
 
 # -- the rule's defaults, each from a measurement on one Windows 11 machine (NVIDIA card) ----
 
-# One reading every 3 s: a PDH reading costs about 2 ms of wall time and 6 ms of CPU.
+# One reading every 3 s: a reading costs about 20 ms of wall time (PDH about 2 ms, the
+# snapshot of the process names the rest), and 1 to 2 s for the first one after opening.
 INTERVAL_SECONDS = 3.0
 # Busy at 25 % of "3D": the highest non-game process measured was a browser playing a video,
 # 9.1 % (the compositor, 3.4 %, is left out anyway).
@@ -84,10 +89,17 @@ class GuardRule:
 
 @dataclass(frozen=True)
 class GuardSettings:
-    """The guard's part of the machine's settings. ``enabled`` None: never set."""
+    """The guard's part of the machine's settings. ``enabled`` None: never set.
+    ``unreadable``: why the file, which exists, could not be read (then every value is the
+    default); None when it was read or is absent."""
 
     enabled: bool | None = None
     rule: GuardRule = field(default_factory=GuardRule)
+    unreadable: str | None = None
+
+
+class MachineSettingsError(FullcastError):
+    """The machine's settings file exists but cannot be read: nothing is written over it."""
 
 
 # key in the file -> (field of GuardRule, smallest, largest value allowed). Out of range is
@@ -103,20 +115,30 @@ _NUMBERS = {
 BUSY_READINGS_RANGE = (1, 100)
 
 
-def _read_raw(path: Path) -> dict[str, Any]:
-    """The file's object, or {} when absent, unreadable or not an object. Never raises."""
-    for attempt in range(3):
+# A sharing violation while another writer replaces the file (Windows): tried again for
+# about a second in all before the file is said to be unreadable.
+READ_ATTEMPTS = 12
+
+
+def _read_raw(path: Path) -> tuple[dict[str, Any], str | None]:
+    """The file's object ({} when absent), and why it could not be read (None when read or
+    absent). Never raises."""
+    for attempt in range(READ_ATTEMPTS):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {}
+            return {}, None
         except PermissionError:  # being replaced right now on Windows
-            time.sleep(0.01 * (attempt + 1))
+            time.sleep(0.015 * (attempt + 1))
             continue
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-    return {}
+        except ValueError:
+            return {}, "it is not valid JSON"
+        except OSError:
+            return {}, "it cannot be opened"
+        if not isinstance(data, dict):
+            return {}, "it is not a JSON object"
+        return data, None
+    return {}, "another program keeps it open"
 
 
 def _names(value: object) -> tuple[str, ...]:
@@ -142,10 +164,10 @@ def _rule(table: dict[str, Any]) -> GuardRule:
 
 def guard_settings(path: Path | None = None) -> GuardSettings:
     """The guard's settings as the file says, defaults for whatever it does not say."""
-    raw = _read_raw(path or settings_path())
+    raw, problem = _read_raw(path or settings_path())
     table = raw.get("guard")
     if not isinstance(table, dict):
-        return GuardSettings()
+        return GuardSettings(unreadable=problem)
     enabled = table.get("enabled")
     return GuardSettings(enabled if isinstance(enabled, bool) else None, _rule(table))
 
@@ -156,9 +178,19 @@ def guard_enabled(path: Path | None = None) -> bool | None:
 
 
 def set_guard(enabled: bool, path: Path | None = None) -> Path:
-    """Set the machine's switch; every other key of the file is kept. Returns the file."""
+    """Set the machine's switch; every other key of the file is kept. Returns the file.
+    Raises ``MachineSettingsError`` for a file that exists but cannot be read: writing would
+    lose what it holds (the owner's thresholds and lists)."""
     target = path or settings_path()
-    raw = _read_raw(target)
+    raw, problem = _read_raw(target)
+    if problem is not None:
+        state = "on" if enabled else "off"
+        raise MachineSettingsError(
+            "{path}: the machine's settings file cannot be read (" + problem + "); nothing "
+            "was written. Correct the file (or delete it to start from the defaults), then "
+            f"turn the guard {state} again.",
+            path=target,
+        )
     table = raw.get("guard")
     raw["guard"] = {**(table if isinstance(table, dict) else {}), "enabled": bool(enabled)}
     atomic_write_text(target, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")

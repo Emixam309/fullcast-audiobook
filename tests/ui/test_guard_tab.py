@@ -226,3 +226,45 @@ def test_no_server_reading_while_another_job_holds_the_gpu(server, probe):
     finally:
         holder.release()
     assert gpu_state(server)["reading"]["source"] == "server" and found.reads == 1
+
+
+# -- fix wave of lot 4 (area B) ------------------------------------------------------------
+
+
+def test_an_unreadable_settings_file_is_said_and_the_switch_refuses_to_write_over_it(server):
+    """B2: the tab says the defaults are in force; the switch answers 409, file untouched."""
+    path = machine.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    broken = '{"guard": {"busy_percent": 40,}}'
+    path.write_text(broken, encoding="utf-8")
+    assert gpu_state(server)["settings_unreadable"] is True
+    answer = post_json(server, "/api/guard", {"enabled": True})
+    assert answer.status == 409 and answer.json()["error"] == "settings_unreadable"
+    assert str(path) not in answer.body.decode("utf-8", "replace")
+    assert path.read_text(encoding="utf-8") == broken
+
+
+def test_the_tab_shows_the_rule_a_run_of_this_work_applies(project):
+    """B7: the old [gpu] games list of the project is in the rule shown and named apart."""
+    config = project.root / "project.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("[gpu]\n", '[gpu]\ngames = ["Old.exe"]\n', 1), "utf-8")
+    with make_server(Project.load(project.root), port=0, token=TOKEN) as server:
+        data = gpu_state(server)
+    assert data["rule"]["always_busy"] == ["old.exe"]
+    assert data["legacy_games"] == ["Old.exe"] and data["legacy_keys"] is True
+
+
+def test_one_reading_over_the_thresholds_is_not_busy_on_the_tab(server, probe, monkeypatch):
+    """B6: the guard needs readings in a row; one sample over the thresholds is said as such,
+    and the state stays clear until the rule would say busy."""
+    found = probe(Reading(processes=(ProcessUse("Game.exe", 4242, "3D", 90.0, 3 * GB),)))
+    clock = [1000.0]
+    monkeypatch.setattr("fullcast.ui.guard_view.time.monotonic", lambda: clock[0])
+    states = []
+    for _ in range(3):
+        reading = gpu_state(server)["reading"]
+        states.append(reading["state"])
+        assert reading["busy_process"] == "Game.exe"
+        clock[0] += machine.INTERVAL_SECONDS
+    assert states == ["clear", "clear", "busy"] and found.reads == 3

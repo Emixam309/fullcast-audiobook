@@ -170,6 +170,7 @@ PMON = """\
     0       4321     G     71     30      -      -      -      -   3100      0    My Game
     0       5555     C     96     40      -      -      -      -   9600      0    python
     0       6666     C      -      -      -      -      -      -    300      0    ollama
+    0       7777   C+G     55     20      -      -      -      -   2048      0    Hybrid App
 """
 CGROUPS = {5555: "0::/system.slice/docker-0123abcd.scope\n", 4321: "0::/user.slice\n"}
 
@@ -190,6 +191,7 @@ def test_linux_probe_reads_pmon_and_leaves_container_processes_out():
     assert reading.blind is None
     assert by_name(reading)["My Game"] == ProcessUse("My Game", 4321, "G", 71.0, 3100 * 1024**2)
     assert by_name(reading)["ollama"].percent == 0.0
+    assert by_name(reading)["Hybrid App"].kind == "C+G"  # graphics and compute (B1)
     assert [p.name for p in reading.own] == ["python"]
     assert "bash" in reading.running
 
@@ -565,3 +567,98 @@ def test_project_games_without_exe_still_count():
     monitor = Monitor(GpuSettings(pause_for_games=True, games=("Hidden",)), probe=probe,
                       settings=settings(None))  # fmt: skip
     assert [monitor.poll(t * 3.0).state for t in range(3)][-1] == "busy"
+
+
+# -- fix wave of lot 4 (area B) -----------------------------------------------------------------
+
+
+def test_without_process_names_the_windows_probe_cannot_see_rather_than_count_itself():
+    """B3: our engine (vmwp.exe) is told apart by its name; without names it would be a
+    "pid N" counted as another program, and the guard would pause for itself."""
+
+    class NoNames(FakeWin):
+        def process_names(self):
+            raise OSError("CreateToolhelp32Snapshot failed")
+
+    win = NoNames()
+    reading = WindowsProbe(pdh(win)).read()
+    assert reading.blind == "probe_failed" and "names" in reading.message
+    assert reading.processes == ()
+    assert win.closed == 0  # the counters stay open: only the names are missing
+
+
+def test_without_a_readable_control_group_the_linux_probe_cannot_see():
+    """B3, Linux twin: /proc mounted hidepid=2 hides the cgroup of our container's process."""
+    run = linux_run({"nvidia-smi": PMON, "ps": ""})
+    reading = LinuxProbe(run=run, cgroup=lambda pid: None).read()
+    assert reading.blind == "probe_failed" and reading.processes == ()
+    gone = LinuxProbe(run=run, cgroup=lambda pid: "" if pid != 5555 else CGROUPS[5555]).read()
+    assert gone.blind is None  # a cgroup read as empty (the process ended) is no blindness
+
+
+def test_the_project_list_of_games_is_in_the_rule_everyone_shows():
+    """B7: the run, the page and the commands use one rule: the project's old games list
+    counts as always busy in each."""
+    rule = gpu_activity.effective_rule(GuardSettings(True, GuardRule(always_busy=("a.exe",))),
+                                       GpuSettings(games=("Old.exe", "A.EXE")))  # fmt: skip
+    assert rule.always_busy == ("a.exe", "old.exe")
+    assert gpu_activity.guard_active(GuardSettings(None), GpuSettings(pause_for_games=True))
+    assert not gpu_activity.guard_active(GuardSettings(False), GpuSettings(pause_for_games=True))
+
+
+def test_with_the_switch_off_nothing_pauses_the_old_games_list_included():
+    """B7 + B11 ruling: guard off means nothing pauses."""
+    probe = Series(Reading(running=frozenset({"old.exe"})))
+    monitor = Monitor(GpuSettings(pause_for_games=True, games=("old.exe",)), probe=probe,
+                      settings=settings(False))  # fmt: skip
+    assert [monitor.poll(t * 3.0).state for t in range(4)] == ["off"] * 4
+    assert probe.reads == 0
+
+
+def test_the_notice_says_the_old_list_still_pauses_and_how_to_remove_it():
+    text = legacy_notice(GpuSettings(games=("old.exe",)))
+    assert "old.exe" in text and "remove" in text and "games" in text
+    assert "guard is off, nothing pauses" in text
+
+
+def test_guard_status_and_watch_show_the_projects_old_list(project, capsys):
+    config = project.config_path
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("[gpu]\n", '[gpu]\ngames = ["old.exe"]\n'), encoding="utf-8")
+    assert main(["guard", "status", "--project", str(project.root)]) == 0
+    shown = capsys.readouterr().out
+    assert "Always busy: old.exe" in shown and "remove" in shown
+    seen = []
+    import fullcast.gpu_activity as module
+
+    def fake_watch(probe, rule, **kwargs):
+        seen.append(rule)
+
+    original = module.watch
+    module.watch = fake_watch
+    try:
+        assert main(["guard", "watch", "--seconds", "0", "--project", str(project.root)]) == 0
+    finally:
+        module.watch = original
+    assert seen[0].always_busy == ("old.exe",)
+    assert "remove" in capsys.readouterr().out
+
+
+def test_guard_status_with_a_wrong_project_folder_says_so(tmp_path, capsys):
+    """B8: a mistyped --project is said, not taken for a project without old keys."""
+    assert main(["guard", "status", "--project", str(tmp_path / "nowhere")]) == 1
+    assert "nowhere" in capsys.readouterr().err
+
+
+def test_an_unreadable_settings_file_is_said_and_never_written_over(capsys):
+    """B2, from the command line."""
+    path = machine.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    broken = '{"guard": {"busy_percent": 40, "always_busy": ["game.exe"],}}'
+    path.write_text(broken, encoding="utf-8")
+    assert main(["guard", "status"]) == 0
+    assert "cannot be read" in capsys.readouterr().out
+    assert main(["guard", "on"]) == 1
+    said = capsys.readouterr().err
+    assert path.as_posix() in said and "nothing was written" in said
+    assert path.read_text(encoding="utf-8") == broken

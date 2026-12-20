@@ -1162,3 +1162,77 @@ def test_cancel_while_loading(harness, project, command):
     assert len(harness.launches()) == (2 if command == "pause" else 1)
     assert "loading interrupted" in session.log_path.read_text(encoding="utf8")
     assert harness.lock_is_free()
+
+
+# -- fix wave of lot 4 (area B) ------------------------------------------------------------
+
+
+class Kinds:
+    """A probe giving ``readings`` in turn (the last one for ever)."""
+
+    def __init__(self, *readings):
+        self.readings, self.reads = list(readings), 0
+
+    def read(self):
+        self.reads += 1
+        return self.readings[min(self.reads, len(self.readings)) - 1]
+
+
+def test_a_pause_for_a_graphics_and_compute_program_is_no_crash(harness, project):
+    """B1: nvidia-smi pmon types such a program C+G, which is no event label as it is."""
+    both = Reading(processes=(ProcessUse("Hybrid", 4321, "C+G", 90.0, 3_000_000_000),))
+    probe = Kinds(IDLE, IDLE, both, both, both, both, both, IDLE)
+    with harness.session(delay=0.05, guard=guard(project, probe)) as session:
+        assert len(list(session.synthesize(takes(6)))) == 6
+    paused = next(e for e in read_events(project) if e["kind"] == "guard_paused")
+    assert paused["use"] == "c_g" and paused["pid"] == 4321
+
+
+def test_a_game_started_during_the_lock_wait_is_confirmed_first(harness, project):
+    """B4: after a long lock wait, a game that started meanwhile is confirmed before the
+    engine is started, not found 6-9 s after loading it."""
+    holder = harness.lock()
+    holder_proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pathlib import Path; from fullcast.gpu import GpuLock;"
+            "l = GpuLock(Path(sys.argv[1]), Path(sys.argv[2]), poll=0.02);"
+            "l.acquire(); print('held', flush=True); sys.stdin.readline()",
+            str(holder.lock_file),
+            str(holder.queue_dir),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    started = []
+    probe = Readings(lambda n: bool(started) and n - started[0] <= 6)
+
+    def game_starts_and_lock_frees():
+        started.append(probe.reads)
+        holder_proc.stdin.close()
+
+    try:
+        assert holder_proc.stdout.readline().strip() == "held"
+        threading.Timer(0.5, game_starts_and_lock_frees).start()
+        with harness.session(delay=0.05, guard=guard(project, probe)) as session:
+            assert len(list(session.synthesize(takes(2)))) == 2
+    finally:
+        if holder_proc.stdin and not holder_proc.stdin.closed:
+            holder_proc.stdin.close()
+        holder_proc.wait(10)
+    names = kinds(project)
+    assert "gpu_wait" in names
+    assert names.index("guard_paused") < names.index("worker_start")
+
+
+def test_a_blindness_that_comes_back_after_a_recovery_is_said_again(harness, project):
+    """B5: each blindness is said, not once per reason for the whole session."""
+    blind = Reading.cannot_see("probe_failed", "the counters failed")
+    probe = Kinds(blind, IDLE, IDLE, blind, blind, IDLE)
+    with harness.session(delay=0.05, guard=guard(project, probe)) as session:
+        for _ in session.synthesize(takes(12)):
+            time.sleep(0.03)
+    said = [e for e in read_events(project) if e["kind"] == "guard_blind"]
+    assert len(said) == 2

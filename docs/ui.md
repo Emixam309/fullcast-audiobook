@@ -193,10 +193,16 @@ The machine's GPU guard (see [produce](produce.md)): its switch for every work o
 (on, off, or never set, in which case a work whose `project.toml` has `[gpu] pause_for_games =
 true` is still guarded), what it sees now (which programs use the GPU and how much, our
 engine apart), the thresholds in force, the GPU lock and the jobs waiting for it, and the
-history of the guard's pauses. While a production of the work runs, the page shows what that
-production's own guard read; otherwise, and only while this tab is shown, the server reads the
-GPU itself, once per interval at most, and not while another job holds the GPU lock. When the
-guard cannot see the GPU, the tab says why.
+history of the guard's pauses. While a production of the work runs, the page shows that
+production's guard state and, during a pause, the program behind it; otherwise, and only
+while this tab is shown, the server reads the GPU itself, once per interval at most, and not
+while another job holds the GPU lock: it then says busy only after the readings in a row the
+rule asks for, as a run would, and names a program over the thresholds in one reading as
+such. When the guard cannot see the GPU, the tab says why. The thresholds shown are those a
+run of this work applies: when its `project.toml` still has an old `[gpu] games` list, the
+tab names it, says that it pauses the work while the guard is on, and how to remove it. When
+the machine's settings file cannot be read, the tab says that its defaults are in force, and
+the switch refuses to write over it.
 
 ### Calibrating the guard
 
