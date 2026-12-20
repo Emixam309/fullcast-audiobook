@@ -29,6 +29,10 @@ Files of one volume (`vol03`, chapter `07`):
 | `review/remarks.jsonl`, `review/remarks_done.json` | the review page, then `fullcast remarks done` | remarks left on takes and voices (section 14) |
 | `build/jobs/<job id>.log` | a command started from the local page | its output (section 16) |
 | `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
+| `vault-store/vault.toml`, `handles.key`, `recheck.tsv` | `fullcast vault init`, then the plugin's agents | the vault's settings, the salt of its handles, the extracts to check again: see [vault](vault.md) |
+| `vault-store/vol03/07.md` | the plugin's agents | the chapter extract: what the chapter establishes, dated: see [vault](vault.md) |
+| `vault-store/vol03/merged/07.md`, `merged.json` | the vault's merge (never by hand) | the merged copy the readers read, and the state of the merge: see [vault](vault.md) |
+| `vault/` | the vault's reading view (never by hand) | the view the owner opens in Obsidian, up to `read_up_to`: see [vault](vault.md) |
 
 **The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
 read; past it, everything shown holds numbers and paths only and the details go to
