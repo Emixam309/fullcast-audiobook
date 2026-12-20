@@ -140,12 +140,13 @@ The skills check the `fullcast` command, Docker and the engine image as
 | Page | What it holds |
 |---|---|
 | [install](docs/install.md) | the machine, the tool, the engine image, the models, the plugin |
-| [setup](docs/setup.md) | the checks a Claude Code session makes before its first command |
-| [formats](docs/formats.md) | the files you write or read: chapter texts, annotations, chapters, the audit, the book (not the files a run keeps for itself under `build/`: the event log, the status, the take records, the state of `produce`) |
+| [setup](docs/setup.md) | the checks a Claude Code session makes before its first command, and how it asks you through the local page (requests, their answers, remarks) |
+| [formats](docs/formats.md) | the files you write or read: chapter texts, annotations, chapters, the audit, the book, the review requests and their answers, the remarks, the machine's settings (the GPU guard), the logs of the jobs started from the local page (not the files a run keeps for itself under `build/`: the event log, the status, the take records, the state of `produce`) |
 | [annotation guide](docs/annotation-guide.md) | how lines are attributed and given an emotion |
 | [checks](docs/checks.md) | `fullcast check`: attributions, lexicon, accepted warnings |
 | [casting](docs/casting.md) | characters, voices, reference recordings, auditions and approval |
-| [produce](docs/produce.md) | `fullcast produce`: a volume from its annotations to its m4b |
+| [produce](docs/produce.md) | `fullcast produce`: a volume from its annotations to its m4b, and the GPU guard that pauses it while another program uses the card |
+| [local page](docs/ui.md) | `fullcast ui`: following a production, answering requests, listening to takes and voices, the guard's switch |
 | [languages](docs/adding-a-language.md) | what every language gets, and how to add rules for one |
 | [performance](docs/performance.md) | what was measured, where the time goes, what each speed change saves |
 

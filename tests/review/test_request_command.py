@@ -7,7 +7,13 @@ import threading
 import time
 
 import pytest
-from request_builder import choice_spec, listen_spec, voice_spec, write_spec
+from request_builder import (
+    choice_spec,
+    listen_spec,
+    made_before_the_boundary,
+    voice_spec,
+    write_spec,
+)
 
 from fullcast import cli
 from fullcast.review import commands
@@ -66,7 +72,7 @@ def test_list_filters_and_json(project, capsys, tmp_path):
 
 
 def test_list_shows_no_text_of_a_hidden_request(project, capsys, tmp_path):
-    hidden = new_request(project, capsys, choice_spec(volume="vol03"), tmp_path)
+    hidden = made_before_the_boundary(project, choice_spec(volume="vol03"))
     shown = new_request(
         project, capsys, {**choice_spec(volume="vol03"), "anonymous": True}, tmp_path
     )
@@ -110,7 +116,7 @@ def test_show_gives_the_answer_with_its_key_once_submitted(project, capsys, tmp_
 
 
 def test_show_of_a_hidden_request_sends_the_text_to_the_private_folder(project, capsys, tmp_path):
-    rid = new_request(project, capsys, choice_spec(volume="vol03"), tmp_path)
+    rid = made_before_the_boundary(project, choice_spec(volume="vol03"))
     assert run(project, "request", "show", rid) == 0
     out = capsys.readouterr().out
     assert "river" not in out and "Velmarra" not in out
@@ -200,3 +206,36 @@ def test_remarks_list_and_done(project, capsys):
     assert run(project, "remarks", "list", "--json") == 0
     assert [r["id"] for r in json.loads(capsys.readouterr().out)] == [second]
     assert run(project, "remarks", "done", "20260101-000000-000000-abcd") == 1
+
+
+# -- fix wave of lot 4 (area E) ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("volume", ["vol03", None])
+def test_new_refuses_a_request_the_page_would_hide_for_good(project, capsys, tmp_path, volume):
+    """E/I-1: past read_up_to (vol02 here), or with no volume while it is set, a request
+    that is not anonymous could never be answered on the page: refused, without its text."""
+    path = write_spec(tmp_path / "spec.json", choice_spec(volume=volume))
+    assert run(project, "request", "new", str(path)) == 1
+    said = capsys.readouterr()
+    assert "anonymous" in said.err and "read_up_to" in said.err
+    assert "river" not in said.err + said.out and "Velmarra" not in said.err + said.out
+    assert RequestStore(project).ids() == []
+    rid = new_request(project, capsys, {**choice_spec(volume=volume), "anonymous": True},
+                      tmp_path)  # fmt: skip
+    assert RequestStore(project).ids() == [rid]
+
+
+def test_list_lists_an_unreadable_request_and_the_others(project, capsys, tmp_path):
+    """E-M3: one request.json that cannot be read does not hide every other request."""
+    good = new_request(project, capsys, choice_spec(), tmp_path)
+    bad = new_request(project, capsys, choice_spec(), tmp_path, name="other.json")
+    path = RequestStore(project).base / bad / "request.json"
+    path.write_text("{ not json", encoding="utf-8")
+    assert run(project, "request", "list", "--json") == 0
+    rows = {r["id"]: r for r in json.loads(capsys.readouterr().out)}
+    assert rows[bad] == {"id": bad, "state": "unreadable"}
+    assert rows[good]["state"] == "open"
+    assert run(project, "request", "list") == 0
+    out = capsys.readouterr().out
+    assert bad in out and "unreadable" in out and good in out

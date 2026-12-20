@@ -13,8 +13,9 @@ would decide: busy only after the readings in a row the rule asks for.
 **The rule shown** is the one a run of this work applies (``gpu_activity.effective_rule``:
 the machine's, with the project's old ``[gpu] games`` list as names always busy), and the
 guard is on for this work as ``gpu_activity.guard_active`` says. Process names and
-percentages come from the machine, not from the book: they are shown, as text. The name of the program behind a pause is in the event's ``details``, so
-it shows only for a volume read (``views._event_view``).
+percentages come from the machine, not from the book: they are shown, as text. The name of
+the program behind a pause is in the event's ``details``, so it shows only for a volume read
+(``views._event_view``).
 
 **The lock.** Whether the GPU lock is held is tried as ``produce_state.VolumeLock`` does
 for a volume: the byte is locked and unlocked at once (a job that wants it at that very

@@ -314,6 +314,14 @@ def test_cast_voices_settles_new_voices_past_the_boundary_without_names():
     assert "`fullcast cast approve voice-03 --audition <vol>`" in text
     # a command line naming the character would show the name: run it from a private file
     assert re.search(r"command[^.]*file under `build/private/`", text)
+    # lot 1 ledger D 17: the map cannot be made again; lost, the session stops and reconciles;
+    # the shell of the private file is named; step 3 never chooses past the boundary
+    flat_text = flat(text)
+    assert "the tool cannot compute it again" in flat_text
+    assert re.search(r"if the file is gone, stop", flat_text)
+    assert re.search(r"a `\.sh` file with Bash, a `\.ps1` file with PowerShell", flat_text)
+    step = flat(body("cast-voices"))
+    assert re.search(r"Past the boundary, never choose", step)
 
 
 # --- listening-feedback re-review -------------------------------------------------------------
@@ -469,3 +477,14 @@ def test_the_produce_page_says_what_each_count_counts():
     assert re.search(r"one entry per take, so a line cut into two takes[^.]*counts 2", produce)
     assert re.search(r"partial run[^.]*writes no audit file: its report gives the counts of "
                      r"its own audit", produce)  # fmt: skip
+
+
+def test_the_skills_that_make_requests_say_when_one_must_be_anonymous():
+    """UI lot E/I-1: a request past the boundary (or of no volume while it is set) shows on
+    the page only when anonymous; request new refuses it otherwise."""
+    for name in ("listening-feedback", "produce-volume"):
+        text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+        assert re.search(r"Past `read_up_to`, or with no volume while it is set, a request\s+"
+                         r"must be `anonymous`", text), name  # fmt: skip
+    setup = (ROOT / "docs" / "setup.md").read_text(encoding="utf-8")
+    assert "refuses it unless it is" in setup and "`anonymous`" in setup

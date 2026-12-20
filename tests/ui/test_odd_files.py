@@ -154,8 +154,6 @@ def _request_builder():
 
 def plant_request(project, target, field, odd, volume):
     """A request made as the AI makes it, then one of its files given an odd value."""
-    from fullcast.review.requests import RequestStore
-
     build = _request_builder()
     if target in ("choice", "option"):
         spec = build.choice_spec(volume=volume)
@@ -163,7 +161,8 @@ def plant_request(project, target, field, odd, volume):
         spec = build.voice_spec(volume=volume)
     else:
         spec = build.listen_spec(project.root, blind=True, volume=volume)
-    rid = RequestStore(project).create(spec)
+    # past the boundary, made before it was set (request new refuses it since: E/I-1)
+    rid = build.made_before_the_boundary(project, spec)
     folder = project.root / "review" / "requests" / rid
     data = json.loads((folder / "request.json").read_text("utf-8"))
     item = data["items"][0] if data["items"] else {}

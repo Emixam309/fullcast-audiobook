@@ -412,8 +412,19 @@ def test_the_remark_log_checks_a_voice_remark(project):
 
 def voice_request(project, name="Ilse", volume="vol01", items=()):
     spec = {"kind": "voice", "title": f"Approve the voice {name}", "volume": volume,
-            "voice": name, "items": list(items)}  # fmt: skip
-    return RequestStore(project).create(spec)
+            "voice": name, "items": []}  # fmt: skip
+    store = RequestStore(project)
+    if not items:
+        return store.create(spec)
+    # request new refuses sounds in a voice request since lot 4's fix wave (E-M2); one made
+    # earlier may hold some: made here as a listen request, then turned into a voice request
+    listen = {k: v for k, v in spec.items() if k != "voice"}
+    rid = store.create({**listen, "kind": "listen", "items": list(items)})
+    path = store.base / rid / "request.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update(kind="voice", voice=name)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return rid
 
 
 def answer_of(project, rid):

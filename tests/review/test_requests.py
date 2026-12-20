@@ -11,6 +11,7 @@ import pytest
 from request_builder import (
     choice_spec,
     listen_spec,
+    made_before_the_boundary,
     voice_spec,
     write_flac,
     write_m4a,
@@ -75,6 +76,7 @@ def test_create_names_every_error_at_once(store, project):
     spec["items"][0]["select"] = "maybe"
     spec["items"][0]["variants"][1]["audio"] = "build/takes/missing.wav"
     spec["items"][1]["id"] = "line-1"
+    spec["anonymous"] = True  # with no valid volume, else hidden for good: a 7th problem
     with pytest.raises(ReviewError) as caught:
         store.create(spec)
     problems = caught.value.problems
@@ -467,7 +469,7 @@ def test_unknown_or_malformed_ids_are_refused(store):
 
 
 def test_a_request_past_the_boundary_is_hidden_unless_anonymous(store, project):
-    hidden = store.create(choice_spec(volume="vol03"))
+    hidden = made_before_the_boundary(project, choice_spec(volume="vol03"))
     shown = store.create({**choice_spec(volume="vol03"), "anonymous": True})
     open_volume = store.create(choice_spec(volume="vol02"))
     assert store.page_view(hidden) is None
@@ -480,14 +482,14 @@ def test_a_request_past_the_boundary_is_hidden_unless_anonymous(store, project):
 
 
 def test_a_request_without_a_volume_is_hidden_when_a_boundary_is_set(store, project):
-    rid = store.create(choice_spec(volume=None))
+    rid = made_before_the_boundary(project, choice_spec(volume=None))
     assert store.page_view(rid) is None
     assert store.count_hidden(state="open") == 1
     assert store.count_hidden(state="answered") == 0
 
 
 def test_media_of_a_hidden_request_is_never_served(store, project):
-    rid = store.create(listen_spec(project.root, volume="vol03"))
+    rid = made_before_the_boundary(project, listen_spec(project.root, volume="vol03"))
     request = store.load(rid)
     with pytest.raises(ReviewError):
         store.media_path(rid, request.items[0].variants[0].media)
@@ -705,3 +707,24 @@ def test_a_blind_item_with_mixed_formats_is_refused(store, project):
     assert "format" in "\n".join(caught.value.problems)
     spec["blind"] = False
     store.create(spec)  # mixed formats are fine when the labels are shown anyway
+
+
+# -- fix wave of lot 4 (area E) ------------------------------------------------------------
+
+
+def test_a_voice_request_needs_its_volume_and_takes_no_sounds(project):
+    """E-M2: a voice request is answered in the Voices tab of its volume, where no sound of
+    it is played: without a volume, or with items, it could never be answered or heard."""
+    from fullcast.review.requests import check_spec
+
+    no_volume = {k: v for k, v in voice_spec().items() if k != "volume"}
+    _, _, problems = check_spec(project, {**no_volume, "anonymous": True})
+    assert any(p.startswith("volume") for p in problems), problems
+    with_sound = {**voice_spec(), "items": [{"id": "a", "question": "?", "variants": []}]}
+    _, _, problems = check_spec(project, with_sound)
+    assert any(p.startswith("items") for p in problems), problems
+    _, _, problems = check_spec(project, voice_spec())
+    assert problems == []
+    # past the boundary the Voices tab refuses every decision, anonymous or not
+    _, _, problems = check_spec(project, {**voice_spec(volume="vol03"), "anonymous": True})
+    assert any(p.startswith("volume") and "Voices" in p for p in problems), problems

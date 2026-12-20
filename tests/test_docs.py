@@ -284,3 +284,17 @@ def test_every_code_of_cast_add_is_in_the_casting_page():
     assert {"short", "two_voices", "end_not_silent", "too_short", "end_unmarked"} <= codes
     text = (DOCS / "casting.md").read_text(encoding="utf-8")
     assert not {c for c in codes if f"`{c}`" not in text}
+
+
+def test_the_documentation_table_names_every_page_and_what_it_holds():
+    """UI lot E-M7: the README's table lists each page of docs/, the local page included,
+    and says that setup and formats hold the review requests too."""
+    section = readme_section("Documentation")
+    for page in sorted((ROOT / "docs").glob("*.md")):
+        assert f"(docs/{page.name})" in section, page.name
+    rows = {m.group(1): m.group(2) for m in re.finditer(r"\| \[[^\]]+\]\(docs/([^)]+)\) \| (.+) \|",
+                                                        section)}  # fmt: skip
+    assert "request" in rows["setup.md"] and "local page" in rows["setup.md"]
+    for held in ("requests", "remarks", "machine", "jobs"):
+        assert held in rows["formats.md"], held
+    assert "guard" in rows["produce.md"]

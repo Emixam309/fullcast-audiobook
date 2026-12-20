@@ -119,3 +119,14 @@ def voice_spec(volume: str = "vol01") -> dict[str, Any]:
 def write_spec(path: Path, spec: dict[str, Any]) -> Path:
     path.write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
     return path
+
+
+def made_before_the_boundary(project: Any, spec: dict[str, Any]) -> str:
+    """A request made while ``read_up_to`` still let it show (before the owner set or lowered
+    it): ``request new`` refuses to make one that the page would hide for good, but a boundary
+    moved since leaves such requests behind."""
+    import dataclasses
+
+    from fullcast.review.requests import RequestStore
+
+    return RequestStore(dataclasses.replace(project, read_up_to=None)).create(spec)

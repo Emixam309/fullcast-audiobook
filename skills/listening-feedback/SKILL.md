@@ -99,6 +99,9 @@ Run `fullcast remarks done <id>` only after handling that remark. Keep unresolve
 With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
 Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
 the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Past `read_up_to`, or with no volume while it is set, a request must be `anonymous` to show
+on the page (`request new` refuses it otherwise): check that nothing in it tells the story,
+or ask without the page.
 Route pending `fullcast remarks list` entries through `listening-feedback`.
 Without the page, keep the same stops and ask in chat.
 

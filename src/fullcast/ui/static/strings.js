@@ -23,6 +23,8 @@ const STRINGS = {
     "connection.disconnected": "Disconnected: the server does not answer. Next try in {seconds} s.",
     "connection.unauthorized": "This page has no valid session key. Open the address printed by fullcast ui.",
     "connection.retry": "Try again now",
+    "separator.list": ", ",
+    "separator.dash": " \u2014 ",
     "connection.failed": "The server answered with an error ({code}): the page could not read the work. Next try in {seconds} s.",
     "tab.failed": "This tab could not be brought up to date: {reason} What it shows is from before; it is tried again at each turn.",
     "error.page_fault": "The page itself failed while reading this tab's data.",
@@ -601,6 +603,8 @@ const STRINGS = {
     "connection.disconnected": "Déconnecté\u00a0: le serveur ne répond pas. Nouvel essai dans {seconds}\u00a0s.",
     "connection.unauthorized": "Cette page n\u2019a pas de clé de session valide. Ouvrez l\u2019adresse affichée par fullcast ui.",
     "connection.retry": "Réessayer maintenant",
+    "separator.list": ", ",
+    "separator.dash": " \u2014 ",
     "connection.failed": "Le serveur a répondu par une erreur ({code}) : la page n’a pas pu lire l’œuvre. Nouvel essai dans {seconds} s.",
     "tab.failed": "Cet onglet n’a pas pu être mis à jour : {reason} Ce qu’il montre date d’avant ; nouvel essai à chaque tour.",
     "error.page_fault": "La page elle-même a échoué en lisant les données de cet onglet.",
@@ -1220,6 +1224,9 @@ export const format = {
   duration,
   time,
   plural: (count) => plurals.select(count),
+  // items of a list, and parts said one after the other, with the language's separators
+  list: (items) => items.join(t("separator.list")),
+  dashed: (parts) => parts.join(t("separator.dash")),
 };
 
 // A counted phrase: `key.one`, `key.other` (and the other forms of the language's rules,
