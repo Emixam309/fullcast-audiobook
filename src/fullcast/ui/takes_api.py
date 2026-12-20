@@ -541,11 +541,8 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
 
 
 def _known(project: Project, volume: str) -> str:
-    """``volume`` when it is a volume of the work (annotated, or with chapters assembled)."""
-    if not views.is_volume_name(volume):
-        raise ApiError(404, "unknown_volume")
-    built = chapter_path(project.root, volume, "00").parent
-    if volume not in project.volumes() and not built.is_dir():
+    """``volume`` when it is a volume of the work (``views.known_volumes``: the overview's)."""
+    if not (views.is_volume_name(volume) and volume in views.known_volumes(project)):
         raise ApiError(404, "unknown_volume")
     return volume
 

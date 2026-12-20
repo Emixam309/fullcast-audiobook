@@ -3,9 +3,9 @@
 // events, fetched first in each turn), and register themselves.
 
 import { api, ApiError, initToken, watchToken } from "./api.js";
-import { createPoller } from "./poller.js";
+import { createPoller, fetchSources } from "./poller.js";
 import { t, tn, translatePage } from "./strings.js";
-import { listSources, listTabs, setShownTab, setTabOpener } from "./tabs.js";
+import { listSources, listTabs, setShownTab, setTabOpener, sourceTab } from "./tabs.js";
 import "./sources.js";
 import "./follow.js";
 import "./requests.js";
@@ -19,11 +19,14 @@ const TAB_STORAGE_KEY = "fullcast.tab";
 
 const state = { overview: null, events: [], eventsNext: null, connection: "connecting" };
 let active = null;
+// what a tab's source failed with in the last turn, by source key (fetchSources)
+const failures = {};
 
 // -- tabs ---------------------------------------------------------------------------------
 
 const tabButtons = new Map();
 const panels = new Map();
+const failureBoxes = new Map(); // above each panel: why its data could not be brought up to date
 
 function buildTabs() {
   const list = document.getElementById("tablist");
@@ -60,8 +63,13 @@ function buildTabs() {
     panel.setAttribute("aria-labelledby", button.id);
     panel.tabIndex = 0;
     panel.hidden = true;
-    main.append(panel);
+    const failure = document.createElement("p");
+    failure.className = "tab-failure";
+    failure.setAttribute("role", "alert");
+    failure.hidden = true;
+    main.append(failure, panel);
     panels.set(tab.name, panel);
+    failureBoxes.set(tab.name, failure);
   }
 }
 
@@ -97,7 +105,26 @@ function onTabKey(event) {
   select(names[moves[event.key]], true);
 }
 
+function errorText(error) {
+  if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
+  const code = error instanceof ApiError ? error.code : "page_fault";
+  const key = `error.${code}`;
+  const text = t(key);
+  return text === key ? t("error.generic", { code }) : text;
+}
+
+// A tab's own source failed: said above its panel, its last data still shown below.
+function renderFailures() {
+  for (const [name, box] of failureBoxes) {
+    const failed = Object.entries(failures).find(([key]) => sourceTab(key) === name);
+    const text = name === active && failed ? t("tab.failed", { reason: errorText(failed[1]) }) : "";
+    if (box.textContent !== text) box.textContent = text;
+    box.hidden = text === "";
+  }
+}
+
 function renderActive() {
+  renderFailures();
   const tab = listTabs().find((item) => item.name === active);
   if (tab) tab.render(panels.get(tab.name), state);
 }
@@ -115,13 +142,13 @@ function renderBadges() {
 
 // -- the header and the connection --------------------------------------------------------
 
-function showConnection(kind, seconds) {
+function showConnection(kind, seconds, code = "") {
   state.connection = kind;
   const box = document.getElementById("connection");
   box.dataset.state = kind;
   const text = document.getElementById("connection-text");
-  text.textContent = t(`connection.${kind}`, { seconds });
-  document.getElementById("retry").hidden = kind !== "disconnected";
+  text.textContent = t(`connection.${kind}`, { seconds, code });
+  document.getElementById("retry").hidden = kind !== "disconnected" && kind !== "failed";
 }
 
 function showWork() {
@@ -133,10 +160,11 @@ function showWork() {
 
 // -- the polling loop ---------------------------------------------------------------------
 
+// The shared sources (overview, events) and the server itself must answer; a tab's own
+// source that fails is that tab's failure (fetchSources in poller.js).
 async function turn() {
-  for (const [key, fetch] of listSources()) {
-    state[key] = await fetch(api, state[key], state);
-  }
+  const shared = new Set(listSources().map(([key]) => key).filter((key) => !sourceTab(key)));
+  await fetchSources(listSources(), api, state, shared, failures);
   showConnection("connected");
   showWork();
   renderBadges();
@@ -148,7 +176,13 @@ function failed(error, delay) {
     showConnection("unauthorized");
     return "stop";
   }
-  showConnection("disconnected", Math.round(delay / 1000));
+  const seconds = Math.round(delay / 1000);
+  if (error instanceof ApiError && error.status > 0) {
+    // the server answered, with an error: it is there, the page could not read its data
+    showConnection("failed", seconds, error.code);
+  } else {
+    showConnection("disconnected", seconds);
+  }
   return "again";
 }
 

@@ -10,7 +10,8 @@ import { leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.j
 
 // The server reads the probe and the lock only while this tab is shown (live=1).
 registerSource("gpu", (client, previous) =>
-  shownTab() === "guard" ? client.get("/api/gpu", { live: 1 }) : (previous ?? null));
+  shownTab() === "guard" ? client.get("/api/gpu", { live: 1 }) : (previous ?? null),
+{ tab: "guard" });
 
 function element(tag, className, text) {
   const node = document.createElement(tag);

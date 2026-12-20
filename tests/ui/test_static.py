@@ -458,3 +458,16 @@ def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(stat
     strings = string_table(static)["en"]
     for key in ("follow.fact.tries", "follow.fact.working", "follow.fact.waiting"):
         assert strings[key].endswith("last run"), key
+
+
+def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(static):
+    """A/I-1: one failing tab source is said in its tab (fetchSources, run under node in
+    test_poller.py), not as a lost server; an error answer of the server is not "no answer"."""
+    tabs = {"follow.js": "followup", "guard.js": "guard", "requests.js": "requests",
+            "takes.js": "takes", "voices.js": "voices"}  # fmt: skip
+    for name, tab in tabs.items():
+        assert f'{{ tab: "{tab}" }})' in static[name], name
+    assert "{ tab:" not in static["sources.js"]  # the overview and the events are shared
+    app = static["app.js"]
+    assert "fetchSources(listSources(), api, state, shared, failures)" in app
+    assert 'showConnection("failed"' in app and "tab-failure" in app

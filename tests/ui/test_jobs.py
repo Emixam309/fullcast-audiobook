@@ -51,10 +51,23 @@ def wait_for(predicate, seconds=20.0):
 
 
 def test_the_launcher_is_this_interpreter_running_fullcast():
-    assert jobs.launcher() == [sys.executable, "-u", "-m", "fullcast"]
+    assert jobs.launcher() == [sys.executable, "-u", "-P", "-m", "fullcast"]
     found = subprocess.run(
         [*jobs.launcher(), "--version"], capture_output=True, text=True, timeout=60
     )
+    assert found.returncode == 0, found.stderr
+    assert found.stdout.startswith("fullcast ")
+
+
+def test_a_module_left_in_the_work_folder_is_never_run_by_a_job(tmp_path):
+    """A/M-2: the child runs in the work folder; a ``json.py`` or a ``fullcast`` package
+    left there must not be imported in place of the real ones (``-P``)."""
+    (tmp_path / "json.py").write_text("raise SystemExit('planted json ran')\n", encoding="utf-8")
+    planted = tmp_path / "fullcast"
+    planted.mkdir()
+    (planted / "__init__.py").write_text("raise SystemExit('planted fullcast')\n", "utf-8")
+    found = subprocess.run([*jobs.launcher(), "--version"], cwd=tmp_path, capture_output=True,
+                           text=True, timeout=60)  # fmt: skip
     assert found.returncode == 0, found.stderr
     assert found.stdout.startswith("fullcast ")
 

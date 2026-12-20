@@ -32,7 +32,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,7 +42,7 @@ from fullcast.engine import cache, wav
 from fullcast.engine.take import Plan
 from fullcast.quality.transcript import read_take_record
 from fullcast.quality.verdict import Verdict
-from fullcast.spoilers import FullcastError, atomic_write_text
+from fullcast.spoilers import FullcastError, atomic_write_text, replace_file
 
 CHAPTERS_DIR = Path("build") / "chapters"
 GAINS_FILE = Path("build") / "cache" / "take_gains.json"
@@ -441,8 +440,8 @@ def assemble_chapter(
         part = target.with_name(target.name + ".part")
         part.write_text(json.dumps(timeline.to_dict(), indent=1) + "\n", encoding="utf-8")
         # the audio first: until the timeline follows, read_chapter refuses the pair
-        os.replace(writer.part, out)
-        os.replace(part, target)
+        replace_file(writer.part, out)  # the page may be reading the chapter: tried again
+        replace_file(part, target)
     except BaseException as error:
         writer.part.unlink(missing_ok=True)
         timeline_path(out).with_name(timeline_path(out).name + ".part").unlink(missing_ok=True)

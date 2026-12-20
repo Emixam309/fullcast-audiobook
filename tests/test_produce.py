@@ -1133,17 +1133,19 @@ def test_wave_dead_command(work, engine, step):
 
 
 def test_wave_locked_chapter(work, engine, monkeypatch):
+    import os
+
     from fullcast.assembly import chapter
 
     run(work, engine, until="generate")
-    replace = chapter.os.replace
+    replace = os.replace
 
     def busy(src, dest):
         if str(dest).endswith("01.wav"):
             raise PermissionError("busy")
         return replace(src, dest)
 
-    monkeypatch.setattr(chapter.os, "replace", busy)
+    monkeypatch.setattr(os, "replace", busy)
     with pytest.raises(chapter.AssemblyError, match="cannot write"):
         chapter.assemble_chapter(plan_volume(work, "vol01")[0], work.root, project=work)
 

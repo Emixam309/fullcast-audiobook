@@ -448,9 +448,12 @@ def answer_requests(project: Project, volume: str, name: str, decision: str,
 # -- the routes -----------------------------------------------------------------------------
 
 
-def _volume(request: Request) -> str:
+def _volume(request: Request, *, annotated: bool = True) -> str:
+    """The volume of the address. Read: any volume of the work (``views.known_volumes``, the
+    overview's list); ``annotated``: only one with a text or annotations folder (an action)."""
     volume = request.params["volume"]
-    if not (views.is_volume_name(volume) and volume in request.project.volumes()):
+    known = request.project.volumes() if annotated else views.known_volumes(request.project)
+    if not (views.is_volume_name(volume) and volume in known):
         raise ApiError(404, "unknown_volume")
     return volume
 
@@ -532,8 +535,16 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
 
 @route("GET", "/api/volumes/<volume>/voices")
 def get_voices(request: Request) -> dict[str, Any]:
-    volume = _volume(request)
+    volume = _volume(request, annotated=False)
     project = request.project
+    if volume not in project.volumes():  # listed by the overview, its text moved away
+
+        def nothing() -> dict[str, Any]:
+            return {"cast": Label("ok"), "annotated": False, "voices": [], "unvoiced": [],
+                    "findings": [], "audition": None, "production": False}  # fmt: skip
+
+        return views.volume_view(project, volume, nothing, lambda: {"count": 0},
+                                 fields=FIELDS)  # fmt: skip
     info = analysis_of(project, volume)
     job = _audition_job(project, volume)
     production = _production_running(project, volume)

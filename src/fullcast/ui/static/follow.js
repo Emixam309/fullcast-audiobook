@@ -39,7 +39,7 @@ registerSource("volumes", async (client, previous, state) => {
     }
   }
   return found;
-});
+}, { tab: "followup" });
 
 // -- small builders -----------------------------------------------------------------------
 
