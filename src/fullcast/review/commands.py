@@ -78,7 +78,10 @@ def _run_list(args: argparse.Namespace) -> int:
     wanted = "open" if args.open else "answered" if args.answered else None
     rows = []
     for request_id in store.ids():
-        row = _summary(store, store.load(request_id))
+        try:
+            row = _summary(store, store.load(request_id))
+        except ReviewError:  # one file that cannot be read does not hide the others
+            row = {"id": request_id, "state": "unreadable"}
         if wanted is None or row["state"] == wanted:
             rows.append(row)
     if args.json:
@@ -87,6 +90,9 @@ def _run_list(args: argparse.Namespace) -> int:
     if not rows:
         print("no request")
     for row in rows:
+        if row["state"] == "unreadable":
+            print(f"{row['id']}  unreadable  (its request.json cannot be read)")
+            continue
         title = "(past read_up_to: text hidden)" if row.get("hidden") else row["title"]
         print(f"{row['id']}  {row['state']:<8}  {row['kind']:<10}  {row['volume'] or '-'}  {title}")
     hidden = sum(1 for r in rows if r.get("hidden"))

@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review"))
 from request_builder import (  # noqa: E402
     choice_spec,
     listen_spec,
+    made_before_the_boundary,
     voice_spec,
     write_flac,
     write_spec,
@@ -50,7 +51,9 @@ def post_json(server, path, data, **kwargs):
 
 
 def make(project, spec):
-    return RequestStore(project).create(spec)
+    # a request past the boundary here was made before the boundary was set: request new
+    # refuses to make one the page would hide for good (E/I-1)
+    return made_before_the_boundary(project, spec)
 
 
 def blind_request(project, volume="vol01", **changes):
@@ -403,14 +406,18 @@ def test_a_choice_request_is_answered_with_another_text(server, project):
     assert answer.json()["answer"]["items"]["term-1"]["other"] == "Velm River"
 
 
-def test_a_voice_request_names_its_voice_and_takes_a_decision(server, project):
+def test_a_voice_request_is_answered_in_the_voices_tab_only(server, project):
+    """E-M1: a decision sent here would approve nothing in cast.json; only the Voices tab's
+    approval or refusal answers a voice request."""
     rid = make(project, voice_spec())
     view = one(server, rid)
     assert (view["kind"], view["voice"], view["volume"]) == ("voice", "Ferryman", "vol01")
-    assert view["answerable"] is True
+    assert view["answerable"] is True  # counted as waiting: the owner answers it in Voices
     answer = post_json(server, f"/api/requests/{rid}/submit", {"items": {}, "decision": "approved"})
-    assert answer.status == 200, answer.body
-    assert answer.json()["answer"]["decision"] == "approved"
+    assert answer.status == 409 and answer.json()["error"] == "not_answerable"
+    draft = put_json(server, f"/api/requests/{rid}/draft", {"items": {}})
+    assert draft.status == 409 and draft.json()["error"] == "not_answerable"
+    assert not (RequestStore(project).base / rid / "answer.json").exists()
 
 
 def test_a_transition_and_an_unknown_kind_are_not_displayable(server, project):

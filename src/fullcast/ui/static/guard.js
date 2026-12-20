@@ -205,9 +205,9 @@ function updateRule(rule) {
       percent: format.number(rule.busy_memory_percent) }),
     t("guard.rule.clear", { time: format.duration(rule.clear_seconds) }),
   ];
-  if (rule.ignore.length) lines.push(t("guard.rule.ignore", { names: rule.ignore.join(", ") }));
+  if (rule.ignore.length) lines.push(t("guard.rule.ignore", { names: format.list(rule.ignore) }));
   if (rule.always_busy.length) {
-    lines.push(t("guard.rule.always_busy", { names: rule.always_busy.join(", ") }));
+    lines.push(t("guard.rule.always_busy", { names: format.list(rule.always_busy) }));
   }
   const key = lines.join("\n");
   if (page.ruleKey === key) return;
@@ -260,7 +260,8 @@ function render(panel, state) {
   setText(page.switchState, switchText(data));
   page.unreadable.hidden = data.settings_unreadable !== true;
   const legacy = data.legacy_games ?? [];
-  setText(page.legacy, legacy.length ? t("guard.rule.legacy_games", { names: legacy.join(", ") }) : "");
+  setText(page.legacy, legacy.length
+    ? t("guard.rule.legacy_games", { names: format.list(legacy) }) : "");
   if (!page.busy) {
     page.radios.on.checked = data.switch === true;
     page.radios.off.checked = data.switch === false;

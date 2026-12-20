@@ -559,24 +559,24 @@ and nothing is made of a refused request.
 | Field | Required | What it holds |
 |---|---|---|
 | `kind` | yes | `listen` (sounds to hear), `choice` (facts and options), `voice` (a voice to approve or refuse in the Voices tab), `transition` (music: stored, not displayable in this version) |
-| `title` | yes | one line, at most 500 characters |
-| `volume` | no | `vol03`... the volume the request is about |
+| `title` | yes | a short text, at most 500 characters (shown as one line) |
+| `volume` | no; yes for `voice` | `vol03`... the volume the request is about (a `voice` request is answered in the Voices tab of its volume) |
 | `anonymous` | no, `false` | `true`: holds nothing of the story (no name, no text of the plot, sounds chosen to reveal nothing), so it may be shown past `read_up_to` |
 | `blind` | no, `false` | `listen` only: the page hears the variants of each item in an order drawn at creation, without their labels |
-| `voice` | `voice` only | the voice of `cast.json` the request is about |
-| `items` | yes | the list of things to answer: at least one for `listen` and `choice`, none or more for `voice`; for `transition`, stored as given |
+| `voice` | `voice` only | the voice of `cast.json` the request is about, at most 200 characters |
+| `items` | yes | the list of things to answer: at least one for `listen` and `choice`, none for `voice` (an empty list: the Voices tab plays the voice's own references, never sounds of a request); for `transition`, stored as given |
 
 An item:
 
 | Field | For | What it holds |
 |---|---|---|
 | `id` | all | letters, digits, `-`, `_`, `.`, 1 to 64; unique in the request |
-| `question` | all | the question shown above the item |
+| `question` | all | the question shown above the item, at most 10,000 characters |
 | `select` | all | `one` (the default), `several`, or `none` (nothing to choose: defects and a remark only; not for `choice`) |
-| `facts` | all, optional | rows shown as a small table: `[{"label": ..., "value": ...}]` |
-| `variants` | `listen`, `voice` | at least one sound: `[{"label": ..., "audio": ...}]`, labels unique in the item |
-| `defects` | `listen`, `voice`, optional | labels the owner may tick on each variant, such as `"noise"` |
-| `options` | `choice` | at least one: `[{"id": ..., "text": ...}]`, ids written like item ids |
+| `facts` | all, optional | rows shown as a small table: `[{"label": ..., "value": ...}]`, each text at most 10,000 characters |
+| `variants` | `listen` | at least one sound: `[{"label": ..., "audio": ...}]`, labels unique in the item, at most 200 characters |
+| `defects` | `listen`, optional | labels the owner may tick on each variant, such as `"noise"`, each at most 200 characters |
+| `options` | `choice` | at least one: `[{"id": ..., "text": ...}]`, ids written like item ids, texts at most 10,000 characters |
 | `other` | `choice`, optional | `true` (the default): the owner may answer with a text of their own instead |
 
 Every item always takes a remark. **Sounds**: WAV, FLAC, MP3 or M4A, told by the extension
@@ -649,9 +649,12 @@ A `transition` request is checked for its `title` (and `volume`, `anonymous` whe
 answered.
 
 **Spoilers.** A request on a volume past `read_up_to`, or on no volume while `read_up_to` is
-set, is hidden from the page (which counts it only) unless it is `anonymous`. In the terminal
-too, `fullcast request list` and `fullcast request show` give its id, kind, state and volume
-only; `show` writes the rest to `build/private/` and prints the path. The same holds for the
+set, is hidden from the page (which counts it only) unless it is `anonymous`; since the page
+could then never open nor answer it, `fullcast request new` refuses to make one that is not
+`anonymous` (in fixed words, nothing of the request). One made before the boundary was set or
+lowered stays: in the terminal, `fullcast request list` gives its id, kind, state, volume,
+`anonymous`, creation time and `hidden: true` (no title), and `fullcast request show` its
+id, kind, state and volume only; `show` writes the rest to `build/private/` and prints the path. The same holds for the
 problems of a refused request file on such a volume.
 
 ### 13.2 The answer (`answer.json`)
@@ -697,7 +700,8 @@ gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"
 
 - `fullcast request new <file.json>`: check and make the request; prints its id.
 - `fullcast request list [--open | --answered] [--json]`: every request, oldest first, with
-  its state (`open`, `answered`, `closed`).
+  its state (`open`, `answered`, `closed`); one whose `request.json` cannot be read is listed
+  with its id and the state `unreadable` (without a filter), and the others still are.
 - `fullcast request show <id> [--json]`: the request and, once submitted, the answer with its
   key. The labels and sources of a blind request appear only once it is answered.
 - `fullcast request wait <id> [--timeout S]`: return when the request is answered (exit code

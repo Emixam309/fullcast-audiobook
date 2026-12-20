@@ -80,7 +80,8 @@ come first, oldest first, each with what the AI asks in its own words:
   once you submit.
 - **Choice:** the facts the AI gives as a small table, the options side by side, "other" with
   your own text, a remark.
-- **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it.
+- **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it (that
+  answers the request; the Requests tab takes no decision for it).
 - A kind this version cannot show (music transitions) says so.
 
 Any item can be skipped. Your answers are saved as a draft as you give them (a choice at once,
@@ -94,7 +95,9 @@ pauses the last sound, the left and right arrows move 5 seconds back or forward,
 variant 1 to 9 of the item you are in.
 
 A request about a volume past `read_up_to` is only counted, unless the AI marked it
-`anonymous`; so is a request of no volume while `read_up_to` is set.
+`anonymous`; so is a request of no volume while `read_up_to` is set. `fullcast request new`
+refuses to make such a request unless it is `anonymous`; one made before the boundary was
+set or lowered stays counted here, and its owner answers it in chat.
 
 The AI can wait for submission with `fullcast request wait <id>` or return when you tell
 it you have answered. It reads `fullcast request show <id> --json` and applies your choices.

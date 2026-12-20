@@ -471,3 +471,13 @@ def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(stati
     app = static["app.js"]
     assert "fetchSources(listSources(), api, state, shared, failures)" in app
     assert 'showConnection("failed"' in app and "tab-failure" in app
+
+
+def test_the_requests_and_guard_tabs_take_their_separators_from_the_table(static):
+    """E-M8: a separator is a visible string: from the table, in both languages."""
+    for name in ("requests.js", "guard.js"):
+        code = code_of(static[name])
+        assert 'join(", ")' not in code and "\\u2014" not in code and "\u2014" not in code, name
+    table = string_table(static)
+    for language in ("en", "fr"):
+        assert table[language]["separator.list"] and table[language]["separator.dash"]

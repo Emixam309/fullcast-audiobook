@@ -511,8 +511,8 @@ function answeredView(request) {
         const said = [variant.label === undefined ? name : t("requests.answer.key", { name, label: variant.label })];
         if (entry?.chosen?.includes(variant.media)) said.push(t("requests.answer.chosen"));
         const defects = entry?.defects?.[variant.media] ?? [];
-        if (defects.length) said.push(t("requests.answer.defects", { defects: defects.join(", ") }));
-        row.append(element("span", "variant-said", said.join(" \u2014 ")), player.element);
+        if (defects.length) said.push(t("requests.answer.defects", { defects: format.list(defects) }));
+        row.append(element("span", "variant-said", format.dashed(said)), player.element);
         list.append(row);
       });
       markGroup(list, players);
@@ -522,7 +522,7 @@ function answeredView(request) {
       for (const option of item.options ?? []) {
         const chosen = entry?.chosen?.includes(option.id);
         const line = element("li", chosen ? "chosen" : null, option.text);
-        if (chosen) line.append(` \u2014 ${t("requests.answer.chosen")}`);
+        if (chosen) line.append(format.dashed(["", t("requests.answer.chosen")]));
         list.append(line);
       }
       section.append(list);

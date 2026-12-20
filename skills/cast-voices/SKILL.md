@@ -40,7 +40,8 @@ Docker, the GPU and the engine image.
    whose origin they did not give. A good reference: in the book's language, one speaker, no
    music or echo, about 8 s of whole sentences, played in the emotion wanted. For a minor
    character with few lines, a voice of its own or a borrowed one (`same_as` in `cast.json`):
-   choose yourself only if the owner left it to you, and tell them which.
+   choose yourself only if the owner left it to you, and tell them which. Past the boundary,
+   never choose: the owner decides from numbers (see "New voices past the boundary" below).
 4. `fullcast cast add <voice> <key> <audio>` for each reference, one per emotion key the lines
    use (`calm`, `anger`, a nuance, `register:shout`); `--from`/`--to` (seconds) to pick a
    passage. Read its output: a refusal says why and what to try; pass its warnings on to the
@@ -143,7 +144,11 @@ already shows counts there (`cast check`, `cast show`) and writes the names unde
 (only `fullcast audition` gives one, and only to a voice that has a reference). So number them
 yourself: in `build/private/<vol>-new-voices.md`, write each voice the volume needs that has no
 reference yet, in order of first appearance, as `new-01`, `new-02`... with its real name and
-its number of lines. Show the owner only the labels and the number of lines of each (and how
+its number of lines. That file is the only link between the labels the owner answered about
+and the voices: the tool cannot compute it again. Keep it as long as answers about those labels
+are pending, and never number the voices again after `build/` was cleaned: if the file is
+gone, stop, tell the owner which labels are lost, and reconcile with them before acting on any
+earlier answer. Show the owner only the labels and the number of lines of each (and how
 many chapters it speaks in). Never tell them its name, its role, its relation to other
 characters, or what the character does. The owner decides, from those numbers, which ones are
 `main`, and gives for each a recording or a standing rule (for example: borrow an existing
@@ -151,14 +156,15 @@ voice of the cast, written as `same_as` in `cast.json`). Never set `main`, a rec
 borrowed voice yourself; write what the owner decided with the file tools (Write or Edit of
 `characters.json` and `cast.json` may show the name; that is accepted). A command line that
 names the character would show it: put such a command in a file under `build/private/` and run
-that file in the corresponding shell (Bash for .sh, PowerShell for .ps1). For `cast add`,
+that file in the shell it is written for: a `.sh` file with Bash, a `.ps1` file with
+PowerShell; on Windows without Bash, write a `.ps1`. For `cast add`,
 use `--volume <vol>` so that its output stays private too
 (`fullcast cast add <voice> <key> <audio> --volume <vol>`).
 
 **Listening and approval.** `fullcast audition <vol>` then names the folders anonymously
 (`voice-03`); note in the private file which `new-` label each became, ask for approvals by
-that audition name. Keep the mapping across reruns. If lost, reconcile the labels before
-acting on earlier answers. Check the approval scope in the private listing. For shared
+that audition name. Keep the mapping across reruns. If lost, stop and reconcile the labels with
+the owner before acting on earlier answers. Check the approval scope in the private listing. For shared
 recordings use `fullcast cast approve voice-03 --audition <vol>`. For recordings changed by
 the volume use `fullcast cast approve voice-03 --audition <vol> --volume <vol>`.
 The audition flag only resolves the name.

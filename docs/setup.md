@@ -92,7 +92,12 @@ decision rules. Never change the machine guard on the owner's behalf.
 1. Check `fullcast request list --json` before making a request. Reuse an existing one
    for the same decision. Write UTF-8 JSON according to [formats](formats.md), section 13,
    with the volume, a title and stable item ids. Never expose story details past
-   `read_up_to`. Only mark material anonymous after checking all text and audio.
+   `read_up_to`. Only mark material anonymous after checking all text and audio. A request
+   about a volume past `read_up_to`, or with no volume while `read_up_to` is set, shows on
+   the page only when it is `anonymous` (otherwise the page could only count it, never open
+   or answer it), so `request new` refuses it unless it is: make it anonymous, with nothing
+   in it that tells the story past the boundary, or ask without the page. A `voice` request
+   names its volume and has no items.
 2. Run `fullcast request new <file.json>` and keep its id. Tell the owner where to look.
    Wait for their word or use `fullcast request wait <id> --timeout 60`. Exit 3 means the
    wait expired. Exit 1 can mean the request closed unanswered. Neither grants consent.

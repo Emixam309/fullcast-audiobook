@@ -299,9 +299,15 @@ def _find(http: HttpRequest) -> tuple[RequestStore, str, Request | None]:
     return store, request_id, request
 
 
+# kinds this tab answers itself: a voice request is answered by the Voices tab's approval or
+# refusal (voices_api.answer_requests), never by a decision sent here, which would approve
+# nothing in cast.json
+ANSWERED_HERE = ("listen", "choice")
+
+
 def _answerable(http: HttpRequest) -> tuple[RequestStore, Request]:
     store, _, request = _find(http)
-    if request is None or request.kind not in SHOWN_KINDS:
+    if request is None or request.kind not in ANSWERED_HERE:
         raise ApiError(409, "not_answerable")
     _refuse_unless_open(store, request)
     return store, request

@@ -408,6 +408,14 @@ def _check_item(
     return out, sources
 
 
+# Said in the clear even for a volume past the boundary: fixed words, nothing of the request.
+HIDDEN_FOR_GOOD = (
+    "the local page would hide this request for good (its volume is past read_up_to, or it "
+    'names no volume while read_up_to is set): make it anonymous ("anonymous": true, with '
+    "nothing in it that tells the story past what the owner has read), or ask without the page"
+)
+
+
 def check_spec(
     project: Project, spec: object
 ) -> tuple[dict[str, Any], list[Path | None], list[str]]:
@@ -428,12 +436,24 @@ def check_spec(
         check.add("volume", f"expected a volume name like 'vol03', got {_short(volume)}")
         volume = None
     anonymous = check.flag(spec, "anonymous", "request", False)
+    if not anonymous and spoilers.is_hidden(project, volume):
+        # the page would only count it: it could never be opened, heard nor answered there
+        check.add("anonymous", HIDDEN_FOR_GOOD)
     blind = check.flag(spec, "blind", "request", False)
     if blind and kind not in ("listen", None):
         check.add("blind", "only for kind listen")
     voice = None
     if kind == "voice":
         voice = check.text(spec, "voice", "request", limit=200)
+        if spec.get("volume") is None:  # (a wrong volume is said above)
+            # answered in the Voices tab of its volume, by approving or refusing the voice
+            check.add("volume", "a voice request names the volume whose voice is approved")
+        elif volume is not None and project.is_restricted(volume):
+            check.add(
+                "volume",
+                "past read_up_to the Voices tab takes no decision: use the "
+                "anonymous audition and approval of the cast-voices skill instead",
+            )
     elif "voice" in spec:
         check.add("voice", "only for kind voice")
     request: dict[str, Any] = {
@@ -455,6 +475,10 @@ def check_spec(
         return request, sources, check.problems
     if kind in ("listen", "choice") and not items:
         check.add("items", "at least one item is needed")
+    if kind == "voice" and items:
+        # the Voices tab plays the voice's own references; sounds of a request are never heard
+        check.add("items", "a voice request takes no items (empty list)")
+        items = []
     kept: list[dict[str, Any]] = []
     seen: set[str] = set()
     for n, item in enumerate(items):
@@ -749,9 +773,11 @@ class RequestStore:
         at once; nothing is left of a refused or failed request."""
         request, sources, problems = check_spec(self.project, spec)
         if problems:
+            said = f"anonymous: {HIDDEN_FOR_GOOD}"
+            hidden = said in problems
             raise ReviewError(
-                "request refused: {count} problem(s)",
-                problems,
+                "request refused: {count} problem(s)" + (f"; among them, {said}" if hidden else ""),
+                [p for p in problems if p != said],  # the others may hold story text
                 volume=request.get("volume"),
                 project=self.project,
                 count=len(problems),
