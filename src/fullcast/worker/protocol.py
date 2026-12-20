@@ -34,7 +34,9 @@ Worker to host
                reads its inputs or an engine starts (the host allows it a longer silence),
                ``starting`` while references are encoded or the speech engine really starts
                (the same, and nothing can be interrupted: a stop or pause removes the
-               worker), ``working`` otherwise. Sent at
+               worker), ``working`` otherwise. (``starting`` came without a new protocol
+               version: the worker runs the host's own package, mounted in the container,
+               so a host and a worker never differ in it.) Sent at
                least once per item; the host takes a long silence as a stalled engine.
 ``result``     ``{"id", "item", "data"}``. One item finished; ``data`` is the ``to_dict`` of
                the op's result class. Sent as soon as the item is done, so a crash loses
@@ -88,7 +90,7 @@ WORKER_TYPES = (
     "released",
     "bye",
 )
-PHASES = ("loading", "working")
+PHASES = ("loading", "starting", "working")
 # Error codes. Anything else received from a worker is read as "failed". ``missing_file``: an
 # input file of one item does not exist (reported by the host for outside files, by the
 # worker for files inside the project).

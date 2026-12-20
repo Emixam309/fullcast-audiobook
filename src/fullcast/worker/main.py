@@ -9,7 +9,8 @@ Rules every engine follows:
   "engine") registered with ``Worker.add_engine``; ``release`` stops them all, so the GPU
   memory really goes back. ``released`` reports whether this rule was broken.
 - Results are sent one by one, as soon as each item is done.
-- Progress is sent at least once per item, with phase ``loading`` while an engine starts.
+- Progress is sent at least once per item, with phase ``loading`` while a request reads its
+  inputs, ``starting`` while references are encoded or the speech engine really starts.
 
 The worker exits on its own when stdin closes, when the host's heartbeat stops, or on
 SIGTERM/SIGINT; it stops its engines first. In the container it runs under ``--init``, so

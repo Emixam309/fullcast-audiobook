@@ -85,15 +85,21 @@ def apply_pronounce(text: str, pronounce: Iterable[tuple[str, str]]) -> str:
 
 _SYLLABLE = "\u2011"  # a non-breaking hyphen: no language rule reads it
 _PRIVATE = range(0xE000, 0xF900)  # private-use characters: stand-ins of the tool's own
+# Letters without case of a script no language module reads (Hebrew): a stand-in the rules
+# take for a word, so that a line holding only the override is not emptied by them.
+_LETTERS = range(0x05D0, 0x05EB)
 
 
-def _free_char(texts: Iterable[str], preferred: str | None = None, taken: str = "") -> str:
+def _free_char(
+    texts: Iterable[str], preferred: str | None = None, taken: str = "", *, letter: bool = False
+) -> str:
     """A character found in none of ``texts`` nor ``taken``: ``preferred`` when it is free,
-    else the first free private-use character. Whatever the book holds, it never collides."""
+    else (``letter``) the first free caseless letter, else the first free private-use
+    character. Whatever the book holds, it never collides."""
     used = set("".join(texts)) | set(taken)
     if preferred is not None and preferred not in used:
         return preferred
-    for code in _PRIVATE:
+    for code in (*_LETTERS, *_PRIVATE) if letter else _PRIVATE:
         if chr(code) not in used:
             return chr(code)
     raise ValueError("no free character")  # 6400 distinct private characters in one line
@@ -126,13 +132,30 @@ def _prepare(text: str, lexicon: Lexicon, language: Language) -> str:
     return language.prepare(_mask(text, respelt, mark)).replace(mark, "-")
 
 
-def prepare_again(said: str, language: Language) -> str:
+def prepare_again(said: str, language: Language, keep: Iterable[str] = ()) -> str:
     """The language rules run again on text already made ready by ``speak`` (a carrier):
-    every hyphen left in it is a respelling's or one the rules kept, never a stutter."""
-    if "-" not in said:
+    every hyphen left in it is a respelling's or one the rules kept, never a stutter. The
+    words of ``keep`` (what an override wrote on the book's words: ``speak``'s
+    ``from_book``) are hidden from them as in ``speak``, so that the carrier says them as
+    its line does; should the rules drop a stand-in, they are not hidden."""
+    keep = [k for k in dict.fromkeys(keep) if k and _pattern(k).search(said)]
+    if "-" not in said and not keep:
         return language.prepare(said)
-    mark = _free_char((said,), _SYLLABLE)
-    return language.prepare(said.replace("-", mark)).replace(mark, "-")
+    mark = _free_char((said, *keep), _SYLLABLE)
+    hidden: dict[str, str] = {}
+    text = said.replace("-", mark)
+    for word in keep:
+        stand_in = _free_char((said, *keep), None, mark + "".join(hidden.values()), letter=True)
+        found = _pattern(word.replace("-", mark))
+        text, count = found.subn(stand_in, text)
+        if count:
+            hidden[word] = stand_in
+    out = language.prepare(text)
+    if any(out.count(c) != text.count(c) for c in hidden.values()):
+        return prepare_again(said, language)  # dropped or doubled: not hidden
+    for word, stand_in in hidden.items():
+        out = out.replace(stand_in, word.replace("-", mark))
+    return out.replace(mark, "-")
 
 
 def _as_said(said: str, pronounce: Iterable[tuple[str, str]]) -> tuple[str, list]:
@@ -151,11 +174,15 @@ def _as_said(said: str, pronounce: Iterable[tuple[str, str]]) -> tuple[str, list
 
 
 def unmatched(segment: Segment, lexicon: Lexicon, language: Language) -> list[str]:
-    """The ``written`` forms of the segment's ``pronounce=`` found neither in its words nor
-    in its text as said: they change nothing (``fullcast check`` warns)."""
+    """The ``written`` forms of the segment's ``pronounce=`` that change nothing: found
+    neither in its words nor in its text as said, or that the line could not take (``speak``
+    gave up on them and said the line as before). ``fullcast check`` warns about each."""
     raw = spoken_words(segment, language)
     _, missed = _as_said(_prepare(raw, lexicon, language), segment.pronounce)
-    return [written for written, _ in missed if not _pattern(written).search(raw)]
+    gave_up: list[str] = []
+    speak(raw, lexicon, language, segment.pronounce, gave_up=gave_up)
+    found = [written for written, _ in missed if not _pattern(written).search(raw)]
+    return found + [written for written in gave_up if written not in found]
 
 
 def speak(
@@ -165,9 +192,14 @@ def speak(
     pronounce: Iterable[tuple[str, str]] = (),
     *,
     following: str = "",
+    gave_up: list[str] | None = None,
+    from_book: list[str] | None = None,
 ) -> str:
     """Text sent to the engine for ``text`` (see the module docstring for the order);
-    an empty string when nothing sayable is left."""
+    an empty string when nothing sayable is left. ``gave_up`` receives the written forms of
+    the overrides the line could not take (said as before them): ``unmatched`` reports
+    them, so that no override is ever dropped in silence. ``from_book`` receives the spoken
+    forms of the overrides taken on the book's words (a carrier keeps them: ``prepare_again``)."""
     overrides = [(w, s) for w, s in pronounce if w]
     said = _prepare(said_at_cut(text, following, language), lexicon, language)
     if said:
@@ -177,7 +209,14 @@ def speak(
     if missed:
         # only the overrides the text as said never reached take the book's words
         reached = [o for o in overrides if o not in missed]
-        said = _from_the_book(text, following, lexicon, language, missed, reached, said)
+        given_up: list[str] = []
+        said = _from_the_book(
+            text, following, lexicon, language, missed, reached, said, gave_up=given_up
+        )
+        if gave_up is not None:
+            gave_up.extend(w for w in given_up if w not in gave_up)
+        if from_book is not None:
+            from_book.extend(s for w, s in missed if w not in given_up and s)
     said = said.strip()
     return said if language.tokens(said) else ""
 
@@ -211,6 +250,8 @@ def _from_the_book(
     missed: list[tuple[str, str]],
     reached: list[tuple[str, str]],
     as_said: str,
+    *,
+    gave_up: list[str] | None = None,
 ) -> str:
     """The text as said, the overrides ``missed`` replaced in the book's words.
 
@@ -220,11 +261,20 @@ def _from_the_book(
     written out). Only an override whose spoken form the rules would change (``Un>Un``, which
     French says "Ain" at a sentence start) is hidden from them, behind a character the line
     does not hold, put back after. The overrides ``reached`` then apply last, as always.
-    Should the rules drop or double a stand-in, the line is said as before (``as_said``):
-    no stand-in ever reaches the engine."""
+    The stand-in is a caseless letter the line does not hold, which the rules read as a word
+    (a line holding only the override keeps its own punctuation, treated as for any word).
+    Should the rules drop or double a stand-in, the line is said as before (``as_said``) and
+    its overrides go to ``gave_up``: no stand-in ever reaches the engine, and no override is
+    dropped in silence."""
     spans = _spans(text, missed)
     if not spans:
         return as_said
+
+    def give_up() -> str:
+        if gave_up is not None:
+            gave_up.extend(w for w, _ in missed if w not in gave_up)
+        return as_said
+
     pieces, at = [], 0
     for start, end, _, _ in spans:
         pieces.append(text[at:start])
@@ -241,7 +291,11 @@ def _from_the_book(
     def joined() -> str:
         out = masked[0]
         for k, (_, _, number, stutter) in enumerate(spans):
-            out += hidden.get(number, stutter + words[k]) + masked[k + 1]
+            word = hidden.get(number, stutter + words[k])
+            after = masked[k + 1]
+            if not word and out[-1:].isspace() and after[:1].isspace():
+                after = after.lstrip()  # an emptied word leaves one space, not two
+            out += word + after
         return out
 
     for _ in range(len(missed) + 1):
@@ -251,17 +305,19 @@ def _from_the_book(
             number
             for k, (_, _, number, _) in enumerate(spans)
             if number not in hidden
+            and words[k]
             and len(_pattern(words[k]).findall(out)) < len(_pattern(words[k]).findall(before))
         }
         if not changed:
             break
         for number in sorted(changed):
-            hidden[number] = _free_char(every, None, taken=syllable + "".join(hidden.values()))
+            taken = syllable + "".join(hidden.values())
+            hidden[number] = _free_char(every, None, taken=taken, letter=True)
     else:
-        return as_said
+        return give_up()
     for number, stand_in in hidden.items():
         if out.count(stand_in) != sum(n == number for _, _, n, _ in spans):
-            return as_said  # dropped or doubled by the rules: said as before
+            return give_up()  # dropped or doubled by the rules: said as before
     for k, (_, _, number, _) in enumerate(spans):
         if number in hidden:
             out = out.replace(hidden[number], words[k], 1)
@@ -269,7 +325,7 @@ def _from_the_book(
     # the stand-ins are characters found nowhere in the line, its lexicon output or the
     # overrides: one left here can only be the tool's own
     if any(c in out for c in (syllable, *hidden.values())):
-        return as_said
+        return give_up()
     return out
 
 
