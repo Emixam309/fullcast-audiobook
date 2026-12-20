@@ -27,6 +27,7 @@ when the work has a ``read_up_to`` boundary, as for the CLI).
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import importlib
@@ -109,11 +110,54 @@ def static_files() -> dict[str, bytes]:
     return found
 
 
+# what ``read_up_to`` reads while the project file cannot be read: no volume compares with it,
+# so every volume is restricted and anything of no volume hidden (``spoilers.is_restricted``)
+UNREADABLE_BOUNDARY = "unreadable"
+
+
+def _config_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino
+
+
+class ProjectFile:
+    """The work as its ``project.toml`` says it **now**: read again when the file changes
+    (size, times, file id), so that a ``read_up_to`` set, lowered or raised while the page is
+    open applies to the next answer. A file that cannot be read or does not parse restricts
+    every volume (the last settings read, with a boundary nothing compares with) until it
+    can be read again: a change never opens what the boundary hid."""
+
+    def __init__(self, project: Project) -> None:
+        self._good = project
+        self._current = project
+        self._stamp = _config_stamp(project.config_path)
+        self._lock = threading.Lock()
+
+    def current(self) -> Project:
+        stamp = _config_stamp(self._good.config_path)
+        with self._lock:
+            if stamp == self._stamp:
+                return self._current
+            try:
+                if stamp is None:
+                    raise FileNotFoundError(self._good.config_path)
+                fresh = Project.load(self._good.root)
+            except Exception:  # noqa: BLE001 - whatever the reason, fail closed
+                fresh = dataclasses.replace(self._good, read_up_to=UNREADABLE_BOUNDARY)
+            else:
+                self._good = fresh
+            self._stamp, self._current = stamp, fresh
+            return fresh
+
+
 class App:
     """What the handlers share: the work, the routes, the files and the secrets of the run."""
 
     def __init__(self, project: Project, router: Router, token: str) -> None:
-        self.project = project
+        self.project_file = ProjectFile(project)
         self.router = router
         self.token = token
         self.media_key = hmac.new(token.encode(), b"fullcast media", hashlib.sha256).hexdigest()
@@ -122,6 +166,26 @@ class App:
         self.port = 0
         self._kept: dict[tuple[str, ...], str] = {}
         self._kept_lock = threading.Lock()
+        # what each address was given for: (volume, anonymous); checked again at each play
+        self._grants: dict[str, set[tuple[str | None, bool]]] = {}
+
+    @property
+    def project(self) -> Project:
+        """The work as its project file says it now (``ProjectFile``)."""
+        return self.project_file.current()
+
+    def _grant(self, file_id: str, volume: str | None, anonymous: bool) -> None:
+        with self._kept_lock:
+            self._grants.setdefault(file_id, set()).add((volume, anonymous))
+
+    def may_serve(self, file_id: str) -> bool:
+        """Whether an address given earlier still plays: its volume is still read (the
+        boundary as it is now), or it was given for an anonymous request."""
+        with self._kept_lock:
+            grants = set(self._grants.get(file_id, ()))
+        project = self.project
+        return any(anonymous or not spoilers.is_hidden(project, volume)
+                   for volume, anonymous in grants)  # fmt: skip
 
     def media_url(
         self,
@@ -137,6 +201,7 @@ class App:
         if spoilers.is_hidden(self.project, volume) and not anonymous:
             return None
         file_id = self.files.register(path, blind=blind)
+        self._grant(file_id, volume, anonymous)
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
 
     def kept_media_url(
@@ -164,6 +229,7 @@ class App:
                 except ValueError:
                     return None
                 self._kept[key] = file_id
+            self._grants.setdefault(file_id, set()).add((volume, anonymous))
         if not resolved.is_file():
             return None
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
@@ -357,6 +423,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "unauthorized")
         entry = self.app.files.lookup(file_id)
         if entry is None:  # unknown, or the file changed since its address was given
+            raise ApiError(404, "not_found")
+        if not self.app.may_serve(file_id):  # its volume is now past the boundary
             raise ApiError(404, "not_found")
         extra = [("Accept-Ranges", "bytes")]
         header = self.headers.get("Range")

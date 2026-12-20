@@ -11,12 +11,13 @@ let token = null;
 
 export class ApiError extends Error {
   // status 0: the server did not answer; serverMessage: a message the server gave as well
-  // (shown as text), or null
-  constructor(status, code, serverMessage = null) {
+  // (shown as text), or null; data: the whole answer (fixed words a sentence may name)
+  constructor(status, code, serverMessage = null, data = null) {
     super(code);
     this.status = status;
     this.code = code;
     this.serverMessage = serverMessage;
+    this.data = data;
   }
 }
 
@@ -85,7 +86,7 @@ async function call(method, path, { params, body } = {}) {
   }
   if (!response.ok) {
     const message = typeof data?.message === "string" ? data.message : null;
-    throw new ApiError(response.status, data?.error ?? "error", message);
+    throw new ApiError(response.status, data?.error ?? "error", message, data);
   }
   return data;
 }

@@ -18,7 +18,7 @@
 import { api, ApiError } from "./api.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
-import { format, t, tn } from "./strings.js";
+import { format, refusalValues, t, tn } from "./strings.js";
 import { emptyState, leaveEmptyState, openTab, registerSource, registerTab,
   shownTab } from "./tabs.js";
 
@@ -141,7 +141,7 @@ function errorText(error) {
   if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
   const code = error instanceof ApiError ? error.code : "unreachable";
   const key = `error.${code}`;
-  const text = t(key);
+  const text = t(key, refusalValues(error?.data));
   return text === key ? t("error.generic", { code }) : text;
 }
 
@@ -170,7 +170,7 @@ function clock(seconds) {
 }
 
 function reasonsText(reasons) {
-  return (reasons ?? []).map((reason) => word("takes.reason", reason)).join(", ");
+  return format.list((reasons ?? []).map((reason) => word("takes.reason", reason)));
 }
 
 function short(text) {
@@ -303,9 +303,17 @@ function buildPage(panel) {
   page.strip.addEventListener("click", onStripClick);
   page.legend = element("p", "hint take-legend", t("takes.strip.legend"));
   page.detail = buildDetail();
+  page.others = element("section", "other-remarks");
+  const othersTitle = element("h3", null, t("takes.remarks.others"));
+  othersTitle.id = nextId("takes-other-remarks");
+  page.others.setAttribute("aria-labelledby", othersTitle.id);
+  page.othersList = element("ul", "remarks");
+  page.others.append(othersTitle, element("p", "hint", t("takes.remarks.others_hint")),
+    page.othersList);
+  page.others.hidden = true;
   page.chapter.append(page.chapterTitle, page.chapterFacts, page.chapterNote, page.player.element,
     page.stripHelp,
-    page.strip, page.legend, page.detail.root);
+    page.strip, page.legend, page.detail.root, page.others);
 
   panel.replaceChildren(head, page.counts, page.listen, page.chapter, shortcutHelp());
 }
@@ -417,10 +425,10 @@ function fillSelect(select, options, value) {
 
 function chapterOption(chapter) {
   const name = t("takes.chapter_name", { chapter: chapter.chapter });
-  if (chapter.state !== "assembled") return `${name} \u2013 ${word("takes.state", chapter.state)}`;
+  if (chapter.state !== "assembled") return format.dashed([name, word("takes.state", chapter.state)]);
   const parts = [tn("count.takes", chapter.takes), format.duration(chapter.seconds)];
   if (chapter.to_listen) parts.push(tn("count.to_listen", chapter.to_listen));
-  return `${name} \u2013 ${parts.join(", ")}`;
+  return format.dashed([name, format.list(parts)]);
 }
 
 function updateHead(state, data) {
@@ -565,7 +573,7 @@ function updateListen(data) {
   page.listenList.hidden = entries.length === 0;
   const whole = (listen.chapters ?? []).filter((c) => c.whole).map((c) => c.chapter);
   setText(page.listenWhole, whole.length
-    ? tn("takes.listen.whole", whole.length, { chapters: whole.join(", ") }) : "");
+    ? tn("takes.listen.whole", whole.length, { chapters: format.list(whole) }) : "");
 }
 
 async function showInChapter(name, index) {
@@ -584,7 +592,7 @@ function cellLabel(take, all) {
   if (take.verdict && !take.verdict.accepted) parts.push(t("takes.cell.below"));
   if (take.listen?.length) parts.push(t("takes.cell.listen"));
   if (take.remarks?.length) parts.push(tn("count.remarks", take.remarks.length));
-  return parts.join(", ");
+  return format.list(parts);
 }
 
 function buildStrip(chapter) {
@@ -652,9 +660,29 @@ function updateCells(chapter) {
   });
 }
 
+// The take chosen before the chapter was assembled again, in the new timeline: the same take
+// (its key), else the one now reading its line (its first segment, the same part), else none:
+// never the take that merely sits at the same place.
+function sameTake(takes, was) {
+  if (!was) return null;
+  const same = takes.findIndex((take) => take.key === was.key);
+  if (same >= 0) return same;
+  const reading = takes.filter((take) => take.segments?.[0] === was.segment);
+  const found = reading[Math.min(was.part, reading.length) - 1];
+  return found ? found.index : null;
+}
+
+// What the take chosen is, beyond its place: found again after a reassembly (``sameTake``).
+function remember(chapter) {
+  const picked = chapter?.takes?.[chosen.take];
+  chosen.was = picked ? { key: picked.key, segment: picked.segments?.[0],
+    part: picked.part?.[0] ?? 1 } : null;
+}
+
 function select(index) {
   chosen.take = index;
   const chapter = page.state?.takes?.chapter;
+  remember(chapter);
   if (chapter) {
     updateCells(chapter);
     updateDetail(chapter);
@@ -702,7 +730,7 @@ function verdictText(take) {
   const head = verdict.accepted ? t("takes.verdict.kept", { score: format.number(verdict.score) })
     : t("takes.verdict.below", { score: format.number(verdict.score) });
   const reasons = (verdict.reasons ?? []).map((code) => word("refusal", code));
-  return reasons.length ? t("takes.verdict.with", { head, reasons: reasons.join(", ") }) : head;
+  return reasons.length ? t("takes.verdict.with", { head, reasons: format.list(reasons) }) : head;
 }
 
 function updateFacts(list, rows) {
@@ -720,8 +748,9 @@ function updateDetail(chapter) {
   const take = takes[chosen.take];
   detail.root.hidden = !take;
   if (!take) return;
-  if (detail.shown !== `${chapter.chapter}:${take.index}`) {
-    detail.shown = `${chapter.chapter}:${take.index}`;
+  // another take (or this one made again): its own draft, its own messages
+  if (detail.shown !== `${chapter.chapter}:${take.key}`) {
+    detail.shown = `${chapter.chapter}:${take.key}`;
     detail.input.value = "";
     for (const node of [detail.remarkSaid, detail.remarkError, detail.retakeSaid,
       detail.retakeError]) setText(node, "");
@@ -734,8 +763,8 @@ function updateDetail(chapter) {
   detail.title.hidden = false;
   setText(detail.text, take.text ?? t("takes.no_text"));
   detail.text.hidden = false;
-  const emotion = take.emotion ? (take.nuance ? `${take.emotion} (${take.nuance})` : take.emotion)
-    : null;
+  const emotion = take.emotion ? (take.nuance ? format.aside(take.emotion, take.nuance)
+    : take.emotion) : null;
   updateFacts(detail.facts, [
     ["takes.fact.voice", voiceName(take.voice)],
     ["takes.fact.emotion", emotion],
@@ -747,22 +776,42 @@ function updateDetail(chapter) {
       ? format.number(take.tries) : null],
     ["takes.fact.pause", take.index > 0 ? format.duration(take.pause) : null],
     ["takes.fact.listen", take.listen?.length ? reasonsText(take.listen) : null],
-    ["takes.fact.segments", (take.segments ?? []).join(", ")],
+    ["takes.fact.segments", format.list(take.segments ?? [])],
   ]);
   const remarks = take.remarks ?? [];
   const key = JSON.stringify(remarks);
   if (detail.remarksKey !== key) {
     detail.remarksKey = key;
-    detail.remarks.replaceChildren(...remarks.map((remark) => {
-      const item = element("li");
-      const when = element("time", "when", format.time(remark.at));
-      if (remark.at) when.dateTime = remark.at;
-      item.append(when, " ", element("span", "line-text", remark.text));
-      if (remark.done) item.append(" ", element("span", "hint", t("takes.remark.done")));
-      return item;
-    }));
+    detail.remarks.replaceChildren(...remarks.map((remark) => remarkItem(remark)));
   }
   detail.remarksTitle.hidden = detail.remarks.hidden = remarks.length === 0;
+}
+
+// A remark as the take's detail and the list apart show it: when, its text, whether the AI
+// dealt with it, whether the take changed since (made again: the remark was about the earlier
+// one).
+function remarkItem(remark, where = null) {
+  const item = element("li");
+  const when = element("time", "when", format.time(remark.at));
+  if (remark.at) when.dateTime = remark.at;
+  item.append(when, " ");
+  if (where) item.append(element("span", "hint", where), " ");
+  item.append(element("span", "line-text", remark.text));
+  if (remark.changed) item.append(" ", element("span", "hint", t("takes.remark.changed")));
+  if (remark.done) item.append(" ", element("span", "hint", t("takes.remark.done")));
+  return item;
+}
+
+// The remarks of the chapter that fit none of its takes now (its lines merged or split since):
+// listed apart under the chapter, with the segment they named, never hidden.
+function updateOtherRemarks(chapter) {
+  const others = chapter?.other_remarks ?? [];
+  const key = JSON.stringify(others);
+  if (page.othersKey === key) return;
+  page.othersKey = key;
+  page.othersList.replaceChildren(...others.map((remark) => remarkItem(remark,
+    t("takes.remark.segment", { segment: remark.segment ?? t("takes.unknown") }))));
+  page.others.hidden = others.length === 0;
 }
 
 function clearDetail() {
@@ -798,8 +847,8 @@ function updateChapter(data) {
     node.hidden = !assembled;
   }
   page.player.setUrl(assembled ? chapter.audio : null); // the same address: nothing happens
-  setText(page.chapterFacts, assembled ? [tn("count.takes", chapter.takes.length),
-    format.duration(chapter.seconds)].join(", ") : "");
+  setText(page.chapterFacts, assembled ? format.list([tn("count.takes", chapter.takes.length),
+    format.duration(chapter.seconds)]) : "");
   const key = `${data.volume}/${chapter.chapter}/${chapter.version}`;
   if (page.chapterKey !== key) {
     // another chapter, or this one assembled again (a retake): the player loads the new file
@@ -810,8 +859,11 @@ function updateChapter(data) {
     page.player.load(assembled ? chapter.audio : null);
     setText(page.chapterNote, again ? t("takes.chapter.again") : "");
     buildStrip(assembled ? chapter : { takes: [] });
-    if (chosen.take !== null && chosen.take >= (chapter.takes ?? []).length) chosen.take = null;
+    if (again) chosen.take = sameTake(chapter.takes ?? [], chosen.was);
+    else if (chosen.take !== null && chosen.take >= (chapter.takes ?? []).length) chosen.take = null;
   }
+  remember(chapter);
+  updateOtherRemarks(assembled ? chapter : null);
   if (!assembled) {
     clearDetail();
     return;
@@ -826,12 +878,13 @@ function updateChapter(data) {
 // What a retake costs, as the GPU guard that applies to this work stands now (the Guard tab's
 // own read, without a live probe): it pauses for other programs only when the guard is on.
 async function showCost(detail) {
-  detail.confirmText.textContent = t("takes.retake.cost.unknown");
+  const values = { chapter: page.state?.takes?.chapter?.chapter ?? "" };
+  detail.confirmText.textContent = t("takes.retake.cost.unknown", values);
   try {
     const gpu = await api.get("/api/gpu");
     if (typeof gpu?.project_guarded === "boolean") {
       detail.confirmText.textContent = t(gpu.project_guarded ? "takes.retake.cost.guarded"
-        : "takes.retake.cost.unguarded");
+        : "takes.retake.cost.unguarded", values);
     }
   } catch {
     // the sentence that does not say
@@ -855,7 +908,7 @@ async function sendRemark() {
   setText(detail.remarkSaid, "");
   try {
     await api.post("/api/remarks", { volume: data.volume, chapter: data.chapter.chapter,
-      segment: take.segments[0], text });
+      segment: take.segments[0], take: take.key, text });
     detail.input.value = "";
     setText(detail.remarkSaid, t("takes.remark.said"));
     stale.chapter = true;

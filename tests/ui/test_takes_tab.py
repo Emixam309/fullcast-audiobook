@@ -380,6 +380,7 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     remark_call, *again = seen["remark"]
     assert remark_call == ["POST", "/api/remarks", {"volume": "vol01", "chapter": "01",
                                                     "segment": takes[3]["segments"][0],
+                                                    "take": takes[3]["key"],
                                                     "text": "Too <b>fast</b>."}]  # fmt: skip
     assert ["GET", "/api/volumes/vol01/chapters/01", None] in again  # read again
     assert seen["remarkCleared"] == ""

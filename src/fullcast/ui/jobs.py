@@ -176,3 +176,11 @@ def latest(project: Project, key: str) -> Job | None:
     with _lock:
         found = [j for j in _jobs.values() if j.root == root and j.key == key]
     return found[-1] if found else None
+
+
+def running_jobs(project: Project) -> list[Job]:
+    """The jobs of this work that still run, oldest first."""
+    root = Path(project.root)
+    with _lock:
+        found = [j for j in _jobs.values() if j.root == root]
+    return [j for j in found if j.running()]

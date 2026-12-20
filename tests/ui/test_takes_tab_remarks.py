@@ -1,0 +1,92 @@
+"""The Takes tab under ``node`` (skipped without it), for what the final review found: a remark
+whose take was made again since says so (C/I-5), remarks that fit no take now are listed apart
+(C/M-1), the take chosen stays the same take when the chapter is assembled again and its takes
+move (C/M-3), the retake's confirmation names its chapter (C/I-1), and the tab's separators."""
+
+import json
+import shutil
+
+import pytest
+from page_driver import run_page
+from takes_builder import assembled, read_timeline, rewrite_timeline, work
+from ui_client import TOKEN, call, post_json
+
+from fullcast.ui.server import make_server
+
+STEPS = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+tabs.setShownTab("takes");
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+const turn = async () => {
+  state.takes = await source(api, state.takes, state);
+  tab.render(panel, state);
+  await settle();
+};
+const seen = {};
+await turn();
+const cells = () => byClass(panel, "take-cell");
+const strip = byClass(panel, "take-strip")[0];
+strip.fire("click", cells()[2]);
+await settle();
+const detail = byClass(panel, "take-detail")[0];
+seen.remarks = byClass(detail, "remarks")[0].textContent;
+const others = byClass(panel, "other-remarks")[0];
+seen.others = { shown: !others.hidden, text: others.textContent };
+// a draft on the take chosen, then the chapter assembled again with a take added before it
+const draft = all(panel).find((n) => n.tagName === "TEXTAREA");
+draft.value = "half typed";
+const path = "/api/volumes/vol01/chapters/01";
+const chosenKey = answers[path].takes[2].key;
+const added = { ...answers[path].takes[0], key: "d4".repeat(8), segments: ["0000"], remarks: [] };
+answers[path].takes = [added, ...answers[path].takes].map((take, index) => ({ ...take, index }));
+answers[path].version += 1;
+answers[path].audio = "/media/again?k=x";
+answers["/api/volumes/vol01/chapters"].chapters[0].version += 1;
+await turn();
+const pressed = cells().findIndex((c) => c.getAttribute("aria-pressed") === "true");
+seen.after = { pressed, key: answers[path].takes[pressed]?.key === chosenKey,
+  draft: draft.value };
+// the retake's confirmation names the chapter
+byClass(panel, "retake")[0].children[0].fire("click");
+await settle();
+seen.cost = byClass(panel, "confirm")[0].children[0].textContent;
+seen.facts = all(detail).filter((n) => n.tagName === "DD").map((n) => n.textContent);
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_remarks_on_takes_made_again_or_gone_are_said_and_the_choice_follows_its_take(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project)
+    with make_server(project, port=0, token=TOKEN) as server:
+        takes = call(server, "/api/volumes/vol01/chapters/01").json()["takes"]
+        for segment, key, text in (("0003", takes[2]["key"], "Too fast."),
+                                   ("0004", None, "Tag remark.")):  # fmt: skip
+            body = {"volume": "vol01", "chapter": "01", "segment": segment, "text": text}
+            if key:
+                body["take"] = key
+            assert post_json(server, "/api/remarks", body).status == 201
+        data = read_timeline(project)
+        data["takes"][2]["key"] = "c3" * 8  # take 3 made again since its remark
+        data["takes"] = [t for t in data["takes"] if "0004" not in t["segment_ids"]]
+        rewrite_timeline(project, data)
+        answers = {path: call(server, path).json() for path in (
+            "/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
+            "/api/volumes/vol01/to-listen")}  # fmt: skip
+    answers["/api/gpu"] = {"project_guarded": False}
+    seen = run_page(tmp_path / "page", STEPS, answers)
+    assert "Too fast." in seen["remarks"] and "made again since" in seen["remarks"]
+    assert seen["others"]["shown"] is True
+    assert "Tag remark." in seen["others"]["text"] and "segment 0004" in seen["others"]["text"]
+    # the same take chosen (now the fourth), and its draft kept
+    assert seen["after"] == {"pressed": 3, "key": True, "draft": "half typed"}
+    assert "chapter 01" in seen["cost"] and "the book is neither rebuilt" in seen["cost"]
+    assert "nothing else" in seen["cost"]
+    json.dumps(seen)

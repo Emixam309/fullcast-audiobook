@@ -639,3 +639,66 @@ def test_a_head_with_a_range_reads_nothing(server, project, monkeypatch):
     assert answer.header("Content-Length") == "990"
     assert call(server, url, "HEAD", token=None).header("Content-Length") == "1000"
     assert reads == []
+
+
+# -- the boundary as the project file says it now (C/I-3) ------------------------------------
+
+
+def set_boundary(project, line):
+    """Rewrite ``read_up_to`` in project.toml, as the owner does while the page is open."""
+    config = project.config_path
+    kept = [x for x in config.read_text(encoding="utf-8").splitlines()
+            if not x.startswith("read_up_to")]  # fmt: skip
+    at = kept.index("[project]") + 1
+    if line:
+        kept.insert(at, line)
+    config.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def overview_of(server):
+    answer = call(server, "/api/overview")
+    assert answer.status == 200, answer.body
+    return answer.json()
+
+
+def test_a_boundary_lowered_while_the_page_is_open_applies_to_the_next_answer(server, project):
+    for volume in ("vol01", "vol02"):
+        (project.text_dir / volume).mkdir(parents=True)
+    path, data = write_sound(project, "vol02/ch01/take.wav")
+    url = server.app.media_url(path, volume="vol02")
+    assert call(server, url, token=None).body == data
+    assert {v["volume"]: v["restricted"] for v in overview_of(server)["volumes"]} == {
+        "vol01": False, "vol02": False}  # fmt: skip
+    set_boundary(project, 'read_up_to = "vol01"')
+    assert {v["volume"]: v["restricted"] for v in overview_of(server)["volumes"]} == {
+        "vol01": False, "vol02": True}  # fmt: skip
+    # the address given while vol02 was read no longer plays, and no new one is given
+    assert call(server, url, token=None).status == 404
+    assert server.app.media_url(path, volume="vol02") is None
+    set_boundary(project, 'read_up_to = "vol02"')  # raised again: open again
+    assert call(server, url, token=None).body == data
+
+
+def test_a_boundary_set_where_there_was_none_applies_at_once(server, project):
+    set_boundary(project, None)
+    (project.text_dir / "vol03").mkdir(parents=True)
+    path, _ = write_sound(project, "vol03/ch01/take.wav")
+    url = server.app.media_url(path, volume="vol03")
+    assert url is not None and call(server, url, token=None).status == 200
+    set_boundary(project, 'read_up_to = "vol02"')
+    assert overview_of(server)["volumes"][0]["restricted"] is True
+    assert call(server, url, token=None).status == 404
+
+
+@pytest.mark.parametrize("text", ["[project\nnot toml", None])
+def test_a_project_file_that_cannot_be_read_restricts_every_volume(server, project, text):
+    (project.text_dir / "vol01").mkdir(parents=True)
+    path, _ = write_sound(project)
+    url = server.app.media_url(path, volume="vol01")
+    if text is None:
+        project.config_path.unlink()
+    else:
+        project.config_path.write_text(text, encoding="utf-8")
+    assert overview_of(server)["volumes"][0]["restricted"] is True
+    assert call(server, url, token=None).status == 404
+    assert server.app.media_url(path, volume="vol01") is None

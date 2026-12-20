@@ -436,7 +436,7 @@ const STRINGS = {
     "takes.retake.confirm_label": "Make this take again",
     "takes.retake.yes": "Make it again",
     "takes.retake.no": "Go back",
-    "takes.retake.said": "The production is started: follow it in the Follow-up tab.",
+    "takes.retake.said": "The take is being made again: follow it in the Follow-up tab.",
     "takes.retake.follow": "Open the Follow-up tab",
     "follow.fact.below_run": "Below the threshold, last run",
     "follow.last_run.retake": "The last run was a retake asked from the Takes tab: the figures below are those of that run, which made one take again, not the volume's.",
@@ -449,9 +449,9 @@ const STRINGS = {
     "takes.listen.more.other": "Show the {count} others",
     "takes.listen.whole.one": "{count} chapter, assembled for the first time or changed almost everywhere, is to be heard whole: {chapters}.",
     "takes.listen.whole.other": "{count} chapters, assembled for the first time or changed almost everywhere, are to be heard whole: {chapters}.",
-    "takes.retake.cost.guarded": "This starts a production of the volume: it takes the GPU, makes the take again, then assembles the chapter again. The GPU guard is on: the production pauses while another program uses the card. The take you hear now is replaced only if the new one is kept.",
-    "takes.retake.cost.unguarded": "This starts a production of the volume: it takes the GPU, makes the take again, then assembles the chapter again. The GPU guard is off: the production does not pause for other programs. The take you hear now is replaced only if the new one is kept.",
-    "takes.retake.cost.unknown": "This starts a production of the volume: it takes the GPU, makes the take again, then assembles the chapter again. Whether it pauses for other programs depends on the GPU guard (Guard tab). The take you hear now is replaced only if the new one is kept.",
+    "takes.retake.cost.guarded": "This makes this take again, checks it and assembles chapter {chapter} again, with its extracts to listen to: nothing else. No other chapter is made, and the book is neither rebuilt nor copied to the library: it stays older than this chapter until you run the production again (Follow-up tab). It takes the GPU; the GPU guard is on: it pauses while another program uses the card. Asked by you, the new take replaces the one you hear now, whatever the audit finds: listen to it once made.",
+    "takes.retake.cost.unguarded": "This makes this take again, checks it and assembles chapter {chapter} again, with its extracts to listen to: nothing else. No other chapter is made, and the book is neither rebuilt nor copied to the library: it stays older than this chapter until you run the production again (Follow-up tab). It takes the GPU; the GPU guard is off: it does not pause for other programs. Asked by you, the new take replaces the one you hear now, whatever the audit finds: listen to it once made.",
+    "takes.retake.cost.unknown": "This makes this take again, checks it and assembles chapter {chapter} again, with its extracts to listen to: nothing else. No other chapter is made, and the book is neither rebuilt nor copied to the library: it stays older than this chapter until you run the production again (Follow-up tab). It takes the GPU; whether it pauses for other programs depends on the GPU guard (Guard tab). Asked by you, the new take replaces the one you hear now, whatever the audit finds: listen to it once made.",
     "voices.volume": "Volume",
     "voices.volume_restricted": "{volume} (past your reading)",
     "voices.restricted": "This volume is past what you have read: its voices are counted by state, never named. None can be heard, approved, refused or auditioned here.",
@@ -583,7 +583,25 @@ const STRINGS = {
     "error.cannot_approve": "This voice cannot be approved yet: one of its references cannot be heard.",
     "error.cast_unreadable": "The casting files cannot be read: run fullcast cast check to see why.",
     "error.voice_changed": "This voice has changed. Listen to it again before approving it.",
-    "error.audition_running": "An audition of this volume launched from this page is still running."
+    "error.audition_running": "An audition of this volume launched from this page is still running.",
+    "error.another_running": "{volume} is at work ({what_text}). One volume of the work at a time: pause and stop act on the whole work. Start this one once that one has ended.",
+    "at_work.production": "a production",
+    "at_work.retake": "a take made again from the Takes tab",
+    "at_work.audition": "an audition",
+    "at_work.unknown": "a command of fullcast",
+    "follow.book.stale": "Chapters were assembled again after this book was made (a take made again): the book is older than them. Run the production again to rebuild it and copy it.",
+    "follow.start.busy": "{volume} is at work ({what_text}): another volume can be started once it has ended (one volume of the work at a time).",
+    "separator.sentence": " ",
+    "separator.items": "; ",
+    "format.aside": "{text} ({aside})",
+    "format.quoted": "\u201c{text}\u201d",
+    "follow.takes.failed": "{failed_text}.",
+    "takes.remark.changed": "(about an earlier take of this line: it was made again since)",
+    "takes.remarks.others": "Remarks on lines no take of this chapter starts with now",
+    "takes.remarks.others_hint": "The chapter was cut otherwise since these remarks (lines merged or split): they are kept here, with the segment they named.",
+    "takes.remark.segment": "segment {segment}:",
+    "journal.no_value": "\u2013",
+    "journal.reason_count": "{reason} {number}"
   },
   "fr": {
     "app.title": "fullcast",
@@ -1016,7 +1034,7 @@ const STRINGS = {
     "takes.retake.confirm_label": "Refaire cette prise",
     "takes.retake.yes": "Refaire",
     "takes.retake.no": "Revenir",
-    "takes.retake.said": "La production est lancée\u00a0: suivez-la dans l\u2019onglet Suivi.",
+    "takes.retake.said": "La prise est en train d\u2019être refaite\u00a0: suivez-la dans l\u2019onglet Suivi.",
     "takes.retake.follow": "Ouvrir l\u2019onglet Suivi",
     "follow.fact.below_run": "Sous le seuil, dernier passage",
     "follow.last_run.retake": "Le dernier passage était une prise refaite à la demande de l\u2019onglet Prises\u00a0: les chiffres ci-dessous sont ceux de ce passage, qui a refait une prise, pas ceux du tome.",
@@ -1029,9 +1047,9 @@ const STRINGS = {
     "takes.listen.more.other": "Montrer les {count} autres",
     "takes.listen.whole.one": "{count} chapitre, assemblé pour la première fois ou changé presque partout, est à écouter en entier\u00a0: {chapters}.",
     "takes.listen.whole.other": "{count} chapitres, assemblés pour la première fois ou changés presque partout, sont à écouter en entier\u00a0: {chapters}.",
-    "takes.retake.cost.guarded": "Cela lance une production du tome\u00a0: elle prend la carte graphique, refait la prise, puis assemble de nouveau le chapitre. La garde GPU est active\u00a0: la production se met en pause pendant qu\u2019un autre programme utilise la carte. La prise que vous entendez n\u2019est remplacée que si la nouvelle est gardée.",
-    "takes.retake.cost.unguarded": "Cela lance une production du tome\u00a0: elle prend la carte graphique, refait la prise, puis assemble de nouveau le chapitre. La garde GPU est coupée\u00a0: la production ne se met pas en pause pour d\u2019autres programmes. La prise que vous entendez n\u2019est remplacée que si la nouvelle est gardée.",
-    "takes.retake.cost.unknown": "Cela lance une production du tome\u00a0: elle prend la carte graphique, refait la prise, puis assemble de nouveau le chapitre. Qu\u2019elle se mette en pause pour d\u2019autres programmes dépend de la garde GPU (onglet Garde). La prise que vous entendez n\u2019est remplacée que si la nouvelle est gardée.",
+    "takes.retake.cost.guarded": "Cela refait cette prise, la vérifie et assemble de nouveau le chapitre {chapter}, avec ses extraits à réécouter\u00a0: rien d\u2019autre. Aucun autre chapitre n\u2019est fait, et le livre n\u2019est ni refait ni copié dans la bibliothèque\u00a0: il reste plus ancien que ce chapitre jusqu\u2019à ce que vous relanciez la production (onglet Suivi). Cela prend la carte graphique\u00a0; la garde GPU est active\u00a0: la reprise se met en pause pendant qu\u2019un autre programme utilise la carte. Demandée par vous, la nouvelle prise remplace celle que vous entendez, quoi que trouve l\u2019audit\u00a0: écoutez-la une fois faite.",
+    "takes.retake.cost.unguarded": "Cela refait cette prise, la vérifie et assemble de nouveau le chapitre {chapter}, avec ses extraits à réécouter\u00a0: rien d\u2019autre. Aucun autre chapitre n\u2019est fait, et le livre n\u2019est ni refait ni copié dans la bibliothèque\u00a0: il reste plus ancien que ce chapitre jusqu\u2019à ce que vous relanciez la production (onglet Suivi). Cela prend la carte graphique\u00a0; la garde GPU est coupée\u00a0: la reprise ne se met pas en pause pour d\u2019autres programmes. Demandée par vous, la nouvelle prise remplace celle que vous entendez, quoi que trouve l\u2019audit\u00a0: écoutez-la une fois faite.",
+    "takes.retake.cost.unknown": "Cela refait cette prise, la vérifie et assemble de nouveau le chapitre {chapter}, avec ses extraits à réécouter\u00a0: rien d\u2019autre. Aucun autre chapitre n\u2019est fait, et le livre n\u2019est ni refait ni copié dans la bibliothèque\u00a0: il reste plus ancien que ce chapitre jusqu\u2019à ce que vous relanciez la production (onglet Suivi). Cela prend la carte graphique\u00a0; qu\u2019elle se mette en pause pour d\u2019autres programmes dépend de la garde GPU (onglet Garde). Demandée par vous, la nouvelle prise remplace celle que vous entendez, quoi que trouve l\u2019audit\u00a0: écoutez-la une fois faite.",
     "voices.volume": "Tome",
     "voices.volume_restricted": "{volume} (au-delà de votre lecture)",
     "voices.restricted": "Ce tome est au-delà de ce que vous avez lu\u00a0: ses voix sont comptées par état, jamais nommées. Aucune ne peut y être écoutée, approuvée, refusée ni auditionnée.",
@@ -1163,7 +1181,25 @@ const STRINGS = {
     "error.cannot_approve": "Cette voix ne peut pas encore être approuvée\u00a0: une de ses références ne peut pas être écoutée.",
     "error.cast_unreadable": "Les fichiers de distribution ne peuvent pas être lus\u00a0: lancez fullcast cast check pour savoir pourquoi.",
     "error.voice_changed": "Cette voix a changé. Réécoutez-la avant de l’approuver.",
-    "error.audition_running": "Une audition de ce tome lancée depuis cette page tourne encore."
+    "error.audition_running": "Une audition de ce tome lancée depuis cette page tourne encore.",
+    "error.another_running": "{volume} est au travail ({what_text}). Un seul tome de l\u2019œuvre à la fois\u00a0: la pause et l\u2019arrêt valent pour toute l\u2019œuvre. Lancez celui-ci une fois l\u2019autre terminé.",
+    "at_work.production": "une production",
+    "at_work.retake": "une prise refaite depuis l\u2019onglet Prises",
+    "at_work.audition": "une audition",
+    "at_work.unknown": "une commande de fullcast",
+    "follow.book.stale": "Des chapitres ont été assemblés de nouveau après ce livre (une prise refaite)\u00a0: le livre est plus ancien qu\u2019eux. Relancez la production pour le refaire et le copier.",
+    "follow.start.busy": "{volume} est au travail ({what_text})\u00a0: un autre tome pourra être lancé une fois celui-ci terminé (un seul tome de l\u2019œuvre à la fois).",
+    "separator.sentence": " ",
+    "separator.items": "\u00a0; ",
+    "format.aside": "{text} ({aside})",
+    "format.quoted": "\u00ab\u00a0{text}\u00a0\u00bb",
+    "follow.takes.failed": "{failed_text}.",
+    "takes.remark.changed": "(sur une prise antérieure de cette réplique\u00a0: elle a été refaite depuis)",
+    "takes.remarks.others": "Remarques sur des répliques qu\u2019aucune prise de ce chapitre ne commence plus",
+    "takes.remarks.others_hint": "Le chapitre a été découpé autrement depuis ces remarques (répliques fusionnées ou coupées)\u00a0: elles sont gardées ici, avec le segment qu\u2019elles nommaient.",
+    "takes.remark.segment": "segment {segment}\u00a0:",
+    "journal.no_value": "\u2013",
+    "journal.reason_count": "{reason} {number}"
   }
 };
 /* strings:end */
@@ -1208,10 +1244,14 @@ function duration(seconds) {
   return t("duration.seconds", { seconds: rest });
 }
 
+// The day the page was loaded: a time alone is written only for that day. A line written once
+// (the journal) is never redrawn, so after midnight a time alone would read as today's.
+const LOADED_ON = new Date().toDateString();
+
 function time(stamp) {
   const date = new Date(stamp);
   if (Number.isNaN(date.getTime())) return "";
-  const today = new Date().toDateString() === date.toDateString();
+  const today = date.toDateString() === LOADED_ON && new Date().toDateString() === LOADED_ON;
   return today
     ? date.toLocaleTimeString(LANGUAGE)
     : date.toLocaleString(LANGUAGE, { dateStyle: "short", timeStyle: "medium" });
@@ -1227,7 +1267,26 @@ export const format = {
   // items of a list, and parts said one after the other, with the language's separators
   list: (items) => items.join(t("separator.list")),
   dashed: (parts) => parts.join(t("separator.dash")),
+  // sentences one after the other (empty ones left out), items set apart by a semicolon, a
+  // text with an aside in brackets, a text quoted: each with the language's own signs
+  sentences: (parts) => parts.filter((part) => part).join(t("separator.sentence")),
+  items: (parts) => parts.join(t("separator.items")),
+  aside: (text, aside) => t("format.aside", { text, aside }),
+  quoted: (text) => t("format.quoted", { text }),
 };
+
+// The values a refusal's sentence names, from the fixed words of the server's answer: the
+// volume at work and what runs there (error.another_running).
+export function refusalValues(data) {
+  const values = {};
+  if (typeof data?.volume === "string") values.volume = data.volume;
+  if (typeof data?.what === "string") {
+    const key = `at_work.${data.what}`;
+    const text = t(key);
+    values.what_text = text === key ? t("at_work.unknown") : text;
+  }
+  return values;
+}
 
 // A counted phrase: `key.one`, `key.other` (and the other forms of the language's rules,
 // falling back to `key.other`), with {count} written for the page's language.

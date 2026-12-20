@@ -216,6 +216,8 @@ def overview(project: Project) -> dict[str, Any]:
             "read_up_to": project.read_up_to,
         },
         "control": event_log.read_control(project),
+        # a volume at work (one at a time): the page offers no other start meanwhile
+        "at_work": work_at_work(project),
         # read back from build/: cleaned, then checked
         "status": counts_only(fixed_only(shown), "status"),
         "events": counts_only(fixed_only(event_log._event_summary(all_events)), "events"),
@@ -229,7 +231,7 @@ def overview(project: Project) -> dict[str, Any]:
 DETAIL_FIELDS = (
     "control", "state_file", "steps", "working_seconds", "waiting_seconds", "run", "started_at",
     "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "finished", "book",
-    "copied", "job", "at_work", "generating", "retake",
+    "copied", "job", "at_work", "generating", "retake", "elsewhere", "what", "stale",
 )  # fmt: skip
 STALE_STATUS = 600.0  # seconds: a status of a command whose run cannot be told alive
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # a chapter key as lot 1 writes it (``CC``)
@@ -277,6 +279,39 @@ def at_work(status: event_log.Status | None, running: bool | None) -> bool:
         return True
     updated = _when(status.updated_at)
     return updated is not None and (datetime.now(UTC) - updated).total_seconds() < STALE_STATUS
+
+
+# what may be at work on a volume of the work (``work_at_work``)
+AT_WORK = ("production", "retake", "audition")
+
+
+def work_at_work(project: Project, besides: str | None = None) -> dict[str, Any] | None:
+    """What of this work is at work on a volume other than ``besides``: ``{"volume", "what"}``
+    (``what``: production, retake or audition), or None. One control file and one status
+    serve the whole work, so one volume at a time (C/I-2). Read from the page's own jobs, the
+    status (``at_work``) and the volumes' ``produce`` locks held by a live run."""
+    from fullcast.produce_state import VolumeLock
+    from fullcast.ui import jobs
+
+    for job in jobs.running_jobs(project):
+        kind, _, volume = (job.key or "").partition(":")
+        if kind in ("produce", "audition") and is_volume_name(volume) and volume != besides:
+            what = (
+                "audition"
+                if kind == "audition"
+                else ("retake" if "--retake" in job.args else "production")
+            )
+            return {"volume": volume, "what": Label(what)}
+    status = event_log.read_status(project)
+    if status is not None and is_volume_name(status.volume) and status.volume != besides:
+        if at_work(status, event_log._still_running(project, status)):
+            step = status.step or ""
+            what = "audition" if step.split(".")[0].split(":")[0] == "audition" else "production"
+            return {"volume": status.volume, "what": Label(what)}
+    for volume in known_volumes(project, status.volume if status else None):
+        if volume != besides and VolumeLock(project.root, volume).holder_alive() is True:
+            return {"volume": volume, "what": Label("production")}
+    return None
 
 
 def _finite(value: object) -> float | None:
@@ -364,13 +399,43 @@ def _takes(run: list[dict[str, Any]], planned: int | None) -> tuple[dict[str, An
         "refusals": summary.get("refusals", {}),
     }  # fmt: skip
     estimate = None
-    times = [t for t in (_when(e.get("ts")) for e in kept) if t is not None]
-    if not ended and to_make is not None and len(times) >= ESTIMATE_MIN_TAKES:
-        span = (times[-1] - times[0]).total_seconds()
+    pace = _working_pace(after)
+    if not ended and to_make is not None and pace is not None and len(kept) >= ESTIMATE_MIN_TAKES:
         left = to_make - len(kept) - failed
-        if span > 0 and left > 0:
-            estimate = round(left * span / (len(times) - 1), 1)
+        if pace > 0 and left > 0:
+            estimate = round(left * pace, 1)
     return takes, estimate
+
+
+# a wait inside a generation, and what ends it: a pause asked, the GPU guard pausing for
+# another program, the wait for the GPU lock (none of it is work)
+WAITS = {"paused": "resumed", "guard_paused": "guard_resumed", "gpu_wait": "gpu_acquired"}
+
+
+def _working_pace(events: list[dict[str, Any]]) -> float | None:
+    """Seconds of work per take kept: the time between two takes kept one after the other,
+    leaving out each stretch that holds a wait (``WAITS``: its start, or the engine started
+    again after it), so that a pause, a game or a held lock never counts as work. None when
+    no stretch is left."""
+    total, stretches = 0.0, 0
+    previous: datetime | None = None
+    waited = False
+    for event in events:
+        kind = event.get("kind")
+        if kind in WAITS:
+            waited = True
+            continue
+        if kind != "take_kept":
+            continue
+        when = _when(event.get("ts"))
+        if when is None:
+            continue
+        if previous is not None and not waited:
+            seconds = (when - previous).total_seconds()
+            if seconds >= 0:
+                total, stretches = total + seconds, stretches + 1
+        previous, waited = when, False
+    return total / stretches if stretches else None
 
 
 def _run(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -387,6 +452,19 @@ def _run(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, 
         "step": ending.get("step") if end is not None else None,
     }
     return run, info
+
+
+def _book_is_older(project: Project, volume: str, book: Path) -> bool:
+    """Whether a chapter of the volume was assembled after its book was made (a retake from
+    the Takes tab assembles its chapter only): the book no longer holds what is heard."""
+    from fullcast.assembly.chapter import CHAPTERS_DIR
+
+    try:
+        made = book.stat().st_mtime_ns
+        chapters = list((project.root / CHAPTERS_DIR / volume).glob("*.wav"))
+        return any(path.stat().st_mtime_ns > made for path in chapters)
+    except OSError:
+        return False
 
 
 def volume_detail(
@@ -436,9 +514,12 @@ def volume_detail(
         "estimate_seconds": estimate,
         "finished": info["ok"] is True or "m4b" in done,
         "job": {"running": job["running"], "code": job["code"],
-                "retake": job.get("retake") is True} if job else None,
+                "retake": job.get("retake") is True, "started": job.get("started")}
+        if job else None,
+        "elsewhere": None if working else work_at_work(project, volume),
     }, fields=DETAIL_FIELDS)  # fmt: skip
     made, copied = book.is_file(), bool(library and library.is_file())
+    stale = made and _book_is_older(project, volume, book)
 
     def readable() -> dict[str, Any]:
         lines = []
@@ -455,6 +536,7 @@ def volume_detail(
                 "path": public_path(project, book),
                 "copied": copied,
                 "library": str(library) if copied else None,
+                "stale": stale,
             },  # fmt: skip
             "job": {**facts["job"], "log": public_path(project, Path(job["log"]))}
             if job and facts["job"]
@@ -463,7 +545,7 @@ def volume_detail(
 
     def restricted() -> dict[str, Any]:
         return {**facts, "below": {"count": len(below)},
-                "book": {"made": made, "copied": copied}}  # fmt: skip
+                "book": {"made": made, "copied": copied, "stale": stale}}  # fmt: skip
 
     return volume_view(project, volume, readable, restricted, fields=DETAIL_FIELDS)
 

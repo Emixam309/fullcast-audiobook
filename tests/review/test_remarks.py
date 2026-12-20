@@ -87,3 +87,24 @@ def test_a_text_holding_what_python_takes_for_a_line_break_survives(log, project
     assert [r["id"] for r in kept] == [*ids, later]
     assert [r["text"] for r in kept] == [*LINE_BREAKERS, "later"]
     assert (project.root / REMARKS_FILE).read_bytes().count(b"\n") == 5
+
+
+def test_the_remarks_are_read_once_their_file_is_no_longer_being_replaced(project, monkeypatch):
+    """C/M-4 (part): Windows refuses a read while the server replaces the file: the read is
+    tried again, as ``read_json`` does, instead of ending ``remarks list`` with a traceback."""
+    from pathlib import Path
+
+    log = RemarkLog(project)
+    log.add("vol01", "01", "0001", "Kept.")
+    real = Path.read_bytes
+    refused = []
+
+    def busy(self):
+        if self == log.path and len(refused) < 2:
+            refused.append(self)
+            raise PermissionError(13, "being replaced")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", busy)
+    assert [r["text"] for r in log.pending()] == ["Kept."]
+    assert len(refused) == 2

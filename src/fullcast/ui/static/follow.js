@@ -9,7 +9,7 @@
 import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
-import { format, t, tn } from "./strings.js";
+import { format, refusalValues, t, tn } from "./strings.js";
 import { leaveEmptyState, openTab, registerSource, registerTab, shownTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
@@ -62,7 +62,7 @@ function errorText(error) {
   if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
   const code = error instanceof ApiError ? error.code : "unreachable";
   const key = `error.${code}`;
-  const text = t(key);
+  const text = t(key, refusalValues(error?.data));
   return text === key ? t("error.generic", { code }) : text;
 }
 
@@ -107,7 +107,8 @@ function stateText(data) {
 }
 
 // What can be done in the state the production reports, and the line that says what the
-// start button will do.
+// start button will do. Another volume at work: no start (one volume of the work at a time),
+// the line says which and why.
 function actions(data) {
   const jobRunning = data.job?.running === true;
   if (data.at_work) {
@@ -117,11 +118,21 @@ function actions(data) {
     return { shown: paused ? ["run", "stop"] : ["pause", "stop"] };
   }
   if (jobRunning) return { shown: [] };
+  if (data.elsewhere) {
+    return { shown: [], hintText: t("error.another_running", refusalValues(data.elsewhere)) };
+  }
   if (data.finished) return { shown: ["produce"], label: "follow.action.again", hint: "follow.hint.again" };
   if (data.steps?.length || data.run?.started_at) {
     return { shown: ["produce"], label: "follow.action.continue", hint: "follow.hint.continue" };
   }
   return { shown: ["produce"], label: "follow.action.start", hint: "follow.hint.start" };
+}
+
+// What the block's actions depend on: a refusal shown stays only while it does not change.
+function stateKey(data) {
+  return JSON.stringify([data.at_work, data.activity?.state ?? null, data.control ?? null,
+    data.job?.running ?? null, data.job?.started ?? null, data.elsewhere?.volume ?? null,
+    data.finished ?? null]);
 }
 
 function progressNode(block, takes) {
@@ -138,7 +149,10 @@ function progressNode(block, takes) {
   block.bar.value = Math.min(made, goal);
   let text = t("follow.takes.progress", { made_text: tn("count.takes_made", made),
     goal: format.number(goal) });
-  if (takes.failed) text += ` ${tn("count.takes_failed", takes.failed)}.`;
+  if (takes.failed) {
+    text = format.sentences([text, t("follow.takes.failed",
+      { failed_text: tn("count.takes_failed", takes.failed) })]);
+  }
   setText(block.barText, text);
   block.barText.hidden = false;
   return block.progress;
@@ -226,6 +240,8 @@ async function act(block, action) {
       await api.post(`/api/volumes/${block.name}/produce`, {});
       startedHere.add(block.name);
       setText(block.said, t("follow.said.produce"));
+      // the job shown before the click (an earlier one, ended): not the one just started
+      block.jobBefore = block.lastJob ?? null;
     } else {
       await api.post(`/api/volumes/${block.name}/control`, { command: action });
       setText(block.said, t(`follow.said.${action}`));
@@ -233,6 +249,7 @@ async function act(block, action) {
     block.pending = action;
   } catch (error) {
     setText(block.error, errorText(error));
+    block.errorKey = block.lastKey; // cleared once the state it refused changes
   } finally {
     block.busy = false;
     for (const button of Object.values(block.buttons)) button.disabled = false;
@@ -243,14 +260,23 @@ function updateBlock(block, data) {
   block.tag.hidden = !data.restricted;
   setText(block.state, stateText(data));
   const activity = data.activity;
+  const key = stateKey(data);
+  block.lastKey = key;
+  if (block.errorKey !== undefined && block.errorKey !== key) {
+    block.errorKey = undefined;
+    setText(block.error, "");
+  }
+  // a job newer than the one shown at the click: the production just started
+  const newJob = Boolean(data.job) && (data.job.started ?? null) !== (block.jobBefore ?? null);
   // Keep the acknowledgement only until the production reports the requested state.
   if ((block.pending === "pause" && (activity?.state === "paused" || !data.at_work))
     || (block.pending === "stop" && !data.at_work)
     || (block.pending === "run" && activity?.state !== "paused")
-    || (block.pending === "produce" && (data.at_work || data.job?.running === false))) {
+    || (block.pending === "produce" && (data.at_work || (newJob && data.job.running === false)))) {
     block.pending = null;
     setText(block.said, "");
   }
+  block.lastJob = data.job?.started ?? null;
   const warnings = [];
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
   if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
@@ -258,14 +284,14 @@ function updateBlock(block, data) {
     warnings.push(t("follow.warning.not_running"));
   }
   if (data.at_work && activity?.guard === "blind") warnings.push(t("follow.warning.guard_blind"));
-  setText(block.warning, warnings.join(" "));
+  setText(block.warning, format.sentences(warnings));
 
   const offer = actions(data);
   for (const [action, button] of Object.entries(block.buttons)) {
     button.hidden = !offer.shown.includes(action);
   }
   if (offer.label) block.buttons.produce.textContent = t(offer.label);
-  setText(block.hint, offer.hint ? t(offer.hint) : "");
+  setText(block.hint, offer.hintText ?? (offer.hint ? t(offer.hint) : ""));
 
   const takes = data.takes ?? {};
   const running = data.at_work && takes.generating && typeof takes.to_make === "number";
@@ -278,10 +304,15 @@ function updateBlock(block, data) {
   if (book.made) {
     bookText = data.restricted ? t("follow.book.at_restricted", { volume: data.volume })
       : t("follow.book.at", { path: book.path });
+    const more = [bookText];
     if (book.copied) {
-      bookText += ` ${book.library ? t("follow.book.library", { path: book.library })
-        : t("follow.book.copied")}`;
+      more.push(book.library ? t("follow.book.library", { path: book.library })
+        : t("follow.book.copied"));
     }
+    // a chapter assembled again since (a retake from the Takes tab): rebuilding the book
+    // stays the owner's own action
+    if (book.stale) more.push(t("follow.book.stale"));
+    bookText = format.sentences(more);
   }
   updateFacts(block.facts, [
     ["follow.fact.step", data.at_work ? stepName(activity?.step) : null],
@@ -325,7 +356,7 @@ function updateBlock(block, data) {
   if (data.job) {
     jobText = data.job.running ? t("follow.job.running")
       : t("follow.job.ended", { code: data.job.code ?? "?" });
-    if (data.job.log) jobText += ` ${t("follow.job.log", { path: data.job.log })}`;
+    if (data.job.log) jobText = format.sentences([jobText, t("follow.job.log", { path: data.job.log })]);
   }
   setText(block.log, jobText);
   block.stepsTable.hidden = steps.length === 0;
@@ -362,10 +393,14 @@ function buildPage(panel) {
   page.startError.setAttribute("role", "alert");
   page.startSaid.hidden = page.startError.hidden = true;
   page.startButton.addEventListener("click", startChosen);
-  const row = element("div", "controls");
-  row.append(label, page.select, page.startButton);
-  page.start.append(startTitle, element("p", "hint", t("follow.start.hint")), row,
-    page.startSaid, page.startError);
+  page.startRow = element("div", "controls");
+  page.startRow.append(label, page.select, page.startButton);
+  page.startHint = element("p", "hint", t("follow.start.hint"));
+  // another volume at work: no start offered meanwhile (one volume of the work at a time)
+  page.startBusy = element("p", "hint");
+  page.startBusy.hidden = true;
+  page.start.append(startTitle, page.startHint, page.startBusy, page.startRow, page.startSaid,
+    page.startError);
 
   const journal = element("section", "journal-section");
   const journalTitle = element("h2", null, t("follow.journal.title"));
@@ -397,34 +432,43 @@ function buildPage(panel) {
 
 async function startChosen() {
   const name = page.select.value;
-  if (!name || page.startBusy) return;
-  page.startBusy = true;
+  if (!name || page.starting === true) return;
+  page.starting = true;
   page.startButton.disabled = true;
   setText(page.startError, "");
   setText(page.startSaid, "");
   try {
     await api.post(`/api/volumes/${name}/produce`, {});
     startedHere.add(name);
-    page.starting = name;
+    page.started = name;
     setText(page.startSaid, t("follow.said.produce"));
   } catch (error) {
     setText(page.startError, errorText(error));
+    page.startErrorKey = page.startKey + JSON.stringify(page.atWork ?? null);
   } finally {
-    page.startBusy = false;
+    page.starting = false;
     page.startButton.disabled = false;
   }
 }
 
 // The other volumes (those without a block): one place to start any of them.
 function updateStart(overview, shown) {
-  if (shown.includes(page.starting)) {
-    page.starting = null;
+  if (shown.includes(page.started)) {
+    page.started = null;
     setText(page.startSaid, "");
   }
+  const atWork = overview?.at_work ?? null;
+  page.atWork = atWork;
+  setText(page.startBusy, atWork ? t("follow.start.busy", refusalValues(atWork)) : "");
+  page.startRow.hidden = page.startHint.hidden = Boolean(atWork);
   const names = (overview?.volumes ?? []).map((volume) => volume.volume)
     .filter((name) => !shown.includes(name));
   page.start.hidden = names.length === 0;
   const key = names.join(",");
+  if (page.startErrorKey !== undefined && page.startErrorKey !== key + JSON.stringify(atWork)) {
+    page.startErrorKey = undefined; // what it refused changed: the refusal goes
+    setText(page.startError, "");
+  }
   if (page.startKey === key) return;
   page.startKey = key;
   const chosen = page.select.value;

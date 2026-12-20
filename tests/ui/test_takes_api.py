@@ -21,6 +21,7 @@ from takes_builder import (
     assembled,
     close,
     read_timeline,
+    rewrite_timeline,
     write_audit,
 )
 from ui_client import TOKEN, call, post_json
@@ -302,8 +303,12 @@ BAD_REMARKS = [
     ("text not a string", {"chapter": "01", "segment": "0003", "text": ["x"]}, 400, "bad_body"),
     ("a control character", {"chapter": "01", "segment": "0003", "text": "a\x00b"}, 400,
      "bad_remark"),
-    ("unknown key", {"chapter": "01", "segment": "0003", "text": "x", "take": 3}, 400,
+    ("unknown key", {"chapter": "01", "segment": "0003", "text": "x", "other": 3}, 400,
      "bad_body"),
+    ("a take not a string", {"chapter": "01", "segment": "0003", "text": "x", "take": 3}, 400,
+     "bad_body"),
+    ("a take of no line", {"chapter": "01", "segment": "0003", "text": "x", "take": "f" * 16},
+     404, "unknown_take"),
     ("no segment", {"chapter": "01", "text": "x"}, 400, "bad_body"),
     ("a segment of no take", {"chapter": "01", "segment": "0099", "text": "x"}, 404,
      "unknown_take"),
@@ -359,8 +364,11 @@ def test_a_retake_starts_the_production_with_the_take_named(server, project, sta
     assert answer.json() == {"started": True, "volume": "vol01", "restricted": False}
     argv = project.root / "argv.json"
     assert wait_for(argv.exists)
+    # C/I-1: that take and its chapter only (a partial run: no other chapter, no book, no
+    # copy to the library)
     assert json.loads(argv.read_text("utf-8")) == [
-        "produce", "vol01", "--retake", "01/0003", "--project", str(project.root)]  # fmt: skip
+        "produce", "vol01", "--retake", "01/0003", "--chapters", "01",
+        "--project", str(project.root)]  # fmt: skip
     # the Follow-up tab shows it as the volume's production
     assert wait_for(lambda: get(server, "/api/volumes/vol01")["job"] is not None)
 
@@ -457,9 +465,13 @@ def test_produce_still_takes_no_other_argument():
             return ["vol01"]
 
     _check_produce(Work(), ["vol01"])
-    _check_produce(Work(), ["vol01", "--retake", "01/0003"])
-    _check_produce(Work(), ["vol01", "--retake", "01/0003b"])
+    _check_produce(Work(), ["vol01", "--retake", "01/0003", "--chapters", "01"])
+    _check_produce(Work(), ["vol01", "--retake", "01/0003b", "--chapters", "01"])
     for args in (["vol01", "--retake"], ["vol01", "--retake", "01"], ["vol01", "--until", "m4b"],
+                 ["vol01", "--retake", "01/0003"],  # a retake is never the whole chain
+                 ["vol01", "--retake", "01/0003", "--chapters", "02"],  # another chapter
+                 ["vol01", "--retake", "01/0003", "--chapters", "01,02"],
+                 ["vol01", "--chapters", "01"],
                  ["vol01", "--retake", "01/0003", "--retake", "01/0004"],
                  ["vol01", "--retake", "01/0003 --until m4b"], ["vol02"], []):  # fmt: skip
         with pytest.raises(ValueError):
@@ -610,3 +622,121 @@ def test_a_record_changed_without_an_assembly_changes_the_chapters_revision(serv
     chapter = get(server, "/api/volumes/vol01/chapters/01")
     assert chapter["revision"] == after["revision"]
     assert chapter["takes"][0]["verdict"]["accepted"] is False
+
+
+# -- a remark knows its take (C/I-5, C/M-1, C/M-2) ---------------------------------------------
+
+
+def cut_second_take(project):
+    """Take 2 (segment 0002) cut in two parts, as lot 1 writes a line too long for one take:
+    two takes of the same segments, one after the other. Returns the two parts' keys."""
+    data = read_timeline(project)
+    first = data["takes"][1]
+    middle = (first["start_sample"] + first["end_sample"]) // 2
+    one = {**first, "end_sample": middle, "key": "a1" * 8}
+    two = {**first, "start_sample": middle, "key": "b2" * 8, "mark": "beef"}
+    data["takes"][1:2] = [one, two]
+    rewrite_timeline(project, data)
+    return one["key"], two["key"]
+
+
+def test_a_remark_records_the_take_it_is_about_even_a_second_part(server, project):
+    assembled(project)
+    _, second = cut_second_take(project)
+    takes = get(server, "/api/volumes/vol01/chapters/01")["takes"]
+    assert takes[2]["key"] == second and takes[2]["part"] == [2, 2]
+    answer = remark(server, {"chapter": "01", "segment": "0002", "take": second,
+                             "text": "The end is cut."})  # fmt: skip
+    assert answer.status == 201, answer.body
+    (kept,) = RemarkLog(project).pending()
+    assert kept["take"] == second and kept["mark"] == "beef" and kept["part"] == 2
+    takes = get(server, "/api/volumes/vol01/chapters/01")["takes"]
+    # on the part it was left on, never on the first part of the line
+    assert [r["text"] for r in takes[2]["remarks"]] == ["The end is cut."]
+    assert takes[1]["remarks"] == [] and takes[2]["remarks"][0]["changed"] is False
+
+
+def test_a_take_that_is_not_the_segments_own_is_refused(server, project):
+    assembled(project)
+    takes = get(server, "/api/volumes/vol01/chapters/01")["takes"]
+    answer = remark(server, {"chapter": "01", "segment": "0003", "take": takes[0]["key"],
+                             "text": "x"})  # fmt: skip
+    assert (answer.status, answer.json()) == (404, {"error": "unknown_take"})
+
+
+def test_a_remark_on_a_take_made_again_since_says_so_on_the_page_and_to_the_ai(
+    server, project, capsys
+):
+    from fullcast import cli
+
+    assembled(project)
+    takes = get(server, "/api/volumes/vol01/chapters/01")["takes"]
+    assert remark(server, {"chapter": "01", "segment": "0003", "take": takes[2]["key"],
+                           "text": "Mumbled."}).status == 201  # fmt: skip
+    # an old line of the log, written before remarks named their take: still shown and listed
+    log = RemarkLog(project)
+    old = {
+        "id": "20261201-000000-000000",
+        "at": "2026-12-01T00:00:00+00:00",
+        "volume": "vol01",
+        "chapter": "01",
+        "segment_id": "0005",
+        "text": "Older.",
+    }
+    log.path.write_text(log.path.read_text("utf-8") + json.dumps(old) + "\n", "utf-8")
+    assert cli.main(["remarks", "list", "--project", str(project.root)]) == 0
+    assert "made again since" not in capsys.readouterr().out
+    # the take is made again (a retake from the page): another key in the timeline
+    data = read_timeline(project)
+    data["takes"][2]["key"] = "c3" * 8
+    rewrite_timeline(project, data)
+    takes = get(server, "/api/volumes/vol01/chapters/01")["takes"]
+    assert [(r["text"], r["changed"]) for r in takes[2]["remarks"]] == [("Mumbled.", True)]
+    assert [(r["text"], r["changed"]) for r in takes[4]["remarks"]] == [("Older.", False)]
+    assert cli.main(["remarks", "list", "--project", str(project.root)]) == 0
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if "Mumbled." in x)
+    assert "the take was made again since this remark" in line
+    assert "made again since" not in next(x for x in out.splitlines() if "Older." in x)
+    assert cli.main(["remarks", "list", "--json", "--project", str(project.root)]) == 0
+    rows = {r["text"]: r for r in json.loads(capsys.readouterr().out)}
+    assert rows["Mumbled."]["take_changed"] is True and rows["Older."]["take_changed"] is None
+
+
+def test_a_remark_whose_segment_no_longer_starts_a_take_is_listed_apart(server, project):
+    assembled(project)
+    assert remark(server, {"chapter": "01", "segment": "0004", "text": "Tag."}).status == 201
+    data = read_timeline(project)
+    data["takes"] = [t for t in data["takes"] if "0004" not in t["segment_ids"]]
+    rewrite_timeline(project, data)
+    chapter = get(server, "/api/volumes/vol01/chapters/01")
+    assert all(not t["remarks"] for t in chapter["takes"])
+    assert [(r["text"], r["segment"]) for r in chapter["other_remarks"]] == [("Tag.", "0004")]
+
+
+def test_remarks_list_skips_a_line_without_a_volume(project, capsys):
+    """C/M-8: a hand-edited line such as {"id": "x"} never ends the command."""
+    from fullcast import cli
+
+    log = RemarkLog(project)
+    log.path.parent.mkdir(parents=True, exist_ok=True)
+    log.path.write_text('{"id": "x"}\n{"id": "y", "volume": 3}\n', encoding="utf-8")
+    assert cli.main(["remarks", "list", "--project", str(project.root)]) == 0
+    assert "no remark pending" in capsys.readouterr().out
+
+
+def test_the_chapters_are_lot_1s_kept_and_annotated_ones(server, project):
+    """The Takes tab lists what every step of lot 1 reads (``text.chapters.volume_chapters``):
+    an annotated chapter that ``chapters.toml`` does not keep is not there, nor its sound."""
+    assembled(project)
+    assembled(project, chapter="02")
+    (project.text_dir / "vol01").mkdir(parents=True, exist_ok=True)
+    (project.text_dir / "vol01" / "chapters.toml").write_text(
+        '[[section]]\nnumber="01"\nfile="01.txt"\nkept=true\n'
+        '[[section]]\nnumber="02"\nfile="02.txt"\nkept=false\n',
+        encoding="utf-8",
+    )
+    listed = get(server, "/api/volumes/vol01/chapters")["chapters"]
+    assert [c["chapter"] for c in listed] == ["01"]
+    assert call(server, "/api/volumes/vol01/chapters/02").status == 404
+    assert {e["chapter"] for e in get(server, "/api/volumes/vol01/to-listen")["entries"]} <= {"01"}

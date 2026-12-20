@@ -32,7 +32,7 @@ from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "bad_body", "bad_command", "not_running", "already_running",
-               "start_failed")  # fmt: skip
+               "another_running", "start_failed")  # fmt: skip
 CONTROL = ("run", "pause", "stop")
 ACTION_FIELDS = ("started",)
 _start_lock = threading.Lock()
@@ -65,7 +65,8 @@ def _job_of(project: Project, volume: str) -> dict[str, Any] | None:
         return None
     # a retake from the Takes tab: the run's figures are those of one take made again
     retake = "--retake" in job.args
-    return {"running": job.running(), "code": job.code(), "log": job.log, "retake": retake}
+    return {"running": job.running(), "code": job.code(), "log": job.log, "retake": retake,
+            "started": job.started}  # fmt: skip
 
 
 @route("GET", "/api/volumes/<volume>")
@@ -81,11 +82,12 @@ def post_control(request: Request) -> dict[str, Any]:
     if not isinstance(command, str) or command not in CONTROL:
         raise ApiError(400, "bad_command")
     project = request.project
-    status = event_log.read_status(project)
-    running = event_log._still_running(project, status) if status is not None else None
-    if status is None or status.volume != volume or not views.at_work(status, running):
-        raise ApiError(409, "not_running")
-    event_log.write_control(project, command)
+    with _start_lock:  # never between a start's check and its own write of the control file
+        status = event_log.read_status(project)
+        running = event_log._still_running(project, status) if status is not None else None
+        if status is None or status.volume != volume or not views.at_work(status, running):
+            raise ApiError(409, "not_running")
+        event_log.write_control(project, command)
 
     def answer() -> dict[str, Any]:
         return {"command": Label(command)}
@@ -98,14 +100,24 @@ def post_control(request: Request) -> dict[str, Any]:
 RETAKE_ARGUMENT = re.compile(r"[0-9]{1,4}/[0-9]{4,24}[a-z]{0,8}")
 
 
+def retake_arguments(argument: str) -> tuple[str, ...]:
+    """The arguments of a retake from the Takes tab (C/I-1): that take made again, checked,
+    and its chapter assembled again, nothing else: ``--chapters`` makes it a partial run of
+    lot 1, which makes no other chapter and never makes or copies the book."""
+    return ("--retake", argument, "--chapters", argument.split("/", 1)[0])
+
+
 def _check_produce(project: Project, args: list[str]) -> None:
-    """``fullcast produce <volume>``, or ``fullcast produce <volume> --retake <CC>/<id>`` (the
-    Takes tab): one volume of this work, at most one take named, nothing else."""
+    """``fullcast produce <volume>``, or ``fullcast produce <volume> --retake <CC>/<id>
+    --chapters <CC>`` (the Takes tab: ``retake_arguments``): one volume of this work, at most
+    one take named, with its chapter only, nothing else."""
     if not args or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
         raise ValueError("produce takes one volume of this work")
     rest = args[1:]
-    if rest and (len(rest) != 2 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])):
-        raise ValueError("produce takes at most one --retake <chapter>/<segment id>")
+    if rest and (len(rest) != 4 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])
+                 or tuple(rest) != retake_arguments(rest[1])):  # fmt: skip
+        raise ValueError("produce takes at most one --retake <chapter>/<segment id>, with "
+                         "--chapters <that chapter>")  # fmt: skip
 
 
 jobs.allow("produce", _check_produce)
@@ -120,14 +132,32 @@ def _clear_leftover_control(project: Project) -> None:
         return
     status = event_log.read_status(project)
     running = event_log._still_running(project, status) if status is not None else None
-    if not views.at_work(status, running):
-        event_log.write_control(project, "run")
+    if views.at_work(status, running):
+        return
+    # a command whose holder cannot be told is never resumed by the page, however old its
+    # status: the production started now then waits paused, and says so
+    from fullcast.produce import ACTIVE_STATES
+
+    if status is not None and status.state in ACTIVE_STATES and running is None:
+        return
+    event_log.write_control(project, "run")
+
+
+def refuse_if_elsewhere(project: Project, volume: str) -> Reply | None:
+    """A 409 ``another_running`` reply naming the volume at work and what (production, retake,
+    audition) while another volume of the work is at work, else None. Call under
+    ``_start_lock``."""
+    found = views.work_at_work(project, volume)
+    if found is None:
+        return None
+    return Reply(409, {"error": "another_running", **found})
 
 
 def start_production(project: Project, volume: str, extra: tuple[str, ...] = ()) -> Reply | None:
-    """Start ``fullcast produce <volume> [extra]`` detached (``extra``: a ``--retake``
+    """Start ``fullcast produce <volume> [extra]`` detached (``extra``: a retake's arguments,
     already checked by the caller). One production per volume: a 409 ``already_running``
-    reply while the page's own job or a run holding the volume's lock is at work; None once
+    reply while the page's own job or a run holding the volume's lock is at work; one volume
+    of the work at a time: 409 ``another_running`` while another is at work; None once
     started. A leftover pause or stop is cleared first."""
     key = f"produce:{volume}"
     with _start_lock:  # two clicks at once: one start
@@ -141,6 +171,9 @@ def start_production(project: Project, volume: str, extra: tuple[str, ...] = ())
             if not project.is_restricted(volume):
                 body["message"] = lock._refused(project).render()
             return Reply(409, body)
+        refused = refuse_if_elsewhere(project, volume)
+        if refused is not None:
+            return refused
         _clear_leftover_control(project)
         try:
             jobs.start(project, ["produce", volume, *extra], key=key)

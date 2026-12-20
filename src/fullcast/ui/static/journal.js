@@ -98,9 +98,10 @@ export function describe(event, t, format) {
   let text = t(key, values);
   if (text === key) text = t("journal.unknown", values);
   if (!event.hidden && typeof event.details === "string" && event.details) {
-    text = `${text} ${event.details}`;
+    text = format.sentences([text, event.details]);
   }
-  return text.replace(/\{[a-z_]+\}/g, "\u2013");
+  // a value the event does not carry: the table's own mark for "none"
+  return text.replace(/\{[a-z_]+\}/g, t("journal.no_value"));
 }
 
 // -- the journal folded -------------------------------------------------------------------
@@ -159,17 +160,20 @@ export function foldAdd(fold, events) {
 // the tries refused by reason, the most frequent first.
 export function describeFold(stretch, t, format) {
   let head = counted(t, format, "count.takes_kept", stretch.kept);
-  if (stretch.below) head += `, ${counted(t, format, "count.below_among", stretch.below)}`;
-  if (stretch.failed) head += `, ${counted(t, format, "count.takes_failed", stretch.failed)}`;
+  const parts = [head];
+  if (stretch.below) parts.push(counted(t, format, "count.below_among", stretch.below));
+  if (stretch.failed) parts.push(counted(t, format, "count.takes_failed", stretch.failed));
+  head = format.list(parts);
   let text;
   if (!stretch.refused) text = t("journal.tries.plain", { head });
   else {
     const reasons = Object.entries(stretch.reasons)
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([code, count]) => `${word(t, "refusal", code)} ${format.number(count)}`)
-      .join(", ");
+      .map(([code, count]) => t("journal.reason_count", { reason: word(t, "refusal", code),
+        number: format.number(count) }));
     const refused = counted(t, format, "count.tries_refused", stretch.refused);
-    text = t("journal.tries.refused", { head, reasons, refused_text: refused });
+    text = t("journal.tries.refused", { head, reasons: format.list(reasons),
+      refused_text: refused });
   }
   // begun before the first line shown: what is counted is that part only
   return stretch.partial ? t("journal.tries.partial", { text }) : text;
