@@ -206,6 +206,8 @@ def default_handlers() -> dict[str, Handler]:
         "cut_audio": cut_audio,
         "encode_m4b": encode_m4b,
         "probe": probe,
+        **MUSIC_HANDLERS,
+        **MEDIA_HANDLERS,
     }
 
 
@@ -684,6 +686,90 @@ def main(argv: list[str] | None = None, handlers: dict[str, Handler] | None = No
     finally:
         worker.leave(code)
     os._exit(code)  # not reached: ``leave`` ends the process
+
+
+# -- music ops (lot M) --
+
+
+def music_probe(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_files
+
+    music_files.music_probe(ctx, params)
+
+
+def music_decode(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_files
+
+    music_files.music_decode(ctx, params)
+
+
+def music_render(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_render as render
+
+    render.music_render(ctx, params)
+
+
+def music_fingerprint(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_fingerprint as prints
+
+    prints.music_fingerprint(ctx, params)
+
+
+def music_recognize(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_recognize as recognize
+
+    recognize.music_recognize(ctx, params)
+
+
+MUSIC_HANDLERS: dict[str, Handler] = {
+    "music_probe": music_probe,
+    "music_decode": music_decode,
+    "music_render": music_render,
+    "music_fingerprint": music_fingerprint,
+    "music_recognize": music_recognize,
+}
+
+
+# -- media ops (lot V) --
+
+
+def media_probe(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_files
+
+    media_files.media_probe(ctx, params)
+
+
+def media_extract(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_files
+
+    media_files.media_extract(ctx, params)
+
+
+def media_assemble(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_files
+
+    media_files.media_assemble(ctx, params)
+
+
+def separate(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_separate
+
+    media_separate.separate(ctx, params)
+
+
+def media_transcribe(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_speech
+
+    media_speech.media_transcribe(ctx, params)
+
+
+MEDIA_HANDLERS: dict[str, Handler] = {
+    "media_probe": media_probe,
+    "media_extract": media_extract,
+    "media_assemble": media_assemble,
+    "separate": separate,
+    "media_transcribe": media_transcribe,
+}
 
 
 if __name__ == "__main__":

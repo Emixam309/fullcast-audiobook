@@ -2,7 +2,7 @@
 
 ```
 fullcast produce vol03 [--chapters 1,2] [--voices A,B] [--retake 07/0042] [--no-auto-retakes]
-                       [--until STEP] [--dry-run] [--project FOLDER]
+                       [--no-music] [--until STEP] [--dry-run] [--project FOLDER]
 ```
 
 One command takes a volume whose annotations are written and whose voices are cast and
@@ -20,7 +20,8 @@ chains them, skips what is already done, and can be stopped and run again at any
 | `retakes` | one retake pass: a new take of each line the audit found wrong, then the audit again, reported only | `fullcast audit vol03 --retake`, then `generate` |
 | `assemble` | each chapter from its takes, on this computer | `fullcast assemble vol03 --no-relisten` |
 | `relisten` | the short extracts to listen to again, per chapter: around each speech tag (`tag`, whether cut from behind its line or said alone), each take kept below the threshold (`below_threshold`) and each change since the last extracts (`changed`), neighbours merged ([formats](formats.md), section 10) | `fullcast assemble vol03` |
-| `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12) | none |
+| `music` | the mixes of the chapters that have a music plan with cues ([music](music.md)); without a `music/` folder or such a plan, one line and nothing done | `fullcast music render vol03` |
+| `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12): mono, the voice alone (the `voice` mode) when no chapter has a music plan, or with `--no-music`; else stereo, each chapter with a plan by its mix (the `mix` mode, [music](music.md#the-book)). A chapter with a plan whose mix is not up to date refuses the book: run the music step again, or produce with `--no-music`; it never falls back on the voice | none |
 | `copy` | the m4b copied to `[project] output_dir`, if set | none |
 
 **The GPU.** The worker container starts with the first take to make. When the generation
@@ -74,7 +75,8 @@ before it ("by content": the bytes are hashed; "by time": the size and modificat
 | `retakes` | the content of the audit's details file and of `retakes/<vol>.json`, the lines the pass already asked |
 | `assemble` | per chapter: its takes, segment ids and pauses in the plan kept; by time, those takes and their records, the chapter and its timeline |
 | `relisten` | per chapter, by time: the chapter, its timeline, every file of its extracts folder |
-| `m4b` | by time: every chapter and timeline, the cover, the book; the tags, the chapter titles, the language and the encoding settings |
+| `music` | for each chapter with a music plan, in the book's order: the chapter's print ([music](music.md)) and, by time, its `CC.mix.flac` and `CC.mix.json`; a constant without a plan. A mix deleted or replaced makes the step run again |
+| `m4b` | by time: every chapter and timeline, the cover, the book; the tags, the chapter titles, the language and the encoding settings. In the `mix` mode, also the mode, the input each chapter is taken from (voice or mix, its mix by time), the silences, the channels, the rate and the bit rate: the two modes never share a fingerprint, so a book with music is made again in mono by `--no-music`, and the next plain run makes it in stereo again, nothing mixed again. A volume without music keeps the fingerprint it had before the music |
 | `copy` | `output_dir`; by time: the book and the library copy |
 
 A step whose fingerprint has not changed is skipped, and says so (`skipped (inputs
@@ -187,7 +189,7 @@ cannot be read, the guard is on with its default rule).
 
 ## Options
 
-- `--chapters 1,2`: only these chapters. Runs up to `relisten`. Records no step (the next
+- `--chapters 1,2`: only these chapters. Runs up to `music` (which mixes those chapters only). Records no step (the next
   full run checks every step again), never makes an m4b (a book needs the whole volume), and
   leaves the volume's audit file alone (its counts are shown, not written). A chapter that
   did not change is left alone, as in a full run.
@@ -201,6 +203,12 @@ cannot be read, the guard is on with its default rule).
 - `--no-auto-retakes`: the retake pass asks no retake; it only says how many lines the audit
   found wrong. The local page's "Make it again now" uses it, so that no automatic retake
   replaces the take you asked for.
+- `--no-music`: the `music` step is left out of the run (nothing recorded nor forgotten for
+  it) and the book is made of the voice alone, in mono, as a volume without music. A plan
+  in error then never holds a volume back. It is not a partial run: the other steps record
+  their fingerprints. The next plain run judges the music step on its inputs alone and runs
+  it (a plan still in error is refused again). The command printed to resume keeps it; it
+  cannot go with `--until music`.
 - `--until STEP`: stop after this step, its fingerprint recorded; the next run goes on.
 - `--dry-run`: make and write nothing. Says from which step a run would start, how many
   takes are to make, their minutes of audio, and about how long the generation would take,

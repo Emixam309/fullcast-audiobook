@@ -92,6 +92,23 @@ def test_from_dict_checks_fields(data):
         from_dict(TakeOutput, data)
 
 
+# -- music ops (lot M) --
+MUSIC_OPS = {
+    "music_probe",
+    "music_decode",
+    "music_render",
+    "music_fingerprint",
+    "music_recognize",
+}
+MUSIC_NO_GPU = {
+    "music_probe",
+    "music_decode",
+    "music_render",
+    "music_fingerprint",
+    "music_recognize",
+}
+
+
 def test_every_op_has_items_and_keys():
     params = AlignParams((AlignItem("a", "x.wav", "t"), AlignItem("b", "y.wav", "u")))
     spec = OPS["align_text"]
@@ -105,12 +122,23 @@ def test_every_op_has_items_and_keys():
         "cut_audio",
         "encode_m4b",
         "probe",
-    }
+        "media_probe",
+        "media_extract",
+        "media_assemble",
+        "separate",
+        "media_transcribe",
+    } | MUSIC_OPS  # fmt: skip
 
 
 def test_only_the_audio_cut_and_the_encode_need_no_gpu():
     # a no-GPU op runs without the GPU lock (session.py); every other op takes it
-    assert {name for name, spec in OPS.items() if not spec.gpu} == {"cut_audio", "encode_m4b"}
+    assert {name for name, spec in OPS.items() if not spec.gpu} == {
+        "cut_audio",
+        "encode_m4b",
+        "media_probe",
+        "media_extract",
+        "media_assemble",
+    } | MUSIC_NO_GPU
 
 
 def test_a_take_output_carries_the_verdict_of_the_kept_take():

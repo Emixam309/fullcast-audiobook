@@ -264,7 +264,7 @@ def test_some_chapters_only_never_make_a_book_nor_record_anything(work, engine):
     lines = []
     outcome = run(work, engine, lines, chapters=("1",))
     assert ran(outcome) == ["check", "plan", "generate", "audit", "retakes", "assemble",
-                            "relisten"]  # fmt: skip
+                            "relisten", "music"]  # fmt: skip
     assert not m4b.book_path(work, "vol01").exists()
     assert (work.root / "build/chapters/vol01/01.wav").is_file()
     assert not (work.root / "build/chapters/vol01/02.wav").exists()

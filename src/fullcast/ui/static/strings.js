@@ -52,6 +52,7 @@ const STRINGS = {
     "step.retakes": "retakes",
     "step.assemble": "assembly",
     "step.relisten": "extracts to relisten",
+    "step.music": "music",
     "step.m4b": "book (m4b)",
     "step.copy": "copy to the library",
     "follow.restricted": "past what you have read: counts only",
@@ -632,7 +633,11 @@ const STRINGS = {
     "voices.changed_since_opened": "The sounds of this voice changed since you opened it (a reference or an audition written again): listen to it again before approving it.",
     "voices.approved.blocks_past": "Volumes past what you have read whose block changes its recordings need their own approval as well: {count_text}.",
     "count.volumes.one": "{count} volume",
-    "count.volumes.other": "{count} volumes"
+    "count.volumes.other": "{count} volumes",
+    "journal.music_plan_refused": "Music of chapter {chapter} refused: its plan has errors; nothing mixed.",
+    "journal.music_chapter_done": "Chapter {chapter} mixed. Cues: {cues}; coverage: {coverage}; warnings: {warnings}.",
+    "journal.media_episode": "Episode preparation: step {step}, {state}.",
+    "journal.music_skipped": "Book made without music (--no-music): the music step was left out."
   },
   "fr": {
     "app.title": "fullcast",
@@ -681,6 +686,7 @@ const STRINGS = {
     "step.retakes": "reprises",
     "step.assemble": "assemblage",
     "step.relisten": "extraits à réécouter",
+    "step.music": "musique",
     "step.m4b": "livre (m4b)",
     "step.copy": "copie dans la bibliothèque",
     "follow.restricted": "au-delà de ce que vous avez lu\u00a0: chiffres seulement",
@@ -1261,7 +1267,11 @@ const STRINGS = {
     "voices.changed_since_opened": "Les sons de cette voix ont changé depuis que vous l\u2019avez ouverte (une référence ou une audition réécrite)\u00a0: écoutez-la de nouveau avant de l\u2019approuver.",
     "voices.approved.blocks_past": "Des tomes au-delà de ce que vous avez lu dont le bloc change ses enregistrements demandent aussi leur propre approbation\u00a0: {count_text}.",
     "count.volumes.one": "{count} tome",
-    "count.volumes.other": "{count} tomes"
+    "count.volumes.other": "{count} tomes",
+    "journal.music_plan_refused": "Musique du chapitre {chapter} refusée\u00a0: son plan a des erreurs\u00a0; rien n\u2019est mixé.",
+    "journal.music_chapter_done": "Chapitre {chapter} mixé. Repères\u00a0: {cues}\u00a0; couverture\u00a0: {coverage}\u00a0; avertissements\u00a0: {warnings}.",
+    "journal.media_episode": "Préparation d\u2019un épisode\u00a0: étape {step}, {state}.",
+    "journal.music_skipped": "Livre fait sans musique (--no-music)\u00a0: l\u2019étape musique a été laissée de côté."
   }
 };
 /* strings:end */

@@ -19,6 +19,7 @@ titles: story text) live in ``work``, removed in every case. Standard library on
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import re
 import shutil
@@ -174,7 +175,19 @@ def encode_m4b(ctx: Any, params: Any, *, run: Runner = run_ffmpeg) -> None:
         if absent or not inputs:
             ctx.item_error(item.id, "missing_file", f"missing: {', '.join(absent) or 'inputs'}")
             continue
-        outcome = _encode_one(ctx, item, inputs, cover, output, work, run, info)
+        if _is_mono(item):
+            outcome = _encode_one(ctx, item, inputs, cover, output, work, run, info)
+        else:
+            problem = _stereo_problem(item)
+            if problem:
+                ctx.item_error(item.id, "bad_request", problem)
+                continue
+            measured = [ctx.resolve(name) for name in item.measure_inputs] or inputs
+            gone = [str(p) for p in measured if not p.is_file()]
+            if gone:
+                ctx.item_error(item.id, "missing_file", f"missing: {', '.join(gone)}")
+                continue
+            outcome = _encode_stereo(ctx, item, inputs, measured, cover, output, work, run, info)
         if outcome is None:
             return  # cancelled: no result, the host asks again
         if isinstance(outcome, str):
@@ -231,6 +244,179 @@ def _encode_one(
         args = encode_args(
             item, str(inputs_list), str(metadata), picture, str(output), gain_db=gain
         )
+        code, errors = run(args, progress, lambda: ctx.cancelled)
+        if code is None:
+            output.unlink(missing_ok=True)
+            return None
+        if code != 0 or not output.is_file():
+            output.unlink(missing_ok=True)
+            return f"ffmpeg failed (exit code {code}): {_tail(errors)}"
+        seconds = item.chapters[-1].end_ms / 1000 if item.chapters else 0.0
+        return Encoded(item.output, seconds, output.stat().st_size,
+                       round(measured, 2) if measured != float("-inf") else -99.0,
+                       round(gain, 2))  # fmt: skip
+    finally:
+        with contextlib.suppress(OSError):
+            shutil.rmtree(work)
+        if os.path.isdir(work):  # pragma: no cover - a file still open on Windows
+            shutil.rmtree(work, ignore_errors=True)
+
+
+# -- the stereo book (music) -----------------------------------------------------------------
+#
+# A book with a chapter mix is stereo: the inputs go through a filter graph (each converted
+# to the book's rate explicitly, a mono voice copied into both channels at gain 1, never
+# ffmpeg's default downmix), the silences are written at the book's format, and ``concat``
+# joins them. The loudness is measured as the mono book would measure it, on the voice
+# chapters alone (``measure_inputs``): the voice keeps the gain it has without music.
+
+MONO_TO_STEREO = "pan=stereo|c0=c0|c1=c0"
+
+
+def _is_mono(item: EncodeItem) -> bool:
+    """Whether the five music fields have their defaults: today's mono book, unchanged."""
+    return (item.channels, item.rate, item.gaps, item.input_channels, item.measure_inputs) == (
+        1, 0, (), (), ()
+    )  # fmt: skip
+
+
+def _stereo_problem(item: EncodeItem) -> str:
+    """What makes the music fields unusable ("" when nothing)."""
+    if item.input_channels and len(item.input_channels) != len(item.inputs):
+        return "input_channels must give one count per input"
+    if item.gaps and len(item.gaps) != max(0, len(item.inputs) - 1):
+        return "gaps must give one value per boundary between two inputs"
+    if any(c not in (1, 2) for c in item.input_channels) or item.channels not in (1, 2):
+        return "channels must be 1 or 2"
+    if any(g < 0 for g in item.gaps):
+        return "a gap cannot be negative"
+    return ""
+
+
+def stereo_silence(path: Path, seconds: float, rate: int, channels: int) -> None:
+    """A float32 WAV of silence with ``channels`` channels at ``rate``."""
+    import struct
+
+    frames = int(round(seconds * rate))
+    data = 4 * channels * frames
+    fmt = struct.pack("<HHIIHHH", 3, channels, rate, rate * 4 * channels, 4 * channels, 32, 0)
+    body = 4 + 8 + len(fmt) + 8 + 4 + 8 + data
+    header = b"RIFF" + struct.pack("<I", body) + b"WAVE" + b"fmt " + struct.pack("<I", len(fmt))
+    header += fmt + b"fact" + struct.pack("<II", 4, frames) + b"data" + struct.pack("<I", data)
+    path.write_bytes(header + b"\0" * data)
+
+
+def stereo_args(
+    item: EncodeItem,
+    inputs: Sequence[str],
+    silences: Sequence[str | None],
+    metadata: str,
+    cover: str | None,
+    output: str,
+    *,
+    gain_db: float,
+) -> list[str]:
+    """The stereo encode: ``inputs`` (the chapters, in order), then one silence file per
+    boundary (None: no silence there), joined by a filter graph; tags, chapters and cover
+    mapped as in the mono book, with its gain and limiter."""
+    limit = 10 ** ((item.peak - LIMIT_MARGIN_DB) / 20)
+    rate = item.rate
+    channels = item.input_channels or (item.channels,) * len(inputs)
+    args = [FFMPEG, "-hide_banner", "-nostdin", "-nostats", "-v", "error", "-y",
+            "-progress", "pipe:1"]  # fmt: skip
+    for path in inputs:
+        args += ["-i", path]
+    present = [s for s in silences if s is not None]
+    for path in present:
+        args += ["-i", path]
+    meta_index = len(inputs) + len(present)
+    args += ["-f", "ffmetadata", "-i", metadata]
+    if cover is not None:
+        args += ["-i", cover]
+    filters, order, silence_index = [], [], len(inputs)
+    for index in range(len(inputs)):
+        if index and silences[index - 1] is not None:
+            order.append(f"[{silence_index}:a]")
+            silence_index += 1
+        convert = f"aresample={rate}"
+        if channels[index] == 1 and item.channels == 2:
+            convert += "," + MONO_TO_STEREO
+        filters.append(f"[{index}:a]{convert}[a{index}]")
+        order.append(f"[a{index}]")
+    filters.append(f"{''.join(order)}concat=n={len(order)}:v=0:a=1[joined]")
+    filters.append(f"[joined]volume={gain_db:.3f}dB,alimiter=limit={limit:.4f}:level=false[book]")
+    args += ["-filter_complex", ";".join(filters), "-map", "[book]"]
+    if cover is not None:
+        args += ["-map", f"{meta_index + 1}:v"]
+        copy = Path(cover).suffix.lower() in (".jpg", ".jpeg")
+        args += ["-c:v", "copy" if copy else "mjpeg", "-disposition:v:0", "attached_pic"]
+    args += ["-map_metadata", str(meta_index), "-map_chapters", str(meta_index),
+             "-c:a", "aac", "-b:a", f"{item.bitrate_k}k", "-ac", str(item.channels)]  # fmt: skip
+    if item.language:
+        args += ["-metadata:s:a:0", f"language={item.language}"]
+    return args + ["-movflags", "+faststart", "-f", "ipod", output]
+
+
+def _encode_stereo(
+    ctx: Any,
+    item: EncodeItem,
+    inputs: list[Path],
+    measured_inputs: list[Path],
+    cover: Path | None,
+    output: Path,
+    work: Path,
+    run: Runner,
+    info: Any,
+) -> Encoded | str | None:
+    """The stereo book, an error message, or None when cancelled (as ``_encode_one``)."""
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    last = [time.monotonic()]
+    total_s = max(1, round(item.chapters[-1].end_ms / 1000)) if item.chapters else 1
+
+    def progress(seconds: float) -> None:
+        now = time.monotonic()
+        if now - last[0] >= PROGRESS_EVERY:
+            last[0] = now
+            ctx.progress(min(int(seconds), total_s), total_s)
+
+    try:
+        # the measure: the list the mono book would build for these files
+        voice_rate, _ = info(measured_inputs[0])
+        gap = work / "gap.wav"
+        _silence(gap, item.gap, voice_rate)
+        listed = []
+        for index, path in enumerate(measured_inputs):
+            if index:
+                listed.append(_concat_line(gap))
+            listed.append(_concat_line(path))
+        inputs_list = work / "inputs.txt"
+        inputs_list.write_text("ffconcat version 1.0\n" + "\n".join(listed) + "\n", "utf-8")
+        code, errors = run(measure_args(str(inputs_list)), progress, lambda: ctx.cancelled)
+        if code is None:
+            return None
+        measured = integrated_loudness(errors) if code == 0 else None
+        if code != 0 or measured is None:
+            return f"the loudness measure failed (exit code {code}): {_tail(errors)}"
+        gain = 0.0 if measured == float("-inf") else item.loudness - measured
+        # the encode: silences at the book's format, one per boundary that has one
+        if not item.rate:
+            item = dataclasses.replace(item, rate=voice_rate)
+        gaps = item.gaps or (item.gap,) * (len(inputs) - 1)
+        silences: list[str | None] = []
+        for index, seconds in enumerate(gaps):
+            if seconds <= 0:
+                silences.append(None)
+                continue
+            path = work / f"gap{index}.wav"
+            stereo_silence(path, seconds, item.rate, item.channels)
+            silences.append(str(path))
+        metadata = work / "metadata.txt"
+        metadata.write_text(metadata_text(item.tags, item.chapters), encoding="utf-8")
+        picture = None if cover is None else str(cover)
+        args = stereo_args(item, [str(p) for p in inputs], silences, str(metadata), picture,
+                           str(output), gain_db=gain)  # fmt: skip
         code, errors = run(args, progress, lambda: ctx.cancelled)
         if code is None:
             output.unlink(missing_ok=True)

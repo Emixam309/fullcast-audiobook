@@ -70,6 +70,16 @@ from fullcast.vault import commands as vault  # noqa: E402
 
 COMMAND_MODULES += (vault,)
 
+# the music under the narration
+from fullcast.music import commands as music  # noqa: E402
+
+COMMAND_MODULES += (music,)
+
+# dubbed episodes as a source of voices (lot V)
+from fullcast.media import commands as media_commands  # noqa: E402
+
+COMMAND_MODULES += (media_commands,)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

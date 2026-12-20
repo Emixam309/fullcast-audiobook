@@ -1,0 +1,271 @@
+"""``fullcast music add`` and ``fullcast music status`` against the fake worker."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from fullcast import cli
+from fullcast.container import ProcessLauncher
+from fullcast.music import paths, sessions
+from fullcast.music.library import load_library
+from fullcast.project import Project
+from fullcast.session import WorkerSession
+from music_builder import with_tracks, write_settings
+from session_builder import FAST, gpu_lock
+
+FAKE = Path(__file__).resolve().parents[1] / "fake_worker.py"
+TITLE_WORDS = ("mill-on-the-hill", "harbour-song", "invented-album")
+
+
+class Fake:
+    """Sessions on the fake worker, with a scenario; what it was asked is in its state."""
+
+    def __init__(self, tmp_path: Path, scenario: str = "") -> None:
+        self.state = tmp_path / "state"
+        self.lock_dir = tmp_path / "lock"
+        self.scenario = scenario
+
+    def __call__(self, project, volume, outside=()):
+        command = [sys.executable, str(FAKE), "--state", str(self.state),
+                   "--scenario", self.scenario]  # fmt: skip
+        return WorkerSession(
+            project, volume, launcher=ProcessLauncher(command, project.root),
+            lock=gpu_lock(self.lock_dir), timings=FAST, outside=outside,
+        )  # fmt: skip
+
+    def requests(self) -> list[dict]:
+        path = self.state / "requests.jsonl"
+        return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.fixture
+def album(tmp_path) -> Path:
+    """Two invented tracks outside the project."""
+    folder = tmp_path / "invented-album"
+    folder.mkdir()
+    (folder / "mill-on-the-hill.flac").write_bytes(b"m" * 3000)
+    (folder / "harbour-song.mp3").write_bytes(b"h" * 1000)
+    (folder / "cover.jpg").write_bytes(b"not a track")
+    return folder
+
+
+def use(monkeypatch, fake: Fake) -> Fake:
+    monkeypatch.setattr(sessions, "default_session", lambda: fake)
+    return fake
+
+
+def music(project, *words, capsys) -> tuple[int, str]:
+    code = cli.main(["music", *words, "--project", str(project.root)])
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def without_boundary(project: Project) -> Project:
+    config = project.config_path
+    config.write_text(config.read_text("utf-8").replace('read_up_to = "vol02"', ""), "utf-8")
+    return Project.load(project.root)
+
+
+def test_add_announces_then_writes_the_catalogue(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    fake = use(monkeypatch, Fake(tmp_path, "music-seconds=61.5"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    lines = out.splitlines()
+    assert "2 files" in lines[0] and "4.0 kB" in lines[0]
+    library = load_library(project)
+    assert [t.id for t in library.tracks] == ["t0001", "t0002"]
+    assert {t.name for t in library.tracks} == {"mill-on-the-hill.flac", "harbour-song.mp3"}
+    assert all(t.seconds == 61.5 and t.codec == "flac" for t in library.tracks)
+    assert all(t.decoded is None and t.title is None for t in library.tracks)
+    (request,) = fake.requests()
+    assert request["op"] == "music_probe" and len(request["params"]["items"]) == 2
+
+
+def test_run_again_it_adds_nothing(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    fake = use(monkeypatch, Fake(tmp_path))
+    music(project, "add", capsys=capsys)
+    before = paths.library_path(project).read_bytes()
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert paths.library_path(project).read_bytes() == before
+    assert len(fake.requests()) == 1  # nothing probed twice
+    assert "nothing new" in out
+
+
+def test_files_given_on_the_command_line(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project)
+    use(monkeypatch, Fake(tmp_path))
+    code, _ = cli.main(["music", "add", str(album / "harbour-song.mp3"),
+                        "--project", str(project.root)]), capsys.readouterr()  # fmt: skip
+    assert code == 0
+    assert [t.name for t in load_library(project).tracks] == ["harbour-song.mp3"]
+
+
+def test_a_worker_that_cannot_see_outside_reads_the_copies(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "never")))
+    fake = use(monkeypatch, Fake(tmp_path, "no-outside"))
+    code, _ = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert all(t.seconds == 60.0 for t in load_library(project).tracks)
+    assert len(fake.requests()) == 2  # in place, then by the copies
+    assert list(paths.sources_dir(project).iterdir()) == []
+
+
+def test_past_the_boundary_no_title_and_no_file_name_even_when_an_item_fails(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "item-error=t0001"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 1
+    assert "t0001" in out and "failed" in out
+    for word in TITLE_WORDS:
+        assert word not in out
+    code, out = music(project, "status", capsys=capsys)
+    for word in TITLE_WORDS:
+        assert word not in out
+
+
+def test_without_a_boundary_the_names_show(project, album, tmp_path, monkeypatch, capsys):
+    project = without_boundary(project)
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "item-error=t0001"))
+    code, out = music(project, "add", capsys=capsys)
+    assert "mill-on-the-hill.flac" in out
+    assert "cannot read" in out  # the worker's own text, open here
+
+
+def test_a_folder_that_is_not_there_is_named_by_its_number_past_the_boundary(
+    project, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks(((tmp_path / "harbour-song").as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 1
+    assert "harbour-song" not in out and "not found" in out
+
+
+def test_status_gives_numbers(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "music-seconds=90"))
+    music(project, "add", capsys=capsys)
+    code, out = music(project, "status", capsys=capsys)
+    assert code == 0
+    assert "2 tracks" in out
+    assert "2 probed" in out and "0 decoded" in out
+    assert "0:03:00" in out
+    assert "build/music/" in out
+
+
+def test_status_of_an_empty_library(project, capsys):
+    write_settings(project)
+    code, out = music(project, "status", capsys=capsys)
+    assert code == 0 and "0 tracks" in out
+
+
+class Reads:
+    """Counts the files of ``folder`` opened for reading by the host (hash, copy)."""
+
+    def __init__(self, monkeypatch, folder: Path) -> None:
+        from fullcast.music import staging
+
+        self.folder = folder
+        self.opened: list[str] = []
+        real = open
+
+        def spy(file, mode="r", *args, **kwargs):
+            path = Path(file)
+            if "r" in mode and path.is_relative_to(self.folder):
+                self.opened.append(path.name)
+            return real(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(staging, "open", spy, raising=False)
+
+
+def test_a_second_add_with_nothing_new_reads_no_file(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    reads = Reads(monkeypatch, album)
+    music(project, "add", capsys=capsys)
+    assert sorted(reads.opened) == ["harbour-song.mp3", "mill-on-the-hill.flac"]
+    reads.opened.clear()
+    code, _ = music(project, "add", capsys=capsys)
+    assert code == 0 and reads.opened == []
+
+
+def test_a_new_file_to_copy_is_read_once(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "always")))
+    fake = use(monkeypatch, Fake(tmp_path))
+    reads = Reads(monkeypatch, album)
+    code, _ = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert sorted(reads.opened) == ["harbour-song.mp3", "mill-on-the-hill.flac"]
+    library = load_library(project)
+    assert all(t.seconds == 60.0 for t in library.tracks)
+    # the hash counted during the copy is the file's own, and the probe read the copy
+    mill = next(t for t in library.tracks if t.name == "mill-on-the-hill.flac")
+    assert mill.files[0].sha256 == hashlib.sha256(b"m" * 3000).hexdigest()
+    sources = {i["source"].rsplit("/", 1)[0] for i in fake.requests()[0]["params"]["items"]}
+    assert sources == {"build/music/sources"}  # as the worker sees the project
+    assert list(paths.sources_dir(project).iterdir()) == []
+
+
+def test_a_known_file_whose_size_changed_is_read_again(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    music(project, "add", capsys=capsys)
+    (album / "harbour-song.mp3").write_bytes(b"H" * 1500)
+    reads = Reads(monkeypatch, album)
+    code, out = music(project, "add", capsys=capsys)
+    assert reads.opened == ["harbour-song.mp3"]
+    assert [t.id for t in load_library(project).tracks] == ["t0001", "t0002", "t0003"]
+    assert "t0001: its file now holds other content" in out
+
+
+def test_a_track_left_unprobed_has_no_length_and_the_next_add_probes_it(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "item-error=t0001"))
+    music(project, "add", capsys=capsys)
+    data = json.loads(paths.library_path(project).read_text(encoding="utf-8"))
+    first = next(t for t in data["tracks"] if t["id"] == "t0001")
+    assert "seconds" not in first
+    fake = use(monkeypatch, Fake(tmp_path / "again"))
+    reads = Reads(monkeypatch, album)
+    code, _ = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert all(t.seconds == 60.0 for t in load_library(project).tracks)
+    (request,) = fake.requests()
+    assert [i["id"] for i in request["params"]["items"]] == ["t0001"]
+    assert reads.opened == []  # known by its path and size: probed, not hashed again
+
+
+def test_a_folder_that_cannot_be_read_is_not_named_past_the_boundary(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    from fullcast.music import commands
+
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+
+    def walk(top, onerror=None, **kwargs):
+        onerror(PermissionError(13, "Access is denied", str(Path(top) / "harbour-secret")))
+        return iter(())
+
+    monkeypatch.setattr(commands.os, "walk", walk)
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 1 and "cannot be read" in out
+    assert "harbour-secret" not in out and "invented-album" not in out
+    assert "Traceback" not in out

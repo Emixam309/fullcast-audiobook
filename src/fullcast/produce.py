@@ -13,8 +13,12 @@ retakes    one pass: a retake of each line the audit found that produce never as
 assemble   each chapter from its takes (``fullcast assemble``), on the host, several at once;
            a chapter whose takes, pauses and files did not change is left alone.
 relisten   the extracts to listen to again, per chapter, the same way.
+music      the chapter mixes of the volume's music plans (``fullcast music render``); without
+           a ``music/`` folder or a plan with cues, one line and nothing done.
 m4b        the chapters as one m4b (``assembly.m4b``), encoded in the worker without the
-           GPU; an earlier, different book is archived, never overwritten.
+           GPU; an earlier, different book is archived, never overwritten. Stereo, each chapter
+           with a plan by its mix, as soon as one has (the ``mix`` mode); else mono, as before
+           the music (the ``voice`` mode).
 copy       the book copied to ``[project] output_dir``, a different copy there archived.
 =========  ===========================================================================
 
@@ -46,6 +50,8 @@ needs the whole volume; they leave the volume's audit file alone. They keep the 
 fingerprints as a whole run does: a chapter whose takes and files did not change is not
 assembled again, nor are its extracts. ``--chapters`` stops after
 the extracts, ``--voices`` after the retake pass. ``--until`` stops after the step named.
+``--no-music`` leaves the music step out (nothing recorded nor forgotten for it) and makes
+the book of the voice alone; it is not a partial run.
 ``--retake <chapter>/<segment>`` asks a retake before the steps
 (``engine.retakes.request_retake``). ``--no-auto-retakes``: the retake pass asks nothing and
 only says how many lines the audit found wrong (the page's retake: no automatic retake may
@@ -94,7 +100,18 @@ from fullcast.spoilers import FullcastError, Label, atomic_write_text
 
 __all__ = ["STEPS", "Options", "Outcome", "ProduceError", "Progress", "produce"]
 
-STEPS = ("check", "plan", "generate", "audit", "retakes", "assemble", "relisten", "m4b", "copy")
+STEPS = (
+    "check",
+    "plan",
+    "generate",
+    "audit",
+    "retakes",
+    "assemble",
+    "relisten",
+    "music",
+    "m4b",
+    "copy",
+)
 PAUSE_POLL = 2.0
 PLAN_FORMAT = 2
 # the status of a command at work: a stop then is meant for it, not left over
@@ -116,6 +133,7 @@ class Options:
     until: str | None = None
     dry_run: bool = False
     auto_retakes: bool = True  # False: the retake pass asks nothing (--no-auto-retakes)
+    no_music: bool = False  # the music step left out, the book of the voice alone (--no-music)
 
     @property
     def partial(self) -> bool:
@@ -513,6 +531,71 @@ def _fp_m4b(ctx: _Run) -> str | None:
     if cover is not None:
         p.stat(cover)
     p.stat(m4b.book_path(ctx.project, ctx.volume))
+    if book_mode(ctx) == "voice":
+        return p.digest()  # the arguments of a book without music, unchanged
+    from fullcast.music import mixes, paths
+    from fullcast.music.settings import load_settings
+
+    taken = _mix_sources(ctx) or {}
+    p.add(["mix", m4b.GAP_SECONDS, 2, m4b.STEREO_RATE, load_settings(ctx.project).book.bitrate_k])
+    for chapter in chapters:
+        fresh = chapter in taken and mixes.is_fresh(ctx.project, ctx.volume, chapter)
+        p.add([chapter, "mix" if fresh else ("stale" if chapter in taken else "voice")])
+        if chapter in taken:
+            p.stat(paths.mix_path(ctx.project, ctx.volume, chapter))
+            p.stat(paths.mix_info_path(ctx.project, ctx.volume, chapter))
+    return p.digest()
+
+
+def _mix_sources(ctx: _Run) -> list[str] | None:
+    """The chapters of the plan kept that have a music source, in the book's order; None
+    without a ``music/`` folder or a plan kept, or when a plan cannot be read."""
+    from fullcast.music import mixes, paths
+    from fullcast.music.paths import MusicError
+
+    planned = ctx.planned()
+    if planned is None or not paths.has_music(ctx.project):
+        return None
+
+    def read() -> list[str] | None:
+        try:
+            chapters = [c["chapter"] for c in planned]
+            return list(mixes.volume_sources(ctx.project, ctx.volume, chapters))
+        except MusicError:
+            return None
+
+    return ctx.memo("mix-sources", read)
+
+
+def book_mode(ctx: _Run) -> str:
+    """``"voice"`` when no chapter of the volume has a music source, or with --no-music;
+    else ``"mix"``."""
+    if ctx.options.no_music:
+        return "voice"
+    from fullcast.music import paths
+
+    if paths.has_music(ctx.project) and ctx.planned() is not None and _mix_sources(ctx) is None:
+        return "mix"  # a plan that cannot be read: the music step refuses it, never the voice
+    return "mix" if _mix_sources(ctx) else "voice"
+
+
+def _fp_music(ctx: _Run) -> str | None:
+    from fullcast.music import mixes, paths
+
+    if not paths.has_music(ctx.project):
+        return Print(ctx.root, "music", "none").digest()
+    if ctx.planned() is None:
+        return None
+    sources = _mix_sources(ctx)
+    if sources is None:
+        return None  # a plan that cannot be read: the step runs, and says why
+    if not sources:
+        return Print(ctx.root, "music", "none").digest()
+    p = Print(ctx.root, "music", [[c, mixes.chapter_print(ctx.project, ctx.volume, c)]
+                                  for c in sources])  # fmt: skip
+    for chapter in sources:
+        p.stat(paths.mix_path(ctx.project, ctx.volume, chapter))
+        p.stat(paths.mix_info_path(ctx.project, ctx.volume, chapter))
     return p.digest()
 
 
@@ -535,6 +618,7 @@ FINGERPRINTS: dict[str, Callable[[_Run], str | None]] = {
     "retakes": _fp_retakes,
     "assemble": _fp_assemble,
     "relisten": _fp_relisten,
+    "music": _fp_music,
     "m4b": _fp_m4b,
     "copy": _fp_copy,
 }
@@ -827,11 +911,66 @@ def _relisten(ctx: _Run) -> None:
         ctx.state.save()
 
 
+def _music(ctx: _Run) -> None:
+    from fullcast.music import mixes, paths
+    from fullcast.music.render import render_volume
+
+    if not paths.has_music(ctx.project):
+        ctx.out("music: no music/ folder; the book is made of the voice alone")
+        return
+    chapters = ctx.chapter_subset()
+    render_volume(ctx.project, ctx.volume, chapters, open_session=ctx.open_session,
+                  out=lambda line: ctx.out(f"music: {line}"), events=ctx.events,
+                  sleep=ctx.sleep)  # fmt: skip
+    names = chapters if chapters is not None else [p.chapter for p in ctx.plans()]
+    sources = mixes.volume_sources(ctx.project, ctx.volume, names)
+    stale = [c for c in sources if not mixes.is_fresh(ctx.project, ctx.volume, c)]
+    if stale:  # a rendering cancelled: the step is not done
+        raise ProduceError(
+            "{where}: {count} chapter(s) with a music plan have no mix up to date; run produce "
+            "again, or produce with --no-music", project=ctx.project, volume=ctx.volume,
+            where=Path(ctx.volume), count=len(stale),
+        )  # fmt: skip
+
+
+def _book_mixes(ctx: _Run) -> dict[str, Any] | None:
+    """The mix of each chapter with a source (the ``mix`` mode), all of them up to date;
+    None in the ``voice`` mode."""
+    from fullcast.assembly import m4b
+    from fullcast.music import mixes, paths
+
+    if book_mode(ctx) == "voice":
+        return None
+    sources = _mix_sources(ctx)
+    fresh = [c for c in sources or [] if mixes.is_fresh(ctx.project, ctx.volume, c)]
+    stale = [c for c in sources or [] if c not in fresh]
+    if sources is None or stale:
+        raise ProduceError(
+            "{where}: {count} chapter(s) with a music plan have no mix up to date; run the "
+            "music step again, or produce with --no-music", project=ctx.project,
+            volume=ctx.volume, where=Path(ctx.volume), count=len(stale) or 1,
+        )  # fmt: skip
+    found = {}
+    for chapter in sources:
+        info = mixes.read_mix(ctx.project, ctx.volume, chapter)
+        assert info is not None
+        found[chapter] = m4b.MixEntry(paths.mix_path(ctx.project, ctx.volume, chapter),
+                                      info.samples)  # fmt: skip
+    return found
+
+
 def _m4b(ctx: _Run) -> None:
     from fullcast.assembly import m4b
 
     plans = ctx.plans()
-    item = m4b.book_item(ctx.project, ctx.volume, plans)
+    found = _book_mixes(ctx)
+    if found is None:
+        item = m4b.book_item(ctx.project, ctx.volume, plans)
+    else:
+        from fullcast.music.settings import load_settings
+
+        item = m4b.book_item(ctx.project, ctx.volume, plans, mixes=found,
+                             bitrate_k=load_settings(ctx.project).book.bitrate_k)  # fmt: skip
     cover = m4b.find_cover(ctx.project, ctx.volume)
     if cover is None:
         where = spoilers.public_path(ctx.project, Path(ctx.project.root) / m4b.COVERS_DIR)
@@ -861,6 +1000,9 @@ def _m4b(ctx: _Run) -> None:
         f"{data.size / 1e6:.1f} MB, loudness {data.measured_lufs} LUFS + {data.gain_db} dB -> "
         f"{spoilers.public_path(ctx.project, final)}{note}"
     )
+    if found is not None:
+        ctx.out(f"m4b: stereo, {len(found)} chapter(s) with music; the voice is at the target "
+                "loudness, so the book measures about 3 dB above it")  # fmt: skip
 
 
 def _copy(ctx: _Run) -> None:
@@ -884,6 +1026,7 @@ RUNNERS: dict[str, Callable[[_Run], None]] = {
     "retakes": _retakes,
     "assemble": _assemble,
     "relisten": _relisten,
+    "music": _music,
     "m4b": _m4b,
     "copy": _copy,
 }
@@ -904,7 +1047,12 @@ def _steps(options: Options) -> tuple[list[str], list[str]]:
         notes.append("--chapters: the m4b needs the whole volume; it is not made")
     if options.until is not None:
         last = min(last, STEPS.index(options.until) + 1)
-    return list(STEPS[:last]), notes
+    steps = list(STEPS[:last])
+    if options.no_music and "music" in steps:
+        steps.remove("music")
+        notes.append("--no-music: the music step is left out; the book is made of the voice "
+                     "alone")  # fmt: skip
+    return steps, notes
 
 
 def _clear_leftover_stop(ctx: _Run) -> None:
@@ -985,6 +1133,8 @@ def produce(
     project.volume_settings(volume)  # checks the name
     if options.until is not None and options.until not in STEPS:
         raise ProduceError("unknown step for --until; the steps are: " + ", ".join(STEPS))
+    if options.no_music and options.until == "music":
+        raise ProduceError("--no-music leaves the music step out: it cannot be --until")
     ctx = _Run(project, volume, options, open_session=session or _default_session(), out=out,
                clock=clock, sleep=sleep, progress=progress)  # fmt: skip
     ctx.chapter_subset()
@@ -1001,6 +1151,8 @@ def _chain(ctx: _Run, steps: list[str]) -> Outcome:
     volume, options, progress = ctx.volume, ctx.options, ctx.progress
     _clear_leftover_stop(ctx)
     ctx.events.emit("produce_start", volume=volume)
+    if options.no_music:
+        ctx.events.emit("music_skipped", volume=volume)
     outcome = Outcome()
     try:
         if options.retakes:
@@ -1224,6 +1376,8 @@ def resume_command(args: argparse.Namespace, *, retakes: bool = False) -> str:
         parts += ["--retake", asked]
     if getattr(args, "no_auto_retakes", False):
         parts += ["--no-auto-retakes"]
+    if getattr(args, "no_music", False):
+        parts += ["--no-music"]
     if args.until:
         parts += ["--until", args.until]
     if args.project:
@@ -1240,7 +1394,8 @@ def _run(args: argparse.Namespace) -> int:
     options = Options(chapters=_split(args.chapters), voices=_split(args.voices),
                       retakes=tuple(args.retake or ()), until=args.until,
                       dry_run=args.dry_run,
-                      auto_retakes=not args.no_auto_retakes)  # fmt: skip
+                      auto_retakes=not args.no_auto_retakes,
+                      no_music=args.no_music)  # fmt: skip
     progress = Progress()
     try:
         produce(project, args.volume, options, progress=progress)
@@ -1270,6 +1425,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--no-auto-retakes", action="store_true",
                         help="the retake pass asks no retake; it only says what the audit "
                         "found")  # fmt: skip
+    parser.add_argument("--no-music", action="store_true",
+                        help="leave the music step out; the book is made of the voice "
+                        "alone")  # fmt: skip
     parser.add_argument("--until", choices=STEPS, help="stop after this step")
     parser.add_argument("--dry-run", action="store_true",
                         help="say what would run and the takes to make; make nothing")  # fmt: skip

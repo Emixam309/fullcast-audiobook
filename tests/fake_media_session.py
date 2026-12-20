@@ -1,0 +1,355 @@
+"""The one stand-in worker session of the media commands and their end-to-end tests.
+
+``FakeMediaSession`` extends the session of ``cast add`` (``cut_audio``, ``transcribe``,
+``embed``) with the media ops. An episode file is the JSON description of the episode
+(``media_builder.episode_description``); a sound is the JSON description of
+``fake_cast_session.write_recording``. Each later task adds its methods here, and nowhere else.
+
+``install(monkeypatch, **options)`` puts a ``MediaSessions`` factory in place of
+``fullcast.casting.prepare.default_session`` and makes entering a real ``WorkerSession`` fail
+the test. Options: ``failing``, names of episode files whose tracks cannot be read (the error
+cites the file's path, as the real worker's would); ``start_error``, the worker does not start;
+``unmountable``, folders the container cannot mount: a session given a path under one of them
+does not start; ``stop_after=N``, ``StopRequested`` once N items of the media ops have been
+given, across every session of the factory; ``item_errors={(<op>, <item id>): (<code>,
+<text>)}``, that item fails with that code and text; ``refuse={<op>: (<code>, <text>)}``, the
+whole request is refused (``WorkerRequestError`` of that code, the text in ``details``);
+``rest_db``, the level of the rest of every separated slice; ``limited``, ids of separated
+slices given back as gone over full scale; ``short_slices``, ids of separated slices that come
+out half as long as their window (the next slice no longer overlaps them);
+``language_probability``, the probability of the language each transcribed slice gives when
+asked.
+
+``speech(seconds, every)``: a sound with a short sentence every ``every`` seconds.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+from fake_cast_session import FakeSession
+from fullcast.casting import prepare
+from fullcast.session import (
+    ItemResult,
+    StopRequested,
+    WorkerRequestError,
+    WorkerSession,
+    WorkerStartError,
+)
+from fullcast.worker.media_files import unjoinable
+from fullcast.worker.media_math import join_faults
+from fullcast.worker.protocol import (
+    SEPARATOR_RATE,
+    SLICE_LEVEL_FRAME,
+    Assembled,
+    Extracted,
+    MediaProbe,
+    MediaTrack,
+    Separated,
+    TranscribedSlice,
+)
+
+LOUD, QUIET = -18.0, -70.0
+MIX_DB, VOICE_DB, REST_DB = -20.0, -21.0, -27.0
+SOURCE_RATE = 48000
+
+
+def speech(seconds: float, every: float = 10.0, *, said: str = "we ride at dawn") -> dict:
+    """A sound of ``seconds`` with ``said`` spoken every ``every`` seconds (from 1 s)."""
+    words, loud, t = [], [], 1.0
+    while t + 2.0 < seconds:
+        start = t
+        for token in said.split():
+            words.append([" " + token, round(t, 3), round(t + 0.3, 3)])
+            t += 0.35
+        loud.append([round(start, 3), round(t, 3)])
+        t = start + every
+    return {"seconds": seconds, "words": words, "loud": loud, "voices": [[0.0, seconds, "A"]]}
+
+
+def _window(sound: dict, start: float, end: float) -> dict:
+    """The part ``start``-``end`` of a sound, on its own clock (from 0)."""
+    end = min(end, sound["seconds"])
+
+    def spans(rows):
+        return [[round(max(a, start) - start, 3), round(min(b, end) - start, 3), *rest]
+                for a, b, *rest in rows if b > start and a < end]  # fmt: skip
+
+    words = [
+        [text, round(a - start, 3), round(b - start, 3)]
+        for text, a, b in sound["words"]
+        if a >= start and b <= end
+    ]
+    return {
+        "seconds": round(end - start, 3),
+        "words": words,
+        "loud": spans(sound.get("loud", [])),
+        "voices": spans(sound.get("voices", [])),
+    }
+
+
+def _levels(sound: dict) -> tuple[float, ...]:
+    count = max(1, round(sound["seconds"] / SLICE_LEVEL_FRAME))
+    levels = []
+    for n in range(count):
+        t = (n + 0.5) * SLICE_LEVEL_FRAME
+        levels.append(LOUD if any(a <= t < b for a, b, *_ in sound["loud"]) else QUIET)
+    return tuple(levels)
+
+
+class FakeMediaSession(FakeSession):
+    def __init__(
+        self,
+        project,
+        volume,
+        outside=(),
+        *,
+        failing=(),
+        start_error=False,
+        unmountable=(),
+        stop_after=None,
+        item_errors=None,
+        refuse=None,
+        rest_db=None,
+        limited=(),
+        short_slices=(),
+        language_probability=0.95,
+        owner=None,
+    ):
+        super().__init__(project, volume, outside)
+        self.project = project
+        self.failing = set(failing)
+        self.start_error = start_error
+        self.unmountable = [Path(folder).resolve() for folder in unmountable]
+        self.stop_after = stop_after
+        self.item_errors = dict(item_errors or {})
+        self.refuse = dict(refuse or {})
+        self.rest_db = rest_db
+        self.limited = set(limited)
+        self.short_slices = set(short_slices)
+        self.language_probability = language_probability
+        self.owner = owner
+        self.items: list[tuple[str, object]] = []  # (op, item) of every item asked
+        self.separators: list[str] = []
+
+    def cannot_start(self) -> bool:
+        """``start_error``, or a path to mount under a folder the container cannot mount."""
+        return self.start_error or any(
+            Path(path).resolve().is_relative_to(folder)
+            for path in self.outside
+            for folder in self.unmountable
+        )
+
+    # -- what every op shares ----------------------------------------------------------------
+
+    def _refused(self, op):
+        if op in self.refuse:
+            code, text = self.refuse[op]
+            raise WorkerRequestError(
+                f"the worker could not run {op} ({code})",
+                code=code,
+                details=text,
+                volume=self.volume,
+                project=self.project,
+            )
+
+    def _given(self):
+        """Count one item given; ``StopRequested`` once the factory's budget is spent."""
+        if self.owner is None or self.stop_after is None:
+            return
+        if self.owner.given >= self.stop_after:
+            raise StopRequested("stopped as asked in {path}", path=self.project.control_path)
+        self.owner.given += 1
+
+    def _failed(self, op, item_id):
+        if (op, item_id) in self.item_errors:
+            code, text = self.item_errors[(op, item_id)]
+            return ItemResult(item_id, None, error_code=code, error=text)
+        return None
+
+    def _write(self, value, body) -> Path:
+        target = self._path(value)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = body if isinstance(body, str) else json.dumps(body)
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    # -- the ops -----------------------------------------------------------------------------
+
+    def media_probe(self, files):
+        for value in files:
+            self._given()
+            self.calls.append("media_probe")
+            path = self._path(value)
+            if not path.exists():
+                yield ItemResult(str(value), value, error_code="missing_file",
+                                 error=f"{path} does not exist")  # fmt: skip
+                continue
+            try:
+                if path.name in self.failing:
+                    raise ValueError("Invalid data found when processing input")
+                data = self._read(path)
+                tracks = tuple(
+                    MediaTrack(
+                        index=t["index"],
+                        kind=t["kind"],
+                        codec=t["codec"],
+                        language=t.get("language") or "",
+                        title=t.get("title") or "",
+                        channels=t.get("channels") or 0,
+                        seconds=float(t.get("seconds") or 0.0),
+                    )
+                    for t in data["tracks"]
+                )
+                probe = MediaProbe(float(data["seconds"]), tracks)
+            except (ValueError, KeyError, TypeError) as exc:
+                yield ItemResult(str(value), value, error_code="failed",
+                                 error=f"ffprobe {path}: {exc}")  # fmt: skip
+                continue
+            yield ItemResult(str(value), value, data=probe)
+
+    def media_extract(self, items):
+        self._refused("media_extract")
+        for item in items:
+            self._given()
+            self.calls.append("media_extract")
+            self.items.append(("media_extract", item))
+            if failed := self._failed("media_extract", item.id):
+                yield failed
+                continue
+            path = self._path(item.source)
+            if not path.exists():
+                yield ItemResult(item.id, item, error_code="missing_file",
+                                 error=f"{path} does not exist")  # fmt: skip
+                continue
+            data = self._read(path)
+            if item.kind == "subtitle":
+                self._write(item.output, data["subtitles"][str(item.stream)])
+                yield ItemResult(item.id, item, data=Extracted(item.output, 0.0, 0, 0))
+                continue
+            sound = data["audio"][str(item.stream)]
+            self._write(item.output, sound)
+            found = Extracted(item.output, float(sound["seconds"]), SOURCE_RATE, 2)
+            yield ItemResult(item.id, item, data=found)
+
+    def separate(self, items, *, separator):
+        self.separators.append(separator)
+        self._refused("separate")
+        for item in items:
+            self._given()
+            self.calls.append("separate")
+            self.items.append(("separate", item))
+            if failed := self._failed("separate", item.id):
+                yield failed
+                continue
+            sound = self._read(item.source)
+            half = (item.start + item.end) / 2
+            end = half if item.id in self.short_slices else item.end
+            voice = _window(sound, item.start, end)
+            self._write(item.voice, voice)
+            self._write(item.rest, {**voice, "words": []})
+            rest_db = REST_DB if self.rest_db is None else self.rest_db
+            limited = ("voice",) if item.id in self.limited else ()
+            data = Separated(item.voice, item.rest, voice["seconds"], SEPARATOR_RATE,
+                             MIX_DB, VOICE_DB, rest_db, limited)  # fmt: skip
+            yield ItemResult(item.id, item, data=data)
+
+    def media_assemble(self, items):
+        self._refused("media_assemble")
+        for item in items:
+            self._given()
+            self.calls.append("media_assemble")
+            self.items.append(("media_assemble", item))
+            if failed := self._failed("media_assemble", item.id):
+                yield failed
+                continue
+            sounds = [self._read(path) for path in item.slices]
+            lengths = [round(sound["seconds"] * 100) for sound in sounds]
+            faults = join_faults(lengths, list(item.starts), 100)
+            if faults:
+                yield ItemResult(item.id, item, error_code="failed", error=unjoinable(faults))
+                continue
+            first = item.starts[0]
+            joined = {"seconds": 0.0, "words": [], "loud": [], "voices": []}
+            for rank, (sound, start) in enumerate(zip(sounds, item.starts, strict=True)):
+                shift = start - first
+                after = item.starts[rank + 1] - first if rank + 1 < len(sounds) else None
+                for text, a, b in sound["words"]:
+                    if after is None or a + shift < after:
+                        joined["words"].append([text, round(a + shift, 3), round(b + shift, 3)])
+                for key in ("loud", "voices"):
+                    for a, b, *rest in sound.get(key, []):
+                        joined[key].append([round(a + shift, 3), round(b + shift, 3), *rest])
+                joined["seconds"] = round(shift + sound["seconds"], 3)
+            self._write(item.output, joined)
+            channels = 1 if item.mono or Path(item.output).name.startswith("voice") else 2
+            data = Assembled(item.output, joined["seconds"], SEPARATOR_RATE, channels,
+                             SLICE_LEVEL_FRAME, _levels(joined))  # fmt: skip
+            yield ItemResult(item.id, item, data=data)
+
+    def media_transcribe(self, items, language, *, detect_language=False):
+        self._refused("media_transcribe")
+        for item in items:
+            self._given()
+            self.calls.append("media_transcribe")
+            self.items.append(("media_transcribe", item))
+            if failed := self._failed("media_transcribe", item.id):
+                yield failed
+                continue
+            sound = self._read(item.audio)
+            words = [
+                {"text": text.strip(), "start": a, "end": b, "probability": 0.9}
+                for text, a, b in sound["words"]
+                if a >= item.start and b <= item.end
+            ]
+            body = {"format": 1, "start": item.start, "end": item.end, "words": words}
+            self._write(item.output, body)
+            probability = self.language_probability if detect_language else None
+            yield ItemResult(item.id, item, data=TranscribedSlice(item.output, len(words),
+                                                                  probability))  # fmt: skip
+
+
+class MediaSessions:
+    """The session factory: it keeps every session it made (``made``), each with the
+    ``outside`` paths it was given and its ``calls``; ``given`` counts the items of the media
+    ops given across them (``stop_after``)."""
+
+    def __init__(self, **options):
+        self.options = options
+        self.made: list[FakeMediaSession] = []
+        self.given = 0
+
+    @property
+    def calls(self) -> list[str]:
+        return [call for session in self.made for call in session.calls]
+
+    def items(self, op: str) -> list:
+        return [item for session in self.made for name, item in session.items if name == op]
+
+    @contextmanager
+    def __call__(self, project, volume, *, outside=()):
+        session = FakeMediaSession(project, volume, outside, owner=self, **self.options)
+        self.made.append(session)
+        if session.cannot_start():
+            # what the worker printed cites the files it was to read: details only
+            said = "; ".join(
+                f"cannot open {path}"
+                for folder in session.outside
+                for path in (sorted(Path(folder).iterdir()) if Path(folder).is_dir() else [folder])
+            )
+            raise WorkerStartError("the worker exited while starting", said or None)
+        yield session
+
+
+def install(monkeypatch, **options) -> MediaSessions:
+    """Every session of the code under test is a ``FakeMediaSession``; a real one fails."""
+    sessions = MediaSessions(**options)
+    monkeypatch.setattr(prepare, "default_session", lambda: sessions)
+
+    def refuse(self):
+        raise AssertionError("a real WorkerSession was opened under fake_media_session.install")
+
+    monkeypatch.setattr(WorkerSession, "__enter__", refuse)
+    return sessions

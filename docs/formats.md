@@ -33,6 +33,22 @@ Files of one volume (`vol03`, chapter `07`):
 | `vault-store/vol03/07.md` | the plugin's agents | the chapter extract: what the chapter establishes, dated: see [vault](vault.md) |
 | `vault-store/vol03/merged/07.md`, `merged.json` | the vault's merge (never by hand) | the merged copy the readers read, and the state of the merge: see [vault](vault.md) |
 | `vault/` | the vault's reading view (never by hand) | the view the owner opens in Obsidian, up to `read_up_to`: see [vault](vault.md) |
+| `music/music.toml` | `fullcast music init`, then you | where your tracks are, which titles may show, the levels and placing of the music: see [music](music.md) |
+| `music/library.json` | `fullcast music add` | the catalogue of your tracks, known by their content: see [music](music.md) |
+| `music/plans/vol03/07.json` | the plugin's agent (no command), checked by `fullcast music check` | the music of a chapter: which track starts where, how it ends, and why: see [music](music.md) |
+| `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
+| `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
+| `media/media.toml` | you | the sources of dubbed episodes to find voices in, and the media settings: see [media](media.md) |
+| `build/media/sources/<source>/<code>/probe.json` | `fullcast media add`, `fullcast media tracks` | the tracks of an episode's file: numbers, codecs and language codes; their titles and the language labels that are no code are in `build/private/media/sources/<source>/<code>/track_titles.json` and `track_languages.json`: see [media](media.md) |
+| `build/private/media/sources/<source>/files.json` | `fullcast media add` | which file is each episode of a source: see [media](media.md) |
+| `build/media/sources/<source>/access.json` | `fullcast media add` | how the engine container reads a source's folder: through a mount or through a copy, and why; no path, no file name: see [media](media.md) |
+| `build/private/media/sources/<source>/<code>/cues.json` | the media commands | the lines of each subtitle track of an episode, with their times and speakers: see [media](media.md) |
+| `build/media/sources/<source>/<code>/state.json` | `fullcast media prepare` | where each step of an episode's preparation stands: the digest of its inputs, its slices, its state, a code when it failed: see [media](media.md) |
+| `build/media/sources/<source>/<code>/mix.flac` | `fullcast media prepare` | the dubbed track as extracted; deleted once separated, unless `keep_mix`: see [media](media.md) |
+| `build/media/sources/<source>/<code>/voice.flac` | `fullcast media prepare` | the voice of an episode, one channel: see [media](media.md) |
+| `build/media/sources/<source>/<code>/rest.flac` | `fullcast media prepare` | everything but the voice (music and effects), two channels, at 44,100 Hz: see [media](media.md) |
+| `build/media/sources/<source>/<code>/levels.json` | `fullcast media prepare` | the level of `voice.flac`, frame by frame: see [media](media.md) |
+| `build/private/media/sources/<source>/<code>/words.json` | `fullcast media prepare` | the words heard on `voice.flac`, with their times and probabilities: see [media](media.md) |
 
 **The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
 read; past it, everything shown holds numbers and paths only and the details go to
@@ -518,11 +534,13 @@ no take of the line gave a clean cut (`reason`: `tag_alone`; with `chapter`, `se
 
 `fullcast produce` puts every chapter of a volume into one m4b: mono AAC at 96 kbit/s, the
 whole book brought to -16 LUFS (integrated) with its peaks kept under -1.5 dB, two seconds of
-silence between chapters. It is encoded in the engine image, which has ffmpeg, without the
+silence between chapters. A volume with music under a chapter makes a stereo book instead (unless produced with `--no-music`),
+its voice at the gain of the voice alone ([music.md](music.md#the-book)). It is encoded in the engine image, which has ffmpeg, without the
 GPU. A chapter is taken only if its audio and timeline match (section 9) and it holds the
 takes of the current plan, in order; a volume with a chapter missing is never encoded.
 
-- **Chapters**: one per annotated chapter, at the place its timeline gives, titled by its
+- **Chapters**: one per annotated chapter, at the place its timeline gives (in a stereo
+  book, a chapter with music starts where its mix starts), titled by its
   kept section of `text/<vol>/chapters.toml` (the section whose `file` is the chapter's
   text), or `Chapter 7` without one.
 - **Tags**: `title` (`book_title` of `chapters.toml`, or `<title> - vol03` from
