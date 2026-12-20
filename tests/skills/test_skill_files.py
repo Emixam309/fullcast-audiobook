@@ -66,7 +66,13 @@ def test_reviewers_share_one_volume_request():
         assert "one `choice` request" in text
     assert "fullcast request new" in text
     assert "fullcast remarks done" in body("listening-feedback")
-    assert "fullcast cast approve voice-03 --audition <vol> --volume <vol>" in body("cast-voices")
+    # lot 1's D/I-1: --audition takes the scope the audition computed (approval_scope)
+    approval = flat(body("cast-voices"))
+    assert "fullcast cast approve voice-03 --audition <vol> --volume <vol>" in approval
+    assert "only resolves the name" not in approval
+    assert re.search(r"records the approval where that audition's listing says it holds", approval)
+    assert re.search(r"the volume's block when the volume changes the recordings of the voice, "
+                     r"else the shared part", approval)  # fmt: skip
 
 
 def test_every_skill_exists_and_no_other():
@@ -496,4 +502,3 @@ def test_listening_feedback_never_retakes_blindly_a_take_made_again_since_its_re
     text = flat(section(body("listening-feedback"), "Applying"))
     assert "the take was made again since this remark" in text
     assert re.search(r"Never retake it blindly: ask the owner", text)
-

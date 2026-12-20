@@ -482,3 +482,21 @@ def test_the_requests_and_guard_tabs_take_their_separators_from_the_table(static
     table = string_table(static)
     for language in ("en", "fr"):
         assert table[language]["separator.list"] and table[language]["separator.dash"]
+
+
+def test_the_takes_voices_journal_and_follow_up_tabs_write_no_visible_sign_of_their_own(static):
+    """E-M8 in the tabs of areas C and D: every separator, bracket and quotation mark the owner
+    reads comes from the table, in both languages (format.list, dashed, sentences, items,
+    aside, quoted)."""
+    signs = ('join(", ")', 'join("; ")', 'join(" ")', "\\u2013", "\\u2014", "\u2013", "\u2014",
+             "\\u201c", "\\u201d", "\u201c", "\u201d")  # fmt: skip
+    for name in ("takes.js", "voices.js", "journal.js", "follow.js"):
+        code = code_of(static[name])
+        for sign in signs:
+            assert sign not in code, (name, sign)
+        # a bracket or a full stop glued to a value in a template string
+        assert not re.search(r"`[^`]*\$\{[^}]+\}\)?\.`|` \(\$\{", code), name
+    table = string_table(static)
+    for language in ("en", "fr"):
+        for key in ("separator.sentence", "separator.items", "format.aside", "format.quoted"):
+            assert table[language][key], (language, key)

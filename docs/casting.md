@@ -481,7 +481,8 @@ nothing about the lines is printed, and the list, the names and the approve comm
 Writes `"approved": true` and its `approval` record (the date and a digest of every
 reference and of the LoRA) for the voice: in the shared part, or in the block of `--volume`.
 A volume's block that changes the voice's recordings needs its own approval (section 2):
-`cast approve` without `--volume` names those volumes. Approving is never refused, but it
+`cast approve` without `--volume` names those volumes, the ones you have read by name and
+those past `read_up_to` as a count only (the local page says them the same way). Approving is never refused, but it
 says which references were not heard in their current content (no audition made, or the
 reference changed since). `--audition V` reads an anonymous name (`voice-03`) from the
 audition of volume `V`, so a voice past `read_up_to` can be approved without its name being

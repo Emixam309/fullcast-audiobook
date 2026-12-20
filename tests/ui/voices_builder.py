@@ -72,20 +72,49 @@ def write_cast(project, data: dict) -> None:
     (project.root / "cast.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def audition_files(project, volume="vol01", voice=("ilse", "Ilse"), keys=("calm", "anger"),
-                   fallback=()) -> Path:  # fmt: skip
-    """An audition folder as ``fullcast audition`` leaves it: one folder per voice, a
-    reference and an example per key, and ``listen.txt`` naming them."""
+def audition_files(project, volume="vol01", voice="Ilse", keys=("calm", "anger"), fallback=(),
+                   via=(), record=True) -> Path:  # fmt: skip
+    """An audition folder as ``fullcast audition`` leaves it, written by lot 1's own writer
+    (``casting.audition``: its folder and file names, ``listen.txt`` by ``_write_listing``,
+    the record of what was heard): one folder per voice, for each key the reference copied as
+    the engine would hear it (the original file: not prepared in these tests) and an example.
+    ``fallback``: keys that are a fallback written in cast.json; ``via``: ``(from, key)`` pairs,
+    the example of a fallback (``--fallbacks``)."""
+    from fullcast.casting import audition
+    from fullcast.casting.approval import record_audition
+    from fullcast.casting.cast import Cast
+
+    cast = Cast.load(project, volume)
+    played = cast.voices[cast.voices[voice].same_as or voice]
+    hidden = project.is_restricted(volume)
+    previous = audition._previous(project, volume) if hidden else None
+
+    def example(key, source=None):
+        return audition.Example(voice=voice, key=key, take=None, line="01/0002",
+                                text="Zq words", lines=1, families=[source or key],
+                                fallback=key in fallback, via=source)  # fmt: skip
+
+    examples = [example(key) for key in keys] + [example(key, source) for source, key in via]
+    folders, stems = audition._names(examples, hidden, previous)
     folder = project.root / "build" / "audition" / volume
-    slug, name = voice
-    lines = [f"{slug}/  {name}"]
-    for key in keys:
-        write_wav(folder / slug / f"{key}.reference.wav")
-        write_wav(folder / slug / f"{key}.example.wav", hz=330.0)
-        extra = " (a fallback written in cast.json)" if key in fallback else ""
-        lines.append(f"  {key}{extra}: {key}.reference.wav | {key}.example.wav | 1 line(s), "
-                     f"{key} | 01/0002: Zq words")  # fmt: skip
-    lines += ["", "approve each voice once you have listened to it:",
-              f"  fullcast cast approve {name}"]  # fmt: skip
-    (folder / "listen.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = audition.AuditionResult(volume, folder, hidden=hidden)
+    numbers: dict[str, int] = {}
+    for item in examples:
+        target = folder / folders[voice]
+        target.mkdir(parents=True, exist_ok=True)
+        stem = stems[(voice, item.key)]
+        reference = target / f"{stem}.reference.wav"
+        audition._copy(cast.ref_path(played.refs[item.key]), reference)
+        if item.via is not None:
+            numbers[voice] = numbers.get(voice, 0) + 1
+        sample = target / audition._sample_name(item, stem, hidden, numbers.get(voice, 0))
+        write_wav(sample, hz=330.0)
+        result.heard.append(audition.Heard(item, reference, sample, prepared=False))
+        if record:
+            record_audition(project, volume, voice, item.key, cast)
+    result.commands[voice] = audition.approve_command(
+        voice, audition.approval_scope(cast, voice, volume)
+    )
+    result.labels = {folders[v]: v for v in folders} if hidden else {}
+    audition._write_listing(project, result, folders, previous, stems)
     return folder

@@ -164,9 +164,11 @@ use `--volume <vol>` so that its output stays private too
 **Listening and approval.** `fullcast audition <vol>` then names the folders anonymously
 (`voice-03`); note in the private file which `new-` label each became, ask for approvals by
 that audition name. Keep the mapping across reruns. If lost, stop and reconcile the labels with
-the owner before acting on earlier answers. Check the approval scope in the private listing. For shared
-recordings use `fullcast cast approve voice-03 --audition <vol>`. For recordings changed by
-the volume use `fullcast cast approve voice-03 --audition <vol> --volume <vol>`.
-The audition flag only resolves the name.
+the owner before acting on earlier answers. Approve with
+`fullcast cast approve voice-03 --audition <vol>`: the audition flag resolves the name and
+records the approval where that audition's listing says it holds, the same rule as the page:
+the volume's block when the volume changes the recordings of the voice, else the shared part.
+`fullcast cast approve voice-03 --audition <vol> --volume <vol>` records it in that block
+whatever the listing says; never use it for recordings the block does not change.
 
 The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.

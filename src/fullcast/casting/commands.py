@@ -377,7 +377,10 @@ def _run_approve(args: argparse.Namespace) -> int:
     if done.unheard:
         details["not listened to"] = ", ".join(f"{k} ({why})" for k, why in done.unheard)
     if done.blocks_to_approve:
-        details["approve it there too with --volume"] = ", ".join(done.blocks_to_approve)
+        named, past = approval.blocks_shown(project, done.blocks_to_approve)
+        said = ", ".join(named) + (f"{', ' if named else ''}{past} more past read_up_to" if past
+                                   else "")  # fmt: skip
+        details["approve it there too with --volume"] = said
     message = (
         f"approved on {done.date} in {part}: {len(done.keys)} reference(s), "
         f"{len(done.unheard)} not listened to in their current content, "
