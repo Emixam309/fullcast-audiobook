@@ -113,6 +113,8 @@ Do not clone or imitate a real person's voice without their consent. A recording
 public domain lets you reuse the recording; whether you may imitate the voice of the person
 in it is a separate question, of consent, that the public domain does not settle. You are
 responsible for the texts you process and the voices you use.
+A voice taken from a commercial recording ([media](docs/media.md)) is not yours: the tool gives you
+no right over it, and what you do with it is your responsibility.
 
 A recording of a public speech corpus works as a reference when you use it under its licence
 and give its credit.
@@ -150,6 +152,8 @@ The skills check the `fullcast` command, Docker and the engine image as
 | [languages](docs/adding-a-language.md) | what every language gets, and how to add rules for one |
 | [performance](docs/performance.md) | what was measured, where the time goes, what each speed change saves |
 | [vault](docs/vault.md) | the vault of a work: what each chapter establishes, dated, its folders, its settings, and the view to open in Obsidian |
+| [music](docs/music.md) | the music under the narration: its `music/` folder, its settings, `fullcast music init` |
+| [media](docs/media.md) | dubbed episodes as a source of voices: the settings file, the reading boundary, the values not measured yet |
 
 ## License
 

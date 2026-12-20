@@ -414,6 +414,15 @@ class EncodeItem:
     loudness: float = -16.0
     peak: float = -1.5
     bitrate_k: int = 96
+    # The music's stereo book (docs/music.md); their defaults give the mono book above.
+    # ``rate`` 0: the first input's; ``gaps``: seconds at each boundary (empty: ``gap``
+    # everywhere); ``input_channels``: each input's (empty: the book's); ``measure_inputs``:
+    # the files whose loudness sets the gain, measured as the mono book would (empty: inputs).
+    channels: int = 1
+    rate: int = 0
+    gaps: tuple[float, ...] = ()
+    input_channels: tuple[int, ...] = ()
+    measure_inputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -489,3 +498,403 @@ OPS = {
         OpSpec("probe", ProbeParams, ProbeOutput, None, lambda _: "probe"),
     )
 }
+
+
+# -- music ops (lot M) --
+
+
+@dataclass(frozen=True)
+class MusicProbeItem:
+    """A track file to probe: ``id`` is its track id (``t0012``), ``source`` the file."""
+
+    id: str
+    source: str
+
+
+@dataclass(frozen=True)
+class MusicProbeParams:
+    items: tuple[MusicProbeItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicProbed:
+    """A track file's length in seconds, codec, rate and channels, and its tags ("": none)."""
+
+    seconds: float
+    codec: str
+    rate: int
+    channels: int
+    title: str = ""
+    album: str = ""
+
+
+@dataclass(frozen=True)
+class MusicDecodeItem:
+    """A track file to decode: ``id`` is its track id, ``source`` the file, ``output`` the
+    canonical decoding to write inside the project (FLAC, 48 kHz, stereo, 16-bit)."""
+
+    id: str
+    source: str
+    output: str
+
+
+@dataclass(frozen=True)
+class MusicDecodeParams:
+    items: tuple[MusicDecodeItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicDecoded:
+    """The decoding written: its format, its length in samples per channel, and the SHA-256
+    of its samples (16-bit integers, interleaved, little-endian), never of the file's bytes."""
+
+    output: str
+    rate: int
+    channels: int
+    bits: int
+    samples: int
+    pcm_sha256: str
+
+
+@dataclass(frozen=True)
+class MusicRenderItem:
+    """A chapter to mix: ``job`` is the text of its JSON job (``fullcast.music.jobs``), every
+    path in it relative to the project root; ``output`` the file to write (a provisional name
+    the host renames)."""
+
+    id: str
+    job: str
+    output: str
+
+
+@dataclass(frozen=True)
+class MusicRenderParams:
+    items: tuple[MusicRenderItem, ...]
+
+
+@dataclass(frozen=True)
+class RenderedCue:
+    """A cue as rendered: its samples ``[start_sample, end_sample)`` in the mix, the sample of
+    its track reached at its end (``track_to``), how far its chain was moved (``shift_s``), the
+    transitions it took (``path``) and its constant gain in dB."""
+
+    id: str
+    kind: str
+    chain: int
+    track: str
+    pcm_sha256: str
+    start_sample: int
+    end_sample: int
+    track_to: int
+    shift_s: float
+    path: tuple[str, ...]
+    gain_db: float
+
+
+@dataclass(frozen=True)
+class MusicRendered:
+    """The mix written: its length in samples, where the voice starts in it, the music past
+    the voice's end, its cues, the share of the voice under music, closed warning codes, the
+    excerpts to listen to again (paths in the project) and the transitions whose sound
+    differs from the one heard (``refused``)."""
+
+    output: str
+    samples: int
+    voice_offset: int
+    tail: int
+    cues: tuple[RenderedCue, ...]
+    coverage: float
+    warnings: tuple[str, ...]
+    relisten: tuple[str, ...]
+    refused: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicKnown:
+    """A fingerprint already computed (``build/music/fingerprints/<id>.npy``) of track ``id``."""
+
+    id: str
+    path: str
+
+
+@dataclass(frozen=True)
+class MusicFingerprintItem:
+    """A file to fingerprint: ``id`` is its track id, ``source`` the file (in the project or
+    outside it), ``output`` the ``.npy`` fingerprint to write inside the project."""
+
+    id: str
+    source: str
+    output: str
+
+
+@dataclass(frozen=True)
+class MusicFingerprintParams:
+    """``known``: fingerprints already computed, which each item is compared with, as with
+    every earlier item of the request."""
+
+    items: tuple[MusicFingerprintItem, ...]
+    known: tuple[MusicKnown, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicMatch:
+    """Another track sharing ``share`` of the smaller fingerprint's hashes at one offset:
+    ``offset_s`` is where this file starts in the other."""
+
+    other: str
+    share: float
+    offset_s: float
+
+
+@dataclass(frozen=True)
+class MusicFingerprinted:
+    """The fingerprint written, its number of hashes, and the tracks it matches."""
+
+    output: str
+    hashes: int
+    matches: tuple[MusicMatch, ...]
+
+
+@dataclass(frozen=True)
+class MusicRecognizeItem:
+    """An episode's sound to search for tracks: ``id`` is the episode, ``source`` its sound
+    (best without its voices), ``output`` the cues file to write
+    (``build/music/sources/<source>/<episode>.cues.json``)."""
+
+    id: str
+    source: str
+    output: str
+
+
+@dataclass(frozen=True)
+class MusicRecognizeParams:
+    """``known``: the fingerprints of the tracks to look for. ``tolerant``: also the tolerant
+    pass (not written yet: the strict pass alone runs)."""
+
+    items: tuple[MusicRecognizeItem, ...]
+    known: tuple[MusicKnown, ...]
+    tolerant: bool = False
+
+
+@dataclass(frozen=True)
+class MusicRecognized:
+    """The cues file written and its number of passages."""
+
+    output: str
+    cues: int
+
+
+OPS.update(
+    {
+        spec.name: spec
+        for spec in (
+            OpSpec("music_probe", MusicProbeParams, MusicProbed, "items", _by_id, gpu=False),
+            OpSpec("music_decode", MusicDecodeParams, MusicDecoded, "items", _by_id, gpu=False),
+            OpSpec("music_render", MusicRenderParams, MusicRendered, "items", _by_id, gpu=False),
+            OpSpec(
+                "music_fingerprint",
+                MusicFingerprintParams,
+                MusicFingerprinted,
+                "items",
+                _by_id,
+                gpu=False,
+            ),
+            OpSpec(
+                "music_recognize", MusicRecognizeParams, MusicRecognized, "items", _by_id, gpu=False
+            ),
+        )
+    }
+)
+
+
+# -- media ops (lot V) --
+
+
+@dataclass(frozen=True)
+class MediaProbeParams:
+    files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MediaTrack:
+    """One track of a media file. ``kind``: ``audio``, ``subtitle``, ``video`` or ``other``;
+    ``index`` its rank in the file; ``title`` the track's own title ("" when it has none)."""
+
+    index: int
+    kind: str
+    codec: str
+    language: str
+    title: str
+    channels: int
+    seconds: float
+
+
+@dataclass(frozen=True)
+class MediaProbe:
+    """The tracks of a media file and its length. Never the file's own title, tags or
+    chapter names: there is no field for them."""
+
+    seconds: float
+    tracks: tuple[MediaTrack, ...]
+
+
+@dataclass(frozen=True)
+class ExtractItem:
+    """Track ``stream`` of ``source`` written to ``output`` (inside the project): an audio
+    track as FLAC at its own rate, a subtitle track (``kind`` ``subtitle``) in its own format."""
+
+    id: str
+    source: str
+    stream: int
+    kind: str
+    output: str
+
+
+@dataclass(frozen=True)
+class MediaExtractParams:
+    items: tuple[ExtractItem, ...]
+
+
+@dataclass(frozen=True)
+class Extracted:
+    """What was written; ``seconds``, ``rate`` and ``channels`` are zeros for a subtitle."""
+
+    output: str
+    seconds: float
+    rate: int
+    channels: int
+
+
+# Seconds per level frame of ``Assembled.levels``.
+SLICE_LEVEL_FRAME = 0.1
+
+
+@dataclass(frozen=True)
+class AssembleItem:
+    """Slices of one recording joined into ``output`` (FLAC, inside the project), with a
+    linear crossfade where two overlap. ``starts``: where each slice begins, in seconds, on
+    the same clock; the output begins with the first. ``mono``: the channels averaged."""
+
+    id: str
+    slices: tuple[str, ...]
+    starts: tuple[float, ...]
+    output: str
+    mono: bool = False
+
+
+@dataclass(frozen=True)
+class MediaAssembleParams:
+    items: tuple[AssembleItem, ...]
+
+
+@dataclass(frozen=True)
+class Assembled:
+    """What was written, and the level in dB of each ``frame`` seconds (channels averaged)."""
+
+    output: str
+    seconds: float
+    rate: int
+    channels: int
+    frame: float
+    levels: tuple[float, ...]
+
+
+OPS.update(
+    {
+        spec.name: spec
+        for spec in (
+            OpSpec("media_probe", MediaProbeParams, MediaProbe, "files", _self, gpu=False),
+            OpSpec("media_extract", MediaExtractParams, Extracted, "items", _by_id, gpu=False),
+            OpSpec("media_assemble", MediaAssembleParams, Assembled, "items", _by_id, gpu=False),
+        )
+    }
+)
+
+# ``model_unavailable``: the engine image knows a model the request needs but cannot provide it
+# (not in the model cache and not downloadable, or a file that is not the pinned one); the
+# message is the registry's line, which says what to do.
+ERROR_CODES = (*ERROR_CODES, "model_unavailable")
+
+# The separators ``separate`` knows: the default, then the optional one.
+SEPARATORS = ("htdemucs", "roformer")
+# The rate both separators take and give back (a definition of format, not a setting).
+SEPARATOR_RATE = 44100
+
+
+@dataclass(frozen=True)
+class SeparateItem:
+    """The window ``start``-``end`` (seconds) of ``source``, split into a voice written to
+    ``voice`` (FLAC, one channel) and a rest written to ``rest`` (FLAC, two channels), both at
+    ``SEPARATOR_RATE`` and inside the project."""
+
+    id: str
+    source: str
+    start: float
+    end: float
+    voice: str
+    rest: str
+
+
+@dataclass(frozen=True)
+class SeparateParams:
+    """``separator``: one of ``SEPARATORS``; no default here (the host's setting chooses)."""
+
+    items: tuple[SeparateItem, ...]
+    separator: str
+
+
+@dataclass(frozen=True)
+class Separated:
+    """What was written, its length, and the RMS levels in dB of the window read (``mix``), of
+    the voice and of the rest. ``limited``: among ``mix``, ``voice`` and ``rest``, what went
+    over full scale (clipped, or brought down by the separator) for this window."""
+
+    voice: str
+    rest: str
+    seconds: float
+    rate: int
+    mix_db: float
+    voice_db: float
+    rest_db: float
+    limited: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TranscribeSlice:
+    """The window ``start``-``end`` (seconds) of ``audio``, its timed words written as JSON to
+    ``output`` (inside the project), on the clock of ``audio``."""
+
+    id: str
+    audio: str
+    start: float
+    end: float
+    output: str
+
+
+@dataclass(frozen=True)
+class MediaTranscribeParams:
+    """``detect_language``: also give the probability of ``language`` for each slice."""
+
+    items: tuple[TranscribeSlice, ...]
+    language: str
+    detect_language: bool = False
+
+
+@dataclass(frozen=True)
+class TranscribedSlice:
+    """What was written and how many words; ``language_probability`` only when asked."""
+
+    output: str
+    words: int
+    language_probability: float | None = None
+
+
+OPS.update(
+    {
+        spec.name: spec
+        for spec in (
+            OpSpec("separate", SeparateParams, Separated, "items", _by_id),
+            OpSpec("media_transcribe", MediaTranscribeParams, TranscribedSlice, "items", _by_id),
+        )
+    }
+)

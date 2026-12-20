@@ -82,6 +82,7 @@ from fullcast.gpu_activity import (
 )
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError, Label, is_label
+from fullcast.worker import protocol as media_protocol
 from fullcast.worker.main import STOP_BOUND
 from fullcast.worker.protocol import (
     ERROR_CODES,
@@ -95,6 +96,17 @@ from fullcast.worker.protocol import (
     EncodeItem,
     EncodeParams,
     EngineConfig,
+    MusicDecodeItem,
+    MusicDecodeParams,
+    MusicFingerprintItem,
+    MusicFingerprintParams,
+    MusicKnown,
+    MusicProbeItem,
+    MusicProbeParams,
+    MusicRecognizeItem,
+    MusicRecognizeParams,
+    MusicRenderItem,
+    MusicRenderParams,
     OpSpec,
     ProbeOutput,
     ProbeParams,
@@ -435,13 +447,15 @@ class WorkerSession:
             try:
                 inputs = tuple(self._path_for_worker(p) for p in item.inputs)
                 cover = None if item.cover is None else self._path_for_worker(item.cover)
+                measure = tuple(self._path_for_worker(p) for p in item.measure_inputs)
             except _MissingFile as exc:
                 yield _missing(item.id, item, exc)
                 continue
             output = self._path_for_worker(item.output, writable=True)
             work = self._path_for_worker(item.work, writable=True)
             converted.append(dataclasses.replace(item, inputs=inputs, cover=cover,
-                                                 output=output, work=work))  # fmt: skip
+                                                 output=output, work=work,
+                                                 measure_inputs=measure))  # fmt: skip
         if converted:
             yield from self._run("encode_m4b", EncodeParams(tuple(converted)), sources)
 
@@ -1075,6 +1089,193 @@ class WorkerSession:
         for number, handler in self._old_signals.items():
             signal.signal(number, handler)
         self._old_signals.clear()
+
+    # -- music ops (lot M) --
+
+    def music_probe(self, items: Iterable[MusicProbeItem]) -> Iterator[ItemResult]:
+        """Length, format and tags of track files (results carry ``MusicProbed``), without
+        the GPU. Sources may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, source=source))
+        if converted:
+            yield from self._run("music_probe", MusicProbeParams(tuple(converted)), sources)
+
+    def music_decode(self, items: Iterable[MusicDecodeItem]) -> Iterator[ItemResult]:
+        """Canonical decodings of track files, written inside the project (results carry
+        ``MusicDecoded``), without the GPU. Sources may be outside the project (give them at
+        the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        if converted:
+            yield from self._run("music_decode", MusicDecodeParams(tuple(converted)), sources)
+
+    def music_render(self, items: Iterable[MusicRenderItem]) -> Iterator[ItemResult]:
+        """Mix chapters from their jobs (results carry ``MusicRendered``), without the GPU.
+        Only ``output`` is converted here and must be inside the project; the worker finds
+        the job's own paths itself, each under the project root."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, output=output))
+        if converted:
+            yield from self._run("music_render", MusicRenderParams(tuple(converted)), sources)
+
+    def music_fingerprint(
+        self, items: Iterable[MusicFingerprintItem], known: Iterable[MusicKnown] = ()
+    ) -> Iterator[ItemResult]:
+        """Sound fingerprints of track files, written inside the project, each compared with
+        ``known`` and the earlier items (results carry ``MusicFingerprinted``), without the
+        GPU. Sources may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        prints = tuple(
+            dataclasses.replace(k, path=self._path_for_worker(k.path, writable=True)) for k in known
+        )
+        if converted:
+            params = MusicFingerprintParams(tuple(converted), prints)
+            yield from self._run("music_fingerprint", params, sources)
+
+    def music_recognize(
+        self,
+        items: Iterable[MusicRecognizeItem],
+        known: Iterable[MusicKnown],
+        tolerant: bool = False,
+    ) -> Iterator[ItemResult]:
+        """The passages of the ``known`` tracks heard in each episode's sound, written as a cues
+        file inside the project (results carry ``MusicRecognized``), without the GPU."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        prints = tuple(
+            dataclasses.replace(k, path=self._path_for_worker(k.path, writable=True)) for k in known
+        )
+        if converted:
+            params = MusicRecognizeParams(tuple(converted), prints, tolerant)
+            yield from self._run("music_recognize", params, sources)
+
+    # -- media ops (lot V) --
+
+    def media_probe(self, files: Iterable[PathLike]) -> Iterator[ItemResult]:
+        """The tracks of each media file (results carry ``MediaProbe``), without the GPU.
+        Files may be outside the project (give them at the start)."""
+        names, sources, missing = self._files_for_worker(files)
+        yield from missing
+        if names:
+            params = media_protocol.MediaProbeParams(tuple(names))
+            yield from self._run("media_probe", params, sources)
+
+    def media_extract(self, items: Iterable[media_protocol.ExtractItem]) -> Iterator[ItemResult]:
+        """Extract tracks of media files to files inside the project (results carry
+        ``Extracted``), without the GPU. Sources may be outside the project (give them at the
+        start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        if converted:
+            params = media_protocol.MediaExtractParams(tuple(converted))
+            yield from self._run("media_extract", params, sources)
+
+    def media_assemble(self, items: Iterable[media_protocol.AssembleItem]) -> Iterator[ItemResult]:
+        """Join slices of recordings into files inside the project (results carry
+        ``Assembled``), without the GPU. Slices may be outside the project (give them at the
+        start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                slices = tuple(self._path_for_worker(p) for p in item.slices)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, slices=slices, output=output))
+        if converted:
+            params = media_protocol.MediaAssembleParams(tuple(converted))
+            yield from self._run("media_assemble", params, sources)
+
+    def separate(
+        self, items: Iterable[media_protocol.SeparateItem], *, separator: str
+    ) -> Iterator[ItemResult]:
+        """A voice and a rest for windows of recordings, written inside the project (results
+        carry ``Separated``), by ``separator`` (one of ``SEPARATORS``), on the GPU. Sources may
+        be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            voice = self._path_for_worker(item.voice, writable=True)
+            rest = self._path_for_worker(item.rest, writable=True)
+            converted.append(dataclasses.replace(item, source=source, voice=voice, rest=rest))
+        if converted:
+            params = media_protocol.SeparateParams(tuple(converted), separator)
+            yield from self._run("separate", params, sources)
+
+    def media_transcribe(
+        self,
+        items: Iterable[media_protocol.TranscribeSlice],
+        language: str,
+        *,
+        detect_language: bool = False,
+    ) -> Iterator[ItemResult]:
+        """Timed words of windows of recordings, written as JSON inside the project (results
+        carry ``TranscribedSlice``), on the GPU; ``detect_language`` also gives the probability
+        of ``language``. Recordings may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, audio=audio, output=output))
+        if converted:
+            params = media_protocol.MediaTranscribeParams(tuple(converted), language,
+                                                          detect_language)  # fmt: skip
+            yield from self._run("media_transcribe", params, sources)
 
 
 _NOTICE_SHOWN: set[Path] = set()

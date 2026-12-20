@@ -70,6 +70,12 @@ def main() -> None:
     handlers = worker_main.default_handlers()
     handlers["synthesize"] = synthesize
     handlers["encode_m4b"] = encode_m4b
+    # -- music ops (lot M) --: every music op is a fake here (no ffmpeg, no real sound); its
+    # scenario is the "music" object of backend.json, its values read as text
+    from fake_worker import fake_music_handlers
+
+    music = json.loads(backend_file.read_text()).get("music", {}) if backend_file.is_file() else {}
+    handlers.update(fake_music_handlers({k: str(v) for k, v in music.items()}, state))
     worker_main.main(rest, handlers)
 
 

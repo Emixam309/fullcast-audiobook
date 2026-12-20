@@ -25,11 +25,12 @@ only into the book and the worker's work folder under ``build/private/``.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import re
 import shutil
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,7 @@ GAP_SECONDS = 2.0  # silence between two chapters, as the tool replaced had
 LOUDNESS_LUFS = -16.0  # the book's integrated loudness: the level of commercial audiobooks
 PEAK_DB = -1.5  # its highest peak
 BITRATE_K = 96  # mono AAC
+STEREO_RATE = 48000  # a book with a chapter mix: stereo at the mixes' rate (docs/music.md)
 GENRE = "Audiobook"
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
@@ -128,13 +130,34 @@ def _relative(project: Any, path: Path) -> str:
         return str(path)
 
 
-def book_item(project: Any, volume: str, plans: Sequence[Plan]) -> EncodeItem:
+@dataclasses.dataclass(frozen=True)
+class MixEntry:
+    """A chapter's mix as the book takes it: the audio and its length in samples (48 kHz)."""
+
+    audio: Path
+    samples: int
+
+
+def book_item(
+    project: Any,
+    volume: str,
+    plans: Sequence[Plan],
+    *,
+    mixes: Mapping[str, MixEntry] | None = None,
+    bitrate_k: int | None = None,
+) -> EncodeItem:
     """What the worker encodes for ``volume``: every chapter of ``plans`` (the whole volume),
-    each checked against its plan (module docstring)."""
+    each checked against its plan (module docstring).
+
+    ``mixes`` (chapter -> its mix; given in the ``mix`` mode only) makes a stereo book: a
+    chapter in it enters by its mix (its mark at the start of the mix, lead-in included),
+    the others by their voice; the gain is measured on the voice chapters alone."""
     root = Path(project.root)
     titles = chapter_titles(project, volume, [p.chapter for p in plans])
     marks: list[ChapterMark] = []
     inputs: list[str] = []
+    voices: list[str] = []
+    channels: list[int] = []
     start = 0.0
     for index, plan in enumerate(plans):
         audio = chapter_path(root, volume, plan.chapter)
@@ -147,12 +170,17 @@ def book_item(project: Any, volume: str, plans: Sequence[Plan]) -> EncodeItem:
         if index:
             start += GAP_SECONDS
         seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
+        mix = None if mixes is None else mixes.get(plan.chapter)
+        if mix is not None:
+            seconds = mix.samples / STEREO_RATE
         marks.append(ChapterMark(titles[plan.chapter], round(start * 1000),
                                  round((start + seconds) * 1000)))  # fmt: skip
         start += seconds
-        inputs.append(str(audio))
+        inputs.append(str(audio if mix is None else mix.audio))
+        voices.append(str(audio))
+        channels.append(1 if mix is None else 2)
     cover = find_cover(project, volume)
-    return EncodeItem(
+    item = EncodeItem(
         id=volume,
         inputs=tuple(inputs),
         output=_relative(project, part_path(project, volume)),
@@ -165,6 +193,16 @@ def book_item(project: Any, volume: str, plans: Sequence[Plan]) -> EncodeItem:
         loudness=LOUDNESS_LUFS,
         peak=PEAK_DB,
         bitrate_k=BITRATE_K,
+    )
+    if mixes is None:
+        return item
+    return dataclasses.replace(
+        item,
+        channels=2,
+        rate=STEREO_RATE,
+        input_channels=tuple(channels),
+        measure_inputs=tuple(voices),
+        bitrate_k=BITRATE_K if bitrate_k is None else bitrate_k,
     )
 
 

@@ -1,0 +1,182 @@
+"""What the other parts of fullcast read of the media work (docs/media.md, "For other parts of
+fullcast"). They call this module only: never the folders of ``build/media/`` directly, never
+the video.
+
+- ``sources``, ``episodes``: the sources and their episodes, with code, volume, dub group and
+  the state of each step;
+- ``audio``: the path of an episode's ``voice``, ``rest`` (the track without voice: two
+  channels at 44 100 Hz) or ``mix``, whether it is current and which separator made it;
+- ``is_readable``, ``is_admitted``, ``episode_volume``: the reading boundary of an episode;
+- ``cues``, ``words``: the subtitle lines and the timed words of an episode, only for a volume
+  the episode is admitted for (``MediaError`` of code ``episode_not_admitted`` otherwise);
+- ``container_can_read``, ``passing_copy``: whether the engine can read a path, and a copy of
+  a file under ``build/media/tmp/`` for as long as the work on it lasts.
+
+Everything but ``cues`` and ``words`` gives numbers, codes, identifiers and paths only: it may
+be called on a hidden episode. The session operations ``media_probe``, ``media_extract``,
+``separate``, ``media_assemble`` and ``media_transcribe`` are methods of the worker session
+(``fullcast.session``); ``separate`` takes ``separator=load_config(project).prepare.separator``.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from fullcast.media import boundary, paths
+from fullcast.media.config import EpisodeRef, Source, load_config
+from fullcast.media.errors import MediaError
+from fullcast.media.state import FINISHED, STEPS, read_state
+from fullcast.media.subtitles import Cue, read_cues
+from fullcast.quality.transcript import Word
+
+if TYPE_CHECKING:
+    from fullcast.project import Project
+
+AUDIO_KINDS = ("voice", "rest", "mix")
+TMP_DIR = "tmp"
+
+
+@dataclass(frozen=True)
+class EpisodeInfo:
+    """An episode: ``steps`` maps each step of ``state.STEPS`` to its state ("" when not
+    made); ``alerts`` are codes."""
+
+    ref: EpisodeRef
+    volume: str | None
+    dub: str
+    language: str
+    steps: dict[str, str]
+    alerts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AudioFile:
+    """A track of an episode. ``current``: the step that made it is up to date (false after a
+    change of separator until the episode is prepared again); ``separator``: the one that made
+    the track, empty for ``mix`` and for a voice that was not separated."""
+
+    path: Path
+    current: bool
+    separator: str
+
+
+def sources(project: Project) -> list[Source]:
+    return list(load_config(project).sources)
+
+
+def episodes(project: Project, source: str | None = None) -> list[EpisodeInfo]:
+    config = load_config(project)
+    chosen = [config.source(source)] if source is not None else list(config.sources)
+    found = []
+    for src in chosen:
+        for episode in src.episodes:
+            ref = EpisodeRef(src.name, episode.code)
+            state = read_state(project, ref)
+            found.append(
+                EpisodeInfo(
+                    ref=ref,
+                    volume=episode.volume,
+                    dub=src.dub,
+                    language=src.language,
+                    steps={name: state.step(name).state for name in STEPS},
+                    alerts=state.alerts,
+                )
+            )
+    return found
+
+
+def audio(project: Project, ref: EpisodeRef, kind: str) -> AudioFile | None:
+    """``kind`` among ``voice``, ``rest``, ``mix``; None when its file is not there."""
+    if kind not in AUDIO_KINDS:
+        raise MediaError("a track of an episode is voice, rest or mix", {"kind": kind}, code="ref")
+    config = load_config(project)
+    source = config.source(ref.source)
+    config.episode(ref)  # an unknown episode is an error, not an absent file
+    path = {
+        "voice": paths.voice_path,
+        "rest": paths.rest_path,
+        "mix": paths.mix_path,
+    }[kind](project, ref)
+    if not path.is_file():
+        return None
+    state = read_state(project, ref)
+
+    def finished(step: str) -> bool:
+        return state.step(step).state in FINISHED
+
+    if kind == "mix":
+        return AudioFile(path, finished("extract"), "")
+    made = finished("extract") and finished("assemble")
+    if source.separate:
+        current = made and finished("separate") and state.separator == config.prepare.separator
+        return AudioFile(path, current, state.separator)
+    return AudioFile(path, made and state.step("separate").state == "skipped", "")
+
+
+def is_readable(project: Project, ref: EpisodeRef) -> bool:
+    return boundary.is_readable(project, load_config(project), ref)
+
+
+def is_admitted(project: Project, ref: EpisodeRef, volume: str | None) -> bool:
+    """Whether the episode may serve work on ``volume`` (None: the common part)."""
+    return boundary.is_admitted(project, load_config(project), ref, volume)
+
+
+def episode_volume(project: Project, ref: EpisodeRef) -> str | None:
+    return boundary.episode_volume(load_config(project), ref)
+
+
+def _admitted_or_raise(project: Project, ref: EpisodeRef, volume: str | None) -> None:
+    if not is_admitted(project, ref, volume):
+        raise MediaError(
+            "this episode is not admitted for the volume asked: its text stays hidden",
+            {"episode": str(ref), "volume": volume or "common part"},
+            code="episode_not_admitted",
+        )
+
+
+def cues(project: Project, ref: EpisodeRef, *, for_volume: str | None) -> list[Cue]:
+    """The subtitle lines of the episode, for work on ``for_volume`` (None: the common part)."""
+    _admitted_or_raise(project, ref, for_volume)
+    return read_cues(project, ref)
+
+
+def words(project: Project, ref: EpisodeRef, *, for_volume: str | None) -> list[Word]:
+    """The words heard on ``voice.flac``, for work on ``for_volume`` (None: the common part);
+    empty when the episode is not transcribed."""
+    _admitted_or_raise(project, ref, for_volume)
+    path = paths.words_path(project, ref)
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [
+        Word(str(w["text"]), float(w["start"]), float(w["end"]), float(w["probability"]))
+        for w in data.get("words", [])
+    ]
+
+
+def container_can_read(path: Path) -> bool:
+    """Whether the engine's container can read ``path`` through a mount: false on a network
+    path (then use ``passing_copy``)."""
+    from fullcast.media.access import is_network_path  # access opens sessions: imported late
+
+    return not is_network_path(path)
+
+
+@contextmanager
+def passing_copy(project: Project, path: Path, name: str) -> Iterator[Path]:
+    """Copy ``path`` to ``build/media/tmp/<name><ext>`` and give that copy; it is removed on
+    leaving, whatever happened."""
+    target = project.build_dir / "media" / TMP_DIR / f"{name}{Path(path).suffix.lower()}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copyfile(path, target)
+        yield target
+    finally:
+        target.unlink(missing_ok=True)

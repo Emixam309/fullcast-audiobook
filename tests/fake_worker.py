@@ -144,6 +144,7 @@ def main() -> None:
 
     handlers = {op: handler_for(op) for op in OPS if op != "probe"}
     handlers["probe"] = worker_main.probe
+    handlers.update(fake_music_handlers(scenario, state, launch))
     worker_main.main(rest, handlers)
 
 
@@ -164,6 +165,8 @@ def make_result(ctx, op: str, item, large: bool):
         return CutAudio(item.output, 1.0, 48000, 1, 0.02, (-20.0, -60.0))
     if op == "encode_m4b":
         return fake_encode(ctx, item)
+    if op in MEDIA_FAKES:
+        return MEDIA_FAKES[op](ctx, item)
     return Embedding(vector=(0.25, 0.5))
 
 
@@ -176,6 +179,175 @@ def fake_encode(ctx, item) -> Encoded:
     path.write_bytes(body)
     seconds = item.chapters[-1].end_ms / 1000 if item.chapters else 0.0
     return Encoded(item.output, seconds, len(body), -22.0, 6.0)
+
+
+# -- music ops (lot M) --
+
+
+def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | None = None) -> dict:
+    """A fake handler for every ``music_*`` op of ``OPS``. Each records its request in
+    ``requests.jsonl``, then answers item by item. Scenarios: ``music-seconds=S`` (the length
+    ``music_probe`` gives, and that of what ``music_decode`` writes, 60 by default; the
+    decoding's ``pcm_sha256`` is the SHA-256 of its source path); ``no-outside`` (an item
+    whose ``source`` lies outside the worker's root fails as ``missing_file``, as in a
+    container that cannot mount it);
+    ``item-error=ID`` (item ID fails, its message holding its source path);
+    ``music-same=A+B`` (``music_fingerprint``: item A matches B, share 0.9 at offset 0; it
+    writes a few bytes at ``output``). ``music_recognize`` writes a cues file of one fixed
+    passage (track ``t0001``) at each item's ``output``. ``music_render``
+    places the job's chains with the real placing, writes a few bytes at ``output`` and gives
+    one cue per leg."""
+    import hashlib
+
+    from fullcast.worker.protocol import (
+        MusicDecoded,
+        MusicFingerprinted,
+        MusicMatch,
+        MusicProbed,
+        MusicRecognized,
+    )
+
+    def answer(ctx, op: str, item):
+        seconds = float(scenario.get("music-seconds", "60"))
+        if op == "music_probe":
+            return MusicProbed(seconds, "flac", 48000, 2)
+        if op == "music_decode":
+            path = ctx.resolve(item.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fLaC")
+            digest = hashlib.sha256(item.source.encode("utf-8")).hexdigest()
+            return MusicDecoded(item.output, 48000, 2, 16, int(seconds * 48000), digest)
+        if op == "music_render":
+            return fake_render(ctx, item)
+        if op == "music_fingerprint":
+            path = ctx.resolve(item.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\x93NUMPY")
+            same = scenario.get("music-same", "").split("+")
+            matches = (MusicMatch(same[1], 0.9, 0.0),) if same[0] == item.id else ()
+            return MusicFingerprinted(item.output, 100, matches)
+        if op == "music_recognize":
+            path = ctx.resolve(item.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            cue = {"start": 12.0, "end": 40.0, "track": "t0001", "track_offset": 5.0, "votes": 30,
+                   "pass": "strict", "confirmed": None}  # fmt: skip
+            document = {"format": 1, "source": Path(item.output).parent.name,
+                        "episode": item.id, "cues": [cue]}  # fmt: skip
+            path.write_text(json.dumps(document), encoding="utf-8")
+            return MusicRecognized(item.output, 1)
+        raise worker_main.OpError("not_implemented", f"no fake for {op}")
+
+    def handler_for(op: str):
+        def handler(ctx, params) -> None:
+            spec = OPS[op]
+            items = spec.items(params)
+            record(
+                state / "requests.jsonl", {"launch": launch, "op": op, "params": to_dict(params)}
+            )
+            root = Path(ctx.worker.root).resolve()
+            ctx.progress(0, len(items))
+            for done, item in enumerate(items):
+                if ctx.cancelled:
+                    break
+                key = spec.key(item)
+                source = getattr(item, "source", None)
+                path = None if source is None else ctx.resolve(source).resolve()
+                if path is not None and (
+                    not path.is_file()
+                    or ("no-outside" in scenario and not path.is_relative_to(root))
+                ):
+                    ctx.item_error(key, "missing_file", f"{source} does not exist")
+                elif str(scenario.get("item-error")) == key:
+                    ctx.item_error(key, "failed", f"cannot read {source}")
+                else:
+                    ctx.result(key, answer(ctx, op, item))
+                ctx.progress(done + 1, len(items))
+
+        return handler
+
+    return {op: handler_for(op) for op in OPS if op.startswith("music_")}
+
+
+def fake_render(ctx, item):
+    """A ``MusicRendered`` true to the job's placing (``fullcast.music.placing``), without a
+    sound: the file at ``output`` holds a few bytes."""
+    from fullcast.music import placing
+    from fullcast.worker.protocol import MusicRendered, RenderedCue
+
+    job = json.loads(item.job)
+    voice = placing.voice_from_job(job["voice"])
+    chains = placing.chains(job, voice)
+    placement = placing.place(voice, chains, placing.limits(job["placing"]))
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fLaC")
+    cues = []
+    for index, (chain, placed) in enumerate(zip(chains, placement.chains, strict=True)):
+        at = placed.start
+        for leg in chain.legs:
+            entry = job["tracks"][leg.track]
+            cues.append(RenderedCue(leg.cue, "cue", index, leg.track, entry["pcm_sha256"] or "",
+                                    at, at + leg.length, leg.length, placed.shift / 48000, (),
+                                    0.0))  # fmt: skip
+            at += leg.length
+    return MusicRendered(item.output, placement.length, placement.voice_offset, placement.tail,
+                         tuple(cues), placing.coverage(voice, placement), (), ())  # fmt: skip
+
+
+# -- media ops (lot V) --
+
+
+def _fake_output(ctx, output: str) -> None:
+    path = ctx.resolve(output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fLaC")
+
+
+def fake_media_probe(ctx, item) -> protocol.MediaProbe:
+    tracks = (
+        protocol.MediaTrack(0, "video", "h264", "", "", 0, 60.0),
+        protocol.MediaTrack(1, "audio", "aac", "eng", "", 2, 60.0),
+        protocol.MediaTrack(2, "subtitle", "ass", "eng", "", 0, 60.0),
+    )
+    return protocol.MediaProbe(60.0, tracks)
+
+
+def fake_media_extract(ctx, item) -> protocol.Extracted:
+    _fake_output(ctx, item.output)
+    if item.kind == "subtitle":
+        return protocol.Extracted(item.output, 0.0, 0, 0)
+    return protocol.Extracted(item.output, 60.0, 48000, 2)
+
+
+def fake_media_assemble(ctx, item) -> protocol.Assembled:
+    _fake_output(ctx, item.output)
+    channels = 1 if item.mono else 2
+    return protocol.Assembled(item.output, 1.0, 48000, channels, 0.1, (-20.0,) * 10)
+
+
+def fake_separate(ctx, item) -> protocol.Separated:
+    _fake_output(ctx, item.voice)
+    _fake_output(ctx, item.rest)
+    seconds = round(item.end - item.start, 3)
+    return protocol.Separated(item.voice, item.rest, seconds, protocol.SEPARATOR_RATE,
+                              -20.0, -23.0, -26.0)  # fmt: skip
+
+
+def fake_media_transcribe(ctx, item) -> protocol.TranscribedSlice:
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"format": 1, "start": item.start, "end": item.end, "words": []}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return protocol.TranscribedSlice(item.output, 0)
+
+
+MEDIA_FAKES = {
+    "media_probe": fake_media_probe,
+    "media_extract": fake_media_extract,
+    "media_assemble": fake_media_assemble,
+    "separate": fake_separate,
+    "media_transcribe": fake_media_transcribe,
+}
 
 
 if __name__ == "__main__":

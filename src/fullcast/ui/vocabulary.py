@@ -32,6 +32,10 @@ EVENT_KINDS = frozenset({
     "session_end", "session_start", "stopped", "take_failed", "take_kept", "take_refused",
     "worker_close_failed", "worker_crash", "worker_cuda_leak", "worker_hang", "worker_ready",
     "worker_start",
+    "music_plan_refused",
+    "music_chapter_done",
+    "media_episode",
+    "music_skipped",
 })  # fmt: skip
 # the names of the fields those events carry (keyword arguments of ``emit``)
 EVENT_FIELDS = frozenset({
@@ -40,6 +44,11 @@ EVENT_FIELDS = frozenset({
     "seconds", "step", "stopped", "switched_off", "takes", "use", "value", "waited_seconds",
     # engine.generate._Pace.fields()
     "start_seconds", "steady_seconds", "steady_audio_seconds", "steady_takes", "idle_seconds",
+    "chapter",
+    "coverage",
+    "cues",
+    "warnings",
+    "source", "episode", "state",
 })  # fmt: skip
 # ``Status.state`` written by produce and the worker session
 STATES = frozenset({*ACTIVE_STATES, "idle", "finished", "stopped", "failed"})
@@ -53,6 +62,7 @@ GUARD_WORDS = frozenset({
 # what cancels a worker request; the commands that make takes; fallbacks of lot 1
 OTHER_WORDS = frozenset({
     "pause", "stop", "game", "run", "generate", "audition", "produce", "start", "unknown",
+    "copy", "extract", "assemble", "clips", "done", "suspect", "skipped",
 })  # fmt: skip
 
 _VOLUME = re.compile(r"vol[0-9]+")
