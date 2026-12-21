@@ -23,6 +23,10 @@ request past ``read_up_to``, or of no volume while a boundary is set, is hidden 
 marked it ``anonymous`` in its request file. Nothing the page sends decides it. A hidden
 request is only counted; by its id it is "unknown".
 
+**Track names.** A transition request holds track ids only; its view and its summary carry
+``track`` (and each item ``tracks``) as ``{"id", "label"}``, the label made at each read by
+``music.labels.track_label``: a title the titles rule hides never shows, even in an old request.
+
 **Odd files.** ``request.json`` is read back and every value the page uses is checked for
 its type first: one that does not fit makes the request "unreadable" (its id and nothing
 else: neither its volume nor its anonymity can be trusted). A draft that no longer fits the
@@ -32,10 +36,16 @@ request is no draft; an answer is shown with only what fits.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from fullcast import spoilers
+from fullcast.music.labels import track_label
+from fullcast.music.library import load_library
+from fullcast.music.paths import MusicError
+from fullcast.music.settings import load_settings
+from fullcast.project import Project
 from fullcast.review.requests import (
     AUDIO_FORMATS,
     DECISIONS,
@@ -60,6 +70,8 @@ ID_PATTERN = r"[0-9]{8}-[0-9]{6}-[0-9]{6}-[0-9a-f]{4}"
 _ID = re.compile(ID_PATTERN)
 _MEDIA = re.compile(r"[0-9a-f]{12}")
 _VOLUME = re.compile(r"vol[0-9]+")
+_TRACK = re.compile(r"\bt[0-9]+\b")  # a track id in a transition request's labels and title
+Namer = Callable[[str], dict[str, str]]  # a track id -> {"id", "label"}
 _BASE_KEYS = ("id", "kind", "title", "volume", "anonymous", "state", "created_at")
 
 
@@ -244,7 +256,45 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
     return out
 
 
-def _view(http: HttpRequest, store: RequestStore, request: Request) -> dict[str, Any] | None:
+def _namer(project: Project) -> Namer:
+    """``id -> {"id", "label"}``: the label as ``track_label`` gives it now (the titles rule
+    of ``music/music.toml``); the id alone when the catalogue or the settings cannot be read
+    or the track is not in it. Never stored: a request file holds ids only."""
+    try:
+        library, settings = load_library(project), load_settings(project)
+    except (MusicError, OSError):
+        return lambda track_id: {"id": track_id, "label": track_id}
+
+    def name(track_id: str) -> dict[str, str]:
+        try:
+            label = track_label(project, settings, library.get(track_id))
+        except MusicError:
+            label = track_id
+        return {"id": track_id, "label": label}
+
+    return name
+
+
+def _track_ids(text: str) -> list[str]:
+    return _TRACK.findall(text)
+
+
+def _name_tracks(view: dict[str, Any], request: Request,
+                 name: Namer) -> None:  # fmt: skip
+    """A transition request's tracks by their labels: ``track`` (its own, from its first item,
+    else from its title) and each item's ``tracks`` (two for a crossing)."""
+    first: list[str] = []
+    for shown in view.get("items", []):
+        variants = shown.get("variants") or [{}]
+        ids = _track_ids(variants[0].get("label", "")) if not request.blind else []
+        shown["tracks"] = [name(track_id) for track_id in ids]
+        first = first or ids
+    ids = first or _track_ids(request.title)
+    view["track"] = name(ids[0]) if ids else None
+
+
+def _view(http: HttpRequest, store: RequestStore, request: Request,
+          name: Namer | None = None) -> dict[str, Any] | None:  # fmt: skip
     """The request in full as the page may see it; None when the spoiler rule hides it."""
     view = store.view_of(request)  # the store's rule: None when hidden; one read
     if view is None:
@@ -253,6 +303,8 @@ def _view(http: HttpRequest, store: RequestStore, request: Request) -> dict[str,
     if not displayable:
         out = {key: view[key] for key in _BASE_KEYS}
         return {**out, "displayable": False, "answerable": False}
+    if request.kind == "transition":
+        _name_tracks(view, request, name or _namer(http.project))
     answered = _answered(store, request)
     view["displayable"] = True
     view["answerable"] = view["state"] == "open" and not answered
@@ -278,8 +330,9 @@ def _view(http: HttpRequest, store: RequestStore, request: Request) -> dict[str,
     return view
 
 
-def _summary(store: RequestStore, request: Request) -> dict[str, Any]:
-    return {
+def _summary(store: RequestStore, request: Request,
+             name: Namer) -> dict[str, Any]:  # fmt: skip
+    out = {
         "id": request.id,
         "kind": request.kind,
         "title": request.title,
@@ -289,6 +342,10 @@ def _summary(store: RequestStore, request: Request) -> dict[str, Any]:
         "displayable": request.kind in SHOWN_KINDS and not request.legacy,
         "answerable": False,
     }
+    if request.kind == "transition":
+        ids = _track_ids(request.title)
+        out["track"] = name(ids[0]) if ids else None
+    return out
 
 
 # -- the routes ---------------------------------------------------------------------------
@@ -342,6 +399,7 @@ def _refuse_unless_open(store: RequestStore, request: Request) -> None:
 @route("GET", "/api/requests")
 def get_requests(http: HttpRequest) -> dict[str, Any]:
     store = _store(http)
+    name = _namer(http.project)  # the catalogue and the titles rule read once per listing
     shown: list[dict[str, Any]] = []
     done: list[dict[str, Any]] = []
     hidden = hidden_open = 0
@@ -358,11 +416,11 @@ def get_requests(http: HttpRequest) -> dict[str, Any]:
             hidden_open += store.state(request) == "open" and not _answered(store, request)
             continue
         if store.state(request) == "open" and not _answered(store, request):
-            view = _view(http, store, request)
+            view = _view(http, store, request, name)
             if view is not None:
                 shown.append(view)
         else:
-            done.append(_summary(store, request))
+            done.append(_summary(store, request, name))
     done.reverse()  # newest first
     return {"open": shown, "done": done, "hidden": {"count": hidden, "open": hidden_open}}
 

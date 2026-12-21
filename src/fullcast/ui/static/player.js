@@ -29,6 +29,11 @@
 //   panel.append(shortcutHelp());    // the list of shortcuts, folded, in the page's words
 //
 // One sound at a time across the whole page: starting one pauses the one playing.
+//
+// One volume for the whole page: every player follows it, a sound playing included, and it is
+// kept from one load of the page to the next (localStorage).
+//   header.append(volumeControl());  // the slider, 0 to 100 %
+//   setVolume(0.5); pageVolume();    // the same, from code
 
 import { clampTime, clock, createHub, createRegionStop, formatClock, normalRegion,
   pastRegionEnd, regionStopAction, shortcutFor, startPoint } from "./playback.js";
@@ -36,6 +41,65 @@ import { t } from "./strings.js";
 
 const hub = createHub();
 const groups = new WeakMap(); // element -> its players, for the digit shortcuts
+
+// -- the page's volume ----------------------------------------------------------------------
+
+const VOLUME_KEY = "fullcast.volume";
+const audios = new Set(); // every player's <audio> not destroyed
+
+function storedVolume() {
+  try {
+    const kept = globalThis.localStorage?.getItem(VOLUME_KEY);
+    const value = kept === null || kept === undefined ? NaN : Number(kept);
+    return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 1;
+  } catch {
+    return 1; // storage refused: full volume
+  }
+}
+
+let volume = storedVolume();
+
+export function pageVolume() {
+  return volume;
+}
+
+export function setVolume(value) {
+  const next = Math.min(Math.max(Number(value) || 0, 0), 1);
+  volume = next;
+  for (const audio of audios) audio.volume = next;
+  try {
+    globalThis.localStorage?.setItem(VOLUME_KEY, String(next));
+  } catch {
+    // not kept: the page's volume holds until it is reloaded
+  }
+}
+
+export function volumeControl() {
+  const root = element("div", "page-volume");
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "100";
+  slider.step = "1";
+  slider.value = String(Math.round(volume * 100));
+  slider.setAttribute("aria-label", t("player.volume")); // its name; the value read apart
+  const shown = element("span", "page-volume-value");
+  const show = () => {
+    const text = t("player.volume.value", { percent: slider.value });
+    shown.textContent = text;
+    slider.setAttribute("aria-valuetext", text);
+  };
+  slider.addEventListener("input", () => {
+    setVolume(Number(slider.value) / 100);
+    show();
+  });
+  show();
+  const name = element("span", "page-volume-label", t("player.volume"));
+  name.setAttribute("aria-hidden", "true"); // the slider's aria-label says it
+  shown.setAttribute("aria-hidden", "true"); // read as the slider's aria-valuetext
+  root.append(name, slider, shown);
+  return root;
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -63,6 +127,8 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   root.setAttribute("aria-label", label || (name ? t("player.named", { name }) : t("player.label")));
   const audio = document.createElement("audio");
   audio.preload = "none";
+  audio.volume = volume;
+  audios.add(audio);
   const button = element("button", "player-play");
   button.type = "button";
   const slider = document.createElement("input");
@@ -112,6 +178,7 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
       regionStop.cancel();
       audio.pause();
       hub.forget(player);
+      audios.delete(audio);
       audio.removeAttribute("src");
       audio.load();
     },

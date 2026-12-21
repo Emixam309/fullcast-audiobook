@@ -3,7 +3,8 @@
 // Open requests first, each in full: its title, then its items in the AI's own words (shown
 // as text, never as HTML); a listening item has its variants as players under neutral names
 // (A, B, C... in the server's order), the choices the item allows, the defects heard in each
-// variant and a remark; a transition item is kept or refused (transition.js, keys k and r);
+// variant and a remark; a transition request is a folder of its track, closed but for the
+// first one waiting at the first showing, each item kept or refused (transition.js, k and r);
 // a choice item has its facts as a small table and its options side by
 // side, "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then
 // the requests answered or closed, folded, each read-only once opened, with the key beside the
@@ -23,7 +24,8 @@ import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./playe
 import { format, t, tn } from "./strings.js";
 import { emptyState, leaveEmptyState, openTab, registerSource, registerTab,
   shownTab } from "./tabs.js";
-import { renderTransitionItem, transitionKeys } from "./transition.js";
+import { answered, createFolder, defectLabel, headLine, renderTransitionItem, trackText,
+  transitionKeys } from "./transition.js";
 
 const MAX_TEXT = 10000; // the store's limit for a remark or another answer
 
@@ -31,6 +33,7 @@ const blocks = new Map(); // id -> the block of an open request
 const doneRows = new Map(); // id -> the folded row of a request answered or closed
 const shownAfter = new Map(); // id -> its full view once no longer open (fetched once)
 let view = null; // the panel's fixed parts
+let folderOpened = false; // the first track waiting was opened once: never again by itself
 
 // -- the data ------------------------------------------------------------------------------
 
@@ -129,14 +132,24 @@ function buildBlock(request) {
     saving: false, again: false, editSeq: 0, writes: 0, locked: false, items: new Map(),
     controls: [] };
   const root = element("article", "request-block");
-  const heading = element("h3", "request-title", request.title);
-  heading.id = nextId("request");
-  root.setAttribute("aria-labelledby", heading.id);
-  root.append(heading, element("p", "hint", metaLine(request)));
   block.root = root;
+  if (request.kind === "transition") {
+    // a folder per track, closed until opened (render opens the first one waiting, once)
+    block.folder = createFolder(request.track ?? null, request.title);
+    root.classList.add("track-request");
+    root.setAttribute("aria-label", trackText(request.track) || request.title);
+    root.append(block.folder.root);
+  } else {
+    const heading = element("h3", "request-title", request.title);
+    heading.id = nextId("request");
+    root.setAttribute("aria-labelledby", heading.id);
+    root.append(heading);
+  }
+  const body = block.folder?.body ?? root;
+  body.append(element("p", "hint", metaLine(request)));
 
   if (!request.displayable) {
-    root.append(element("p", null, t("requests.not_displayable")));
+    body.append(element("p", null, t("requests.not_displayable")));
     return block;
   }
   if (request.kind === "voice") {
@@ -147,11 +160,14 @@ function buildBlock(request) {
     button.type = "button";
     button.addEventListener("click", () => openTab("voices",
       { voice: request.voice, volume: request.volume, request: request.id }));
-    root.append(element("p", null, text), button);
+    body.append(element("p", null, text), button);
     return block;
   }
-  if (request.blind) root.append(element("p", "hint", t("requests.blind")));
-  for (const item of request.items) root.append(buildItem(block, item));
+  if (request.blind) body.append(element("p", "hint", t("requests.blind")));
+  if (request.kind === "transition" && request.items.length) {
+    body.append(element("p", "hint", t("music.transition.how")));
+  }
+  for (const item of request.items) body.append(buildItem(block, item));
 
   const footer = element("div", "request-footer");
   block.status = element("p", "hint");
@@ -182,10 +198,37 @@ function buildBlock(request) {
   });
   block.confirm.append(question, block.yes, block.no);
   footer.append(block.status, block.error, block.submit, block.confirm);
-  root.append(footer);
+  body.append(footer);
   block.controls.push(block.submit, block.yes, block.no);
   showDraftState(block);
+  countFolder(block);
   return block;
+}
+
+// How many of a track's transitions have an answer, in its folder's head.
+function waitingIn(block) {
+  if (!block.folder) return 0;
+  let done = 0;
+  for (const itemId of block.items.keys()) done += answered(block.entries[itemId]) ? 1 : 0;
+  return block.items.size - done;
+}
+
+function countFolder(block) {
+  if (!block.folder) return;
+  block.folder.setCount(block.items.size - waitingIn(block), block.items.size);
+}
+
+// Above the folders, when several tracks wait: "N tracks, M transitions to hear".
+function showTransitionsLine() {
+  if (!view) return;
+  const folders = [...blocks.values()].filter((block) => block.folder && block.items.size);
+  const waiting = folders.reduce((sum, block) => sum + waitingIn(block), 0);
+  const text = folders.length > 1 ? t("music.folders.line", {
+    tracks_text: tn("music.count.tracks", folders.length),
+    transitions_text: tn("music.count.to_hear", waiting),
+  }) : "";
+  if (view.transitions.textContent !== text) view.transitions.textContent = text;
+  view.transitions.hidden = !text;
 }
 
 // A transition item: rendered by transition.js, its answer kept and saved like the others.
@@ -349,6 +392,8 @@ function edit(block, itemId, change, now) {
   block.dirty = true;
   applyEntry(block, itemId);
   showDraftState(block);
+  countFolder(block);
+  showTransitionsLine();
   if (now) save(block);
 }
 
@@ -431,6 +476,7 @@ function updateBlock(block, request, seq) {
   block.savedAt = request.draft?.saved_at ?? null;
   for (const itemId of block.items.keys()) applyEntry(block, itemId);
   showDraftState(block);
+  countFolder(block);
 }
 
 // -- keys k and r: keep or refuse a transition ---------------------------------------------
@@ -558,7 +604,9 @@ function answeredView(request) {
   for (const item of request.items ?? []) {
     const entry = answer?.items?.[item.id] ?? null;
     const section = element("section", "request-item");
-    section.append(element("h4", "item-question", item.question));
+    const question = request.kind === "transition" ? headLine(item.facts) || item.question
+      : item.question;
+    section.append(element("h4", "item-question", question));
     if (item.facts?.length) section.append(factsTable(item.facts));
     if (item.variants) {
       const list = element("ul", "variants");
@@ -568,9 +616,13 @@ function answeredView(request) {
         const row = element("li", "variant");
         const player = createPlayer({ url: variant.url, name, label: t("requests.variant", { name }) });
         players.push(player);
-        const said = [variant.label === undefined ? name : t("requests.answer.key", { name, label: variant.label })];
+        const tracks = request.kind === "transition" && item.tracks?.length
+          ? item.tracks.map(trackText).join(t("music.transition.arrow")) : null;
+        const said = [tracks ?? (variant.label === undefined ? name
+          : t("requests.answer.key", { name, label: variant.label }))];
         if (entry?.chosen?.includes(variant.media)) said.push(t("requests.answer.chosen"));
-        const defects = entry?.defects?.[variant.media] ?? [];
+        const heard = entry?.defects?.[variant.media] ?? [];
+        const defects = request.kind === "transition" ? heard.map(defectLabel) : heard;
         if (defects.length) said.push(t("requests.answer.defects", { defects: format.list(defects) }));
         row.append(element("span", "variant-said", format.dashed(said)), player.element);
         list.append(row);
@@ -612,7 +664,9 @@ function stateWord(state) {
 
 function doneLine(request) {
   if (request.state === "unreadable") return t("requests.unreadable", { id: request.id });
-  return t("requests.done.line", { title: request.title, state: stateWord(request.state),
+  const title = request.kind === "transition" && request.track
+    ? t("music.transition.title", { track: trackText(request.track) }) : request.title;
+  return t("requests.done.line", { title, state: stateWord(request.state),
     time: format.time(request.created_at) });
 }
 
@@ -669,12 +723,15 @@ function buildView(panel) {
   parts.hidden.hidden = true;
   parts.openTitle = element("h2", null, t("requests.open.title"));
   parts.openNone = element("p", "hint", t("requests.open.none"));
+  parts.transitions = element("p", "folders-line");
+  parts.transitions.hidden = true;
   parts.openList = element("div", "request-list");
   parts.done = element("details", "done");
   parts.doneSummary = element("summary");
   parts.doneList = element("ul", "done-list");
   parts.done.append(parts.doneSummary, parts.doneList);
-  panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.openList,
+  panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.transitions,
+    parts.openList,
     transitionHelp(shortcutHelp()), parts.done);
   return parts;
 }
@@ -730,6 +787,14 @@ function render(panel, state) {
     }
   }
   view.openNone.hidden = data.open.length > 0;
+  showTransitionsLine();
+  // at the first showing only: the first track with transitions still waiting opens by itself
+  const folders = [...blocks.values()].filter((block) => block.folder);
+  if (!folderOpened && folders.length) {
+    folderOpened = true;
+    const first = folders.find((block) => waitingIn(block) > 0);
+    if (first) first.folder.root.open = true;
+  }
 
   // answered, closed or unreadable: folded rows, newest first; a row is never rebuilt
   let after = null;

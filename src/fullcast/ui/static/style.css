@@ -11,6 +11,7 @@
   --accent-text: #ffffff;
   --warn: #9a3412;
   --ok: #1d6b3a;
+  --bad: #b42318; /* a splice refused */
   --focus: #1f5fbf;
 }
 
@@ -25,6 +26,7 @@
     --accent-text: #0d1117;
     --warn: #f0a074;
     --ok: #7fcf98;
+    --bad: #f28b82;
     --focus: #9cc0ff;
   }
 }
@@ -846,29 +848,258 @@ thead th {
   }
 }
 
-/* an item kept or refused by its splices (the shared item module) */
+/* -- the page's volume, in the header ----------------------------------------------------- */
+
+.page-volume-box {
+  margin-left: auto;
+}
+
+.page-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.page-volume input[type="range"] {
+  width: 8rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.page-volume-value {
+  min-width: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- a folder per track (requests of splices; the shared item module) --------------------- */
+
+.request-block.track-request {
+  padding: 0;
+  margin-bottom: 0.5rem;
+}
+
+.folders-line {
+  color: var(--muted);
+  margin: 0 0 0.75rem;
+}
+
+.track-folder > .folder-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  cursor: pointer;
+  padding: 0.75rem 1.25rem;
+  font-weight: 600;
+  list-style: none;
+  border-radius: 0.375rem;
+}
+
+.track-folder > .folder-head::-webkit-details-marker {
+  display: none;
+}
+
+/* the sign that it unfolds: a triangle turned down once open */
+.track-folder > .folder-head::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 0;
+  height: 0;
+  border-top: 0.35rem solid transparent;
+  border-bottom: 0.35rem solid transparent;
+  border-left: 0.5rem solid var(--muted);
+}
+
+.track-folder[open] > .folder-head::before {
+  transform: rotate(90deg);
+}
+
+.track-folder > .folder-head:hover {
+  background: var(--bg);
+}
+
+.track-folder[open] > .folder-head {
+  border-bottom: 1px solid var(--border);
+  border-radius: 0.375rem 0.375rem 0 0;
+}
+
+.folder-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.track-folder.folder-done .folder-count {
+  color: var(--ok);
+}
+
+.folder-body {
+  padding: 0.5rem 1.25rem 1rem;
+}
+
+.track-name {
+  overflow-wrap: anywhere;
+}
+
+.track-id {
+  margin-left: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- one splice, compact ------------------------------------------------------------------ */
+
+.splice-item {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.splice-item.is-keep {
+  border-left-color: var(--ok);
+}
+
+.splice-item.is-refuse {
+  border-left-color: var(--bad);
+}
+
+.splice-head {
+  display: flex;
+  gap: 1rem;
+  float: left; /* the legend in the flow of the box, as wide as it */
+  width: 100%;
+  padding: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.splice-head + * {
+  clear: left;
+}
+
+.splice-state {
+  margin-left: auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.is-keep .splice-state {
+  color: var(--ok);
+}
+
+.is-refuse .splice-state {
+  color: var(--bad);
+}
+
+.is-skipped .splice-state {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .splice-track {
+  margin: 0.25rem 0 0;
   font-weight: 600;
 }
 
-.splice-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1rem;
+.splice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  margin: 0.375rem 0;
 }
 
-.splice-facts dd {
-  margin: 0;
+.splice-row .player-seek {
+  width: 18rem;
 }
 
 .splice-answers {
   display: flex;
   gap: 0.5rem;
-  margin: 0.5rem 0;
+  margin-left: auto;
 }
 
-.splice-answer.chosen,
-.splice-answer[aria-pressed="true"] {
-  font-weight: 700;
-  outline: 2px solid currentColor;
+.splice-answer {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  min-height: 2.25rem;
+  padding: 0.25rem 1rem;
+}
+
+.splice-keep.chosen {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.splice-refuse.chosen {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+/* why it was refused: the legend alone on its line, the boxes in a regular grid */
+.splice-item .defects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 0.25rem 1.5rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.splice-item .defects legend {
+  float: none;
+  grid-column: 1 / -1;
+  margin: 0 0 0.25rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.splice-item .defects .check {
+  align-items: flex-start;
+}
+
+.splice-item .defects input {
+  margin-top: 0.2rem;
+}
+
+.splice-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  padding: 0.25rem 0;
+}
+
+.splice-details[open] {
+  padding-bottom: 0.25rem;
+}
+
+.splice-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.125rem 1rem;
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.9375rem;
+}
+
+.splice-facts dt {
+  color: var(--muted);
+}
+
+.splice-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

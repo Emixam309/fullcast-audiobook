@@ -85,7 +85,8 @@ export function payloadOf(items, entries) {
     if (!entry.skipped) {
       one.chosen = [...entry.chosen];
       if (item.other && entry.otherOn && entry.other.trim()) one.other = entry.other;
-      if (item.variants) {
+      // a kept transition carries no defect (a draft saved before this rule may hold some)
+      if (item.variants && !(item.transition && entry.chosen.includes("keep"))) {
         for (const [media, labels] of Object.entries(entry.defects)) {
           if (labels.length) one.defects[media] = [...labels];
         }
@@ -100,10 +101,13 @@ export function payloadOf(items, entries) {
 export const TRANSITION_CHOICES = ["keep", "refuse"];
 
 // A transition kept or refused: one of the two, replacing the other; `on` false takes it back.
+// Defects belong to a refusal: they are kept only while the transition stays refused.
 export function decide(entry, choice, on = true) {
   if (!TRANSITION_CHOICES.includes(choice)) return entry;
   const chosen = on ? [choice] : entry.chosen.filter((value) => value !== choice);
-  return { ...entry, chosen, otherOn: false, other: "" };
+  const refused = entry.chosen.includes("refuse") && chosen.includes("refuse");
+  const defects = refused ? entry.defects : table();
+  return { ...entry, chosen, otherOn: false, other: "", defects };
 }
 
 // What an item lacks before submission, as RequestStore.check_answer says it; null: ready.

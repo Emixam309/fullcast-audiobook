@@ -44,6 +44,14 @@ def test_with_a_boundary_a_track_the_owner_named_shows_its_title(project):
     assert not detail_open(project, settings, "t0013")
 
 
+def test_with_a_boundary_shown_all_lets_every_title_show(project):
+    write_settings(project, DEFAULT_SETTINGS.replace("shown = []", 'shown = "all"'))
+    settings = load_settings(project)
+    assert settings.titles_all and settings.titles_shown == frozenset()
+    assert track_label(project, settings, TITLED) == "The Mill on the Hill"
+    assert track_label(project, settings, UNTITLED) == "mill.flac"
+
+
 def test_never_the_path(project):
     project = write_settings(without_boundary(project))
     settings = load_settings(project)

@@ -535,8 +535,9 @@ No text and no title: it is written for a hidden episode as for any other.
 A loop, a jump, an entry, a stop or a crossing enters a plan only once you have heard it and
 kept it. You hear it in the Requests tab of the local page ([ui.md](ui.md)), through a
 request of kind `transition` ([formats.md](formats.md), section 13): one item per transition,
-each with one listening sound, the splices marked on its player, two answers (keep, refuse),
-the defects heard and a remark. `k` keeps and `r` refuses the transition whose item holds the focus
+each with one listening sound, the splices marked on its player, two answers (keep, refuse)
+and a remark; the defects heard are offered only once you refuse it, and are optional (a kept
+transition carries none). `k` keeps and `r` refuses the transition whose item holds the focus
 (outside a text field, in that tab only), and the next transition comes into view.
 
 ```json
@@ -567,10 +568,12 @@ answer for it.
 
 A track's title, its file name, its folder name and its path are the work's content. Without
 a reading boundary (`read_up_to` left out of `project.toml`) they show. With one, a command
-shows a track's title only if you named its id in `[titles] shown` of `music/music.toml`;
-any other track shows as its id (`t0012`). The error text of the worker, which may hold a
-path, then shows only for those tracks too; the others show its code only (`missing_file`,
-`failed`).
+shows a track's title only if you named its id in `[titles] shown` of `music/music.toml`,
+or every title if you wrote `shown = "all"` there (your decision: no agent writes it); any
+other track shows as its id (`t0012`). The error text of the worker, which may hold a path,
+then shows only for those tracks too; the others show its code only (`missing_file`,
+`failed`). The page follows the same rule, applied each time it shows a request: a transition
+request holds only ids, and the page names its track by the label the rule gives then.
 
 ## `music/library.json`
 
@@ -1019,8 +1022,8 @@ its points fall on an articulation, where the bars come from (`full`, `manual`, 
 the entry it hears again. The bars of an analysis are not always regular (an equal length may
 count 9 or 16 bars, a tempo may be half or twice the real one): the seconds are given beside
 them, and an even or odd count is said only on a `full` or `manual` grid. None of these facts
-refuses a transition; you decide. The defects you may tick: rhythm breaks, a note carries
-over, wrong place, too abrupt.
+refuses a transition; you decide. The defects you may tick once you refuse one, if you wish:
+rhythm breaks, a note carries over, wrong place, too abrupt.
 
 The request is anonymous as soon as `read_up_to` is set, unless `--volume` names a volume you
 have read. The register gets, for each transition asked, the sound you will hear (`listen`)
@@ -1065,7 +1068,7 @@ or loudness units (LU).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `shown` | `[]` | track ids (`t0012`) whose title may show even with a reading boundary; any other track shows as its id while `read_up_to` is set |
+| `shown` | `[]` | track ids (`t0012`) whose title may show even with a reading boundary, or `"all"` for every track; any other track shows as its id while `read_up_to` is set |
 
 **`[levels]`**
 
