@@ -8,6 +8,7 @@ without voices of an episode (music and effects), the one the music is recognize
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,6 +55,13 @@ def episodes(project: Project, source: str | None = None) -> list[Episode]:
         Episode(info.ref.source, info.ref.code, info.volume, info.language)
         for info in media.episodes(project, source)
     ]
+
+
+def episode_codes(project: Project, source: str, given: Sequence[str]) -> list[str]:
+    """The codes ``given`` names in ``source``, in the form of the media commands
+    (``e01-e03,e05``, one or more arguments), in the source's order."""
+    (chosen,) = [s for s in media.sources(project) if s.name == source]
+    return media.episode_list(chosen, ",".join(given))
 
 
 def rest_track(project: Project, episode: Episode) -> Path | None:

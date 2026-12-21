@@ -60,6 +60,9 @@ after_s = 10.0
 
 [book]
 bitrate_k = 128               # stereo m4b
+
+[library]
+same_share = 0.5              # fingerprints in common for a same_as link made without you
 """
 
 
@@ -104,6 +107,11 @@ class Book:
 
 
 @dataclass(frozen=True)
+class LibraryRules:
+    same_share: float
+
+
+@dataclass(frozen=True)
 class Settings:
     tracks: tuple[TrackSource, ...]
     titles_shown: frozenset[str]
@@ -111,6 +119,7 @@ class Settings:
     placing: Placing
     listen: Listen
     book: Book
+    library: LibraryRules
 
 
 # What each value may be: (kind, lowest, highest). "number" a finite number, "pair" two
@@ -143,8 +152,12 @@ _RULES: dict[str, dict[str, _Rule]] = {
     "book": {
         "bitrate_k": ("count", 1, None),
     },
+    "library": {
+        "same_share": ("number", 0.0, 1.0),
+    },
 }
-_CLASSES = {"levels": Levels, "placing": Placing, "listen": Listen, "book": Book}
+_CLASSES = {"levels": Levels, "placing": Placing, "listen": Listen, "book": Book,
+            "library": LibraryRules}  # fmt: skip
 _TOP_KEYS = ("format", "tracks", "titles", *_RULES)
 
 

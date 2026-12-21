@@ -22,6 +22,7 @@ from typing import Any
 from fullcast.casting import prepare
 from fullcast.media import access, files, guard, paths, state, tracks
 from fullcast.media import prepare as media_prepare
+from fullcast.media.api import episode_list as _episode_list
 from fullcast.media.boundary import is_readable
 from fullcast.media.config import (
     ACCESS,
@@ -86,29 +87,6 @@ def _identifier(value: str, what: str) -> str:
             code="ref",
         ) from None
     return value
-
-
-def _episode_list(source: Source, text: str | None) -> list[str]:
-    """The codes ``text`` names in ``source`` (``e01-e03, e05``), in the source's order; every
-    code when ``text`` is None."""
-    ordered = sorted((e.code for e in source.episodes), key=files.natural_order)
-    if text is None:
-        return ordered
-    chosen: set[str] = set()
-    for item in text.split(","):
-        first, _, last = item.strip().partition("-")
-        last = last or first
-        if first not in ordered or last not in ordered:
-            raise MediaError(
-                "no episode of that code in the source", {"episodes": text}, code="unknown_episode"
-            )
-        start, end = ordered.index(first), ordered.index(last)
-        if start > end:
-            raise MediaError(
-                "a range of episodes goes from the first to the last", {"episodes": text}
-            )
-        chosen.update(ordered[start : end + 1])
-    return [code for code in ordered if code in chosen]
 
 
 def _probe(

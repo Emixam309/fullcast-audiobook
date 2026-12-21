@@ -209,16 +209,17 @@ def test_a_voice_request_names_its_voice_and_may_have_no_item(store):
     assert "voice" in "\n".join(caught.value.problems)
 
 
-def test_a_transition_request_is_stored_but_not_displayable(store):
-    rid = store.create(
-        {
-            "kind": "transition",
-            "title": "From the market theme to the storm",
-            "volume": "vol01",
-            "items": [{"a": 1}],
-        }
-    )
-    assert store.load(rid).kind == "transition"
+def test_a_transition_request_is_stored_but_not_displayable(store, project):
+    """A transition request as an older version stored it (items as given), written on the
+    disk as it is: read as legacy, open, without items, neither displayable nor answerable."""
+    rid = store.create(choice_spec())
+    path = project.root / REQUESTS_DIR / rid / "request.json"
+    data = json.loads(path.read_text("utf-8"))
+    data.update(kind="transition", title="From the market theme to the storm", items=[{"a": 1}])
+    path.write_text(json.dumps(data), "utf-8")
+    request = store.load(rid)
+    assert request.kind == "transition" and request.legacy and request.items == ()
+    assert store.state(request) == "open"
     view = store.page_view(rid)
     assert view["displayable"] is False
     assert "items" not in view

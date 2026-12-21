@@ -6,8 +6,9 @@ voice chapter (``CC.wav`` and its timeline) is never changed. ``CC.mix.json`` ho
 ids, digests and codes only: never a text nor a title.
 
 A chapter's print says whether its mix is still the one its inputs would make: the digest of
-its source (its plan), the settings, the versions of the rendering and of the geometry, and,
-by size and time, the voice chapter, its timeline and the decodings it cites. A chapter
+its source (its plan), the settings, the versions of the rendering and of the geometry, the
+part of each cited track's sheet that changes the mix (``sheet_digest``), and, by size and
+time, the voice chapter, its timeline and the decodings it cites. A chapter
 assembled again is mixed again; the others are not.
 """
 
@@ -24,6 +25,7 @@ from fullcast.music import paths, placing
 from fullcast.music.paths import MusicError
 from fullcast.music.plans import load_plan, plan_digest
 from fullcast.music.settings import load_settings, settings_digest
+from fullcast.music.sheets import load_sheet, sheet_digest
 from fullcast.project import Project
 from fullcast.spoilers import atomic_write_text
 
@@ -75,6 +77,9 @@ def chapter_print(project: Project, volume: str, chapter: str) -> str | None:
     found.stat(timeline_path(audio))
     for track in dict.fromkeys(cue.track for cue in plan.cues):
         found.stat(paths.decoded_path(project, track))
+        sheet = load_sheet(project, track)
+        if sheet.vocals == "sung":  # the one field of a sheet the job reads (chapter_job)
+            found.add(track, sheet_digest(sheet))
     return found.digest()
 
 

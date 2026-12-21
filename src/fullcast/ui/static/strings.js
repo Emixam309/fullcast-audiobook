@@ -638,7 +638,21 @@ const STRINGS = {
     "journal.music_chapter_done": "Chapter {chapter} mixed. Cues: {cues}; coverage: {coverage}; warnings: {warnings}.",
     "journal.media_episode": "Episode preparation: step {step}, {state}.",
     "journal.music_skipped": "Book made without music (--no-music): the music step was left out.",
-    "journal.scout_clips": "Clips of a dub group cut and measured."
+    "journal.scout_clips": "Clips of a dub group cut and measured.",
+    "journal.music_analyzed": "Form of tracks analysed: {tracks}; of them without the beats model (degraded): {degraded}.",
+    "music.transition.kind": "Transition",
+    "music.transition.track": "Track {track}",
+    "music.transition.player": "Sound of the transition",
+    "music.transition.splices": "Splices, marked on the slider: {times}.",
+    "music.transition.choices": "Keep or refuse this transition",
+    "music.transition.keep": "Keep it (k)",
+    "music.transition.refuse": "Refuse it (r)",
+    "music.transition.defects": "Defects heard",
+    "music.transition.skip": "Not now (asked again later)",
+    "music.transition.remark": "Remark (optional)",
+    "music.transition.keys": "K or R: keep or refuse the transition whose item you are in (after listening to it), then go to the next one.",
+    "music.transition.answer.keep": "Kept.",
+    "music.transition.answer.refuse": "Refused."
   },
   "fr": {
     "app.title": "fullcast",
@@ -1273,7 +1287,21 @@ const STRINGS = {
     "journal.music_chapter_done": "Chapitre {chapter} mixé. Repères\u00a0: {cues}\u00a0; couverture\u00a0: {coverage}\u00a0; avertissements\u00a0: {warnings}.",
     "journal.media_episode": "Préparation d\u2019un épisode\u00a0: étape {step}, {state}.",
     "journal.music_skipped": "Livre fait sans musique (--no-music)\u00a0: l\u2019étape musique a été laissée de côté.",
-    "journal.scout_clips": "Extraits d\u2019un groupe de doublage coupés et mesurés."
+    "journal.scout_clips": "Extraits d\u2019un groupe de doublage coupés et mesurés.",
+    "journal.music_analyzed": "Morceaux dont la forme est analysée\u00a0: {tracks}\u00a0; dont sans le modèle des temps (mode dégradé)\u00a0: {degraded}.",
+    "music.transition.kind": "Transition",
+    "music.transition.track": "Morceau {track}",
+    "music.transition.player": "Son de la transition",
+    "music.transition.splices": "Raccords, marqués sur le curseur\u00a0: {times}.",
+    "music.transition.choices": "Garder ou refuser cette transition",
+    "music.transition.keep": "La garder (k)",
+    "music.transition.refuse": "La refuser (r)",
+    "music.transition.defects": "Défauts entendus",
+    "music.transition.skip": "Pas maintenant (redemandée plus tard)",
+    "music.transition.remark": "Remarque (facultative)",
+    "music.transition.keys": "K ou R\u00a0: garder ou refuser la transition dont vous êtes dans l\u2019élément (après l\u2019avoir écoutée), puis passer à la suivante.",
+    "music.transition.answer.keep": "Gardée.",
+    "music.transition.answer.refuse": "Refusée."
   }
 };
 /* strings:end */

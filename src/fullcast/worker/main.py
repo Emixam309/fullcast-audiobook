@@ -721,12 +721,26 @@ def music_recognize(ctx: RequestContext, params: Any) -> None:
     recognize.music_recognize(ctx, params)
 
 
+def music_beats(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_beats as beats
+
+    beats.music_beats(ctx, params)
+
+
+def music_analyze(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_analyze as analyze
+
+    analyze.music_analyze(ctx, params)
+
+
 MUSIC_HANDLERS: dict[str, Handler] = {
     "music_probe": music_probe,
     "music_decode": music_decode,
     "music_render": music_render,
     "music_fingerprint": music_fingerprint,
     "music_recognize": music_recognize,
+    "music_beats": music_beats,
+    "music_analyze": music_analyze,
 }
 
 

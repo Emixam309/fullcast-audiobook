@@ -14,6 +14,7 @@ from fullcast.music.placing import (
     Limits,
     Placed,
     Span,
+    Splice,
     Take,
     Voice,
     chains,
@@ -115,10 +116,57 @@ def test_route_of_a_track_played_whole():
         offset_of(one, 0, 8 * S)  # past the track
 
 
-def test_a_path_or_an_entry_waits_for_its_task():
+def test_a_stop_without_its_transition_is_refused():
     splice_leg = Leg("c", "t0001", 5 * S, None, (), "stop", None, 0)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):
         route(Chain((splice_leg,), 0, None, 0, False))
+
+
+def cut(id_: str, kind: str, frm: int, to: int, fade: int = 0, to_track: str | None = None,
+        track: str = "t0001") -> Splice:  # fmt: skip
+    return Splice(id_, kind, track, to_track, frm, to, fade, "power")
+
+
+def one(**kw) -> Chain:
+    fields = {"cue": "c", "track": "t0001", "length": 100, "enter": None, "path": (),
+              "end_how": "track_end", "end": None, "fade_samples": 0}  # fmt: skip
+    fields.update(kw)
+    return Chain((Leg(**fields),), 0, None, 0, False)
+
+
+def test_route_of_a_loop_taken_once_and_its_two_passes():
+    loop = one(path=(cut("x1", "loop", 60, 20, fade=8),))
+    assert route(loop) == (Span("t0001", 0, 60), Span("t0001", 20, 100))
+    assert route_length(loop) == 140  # the fade is centred: it takes no length
+    assert offset_of(loop, 0, 30) == 30
+    assert offset_of(loop, 0, 30, pass_=2) == 70
+    assert offset_of(loop, 0, 70) == 110  # played once, after the loop
+    with pytest.raises(ValueError):
+        offset_of(loop, 0, 30, pass_=3)
+
+
+def test_route_of_a_jump_to_the_ending_an_entry_and_a_stop():
+    jump = one(path=(cut("x2", "jump", 30, 80),))
+    assert route(jump) == (Span("t0001", 0, 30), Span("t0001", 80, 100))
+    entered = one(enter=cut("x3", "entry", 0, 40))
+    assert route(entered) == (Span("t0001", 40, 100),) and offset_of(entered, 0, 45) == 5
+    stopped = one(end_how="stop", end=cut("x4", "stop", 50, 0))
+    assert route(stopped) == (Span("t0001", 0, 50),) and route_length(stopped) == 50
+    with pytest.raises(ValueError):  # a departure behind the position reached
+        route(one(enter=cut("x3", "entry", 0, 40), path=(cut("x2", "jump", 30, 80),)))
+
+
+def test_route_of_two_legs_joined_by_a_crossing():
+    cross = cut("x5", "cross", 60, 10, to_track="t0002")
+    first = Leg("c1", "t0001", 100, None, (), "cross", cross, 0)
+    second = Leg("c2", "t0002", 50, cross, (), "track_end", None, 0)
+    chained = Chain((first, second), 0, None, 0, False)
+    assert route(chained) == (Span("t0001", 0, 60), Span("t0002", 10, 50))
+    assert route_length(chained) == 100
+    assert offset_of(chained, 1, 10) == 60
+    with pytest.raises(ValueError):  # the next leg does not enter by the crossing
+        route(Chain((first, Leg("c2", "t0002", 50, None, (), "track_end", None, 0)),
+                    0, None, 0, False))  # fmt: skip
 
 
 def test_limits_from_seconds():
@@ -205,6 +253,53 @@ def test_chains_from_the_job_and_an_anchor_pass_that_does_not_exist():
     job["chains"][0]["at"] = {"segment": "s2", "edge": "end"}
     job["chains"][0]["lead_in_s"] = 1.5
     assert chains(job, EVEN)[0].lead_in == int(1.5 * S)
+
+
+def transition_job() -> dict:
+    """A job whose chain takes a loop then crosses to another track (two cues)."""
+    return {
+        "tracks": {"t0012": {"samples": 20 * S}, "t0033": {"samples": 10 * S}},
+        "transitions": {
+            "x00041": {"kind": "loop", "track": "t0012", "to_track": None, "from": 8 * S,
+                       "to": 3 * S, "fade": {"samples": 240, "shape": "power"}},
+            "x00077": {"kind": "cross", "track": "t0012", "to_track": "t0033", "from": 12 * S,
+                       "to": 2 * S, "fade": {"samples": 480, "shape": "linear"}}},
+        "chains": [{"at": {"segment": "s2", "edge": "start"}, "anchor": None, "lead_in_s": 0.0,
+                    "relay": False,
+                    "legs": [{"cue": "storm", "track": "t0012", "enter": None,
+                              "path": ["x00041"], "gain_db": 0.0,
+                              "end": {"how": "cross", "transition": "x00077", "fade_s": None}},
+                             {"cue": "calm", "track": "t0033", "enter": "x00077", "path": [],
+                              "gain_db": 0.0, "end": {"how": "track_end", "transition": None,
+                                                      "fade_s": None}}]}],
+    }  # fmt: skip
+
+
+def test_two_cues_joined_by_a_crossing_are_one_chain_placed_once():
+    (found,) = chains(transition_job(), EVEN)
+    loop = Splice("x00041", "loop", "t0012", None, 8 * S, 3 * S, 240, "power")
+    cross = Splice("x00077", "cross", "t0012", "t0033", 12 * S, 2 * S, 480, "linear")
+    assert found.legs == (
+        Leg("storm", "t0012", 20 * S, None, (loop,), "cross", cross, 0),
+        Leg("calm", "t0033", 10 * S, cross, (), "track_end", None, 0),
+    )
+    assert route_length(found) == 8 * S + 9 * S + 8 * S
+    placement = place(EVEN, [found], LIMITS)
+    (placed,) = placement.chains
+    assert placed.end - placed.start == 25 * S
+
+
+def test_an_anchor_at_the_second_pass_of_a_loop_is_placed_by_offset_of():
+    job = transition_job()
+    job["chains"][0]["anchor"] = {"track_s": 5.0, "pass": 2}
+    (found,) = chains(job, EVEN)
+    assert found.anchor == offset_of(found, 0, 5 * S, 2) == 10 * S
+    job["chains"][0]["anchor"] = {"track_s": 5.0, "pass": 3}
+    with pytest.raises(ValueError):
+        chains(job, EVEN)
+    job["chains"][0]["legs"][0]["path"] = ["x09999"]  # a transition the job does not carry
+    with pytest.raises(KeyError):
+        chains(job, EVEN)
 
 
 def test_a_chain_never_starts_before_the_end_of_the_previous_one():

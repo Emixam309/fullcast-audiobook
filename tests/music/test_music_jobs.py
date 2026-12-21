@@ -112,3 +112,14 @@ def test_an_unknown_track_is_refused(project):
 def test_a_project_without_music_is_refused(project):
     with pytest.raises(MusicError, match="fullcast music init"):
         chapter_job(project, "vol01", "07")
+
+
+def test_sung_follows_the_sheet(project):
+    ready(project, cue("mill"))
+    assert chapter_job(project, "vol01", "07")["tracks"]["t0001"]["sung"] is False
+    sheet = paths.sheet_path(project, "t0001")
+    sheet.parent.mkdir(parents=True)
+    sheet.write_text('{"format": 1, "vocals": "sung"}', encoding="utf-8")
+    assert chapter_job(project, "vol01", "07")["tracks"]["t0001"]["sung"] is True
+    sheet.write_text('{"format": 1, "vocals": "choir"}', encoding="utf-8")
+    assert chapter_job(project, "vol01", "07")["tracks"]["t0001"]["sung"] is False

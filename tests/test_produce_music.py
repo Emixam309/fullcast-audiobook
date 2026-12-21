@@ -141,6 +141,18 @@ def test_the_options_of_no_music(work, engine):  # noqa: F811
     assert "--no-music" in produce.resume_command(args)
 
 
+def test_nothing_validated_is_blocked_by_a_cleaning(work, engine):  # noqa: F811
+    from fullcast import cli
+
+    with_music(work)
+    run(work, engine)
+    assert cli.main(["music", "clean", "vol01", "--mixes", "--yes",
+                     "--project", str(work.root)]) == 0  # fmt: skip
+    assert not mix_of(work).exists()
+    assert ran(run(work, engine))[:2] == ["music", "m4b"]
+    assert mixes.is_fresh(work, "vol01", "01") and book(work)["channels"] == 2
+
+
 def test_some_chapters_mix_only_those_and_make_no_book(work, engine):  # noqa: F811
     with_music(work)
     write_plan(work, plan_data(cue(), chapter="02"), chapter="02")

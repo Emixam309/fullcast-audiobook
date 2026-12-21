@@ -72,14 +72,14 @@ def test_to_pcm16_rounds_half_to_even_and_bounds():
 
 
 @pytest.mark.parametrize("change", [
-    {"path": (Splice("x1", "loop", "t0001", None, 10, 2, 0, "power"),)},
-    {"enter": Splice("x2", "entry", "t0001", None, 0, 2, 0, "power")},
+    {"path": (Splice("x1", "loop", "t0001", None, 25, 2, 0, "power"),)},
+    {"enter": Splice("x2", "entry", "t0001", None, 0, 25, 0, "power")},
     {"end_how": "stop"},
     {"end_how": "cross"},
 ])  # fmt: skip
-def test_what_is_not_rendered_yet_raises(change):
+def test_a_route_that_cannot_be_played_is_refused(change):
     decoded = {"t0001": np.zeros((20, 2), dtype=np.int16)}
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(RenderInputError):
         music_track(decoded, [leg("t0001", 20, **change)])
 
 

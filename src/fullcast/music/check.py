@@ -12,26 +12,35 @@ and every timed finding is then a warning marked ``estimated``, whatever its lev
 
 Past the reading boundary a finding carries codes, numbers and ids only: a cue is named by its
 place in the plan (``#2``), and the detail is written to ``build/private/`` (its path is
-given). A finding never names a track's title or file.
+given). A finding names a track's file or the text of its sheet only when that track's titles
+may show (``labels.detail_open``); never a track's title.
+
+The library's warnings that concern one track each (``LISTED``: a missing sheet, a decoding
+gone from the disk, a stale or degraded analysis) come as one finding per code, with their
+number and the path of a file under ``build/music/check/`` that lists the track ids; errors
+stay one finding per fault.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import Any
 
 from fullcast import spoilers
 from fullcast.engine.plan import chapter_annotation
 from fullcast.music import paths, placing
 from fullcast.music.jobs import chain_of, tracks_of
-from fullcast.music.library import Library, load_library
+from fullcast.music.library import Library, Track, load_library
 from fullcast.music.paths import MusicError
 from fullcast.music.plans import Anchor, At, Cue, load_plan, planned_chapters
 from fullcast.music.settings import Settings, load_settings
 from fullcast.project import Project
 from fullcast.text.chapters import volume_chapters
 
+_TRACK_RE = re.compile(r"t\d+")
 RULES: dict[str, str] = {
     "plan_invalid": "error",
     "track_unknown": "error",
@@ -51,6 +60,27 @@ RULES: dict[str, str] = {
     "intro_clamped": "warning",
     "coverage_low": "warning",
     "plan_without_chapter": "warning",
+    "file_missing": "error",
+    "file_changed": "error",
+    "sheet_orphan": "error",
+    "sheet_invalid": "error",
+    "sheet_arrivals_outside": "error",
+    "sheet_track_unknown": "error",
+    "sheet_grid_invalid": "error",
+    "decoded_missing": "warning",
+    "sheet_missing": "warning",
+    "analysis_stale": "warning",
+    "analysis_degraded": "warning",
+    "registry_track_unknown": "error",
+    "registry_point_outside": "error",
+    "registry_supersedes_unknown": "error",
+}
+# library warnings said once per code, their track ids listed under build/music/check/
+LISTED = {
+    "decoded_missing": "decoding(s) not on the disk; decoded again when first needed",
+    "sheet_missing": "track(s) without a sheet (music/sheets/<track>.json)",
+    "analysis_stale": "analysis(es) of another decoding; run fullcast music analyze",
+    "analysis_degraded": "analysis(es) made without the beats model (degraded): unreliable bars",
 }
 TIMED = frozenset(
     (
@@ -89,11 +119,152 @@ def has_errors(findings: Sequence[Finding]) -> bool:
 
 
 def check_library(project: Project) -> list[Finding]:
-    """The catalogue and the settings, read (a fault in either is refused by its reader)."""
+    """The catalogue, its files and decodings, and the sheets (a fault of the settings or of
+    the catalogue is refused by its reader). A track's file path and the text of its sheet
+    count as its title: past the reading boundary they show only for the tracks of
+    ``[titles] shown``; for the others a finding carries codes, ids, numbers and project paths,
+    and the detail goes to ``build/private/``."""
+    from fullcast.music.analysis import is_current, load_analysis
+    from fullcast.music.labels import detail_open
+    from fullcast.music.sheets import read_sheet, sheet_files
+
     paths.require_music(project)
-    load_settings(project)
-    load_library(project)
-    return []
+    settings = load_settings(project)
+    library = load_library(project)
+    tracks = {t.id: t for t in library.tracks}
+    found: list[Finding] = []
+    private: list[dict[str, str]] = []
+    listed: dict[str, list[str]] = {code: [] for code in LISTED}
+
+    def add(code: str, track: str, text: str, detail: str = "") -> None:
+        if detail and detail_open(project, settings, track):
+            text = f"{text}: {detail}"
+        elif detail:
+            private.append({"code": code, "track": track, "detail": detail})
+            text = f"{text} [details: {{private}}]"
+        found.append(_finding(code, None, None, text))
+
+    for track in library.tracks:
+        first = track.files[0]
+        try:
+            size = Path(first.path).stat().st_size
+        except OSError:
+            add("file_missing", track.id, f"{track.id}: files[0] is gone", first.path)
+        else:
+            if size != first.size:
+                add("file_changed", track.id, f"{track.id}: files[0] is {size} bytes, the "
+                    f"catalogue says {first.size}; run fullcast music add", first.path)  # fmt: skip
+        decoded = paths.decoded_path(project, track.id)
+        if track.decoded is not None and not decoded.is_file():
+            listed["decoded_missing"].append(track.id)
+        try:
+            analysis = load_analysis(project, track.id)
+        except MusicError:  # a file refused: made again by the next analyze
+            analysis = None
+            listed["analysis_stale"].append(track.id)
+        if analysis is not None and not is_current(analysis, track):
+            listed["analysis_stale"].append(track.id)
+        elif analysis is not None and analysis.analyzer.mode == "degraded":
+            listed["analysis_degraded"].append(track.id)
+    sheets = {path.stem: path for path in sheet_files(project)}
+    read: dict[str, Any] = {}
+    for stem, path in sheets.items():
+        where = paths.relative(project, path) if _TRACK_RE.fullmatch(stem) else "a sheet"
+        if stem not in tracks:
+            add("sheet_orphan", stem, f"{where}: no such track in the catalogue",
+                paths.relative(project, path))  # fmt: skip
+        sheet, problems = read_sheet(path)
+        if sheet is None:
+            add("sheet_invalid", stem, f"{where}: {len(problems)} problem(s)",
+                "; ".join(problems))  # fmt: skip
+            continue
+        read[stem] = sheet
+        track = tracks.get(stem)
+        for key in ("same_theme_as", "distinct_from", "excerpt_of", "same_as"):
+            value = getattr(sheet, key)
+            for other in (value,) if isinstance(value, str) else value:
+                if other and other not in tracks:
+                    add("sheet_track_unknown", stem,
+                        f"{where}: {key} names {other}, not in the catalogue")  # fmt: skip
+        length = _length(track) if track is not None else None
+        if length is None:
+            continue
+        for number, (_, end) in enumerate(sheet.forbidden_arrivals):
+            if end > length:
+                add("sheet_arrivals_outside", stem, f"{where}: forbidden_arrivals[{number}] "
+                    f"ends at {end:g} s, past the track's end ({length:.1f} s)")  # fmt: skip
+        spans = sorted(enumerate(sheet.grid), key=lambda pair: pair[1].from_s)
+        for (_, before), (number, span) in zip(spans, spans[1:], strict=False):
+            if span.from_s < before.to_s:
+                add("sheet_grid_invalid", stem, f"{where}: grid[{number}] starts at "
+                    f"{span.from_s:g} s, before the end of the span before it "
+                    f"({before.to_s:g} s)")  # fmt: skip
+        for number, span in enumerate(sheet.grid):
+            if span.to_s > length:
+                add("sheet_grid_invalid", stem, f"{where}: grid[{number}] ends at "
+                    f"{span.to_s:g} s, past the track's end ({length:.1f} s)")  # fmt: skip
+    for stem, sheet in read.items():  # the owner's same_as against the other's distinct_from
+        for other in sheet.same_as:
+            if other in read and stem in read[other].distinct_from:
+                where = paths.relative(project, sheets[stem])
+                add("sheet_invalid", stem, f"{where}: same_as names {other}, whose sheet has "
+                    f"{stem} in distinct_from")  # fmt: skip
+    for track in library.tracks:
+        if track.id not in sheets:
+            listed["sheet_missing"].append(track.id)
+    found += _registry_findings(project, library)
+    for code, ids in listed.items():
+        path = project.root / paths.BUILD_DIR / "check" / f"{code}.txt"
+        if not ids:
+            path.unlink(missing_ok=True)  # a list of an earlier check, now empty
+        else:
+            spoilers.atomic_write_text(path, "".join(f"{t}\n" for t in ids))
+            found.append(_finding(code, None, None, f"{len(ids)} {LISTED[code]}; the list: "
+                                  f"{paths.relative(project, path)}"))  # fmt: skip
+    if private:
+        where = spoilers.write_private(project, None, {"library": private})
+        found = [replace(f, text=f.text.replace("{private}", where)) for f in found]
+    return found
+
+
+def _registry_findings(project: Project, library: Library) -> list[Finding]:
+    """The register against the catalogue: each entry's tracks known, its points inside their
+    decodings, the entry it supersedes known. Ids and numbers only. A register that cannot be
+    read is refused by its reader."""
+    from fullcast.music.registry import load_registry
+
+    registry = load_registry(project)
+    tracks = {t.id: t for t in library.tracks}
+    ids = {e.id for e in registry.entries}
+    found = []
+    for entry in registry.entries:
+        named = [t for t in (entry.track, entry.to_track) if t is not None]
+        unknown = [t for t in named if t not in tracks]
+        for track_id in unknown:
+            text = f"{entry.id}: track {track_id} is not in the catalogue"
+            found.append(_finding("registry_track_unknown", None, None, text))
+        if not unknown:
+            a, b = tracks[entry.track].decoded, tracks[entry.to_track or entry.track].decoded
+            for name, point, decoded, low in (("from", entry.from_, a, 1), ("to", entry.to, b, 0)):
+                if point is None or decoded is None:
+                    continue
+                high = decoded.samples if name == "from" else decoded.samples - 1
+                if not low <= point <= high:
+                    found.append(_finding("registry_point_outside", None, None,
+                                          f"{entry.id}: {name} {point} is outside the decoding "
+                                          f"({decoded.samples} samples)"))  # fmt: skip
+        if entry.supersedes is not None and entry.supersedes not in ids:
+            found.append(_finding("registry_supersedes_unknown", None, None,
+                                  f"{entry.id}: supersedes {entry.supersedes}, not in the "
+                                  "register"))  # fmt: skip
+    return found
+
+
+def _length(track: Track) -> float | None:
+    """The track's length in seconds: decoded, else probed; None when not known."""
+    if track.decoded is not None:
+        return track.decoded.samples / placing.RATE
+    return track.seconds
 
 
 def check_volume(

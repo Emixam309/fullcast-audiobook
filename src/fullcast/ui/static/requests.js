@@ -3,7 +3,8 @@
 // Open requests first, each in full: its title, then its items in the AI's own words (shown
 // as text, never as HTML); a listening item has its variants as players under neutral names
 // (A, B, C... in the server's order), the choices the item allows, the defects heard in each
-// variant and a remark; a choice item has its facts as a small table and its options side by
+// variant and a remark; a transition item is kept or refused (transition.js, keys k and r);
+// a choice item has its facts as a small table and its options side by
 // side, "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then
 // the requests answered or closed, folded, each read-only once opened, with the key beside the
 // answer of a blind item. Requests about volumes past the owner's reading are only counted.
@@ -20,7 +21,9 @@ import { adopt, choose, chooseOther, draftKey, entriesFrom, letter, markDefect, 
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
+import { emptyState, leaveEmptyState, openTab, registerSource, registerTab,
+  shownTab } from "./tabs.js";
+import { renderTransitionItem, transitionKeys } from "./transition.js";
 
 const MAX_TEXT = 10000; // the store's limit for a remark or another answer
 
@@ -64,6 +67,7 @@ function errorText(error) {
 }
 
 function kindWord(kind) {
+  if (kind === "transition") return t("music.transition.kind");
   const key = `requests.kind.${kind}`;
   const text = t(key);
   return text === key ? t("requests.kind.unknown") : text;
@@ -184,7 +188,18 @@ function buildBlock(request) {
   return block;
 }
 
+// A transition item: rendered by transition.js, its answer kept and saved like the others.
+function buildTransitionItem(block, item) {
+  const node = renderTransitionItem(item, block.entries[item.id],
+    (next, now) => edit(block, item.id, () => next, now));
+  const parts = { item, box: node, problem: node.problem, transition: node };
+  block.controls.push(...node.controls);
+  block.items.set(item.id, parts);
+  return node;
+}
+
 function buildItem(block, item) {
+  if (block.request.kind === "transition") return buildTransitionItem(block, item);
   const parts = { item, choices: new Map(), defects: new Map(), other: null, otherText: null };
   const box = element("fieldset", "request-item");
   box.append(element("legend", "item-question", item.question));
@@ -301,6 +316,11 @@ function applyEntry(block, itemId) {
   const parts = block.items.get(itemId);
   const entry = block.entries[itemId];
   if (!parts || !entry) return;
+  if (parts.transition) {
+    parts.transition.applyEntry(entry, block.locked);
+    if (!problemOf(parts.item, entry)) parts.problem.hidden = true;
+    return;
+  }
   for (const [name, input] of parts.choices) {
     input.checked = entry.chosen.includes(name);
     input.disabled = block.locked || entry.skipped;
@@ -413,6 +433,46 @@ function updateBlock(block, request, seq) {
   showDraftState(block);
 }
 
+// -- keys k and r: keep or refuse a transition ---------------------------------------------
+
+// The transition items of the open requests, in the page's order.
+function transitionPoints() {
+  const points = [];
+  for (const block of blocks.values()) {
+    if (block.locked || !block.request.answerable || block.request.kind !== "transition") continue;
+    for (const [itemId, parts] of block.items) points.push({ block, itemId, parts });
+  }
+  return points;
+}
+
+// Only the item that holds the focus, in the Requests tab shown: a transition is answered
+// only where the owner is listening to it. Then the next one.
+function onTransitionKey(event) {
+  if (shownTab() !== "requests") return;
+  const points = transitionPoints();
+  const active = document.activeElement;
+  const at = points.findIndex((point) => point.parts.box.contains(active));
+  if (at < 0) return;
+  const { block, itemId } = points[at];
+  transitionKeys(event, { entry: block.entries[itemId],
+    onChange: (next, now) => edit(block, itemId, () => next, now),
+    next: () => points[at + 1]?.parts.box.present() });
+}
+
+// The shortcuts of the page with this tab's own: k and r act here only.
+function transitionHelp(help) {
+  const list = [...help.children].find((node) => node.tagName === "UL");
+  list?.append(element("li", null, t("music.transition.keys")));
+  return help;
+}
+
+let keysInstalled = false;
+function installTransitionKeys() {
+  if (keysInstalled) return;
+  keysInstalled = true;
+  document.addEventListener("keydown", onTransitionKey);
+}
+
 // -- submitting ---------------------------------------------------------------------------
 
 function askToSubmit(block) {
@@ -517,6 +577,10 @@ function answeredView(request) {
       });
       markGroup(list, players);
       section.append(list);
+      const decided = entry?.chosen?.find((choice) => choice === "keep" || choice === "refuse");
+      if (request.kind === "transition" && decided) {
+        section.append(element("p", null, t(`music.transition.answer.${decided}`)));
+      }
     } else {
       const list = element("ul", "options-said");
       for (const option of item.options ?? []) {
@@ -611,7 +675,7 @@ function buildView(panel) {
   parts.doneList = element("ul", "done-list");
   parts.done.append(parts.doneSummary, parts.doneList);
   panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.openList,
-    shortcutHelp(), parts.done);
+    transitionHelp(shortcutHelp()), parts.done);
   return parts;
 }
 
@@ -630,6 +694,7 @@ function render(panel, state) {
   leaveEmptyState(panel);
   if (!view || view.panel !== panel || !panel.contains(view.openList)) view = buildView(panel);
   installShortcuts();
+  installTransitionKeys();
 
   const hidden = data.hidden ?? { count: 0, open: 0 };
   const hiddenText = hidden.count

@@ -56,12 +56,15 @@ _CHUNK = FRAME * 64  # samples levelled, rounded or checked at a time
 
 @dataclass(frozen=True)
 class CueGain:
-    """A cue's part of its chain's track, ``[start, end)``, and its gain."""
+    """A cue's part of its chain's track, ``[start, end)``, and its gain. ``ramp``: the samples
+    over which the gain comes from the previous cue's, centred on ``start`` (a crossing's
+    fade; 0 changes it at ``start`` itself); ``None`` for ``CUE_RAMP``."""
 
     start: int
     end: int
     gain_db: float
     sung: bool
+    ramp: int | None = None
 
 
 @dataclass(frozen=True)
@@ -168,21 +171,25 @@ def _lift_points(voice: np.ndarray, offset: int, length: int, pause_min_s: float
 
 
 def _cue_points(cues: Sequence[CueGain], song_db: float) -> list[tuple[float, float]]:
-    """Each cue's gain over its part of the track, as factors; ``CUE_RAMP`` centred on a
-    change between two cues."""
+    """Each cue's gain over its part of the track, as factors; ``CUE_RAMP`` (or the cue's own
+    ``ramp``) centred on a change between two cues."""
     ordered = sorted(cues, key=lambda c: c.start)
     values = [10.0 ** ((c.gain_db + (song_db if c.sung else 0.0)) / 20.0) for c in ordered]
     halves = [0]  # half the ramp at the start of each cue
+    steps = [False]  # a change at the start of the cue itself, without a ramp
     for index in range(1, len(ordered)):
         before, after = ordered[index - 1], ordered[index]
         changes = values[index - 1] != values[index]
-        halves.append(min(CUE_RAMP // 2, (before.end - before.start) // 2,
+        ramp = CUE_RAMP if after.ramp is None else after.ramp
+        halves.append(min(ramp // 2, (before.end - before.start) // 2,
                           (after.end - after.start) // 2) if changes else 0)  # fmt: skip
+        steps.append(changes and after.ramp is not None and halves[-1] == 0)
     halves.append(0)
+    steps.append(False)
     points: list[tuple[float, float]] = []
     for index, cue in enumerate(ordered):
         points.append((cue.start + halves[index], values[index]))
-        points.append((cue.end - halves[index + 1], values[index]))
+        points.append((cue.end - halves[index + 1] - steps[index + 1], values[index]))
     return _increasing(points)
 
 

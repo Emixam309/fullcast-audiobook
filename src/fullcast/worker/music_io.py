@@ -75,6 +75,19 @@ def resample(samples: np.ndarray, rate: int, to_rate: int) -> np.ndarray:
     return np.asarray(soxr.resample(samples, rate, to_rate, quality="VHQ"), dtype=np.float32)
 
 
+ONSET_RATE = 22050  # the rate the fallback beat tracker reads at
+
+
+def onset_beats(path: Path) -> list[float]:
+    """Beats of ``path`` in seconds by librosa's onset beat tracker: the fallback without the
+    beats model, which gives no downbeats."""
+    import librosa
+
+    signal, rate = librosa.load(str(path), sr=ONSET_RATE, mono=True)
+    _, beats = librosa.beat.beat_track(y=signal, sr=rate, units="time")
+    return [float(t) for t in np.atleast_1d(beats)]
+
+
 def read_mono(path: Path, rate: int = 11025) -> np.ndarray:
     """The first audio stream of ``path`` (any file ffmpeg reads, a video too) as mono float32
     at ``rate``, without going through the canonical decoding. Raises ``RuntimeError`` when

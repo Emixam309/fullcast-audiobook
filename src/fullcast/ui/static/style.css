@@ -845,3 +845,30 @@ thead th {
     padding: 0.5rem 0.75rem;
   }
 }
+
+/* an item kept or refused by its splices (the shared item module) */
+.splice-track {
+  font-weight: 600;
+}
+
+.splice-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.splice-facts dd {
+  margin: 0;
+}
+
+.splice-answers {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.splice-answer.chosen,
+.splice-answer[aria-pressed="true"] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+}

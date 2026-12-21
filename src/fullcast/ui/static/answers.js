@@ -2,8 +2,8 @@
 // so that they run under plain node (tests/ui/test_answers.py). Imports nothing.
 //
 // An entry per item: { skipped, chosen: [names], otherOn, other, defects: {media: [labels]},
-// remark }. `chosen` holds the opaque names of variants (listen, voice) or the ids of options
-// (choice); `otherOn` says the owner picked "other" (its text in `other`). payloadOf() turns
+// remark }. `chosen` holds the opaque names of variants (listen, voice), the ids of options
+// (choice), or "keep" or "refuse" (transition: an item that has a `transition`); `otherOn` says the owner picked "other" (its text in `other`). payloadOf() turns
 // the entries into what the server takes (RequestStore.check_answer), and problemOf() says,
 // as the store does, what an item still lacks before submission.
 //
@@ -96,9 +96,24 @@ export function payloadOf(items, entries) {
   return { items: out };
 }
 
+// The two answers of a transition item (RequestStore TRANSITION_CHOICES).
+export const TRANSITION_CHOICES = ["keep", "refuse"];
+
+// A transition kept or refused: one of the two, replacing the other; `on` false takes it back.
+export function decide(entry, choice, on = true) {
+  if (!TRANSITION_CHOICES.includes(choice)) return entry;
+  const chosen = on ? [choice] : entry.chosen.filter((value) => value !== choice);
+  return { ...entry, chosen, otherOn: false, other: "" };
+}
+
 // What an item lacks before submission, as RequestStore.check_answer says it; null: ready.
 export function problemOf(item, entry) {
   if (!entry || entry.skipped || item.select === "none") return null;
+  if (item.transition) {
+    const given = entry.chosen.filter((value) => TRANSITION_CHOICES.includes(value)).length;
+    if (given === 0) return "choose_one";
+    return given > 1 || entry.chosen.length > given ? "one_only" : null;
+  }
   if (item.other && entry.otherOn && !entry.other.trim()) return "other_empty";
   const given = entry.chosen.length + (item.other && entry.otherOn && entry.other.trim() ? 1 : 0);
   if (item.select === "several") return given ? null : "choose_some";

@@ -42,6 +42,10 @@ class Fake:
         path = self.state / "requests.jsonl"
         return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
+    def probes(self) -> list[dict]:
+        """The probe requests only (an add also fingerprints what it reads)."""
+        return [r for r in self.requests() if r["op"] == "music_probe"]
+
 
 @pytest.fixture
 def album(tmp_path) -> Path:
@@ -83,7 +87,7 @@ def test_add_announces_then_writes_the_catalogue(project, album, tmp_path, monke
     assert {t.name for t in library.tracks} == {"mill-on-the-hill.flac", "harbour-song.mp3"}
     assert all(t.seconds == 61.5 and t.codec == "flac" for t in library.tracks)
     assert all(t.decoded is None and t.title is None for t in library.tracks)
-    (request,) = fake.requests()
+    (request,) = fake.probes()
     assert request["op"] == "music_probe" and len(request["params"]["items"]) == 2
 
 
@@ -95,7 +99,7 @@ def test_run_again_it_adds_nothing(project, album, tmp_path, monkeypatch, capsys
     code, out = music(project, "add", capsys=capsys)
     assert code == 0
     assert paths.library_path(project).read_bytes() == before
-    assert len(fake.requests()) == 1  # nothing probed twice
+    assert len(fake.probes()) == 1  # nothing probed twice
     assert "nothing new" in out
 
 
@@ -116,7 +120,7 @@ def test_a_worker_that_cannot_see_outside_reads_the_copies(
     code, _ = music(project, "add", capsys=capsys)
     assert code == 0
     assert all(t.seconds == 60.0 for t in load_library(project).tracks)
-    assert len(fake.requests()) == 2  # in place, then by the copies
+    assert len(fake.probes()) == 2  # in place, then by the copies
     assert list(paths.sources_dir(project).iterdir()) == []
 
 
@@ -247,7 +251,7 @@ def test_a_track_left_unprobed_has_no_length_and_the_next_add_probes_it(
     code, _ = music(project, "add", capsys=capsys)
     assert code == 0
     assert all(t.seconds == 60.0 for t in load_library(project).tracks)
-    (request,) = fake.requests()
+    (request,) = fake.probes()
     assert [i["id"] for i in request["params"]["items"]] == ["t0001"]
     assert reads.opened == []  # known by its path and size: probed, not hashed again
 
@@ -269,3 +273,143 @@ def test_a_folder_that_cannot_be_read_is_not_named_past_the_boundary(
     assert code == 1 and "cannot be read" in out
     assert "harbour-secret" not in out and "invented-album" not in out
     assert "Traceback" not in out
+
+
+# -- same recordings (task 12) ---------------------------------------------------------------
+
+
+def test_a_file_identical_to_the_byte_joins_the_track(project, album, tmp_path, monkeypatch,
+                                                      capsys):  # fmt: skip
+    other = tmp_path / "other-edition"
+    other.mkdir()
+    (other / "mill-again.flac").write_bytes(b"m" * 3000)
+    write_settings(project, with_tracks((album.as_posix(), "auto"), (other.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    assert music(project, "add", capsys=capsys)[0] == 0
+    library = load_library(project)
+    assert sorted(len(t.files) for t in library.tracks) == [1, 2]
+
+
+def test_a_new_file_of_the_same_sound_keeps_its_own_id_and_is_linked(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    fake = use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    library = load_library(project)
+    assert [t.id for t in library.tracks] == ["t0001", "t0002"]
+    assert library.get("t0002").same_as == "t0001"
+    assert "1 same_as link(s) made" in out and "fingerprints: 2 made, 2 of 2 files read" in out
+    for word in TITLE_WORDS:
+        assert word not in out
+    (request,) = [r for r in fake.requests() if r["op"] == "music_fingerprint"]
+    assert [i["id"] for i in request["params"]["items"]] == ["t0001", "t0002"]
+
+
+def test_a_probable_same_sound_is_only_proposed(project, album, tmp_path, monkeypatch, capsys):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001,music-share=0.3"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert all(t.same_as is None for t in load_library(project).tracks)
+    similar = json.loads((project.root / "build" / "music" / "similar.json").read_text("utf-8"))
+    assert [r["kind"] for r in similar["relations"]] == ["same_as"]
+    assert "1 relation(s) proposed" in out
+
+
+def test_a_sheet_refused_stops_add_before_anything_is_written(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    path = paths.sheet_path(project, "t0001")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"format": 1, "energy": 9}', encoding="utf-8")
+    fake = use(monkeypatch, Fake(tmp_path))
+    code, out = music(project, "add", capsys=capsys)
+    assert code != 0 and "music/sheets/t0001.json" in out
+    assert not paths.library_path(project).exists() and fake.requests() == []
+
+
+def test_fingerprints_not_applied_are_made_again_at_the_next_add(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    from fullcast.music import duplicates
+
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001"))
+    real = duplicates.apply
+
+    def stopped(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(duplicates, "apply", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["music", "add", "--project", str(project.root)])
+    capsys.readouterr()
+    assert not list((project.root / "build" / "music" / "fingerprints").glob("*.npy"))
+    monkeypatch.setattr(duplicates, "apply", real)
+    use(monkeypatch, Fake(tmp_path / "again", "music-same=t0002+t0001"))
+    code, _ = music(project, "add", capsys=capsys)
+    assert code == 0 and load_library(project).get("t0002").same_as == "t0001"
+
+
+def _imported_then_fingerprinted_again(project, album, tmp_path, monkeypatch, capsys, scenario):
+    """Two tracks imported, their fingerprints gone, then an ``add`` that finds them alike."""
+    import shutil
+
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    music(project, "add", capsys=capsys)
+    shutil.rmtree(project.root / "build" / "music" / "fingerprints")
+    use(monkeypatch, Fake(tmp_path / "again", scenario))
+    return music(project, "add", capsys=capsys)
+
+
+def test_two_imported_tracks_get_a_link_and_keep_their_own_files(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    from fullcast.music.library import group
+
+    for track in ("t0001", "t0002"):
+        path = paths.sheet_path(project, track)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"format": 1, "notes": "kept"}', encoding="utf-8")
+    sheets = {p: p.read_bytes() for p in paths.sheet_path(project, "t0").parent.iterdir()}
+    code, out = _imported_then_fingerprinted_again(
+        project, album, tmp_path, monkeypatch, capsys, "music-same=t0002+t0001"
+    )
+    assert code == 0 and "1 same_as link(s) made" in out
+    library = load_library(project)
+    assert library.get("t0002").same_as == "t0001"
+    assert [len(t.files) for t in library.tracks] == [1, 1]
+    assert group(library, "t0002") == {"t0001", "t0002"}
+    assert {p: p.read_bytes() for p in sheets} == sheets
+    for word in TITLE_WORDS:
+        assert word not in out
+
+
+def test_distinct_from_keeps_two_tracks_apart(project, album, tmp_path, monkeypatch, capsys):
+    path = paths.sheet_path(project, "t0001")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"format": 1, "distinct_from": ["t0002"]}', encoding="utf-8")
+    _imported_then_fingerprinted_again(
+        project, album, tmp_path, monkeypatch, capsys, "music-same=t0002+t0001"
+    )
+    assert all(t.same_as is None for t in load_library(project).tracks)
+
+
+def test_a_match_at_another_offset_is_proposed_in_build_only(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001,music-offset=12"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    library = load_library(project)
+    assert [t.id for t in library.tracks] == ["t0001", "t0002"]
+    assert all(t.same_as is None for t in library.tracks)
+    similar = json.loads((project.root / "build" / "music" / "similar.json").read_text("utf-8"))
+    assert [(r["track"], r["of"]) for r in similar["relations"]] == [("t0002", "t0001")]
+    assert "1 relation(s) proposed" in out
+    assert not list(paths.music_dir(project).rglob("similar.json"))

@@ -104,7 +104,11 @@ come first, oldest first, each with what the AI asks in its own words:
   your own text, a remark.
 - **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it (that
   answers the request; the Requests tab takes no decision for it).
-- A kind this version cannot show (music transitions) says so.
+- **Transition** (music): the track's id, the facts, one player with a mark at each splice,
+  **keep** or **refuse**, the defects heard, a remark ([music.md](music.md)). Outside a text
+  field, `k` keeps and `r` refuses the transition whose item holds the focus (in this tab
+  only), then the next one is brought into view.
+- A kind this version cannot show (a transition request made by an older version) says so.
 
 Any item can be skipped. Your answers are saved as a draft as you give them (a choice at once,
 a text when you leave the field or within a few seconds): a reload, or another page on the same
@@ -284,8 +288,7 @@ says busy. If a game goes unnoticed or another program triggers a pause, see the
 ## Limits
 
 The guard has been measured on a Windows desktop and with the engine running. A real game
-and the Linux activity probe still need testing. A blind probe cannot detect load. Music
-transition requests cannot be answered here. Keep the server running for new answers.
+and the Linux activity probe still need testing. A blind probe cannot detect load. Keep the server running for new answers.
 Closing it leaves detached jobs running, and restarting it requires the new address. A change
 of `project.toml` needs no restart: the page reads it again at the next answer.
 

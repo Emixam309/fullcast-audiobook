@@ -684,6 +684,79 @@ class MusicRecognized:
     cues: int
 
 
+@dataclass(frozen=True)
+class MusicBeatsItem:
+    """A track's decoding (``source``, in the project) whose beats and downbeats the beats
+    model measures; ``output`` the beats file to write (``build/music/beats/<id>.json``);
+    ``pcm_sha256`` the decoding's, written in the file, which it identifies."""
+
+    id: str
+    source: str
+    output: str
+    pcm_sha256: str = ""
+
+
+@dataclass(frozen=True)
+class MusicBeatsParams:
+    items: tuple[MusicBeatsItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicBeats:
+    """The beats file written, its numbers of beats and downbeats, and its tempo (0: none)."""
+
+    output: str
+    beats: int
+    downbeats: int
+    bpm: float
+
+
+@dataclass(frozen=True)
+class MusicGridSpan:
+    """A span of a hand-made grid (a sheet's ``grid``): beats at ``bpm`` from ``from_s`` to
+    ``to_s``, a bar of ``beats_per_bar`` beats starting at ``downbeat_s``."""
+
+    from_s: float
+    to_s: float
+    bpm: float
+    downbeat_s: float
+    beats_per_bar: int
+
+
+@dataclass(frozen=True)
+class MusicAnalyzeItem:
+    """A track's decoding to analyse (``source``, whose samples must have ``pcm_sha256``);
+    ``output`` the analysis to write under ``build/music/analysis/``. The beats come from
+    ``grid`` when it is given (mode ``manual``), else from the beats file ``beats`` when it
+    holds beats (``full``), else from a fallback without downbeats (``degraded``)."""
+
+    id: str
+    source: str
+    pcm_sha256: str
+    output: str
+    beats: str = ""
+    grid: tuple[MusicGridSpan, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicAnalyzeParams:
+    items: tuple[MusicAnalyzeItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicAnalyzed:
+    """The analysis written, where its beats came from (``mode``), its tempo, and its numbers
+    of sections, silences and repeats; ``uniform``: no strong moment to place."""
+
+    output: str
+    mode: str
+    bpm: float
+    sections: int
+    silences: int
+    repeats: int
+    uniform: bool
+
+
 OPS.update(
     {
         spec.name: spec
@@ -702,6 +775,8 @@ OPS.update(
             OpSpec(
                 "music_recognize", MusicRecognizeParams, MusicRecognized, "items", _by_id, gpu=False
             ),
+            OpSpec("music_beats", MusicBeatsParams, MusicBeats, "items", _by_id),
+            OpSpec("music_analyze", MusicAnalyzeParams, MusicAnalyzed, "items", _by_id, gpu=False),
         )
     }
 )
