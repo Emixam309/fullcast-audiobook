@@ -17,8 +17,9 @@ from fullcast.ui.server import static_files
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
             "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
-            "playback.js", "answers.js", "takes.js", "voices.js", "transition.js"}  # fmt: skip
-TABS = ["followup", "requests", "takes", "voices", "guard"]
+            "playback.js", "answers.js", "takes.js", "voices.js", "transition.js",
+            "music.js"}  # fmt: skip
+TABS = ["followup", "requests", "takes", "voices", "music", "guard"]
 
 
 @pytest.fixture(scope="module")
@@ -137,7 +138,7 @@ def test_no_visible_text_is_written_in_the_page_itself(static):
     assert text.split() == []
 
 
-def test_the_five_tabs_exist_with_their_empty_states(static):
+def test_the_six_tabs_exist_with_their_empty_states(static):
     tabs = static["tabs.js"]
     listed = ", ".join(f'"{name}"' for name in TABS)
     assert f"for (const name of [{listed}])" in tabs

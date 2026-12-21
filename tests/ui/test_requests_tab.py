@@ -36,6 +36,13 @@ class El {
     this.disabled = false; this.open = false;
   }
   get children() { return this.childNodes.filter((n) => n instanceof El); }
+  get classList() { // each request is a folder (transition.js), which marks itself done
+    const names = () => this.className.split(" ").filter(Boolean);
+    return { contains: (c) => names().includes(c),
+      add: (c) => { if (!names().includes(c)) this.className = [...names(), c].join(" "); },
+      toggle: (c, on) => { this.className = names().filter((n) => n !== c)
+        .concat(on ? [c] : []).join(" "); } };
+  }
   get firstChild() { return this.childNodes[0] ?? null; }
   get nextSibling() {
     if (!this.parentElement) return null;
@@ -167,7 +174,7 @@ seen.articles = articles.length;
 const inputsOf = (article, name) =>
   article.all().filter((n) => n.tagName === "INPUT" && n.name === name);
 const [lBlock, cBlock, vBlock] = articles;
-seen.titles = articles.map((a) => a.children[0].textContent);
+seen.titles = articles.map((a) => a.all().find((n) => n.className === "track-name").textContent);
 seen.variantNames = lBlock.all().filter((n) => n.className === "variant-name")
   .map((n) => n.textContent);
 seen.preload = lBlock.all().filter((n) => n.tagName === "AUDIO").map((n) => n.preload);

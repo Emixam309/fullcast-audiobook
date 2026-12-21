@@ -35,7 +35,10 @@ news every two seconds while it is shown, pauses while it is hidden, and says wh
 no longer answers, or answers with an error. When only one tab's data cannot be read (a volume
 the route refuses, an error on the server), that tab says so above what it showed last, and
 the other tabs go on. Its strings are in English and in French, chosen from your browser's
-language; light or dark follows your system's setting.
+language; light or dark follows your system's setting. The page's header (the work's title,
+the volume, the connection and the tabs) stays in view as you scroll, and so does the head of
+an open folder, its name and its count, until you scroll past its end: you can fold it from
+anywhere inside.
 
 ## Follow-up
 
@@ -93,7 +96,10 @@ start, pause and stop it.
 
 What the AI asks you to hear or decide (`fullcast request new`, see [formats](formats.md),
 section 13). The tab's count is the number of requests waiting for your answer. Open requests
-come first, oldest first, each with what the AI asks in its own words:
+come first, oldest first, each a folder: its head gives its title (a transition request: its
+track) and how many of its items have an answer. The folders start closed; the first that still
+waits opens by itself when the page first shows them, and a folder stays open or closed as the
+page updates. Inside, what the AI asks in its own words:
 
 - **Listening:** each item's sounds are players under neutral names (A, B, C...), the choice the
   item allows (one, several, or none: defects and a remark only), the defects you heard in each
@@ -106,13 +112,11 @@ come first, oldest first, each with what the AI asks in its own words:
   answers the request; the Requests tab takes no decision for it).
 - **Transition** (music): one folder per track, its head always shown: the track's name (by
   the titles rule of [music.md](music.md), then its id in small) and how many of its
-  transitions have an answer. The folders start closed; the first that still waits opens by
-  itself when the page first shows them, and an open folder stays open as the page updates.
-  Above them, when several tracks wait, how many tracks and transitions are left to hear.
+  transitions have an answer. Above them, when several tracks wait, how many tracks and transitions are left to hear.
   Each transition is one short block: a head line (its kind, its points, its length; its
-  answer as a green or red mark), one player with a mark at each splice, **keep** or
-  **refuse**; folded under **Details**, the splice times, the other facts, "not now" and a
-  remark. The defects heard are offered only once you refuse, and are optional; a kept
+  answer as a green or red mark), one player with a line across its slider at each splice,
+  the splice times beside it (click one to play from two seconds before it), **keep** or
+  **refuse**; folded under **Details**, the other facts, "not now" and a remark. The defects heard are offered only once you refuse, and are optional; a kept
   transition carries none. Outside a text field, `k` keeps and `r` refuses the transition
   whose item holds the focus (in this tab only), then the next one is brought into view (its
   folder opened).
@@ -271,6 +275,43 @@ be another voice, and timbre only asked for a voice that has references with a t
 
 For a volume past `read_up_to`, the tab counts its voices by state: no name, no transcript, no
 sound; approving, refusing and auditioning are refused there.
+
+## Music
+
+The work's music (see [music](music.md)), in three parts. *To listen* comes first: the open
+requests of kind `transition`, one folder per track, each transition shown and answered as in
+the Requests tab (`k` keeps, `r` refuses the one in focus; the draft and the answer go through
+the same requests, and a draft saved in the Requests tab is taken here as that tab takes one,
+never written over); a button starts `fullcast music record`, which files the answers sent into
+the register, and is refused while a production of the work runs. *Library*: its counts
+(tracks, analyzed, in degraded mode, with a sheet, sung), a text filter (label or id) and quick
+filters (all, to hear, analyzed, with kept transitions), then one line per track: its label (by
+the titles rule, its id in small beside it), its length, the state of its analysis, its
+transitions kept, refused and to hear again, how many cues of the plans use it, and a button
+that plays its canonical decoding; a track with transitions to hear has a button that opens its
+folder above. When the tracks sit under more than one `[[tracks]]` entry of `music/music.toml`,
+the library has a folder per entry (closed until opened, opened where a filter finds a track),
+named by the last part of its path only when every one of its tracks may show its title, else
+"Collection 1", "Collection 2"…
+
+*Volume* comes between the two, for the volume chosen at its head (the last volume read at
+first): a folder per chapter, closed when the volume has more than four chapters, its head
+saying the state of the chapter's plan (no plan; written, with errors by `fullcast music
+check`; checked, not mixed; mixed; mixed but out of date), the coverage of its mix and its
+counts of warnings and errors. Inside: its cues (the track by its label under the titles rule,
+its id in small, where it starts in the mix, how it ends), its extracts to hear again
+(`build/music/relisten/<vol>/<CC>/`, each played on the page's one volume) and a button,
+"Remix this chapter", that starts `fullcast music render <vol> <CC>`; the button is refused
+while a production of the work runs, or while another remix runs. A volume past the owner's
+reading shows counts only: chapters, plans, mixes and mixes up to date; never a cue, a plan's
+reason or notes, or an extract.
+
+The library's routes are not by volume: their filter (`music_api.library_view`) keeps to a
+convention. A track's line is built of numbers and fixed words, checked as such, plus two
+values: its label, made by the titles rule, and the address of its decoding; a collection's
+name is sent only under the same rule. No path, file or
+folder name, sheet text or plan reason is sent; read that filter as a convention when you
+change it.
 
 ## Guard
 

@@ -183,3 +183,21 @@ export function draftKey(draft) {
   }
   return JSON.stringify([items, draft.decision ?? null]);
 }
+
+// A page's own draft of one request (the Requests tab's block, the Music tab's): `entries`,
+// `remoteKey` (draftKey of the last draft the server gave or took), `editSeq` (the owner's
+// edits), `writes` (drafts sent), `dirty` (an edit waits to be sent), `saving`.
+// draftMark: where it stands when a read of the server begins.
+export function draftMark(state) {
+  return `${state.editSeq}:${state.writes}:${state.dirty || state.saving}`;
+}
+
+// A draft read from the server (saved from another page): its entries to show, merged by
+// adopt(), or null to keep the page's own. It is taken only when the owner changed nothing and
+// the page wrote nothing since the read began (`seq`: draftMark then), and nothing was waiting
+// to be written then (the read could hold a draft older than the page's).
+export function remoteEntries(state, items, draft, seq, focused) {
+  const key = draftKey(draft);
+  if (key === state.remoteKey || state.dirty || state.saving || seq !== draftMark(state)) return null;
+  return { entries: adopt(state.entries, entriesFrom(items, draft), focused), key };
+}

@@ -1,11 +1,13 @@
 // The Requests tab: what the AI asks the owner to hear or decide, answered on the page.
 //
-// Open requests first, each in full: its title, then its items in the AI's own words (shown
-// as text, never as HTML); a listening item has its variants as players under neutral names
-// (A, B, C... in the server's order), the choices the item allows, the defects heard in each
-// variant and a remark; a transition request is a folder of its track, closed but for the
-// first one waiting at the first showing, each item kept or refused (transition.js, k and r);
-// a choice item has its facts as a small table and its options side by
+// Open requests first, each a folder (transition.js createFolder: its title, or its track for
+// a transition request, and how many of its items have an answer), closed but for the first
+// one still waiting at the first showing, and kept open or closed as the page updates. In a
+// folder, its items in the AI's own words (shown as text, never as HTML); a listening item has
+// its variants as players under neutral names (A, B, C... in the server's order), the choices
+// the item allows, the defects heard in each variant and a remark; a transition item is kept
+// or refused (transition.js, k and r); a choice item has its facts as a small table and its
+// options side by
 // side, "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then
 // the requests answered or closed, folded, each read-only once opened, with the key beside the
 // answer of a blind item. Requests about volumes past the owner's reading are only counted.
@@ -17,8 +19,8 @@
 // something since that poll began, and never into the field the owner is typing in. A request
 // answered elsewhere turns read-only.
 
-import { adopt, choose, chooseOther, draftKey, entriesFrom, letter, markDefect, payloadOf,
-  problemOf, withEntry } from "./answers.js";
+import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefect, payloadOf,
+  problemOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn } from "./strings.js";
@@ -33,7 +35,7 @@ const blocks = new Map(); // id -> the block of an open request
 const doneRows = new Map(); // id -> the folded row of a request answered or closed
 const shownAfter = new Map(); // id -> its full view once no longer open (fetched once)
 let view = null; // the panel's fixed parts
-let folderOpened = false; // the first track waiting was opened once: never again by itself
+let folderOpened = false; // the first request waiting was opened once: never again by itself
 
 // -- the data ------------------------------------------------------------------------------
 
@@ -133,19 +135,14 @@ function buildBlock(request) {
     controls: [] };
   const root = element("article", "request-block");
   block.root = root;
-  if (request.kind === "transition") {
-    // a folder per track, closed until opened (render opens the first one waiting, once)
-    block.folder = createFolder(request.track ?? null, request.title);
-    root.classList.add("track-request");
-    root.setAttribute("aria-label", trackText(request.track) || request.title);
-    root.append(block.folder.root);
-  } else {
-    const heading = element("h3", "request-title", request.title);
-    heading.id = nextId("request");
-    root.setAttribute("aria-labelledby", heading.id);
-    root.append(heading);
-  }
-  const body = block.folder?.body ?? root;
+  // a folder, closed until opened (render opens the first one waiting, once); a transition
+  // request is named by its track
+  const transition = request.kind === "transition";
+  block.folder = createFolder(transition ? request.track ?? null : null, request.title);
+  if (transition) root.classList.add("track-request");
+  root.setAttribute("aria-label", (transition && trackText(request.track)) || request.title);
+  root.append(block.folder.root);
+  const body = block.folder.body;
   body.append(element("p", "hint", metaLine(request)));
 
   if (!request.displayable) {
@@ -205,23 +202,42 @@ function buildBlock(request) {
   return block;
 }
 
-// How many of a track's transitions have an answer, in its folder's head.
+// Whether an item has an answer: a transition kept, refused or put off; another item put
+// off, or holding what its submission needs (for an item without choices: a remark or a
+// defect heard).
+function itemAnswered(block, item, entry) {
+  if (!entry) return false;
+  if (block.request.kind === "transition") return answered(entry);
+  if (entry.skipped) return true;
+  if (item.select === "none") return Boolean(entry.remark.trim() || Object.keys(entry.defects).length);
+  return !problemOf(item, entry);
+}
+
+// How many of a request's items still wait for an answer.
 function waitingIn(block) {
-  if (!block.folder) return 0;
   let done = 0;
-  for (const itemId of block.items.keys()) done += answered(block.entries[itemId]) ? 1 : 0;
+  for (const [itemId, parts] of block.items) {
+    done += itemAnswered(block, parts.item, block.entries[itemId]) ? 1 : 0;
+  }
   return block.items.size - done;
 }
 
+// How many of its items have an answer, in its folder's head (nothing for a request without
+// items here: a voice request, one that cannot be shown).
 function countFolder(block) {
-  if (!block.folder) return;
-  block.folder.setCount(block.items.size - waitingIn(block), block.items.size);
+  if (!block.items.size) {
+    block.folder.setCountText("");
+    return;
+  }
+  const key = block.request.kind === "transition" ? "music.folder.count" : "requests.folder.count";
+  block.folder.setCount(block.items.size - waitingIn(block), block.items.size, key);
 }
 
 // Above the folders, when several tracks wait: "N tracks, M transitions to hear".
 function showTransitionsLine() {
   if (!view) return;
-  const folders = [...blocks.values()].filter((block) => block.folder && block.items.size);
+  const folders = [...blocks.values()]
+    .filter((block) => block.request.kind === "transition" && block.items.size);
   const waiting = folders.reduce((sum, block) => sum + waitingIn(block), 0);
   const text = folders.length > 1 ? t("music.folders.line", {
     tracks_text: tn("music.count.tracks", folders.length),
@@ -454,7 +470,7 @@ async function flushDrafts() {
 
 // A block's edits and writes, and whether one was pending, when a read of the server began.
 function mark(block) {
-  return `${block.editSeq}:${block.writes}:${block.dirty || block.saving}`;
+  return draftMark(block);
 }
 
 function focusedField(block) {
@@ -469,10 +485,10 @@ function focusedField(block) {
 function updateBlock(block, request, seq) {
   block.request = request;
   if (block.locked || !request.displayable || request.kind === "voice") return;
-  const key = draftKey(request.draft);
-  if (key === block.remoteKey || block.dirty || block.saving || seq !== mark(block)) return;
-  block.entries = adopt(block.entries, entriesFrom(request.items, request.draft), focusedField(block));
-  block.remoteKey = key;
+  const remote = remoteEntries(block, request.items, request.draft, seq, focusedField(block));
+  if (!remote) return;
+  block.entries = remote.entries;
+  block.remoteKey = remote.key;
   block.savedAt = request.draft?.saved_at ?? null;
   for (const itemId of block.items.keys()) applyEntry(block, itemId);
   showDraftState(block);
@@ -788,11 +804,10 @@ function render(panel, state) {
   }
   view.openNone.hidden = data.open.length > 0;
   showTransitionsLine();
-  // at the first showing only: the first track with transitions still waiting opens by itself
-  const folders = [...blocks.values()].filter((block) => block.folder);
-  if (!folderOpened && folders.length) {
+  // at the first showing only: the first request with items still waiting opens by itself
+  if (!folderOpened && blocks.size) {
     folderOpened = true;
-    const first = folders.find((block) => waitingIn(block) > 0);
+    const first = [...blocks.values()].find((block) => waitingIn(block) > 0);
     if (first) first.folder.root.open = true;
   }
 
