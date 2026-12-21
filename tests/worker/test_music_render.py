@@ -201,6 +201,18 @@ def test_a_moved_start_is_reported_with_its_shift_and_a_warning(tmp_path):
     assert rendered.warnings == ()
 
 
+def test_samples_past_full_scale_are_a_warning_with_their_count(tmp_path):
+    track = music(4.0)
+    tracks = {"t0001": track_entry(track)}
+    lay_out(tmp_path, tracks)
+    voice = voice_signal()
+    voice[S : S + 3] = 1.5
+    fake = FakeIO(tmp_path, voice, decodings={"t0001": track})
+    messages, _ = run(tmp_path, fake, item(make_job([chain("0002")], tracks)))
+    got = outcome(messages)["07"]
+    assert from_dict(MusicRendered, got["data"]).warnings == ("clipped:3",)
+
+
 def test_with_a_lead_in_the_voice_starts_at_voice_offset(tmp_path):
     quiet = pcm(silence(8.0, channels=2))
     lead = chain("0001", lead_in_s=3.0)

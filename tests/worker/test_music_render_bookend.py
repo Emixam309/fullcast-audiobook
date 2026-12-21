@@ -61,11 +61,11 @@ def job(track: np.ndarray, kind: str = "opening", vocal_free=((0.0, 4.0),), sung
     }  # fmt: skip
 
 
-def render(root: Path, track: np.ndarray, part=None, **fields):
+def render(root: Path, track: np.ndarray, part=None, voice=None, **fields):
     for name, size in ((VOICE, 100), (DECODED, 4)):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"\0" * size)
-    fake = FakeIO(voice_signal(), track)
+    fake = FakeIO(voice_signal() if voice is None else voice, track)
     sink = io.BytesIO()
     worker = Worker(Channel(io.BytesIO(), sink), {}, root=root)
     data = job(track, **fields)
@@ -100,6 +100,13 @@ def test_a_line_said_over_the_singing_is_a_warning(tmp_path):
     track = pcm(sine(220.0, 20.0, 0.1, channels=2))
     got, _ = render(tmp_path, track, sung=True)
     assert from_dict(MusicRendered, got["data"]).warnings == ("line_on_song:2",)
+
+
+def test_a_line_past_full_scale_is_a_warning_with_its_count(tmp_path):
+    voice = voice_signal()
+    voice[S : S + 3] = 1.5
+    got, _ = render(tmp_path, pcm(silence(20.0, channels=2)), voice=voice)
+    assert from_dict(MusicRendered, got["data"]).warnings == ("clipped:3",)
 
 
 def test_the_lines_held_together_are_placed_as_one_block(tmp_path):

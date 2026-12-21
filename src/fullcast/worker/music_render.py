@@ -684,12 +684,10 @@ def _cues(job: Mapping, chains: tuple[placing.Chain, ...], placement: placing.Pl
 
 def _warnings(placement: placing.Placement, mixed: MixOut) -> tuple[str, ...]:
     """Closed codes: each note of the placing as ``<code>:<chain index>``, then
-    ``peak_lowered`` (the music gave way to the peak somewhere) and ``voice_over_peak``."""
+    ``clipped:<N>`` when N sample frames of voice and music summed pass full scale."""
     found = [f"{note.code}:{note.chain}" for note in placement.notes]
-    if mixed.lowered_frames:
-        found.append("peak_lowered")
-    if mixed.voice_over_peak:
-        found.append("voice_over_peak")
+    if mixed.clipped:
+        found.append(f"clipped:{mixed.clipped}")
     return tuple(found)
 
 
@@ -747,10 +745,8 @@ def _render_bookend(ctx: Any, item: Any, job: Mapping, io: Any) -> MusicRendered
     warnings = []
     if entry.get("sung"):
         warnings += [f"line_on_song:{i + 1}" for i in placing.on_song(placed.starts, lines, free)]
-    if mixed.lowered_frames:
-        warnings.append("peak_lowered")
-    if mixed.voice_over_peak:
-        warnings.append("voice_over_peak")
+    if mixed.clipped:
+        warnings.append(f"clipped:{mixed.clipped}")
     cue = RenderedCue(
         id=job["kind"], kind=job["kind"], chain=0, track=track_id,
         pcm_sha256=entry["pcm_sha256"], start_sample=0, end_sample=length,

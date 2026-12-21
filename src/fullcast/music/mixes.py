@@ -42,7 +42,7 @@ from fullcast.project import Project
 from fullcast.spoilers import atomic_write_text
 
 MIX_FORMAT = 1
-RENDERER = 1  # the version of the rendering (fullcast.worker.music_render)
+RENDERER = 2  # the version of the rendering (fullcast.worker.music_render)
 
 
 @dataclass(frozen=True)
