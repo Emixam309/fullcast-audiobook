@@ -36,6 +36,7 @@ window, the cut, Whisper, the speaker embeddings) runs in the worker (``add_refe
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -48,7 +49,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fullcast.languages import get_language
 from fullcast.languages.base import Language
@@ -57,6 +58,9 @@ from fullcast.quality.transcript import Word
 from fullcast.quality.verdict import THRESHOLD
 from fullcast.spoilers import FullcastError, Label, atomic_write_text, volume_number
 from fullcast.worker.protocol import LEVEL_FRAME
+
+if TYPE_CHECKING:
+    from fullcast.media.config import ReferenceSettings
 
 FRAME = LEVEL_FRAME  # the tail is one frame: the old 20 ms
 SILENCE_DB = -35.0
@@ -444,7 +448,28 @@ def final_findings(
     embeddings of its two halves; ``expected_last``: the last word chosen before cutting;
     ``text``: Whisper's own text of the file (the words joined, when not given), or the
     owner's text (``given``: then it must end on a sentence end; Whisper's text without one
-    is only a warning, ``end_unmarked``, the end having been judged on the audio)."""
+    is only a warning, ``end_unmarked``, the end having been judged on the audio).
+
+    The findings of ``length_findings``, then of ``end_and_text_findings``, then
+    ``two_voices``: the first error is the one a command shows."""
+    errors, warnings = length_findings(levels)
+    found_errors, found_warnings = end_and_text_findings(
+        heard, levels, language, expected_last=expected_last, timbre_only=timbre_only,
+        text=text, given=given,
+    )  # fmt: skip
+    errors += found_errors
+    warnings += found_warnings
+    if halves_distance is not None and halves_distance > HALVES_MAX:
+        warnings.append(Finding(
+            "two_voices",
+            f"its two halves sound like different voices (distance {halves_distance:.2f}, "
+            f"over {HALVES_MAX:.2f})",
+        ))  # fmt: skip
+    return errors, warnings
+
+
+def length_findings(levels: Levels) -> tuple[list[Finding], list[Finding]]:
+    """The length of a reference: ``too_short`` (an error), ``short`` or ``long`` (warnings)."""
     errors: list[Finding] = []
     warnings: list[Finding] = []
     seconds = levels.seconds
@@ -456,6 +481,25 @@ def final_findings(
         warnings.append(Finding(
             "long", f"{seconds:.1f} s, over the {PROPOSAL_MAX_SECONDS:.0f} s the tool proposes"
         ))  # fmt: skip
+    return errors, warnings
+
+
+def end_and_text_findings(
+    heard: Sequence[Word],
+    levels: Levels,
+    language: Language,
+    *,
+    expected_last: str | None,
+    timbre_only: bool = False,
+    text: str | None = None,
+    given: bool = False,
+    start_rule: bool = True,
+) -> tuple[list[Finding], list[Finding]]:
+    """Every check of ``final_findings`` but the length and ``two_voices``: the end of the
+    file (its level, against the room tone) and its text. ``start_rule``: whether a first
+    word in lowercase is told (``starts_mid_sentence``)."""
+    errors: list[Finding] = []
+    warnings: list[Finding] = []
     tail = levels.tail
     if tail is not None and tail > LOUD_END_DB:
         errors.append(Finding("loud_end", f"the last 20 ms are at {tail:.0f} dB: cut on a sound"))
@@ -493,16 +537,10 @@ def final_findings(
                         "the cut took part of it",
                     ))  # fmt: skip
             low = text[:1].islower() if given else (_starts_low(heard[0]) if heard else False)
-            if low:
+            if low and start_rule:
                 warnings.append(Finding(
                     "starts_mid_sentence", "the first word heard is lowercase"
                 ))  # fmt: skip
-    if halves_distance is not None and halves_distance > HALVES_MAX:
-        warnings.append(Finding(
-            "two_voices",
-            f"its two halves sound like different voices (distance {halves_distance:.2f}, "
-            f"over {HALVES_MAX:.2f})",
-        ))  # fmt: skip
     return errors, warnings
 
 
@@ -551,6 +589,8 @@ class AddResult:
     # copies of the files replaced (``<name>.old``, relative paths) that the add could not
     # remove: the next add of this reference is refused until they are removed by hand
     leftovers: list[str] = field(default_factory=list)
+    # the parts of a composite reference (0: a simple reference)
+    parts: int = 0
 
 
 def slug(name: str) -> str:
@@ -672,8 +712,11 @@ def add_reference(
     target: str | None = None,
     session: SessionFactory | None = None,
     text: str | None = None,
+    timbre: bool | None = None,
 ) -> AddResult:
     """Make the reference ``key`` of ``voice`` from ``audio`` and write it in cast.json.
+
+    ``timbre``: the ``timbre_only`` of a row of ``cast add-many`` (``timbre_rule``).
 
     The window ``start``-``end`` (seconds; the whole file by default) is transcribed; the
     run of whole sentences ending in real silence nearest above 8 s is kept (``choose_cut``;
@@ -716,76 +759,18 @@ def add_reference(
     replaces a file another part plays. Every approval of every part that plays the file
     written is withdrawn (``withdraw_approvals_of``).
     """
-    from fullcast.casting.cast import CAST_FILE, Cast, check_cast_file
-    from fullcast.casting.cast_edit import (
-        edit_cast,
-        ref_users,
-        same_file,
-        voice_entry,
-        withdraw_approvals_of,
-    )
-
     root = Path(project.root)
     audio = Path(audio).resolve()
     if not audio.is_file():
         raise PrepareError("{path} does not exist", path=audio)
-    from fullcast.annotation.model import REGISTERS
-    from fullcast.casting.cast_file import REGISTER_PREFIX
+    goal = prepare_target(project, voice, key, volume=volume, target=target, start=start,
+                          end=end, text=text)  # fmt: skip
+    goal, voice_change = timbre_rule(project, goal, timbre)
+    from fullcast.casting.episode_check import check_admitted, episode_entry
 
-    for name in (voice, key):
-        if not name.strip() or name != name.strip():
-            raise PrepareError("a voice and a key need text, without space at either end")
-    if key.startswith(REGISTER_PREFIX) and key[len(REGISTER_PREFIX) :] not in REGISTERS:
-        known_registers = ", ".join(REGISTERS)
-        raise PrepareError("unknown register; expected register: and one of " + known_registers)
-    _check_window(start, end)
-    check_cast_file(project)  # a fault anywhere in cast.json stops here, before any work
-    cast = Cast.load(project, volume)
-    known = cast.voices.get(voice)
-    if known is not None and known.same_as is not None:
-        raise PrepareError("this voice borrows another one (same_as): add the reference there")
-    timbre_only = bool(known and known.timbre_only)
-    language = get_language(project.language)
-    owner_text = None if text is None else given_text(text, language)
-    if owner_text is not None and timbre_only:
-        raise PrepareError(
-            "a timbre-only voice has no transcript: add its reference without a text",
-            codes=["text_timbre_only"],
-        )
-    if target is not None:
-        relative = target
-    elif volume is None:
-        relative = f"voices/{slug(voice)}/{slug(key)}.wav"
-    else:  # a volume's own file: never one another part plays
-        relative = f"voices/{slug(voice)}/vol{volume_number(volume):02d}/{slug(key)}.wav"
-    from fullcast.casting.cast_file import _relative_path
-    from fullcast.casting.errors import Reader
-
-    # checked before anything is written: never a file outside the project
-    _relative_path(Reader(root / CAST_FILE, project, volume), relative, "--file")
-    final = root.joinpath(*relative.split("/"))
-    cast_path = root / CAST_FILE
-    data = json.loads(cast_path.read_text(encoding="utf-8")) if cast_path.is_file() else {}
-    block = None
-    if volume is not None:
-        from fullcast.casting.cast_edit import _block_name
-
-        block = _block_name(data, volume)
-    part_id = None if volume is None else (block or volume)
-    others = [u for u in ref_users(data, relative, root) if u != (part_id, voice, key)]
-    if others:
-        # names and paths are story information: details only
-        raise PrepareError(
-            "the file is already the reference of another voice, key or volume: give "
-            "another --file",
-            {"file": relative, "used by": [f"{b or 'shared'}: {v} [{k}]" for b, v, k in others]},
-            codes=["file_taken"], project=project, volume=volume,
-        )  # fmt: skip
-    transcript = final.with_suffix(".txt")
-    targets = [final, transcript, record_path(final)]
-    _leftovers(targets, project, volume)
-    part = data.get("voices", {}) if block is None else data.get("volumes", {}).get(block, {})
-    previous = part.get(voice, {}).get("refs", {}).get(key)
+    episode = episode_entry(check_admitted(project, audio, volume))  # the reading boundary
+    timbre_only, language, owner_text = goal.timbre_only, goal.language, goal.text
+    final = goal.final
     work = root / TMP_DIR / uuid.uuid4().hex[:12]
     work.mkdir(parents=True, exist_ok=True)
     factory = session or default_session()
@@ -888,11 +873,6 @@ def add_reference(
             text = owner_text  # its spelling and punctuation are the owner's
         else:
             text = with_full_stop(whisper_text, language)
-        replaced = final.exists() or (
-            previous is not None
-            and not same_file(root, previous, relative)
-            and (root / previous).exists()
-        )
         offset = start or 0.0
         source_start = offset + (0.0 if whole else cut.start)
         source_end = offset + (made.seconds if whole else cut.end)
@@ -905,7 +885,10 @@ def add_reference(
             "window": [round(source_start, 3), round(source_end, 3)],
             "errors": [],
             "warnings": [{"code": w.code, "message": w.message} for w in warnings],
+            "destination": volume,
         }
+        if episode is not None:
+            record["episode"] = episode
         if text is not None:
             # given and verified against the words heard, or heard: cast check compares the
             # digest with the .txt (edited by hand since?)
@@ -913,90 +896,230 @@ def add_reference(
             if owner_text is not None:
                 record["transcript"] = {"source": "given", "verified_score": round(score, 3),
                                         "sha256": transcript_sha(text)}  # fmt: skip
-
-        def write(data: dict[str, Any]) -> None:
-            voice_entry(data, voice, volume).setdefault("refs", {})[key] = relative
-            # a new recording was not heard: no approval of what plays it holds, in any
-            # part, by hand or recorded
-            withdraw_approvals_of(data, relative, root)
-
-        # every new file staged next to its target first; then cast.json; then the files
-        # replaced last, the old ones kept until the end and put back on any failure
-        before = cast_path.read_text(encoding="utf-8") if cast_path.is_file() else None
-        _kept_copies(targets, project, volume)  # again: the work above may have lasted long
-        existed = [target for target in targets if target.exists()]
-        made_folder = not final.parent.exists()
-        staged: list[tuple[Path, Path]] = [(ref_file, final)]
-        try:
-            final.parent.mkdir(parents=True, exist_ok=True)
-            if text is not None:
-                staged.append((_part(transcript, text), transcript))
-            record_text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
-            staged.append((_part(record_path(final), record_text), record_path(final)))
-            edit_cast(project, write)  # checked: a refused change writes no file
-            kept = _swap(staged, existed)
-        except BaseException as error:
-            # cast.json goes back only when every file is back, as the disk itself says.
-            # Otherwise it keeps the change (the approvals of what plays the file are
-            # withdrawn in it): no approval stays over a file nobody listened to.
-            wrong = _not_as_before(targets, existed, root)
-            moved = previous is None or not same_file(root, previous, relative)
-            if not wrong:
-                try:
-                    _cast_back(cast_path, before)
-                except OSError as failure:
-                    back = "write the key as it was, then " if moved else ""
-                    wrong.append(
-                        f"{CAST_FILE}: could not be put back ({type(failure).__name__}), and "
-                        "its earlier text is not kept as a file; the files of the reference "
-                        f"are as before (to go back: {back}approve the voice again)"
-                    )
-            for target in targets:  # best effort: a leftover .part is removed by the next add
-                try:
-                    target.with_name(target.name + ".part").unlink(missing_ok=True)
-                except OSError:
-                    pass
-            if made_folder:
-                try:
-                    final.parent.rmdir()  # only if empty
-                except OSError:
-                    pass
-            if wrong and isinstance(error, Exception):
-                details = {"not as before": "; ".join(wrong)}
-                if moved:  # cast.json keeps a key that was not there, or played another file
-                    details["the key before"] = previous or (
-                        "not in this part of cast.json: to go back, remove the key"
-                    )
-                details["failure"] = f"{type(error).__name__}: {error}"
-                raise PrepareError(
-                    "the add failed and could not be undone in full: {count} thing(s) are "
-                    "not as before. Each line of the details says what is in place, where "
-                    "its old copy is kept (<name>.old) when there is one, and how to go "
-                    "back; when they also tell what the key was before, going back means "
-                    "writing that in cast.json by hand. cast.json keeps the change, so that "
-                    "nothing is approved over a file nobody listened to: it names the new "
-                    "reference, and no voice that plays it is approved any more. To go on "
-                    "instead of going back, remove the copies, if any, and run the command "
-                    "again. Either way, listen to the voice and approve it again",
-                    details,
-                    codes=["not_restored"],
-                    project=project,
-                    volume=volume,
-                    count=len(wrong),
-                ) from error
-            raise
-        # the add has succeeded: a failing cleanup is only noted
-        leftovers = []
-        for aside in kept:
-            try:
-                aside.unlink(missing_ok=True)
-            except OSError:
-                leftovers.append(aside.relative_to(root).as_posix())
+        replaced, leftovers = write_reference(project, goal, ref_file, text, record,
+                                              voice_change=voice_change)  # fmt: skip
         return AddResult(final, text, made.seconds, source_start, source_end, errors,
                          warnings, replaced, given=owner_text is not None,
                          leftovers=leftovers)  # fmt: skip
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+@dataclass(frozen=True)
+class ReferenceTarget:
+    """Where a reference goes, as the checks before any work found it: the project's
+    ``root`` and ``cast_path``; the ``voice``, ``key``, ``volume`` and its ``block`` of
+    cast.json (None: the shared part); the file (``relative`` to the project, and
+    ``final``), its ``transcript``, every file written (``targets``), the key's
+    ``previous`` value; the voice's ``timbre_only``, the project's ``language``, and
+    ``text``: the text given, made one line by ``given_text`` (None: none given)."""
+
+    root: Path
+    cast_path: Path
+    voice: str
+    key: str
+    volume: str | None
+    block: str | None
+    relative: str
+    final: Path
+    transcript: Path
+    targets: tuple[Path, ...]
+    previous: str | None
+    timbre_only: bool
+    language: Language
+    text: str | None
+
+
+def prepare_target(
+    project: Any,
+    voice: str,
+    key: str,
+    *,
+    volume: str | None,
+    target: str | None,
+    start: float | None = None,
+    end: float | None = None,
+    text: str | None = None,
+) -> ReferenceTarget:
+    """The checks of ``add_reference`` before any work, after the recording's existence,
+    in their order: the first refusal is the one shown. Nothing is written but a stale
+    ``.part`` of the files to write, removed."""
+    from fullcast.annotation.model import REGISTERS
+    from fullcast.casting.cast import CAST_FILE, Cast, check_cast_file
+    from fullcast.casting.cast_edit import ref_users
+
+    root = Path(project.root)
+    from fullcast.casting.cast_file import REGISTER_PREFIX
+
+    for name in (voice, key):
+        if not name.strip() or name != name.strip():
+            raise PrepareError("a voice and a key need text, without space at either end")
+    if key.startswith(REGISTER_PREFIX) and key[len(REGISTER_PREFIX) :] not in REGISTERS:
+        known_registers = ", ".join(REGISTERS)
+        raise PrepareError("unknown register; expected register: and one of " + known_registers)
+    _check_window(start, end)
+    check_cast_file(project)  # a fault anywhere in cast.json stops here, before any work
+    cast = Cast.load(project, volume)
+    known = cast.voices.get(voice)
+    if known is not None and known.same_as is not None:
+        raise PrepareError("this voice borrows another one (same_as): add the reference there")
+    timbre_only = bool(known and known.timbre_only)
+    language = get_language(project.language)
+    owner_text = None if text is None else given_text(text, language)
+    if owner_text is not None and timbre_only:
+        raise PrepareError(
+            "a timbre-only voice has no transcript: add its reference without a text",
+            codes=["text_timbre_only"],
+        )
+    if target is not None:
+        relative = target
+    elif volume is None:
+        relative = f"voices/{slug(voice)}/{slug(key)}.wav"
+    else:  # a volume's own file: never one another part plays
+        relative = f"voices/{slug(voice)}/vol{volume_number(volume):02d}/{slug(key)}.wav"
+    from fullcast.casting.cast_file import _relative_path
+    from fullcast.casting.errors import Reader
+
+    # checked before anything is written: never a file outside the project
+    _relative_path(Reader(root / CAST_FILE, project, volume), relative, "--file")
+    final = root.joinpath(*relative.split("/"))
+    cast_path = root / CAST_FILE
+    data = json.loads(cast_path.read_text(encoding="utf-8")) if cast_path.is_file() else {}
+    block = None
+    if volume is not None:
+        from fullcast.casting.cast_edit import _block_name
+
+        block = _block_name(data, volume)
+    part_id = None if volume is None else (block or volume)
+    others = [u for u in ref_users(data, relative, root) if u != (part_id, voice, key)]
+    if others:
+        # names and paths are story information: details only
+        raise PrepareError(
+            "the file is already the reference of another voice, key or volume: give "
+            "another --file",
+            {"file": relative, "used by": [f"{b or 'shared'}: {v} [{k}]" for b, v, k in others]},
+            codes=["file_taken"], project=project, volume=volume,
+        )  # fmt: skip
+    transcript = final.with_suffix(".txt")
+    targets = [final, transcript, record_path(final)]
+    _leftovers(targets, project, volume)
+    part = data.get("voices", {}) if block is None else data.get("volumes", {}).get(block, {})
+    previous = part.get(voice, {}).get("refs", {}).get(key)
+    return ReferenceTarget(
+        root, cast_path, voice, key, volume, block, relative, final, transcript,
+        tuple(targets), previous, timbre_only, language, owner_text,
+    )  # fmt: skip
+
+
+def write_reference(
+    project: Any,
+    target: ReferenceTarget,
+    ref_file: Path,
+    text: str | None,
+    record: dict,
+    *,
+    voice_change: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[bool, list[str]]:
+    """Write the reference ``ref_file`` at ``target``, all or nothing (see ``add_reference``
+    for what holds when it fails): its transcript ``text`` (None: none), its ``record``
+    (``.check.json``), and the key in cast.json with every approval of what plays the file
+    withdrawn. ``voice_change``: applied to the voice's entry of cast.json in the same
+    change. Returns whether a file was replaced, and the copies kept aside that could not be
+    removed (relative paths)."""
+    from fullcast.casting.cast import CAST_FILE
+    from fullcast.casting.cast_edit import edit_cast, same_file, voice_entry, withdraw_approvals_of
+
+    root, cast_path, final = target.root, target.cast_path, target.final
+    voice, key, volume, relative = target.voice, target.key, target.volume, target.relative
+    previous, transcript, targets = target.previous, target.transcript, list(target.targets)
+    replaced = final.exists() or (
+        previous is not None
+        and not same_file(root, previous, relative)
+        and (root / previous).exists()
+    )
+
+    def write(data: dict[str, Any]) -> None:
+        entry = voice_entry(data, voice, volume)
+        entry.setdefault("refs", {})[key] = relative
+        if voice_change is not None:
+            voice_change(entry)
+        # a new recording was not heard: no approval of what plays it holds, in any
+        # part, by hand or recorded
+        withdraw_approvals_of(data, relative, root)
+
+    # every new file staged next to its target first; then cast.json; then the files
+    # replaced last, the old ones kept until the end and put back on any failure
+    before = cast_path.read_text(encoding="utf-8") if cast_path.is_file() else None
+    _kept_copies(targets, project, volume)  # again: the work above may have lasted long
+    existed = [path for path in targets if path.exists()]
+    made_folder = not final.parent.exists()
+    staged: list[tuple[Path, Path]] = [(ref_file, final)]
+    try:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if text is not None:
+            staged.append((_part(transcript, text), transcript))
+        record_text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+        staged.append((_part(record_path(final), record_text), record_path(final)))
+        edit_cast(project, write)  # checked: a refused change writes no file
+        kept = _swap(staged, existed)
+    except BaseException as error:
+        # cast.json goes back only when every file is back, as the disk itself says.
+        # Otherwise it keeps the change (the approvals of what plays the file are
+        # withdrawn in it): no approval stays over a file nobody listened to.
+        wrong = _not_as_before(targets, existed, root)
+        moved = previous is None or not same_file(root, previous, relative)
+        if not wrong:
+            try:
+                _cast_back(cast_path, before)
+            except OSError as failure:
+                back = "write the key as it was, then " if moved else ""
+                wrong.append(
+                    f"{CAST_FILE}: could not be put back ({type(failure).__name__}), and "
+                    "its earlier text is not kept as a file; the files of the reference "
+                    f"are as before (to go back: {back}approve the voice again)"
+                )
+        for path in targets:  # best effort: a leftover .part is removed by the next add
+            try:
+                path.with_name(path.name + ".part").unlink(missing_ok=True)
+            except OSError:
+                pass
+        if made_folder:
+            try:
+                final.parent.rmdir()  # only if empty
+            except OSError:
+                pass
+        if wrong and isinstance(error, Exception):
+            details = {"not as before": "; ".join(wrong)}
+            if moved:  # cast.json keeps a key that was not there, or played another file
+                details["the key before"] = previous or (
+                    "not in this part of cast.json: to go back, remove the key"
+                )
+            details["failure"] = f"{type(error).__name__}: {error}"
+            raise PrepareError(
+                "the add failed and could not be undone in full: {count} thing(s) are "
+                "not as before. Each line of the details says what is in place, where "
+                "its old copy is kept (<name>.old) when there is one, and how to go "
+                "back; when they also tell what the key was before, going back means "
+                "writing that in cast.json by hand. cast.json keeps the change, so that "
+                "nothing is approved over a file nobody listened to: it names the new "
+                "reference, and no voice that plays it is approved any more. To go on "
+                "instead of going back, remove the copies, if any, and run the command "
+                "again. Either way, listen to the voice and approve it again",
+                details,
+                codes=["not_restored"],
+                project=project,
+                volume=volume,
+                count=len(wrong),
+            ) from error
+        raise
+    # the add has succeeded: a failing cleanup is only noted
+    leftovers = []
+    for aside in kept:
+        try:
+            aside.unlink(missing_ok=True)
+        except OSError:
+            leftovers.append(aside.relative_to(root).as_posix())
+    return replaced, leftovers
 
 
 def _part(target: Path, text: str) -> Path:
@@ -1128,20 +1251,276 @@ def _leftovers(targets: list[Path], project: Any, volume: str | None) -> None:
         target.with_name(target.name + ".part").unlink(missing_ok=True)
 
 
+def timbre_rule(
+    project: Any, target: ReferenceTarget, asked: bool | None
+) -> tuple[ReferenceTarget, Callable[[dict[str, Any]], None] | None]:
+    """``timbre_only = yes`` written on a row of a table: on a voice without references (or
+    already timbre-only), the reference makes the voice timbre-only (the change of cast.json
+    returned, for ``write_reference``); on a voice that has references with a transcript,
+    refused (``timbre_only_mismatch``): what becomes of them is decided first."""
+    if not asked or target.timbre_only:
+        return target, None
+    from fullcast.casting.cast import Cast
+
+    known = Cast.load(project, target.volume).voices.get(target.voice)
+    if known is not None and known.refs:
+        raise PrepareError(
+            "timbre_only = yes on a voice that already has references with a transcript: "
+            "decide first what becomes of them (remove them, or leave timbre_only out)",
+            codes=["timbre_only_mismatch"],
+        )
+
+    def change(entry: dict[str, Any]) -> None:
+        entry["timbre_only"] = True
+
+    return dataclasses.replace(target, timbre_only=True), change
+
+
+def _part_refused(
+    findings: Sequence[Finding], rank: int, line: int, details: Any, project: Any,
+    volume: str | None,
+) -> PrepareError:  # fmt: skip
+    """A part refused: the reference is refused, the part named by its rank and its line."""
+    listed = "; ".join(f"{f.code}: {f.message}" for f in findings)
+    return PrepareError(
+        "part {rank} (line {line} of the table) gives no usable reference: "
+        + listed.replace("{", "(").replace("}", ")"),
+        details,
+        codes=[f.code for f in findings],
+        project=project,
+        volume=volume,
+        rank=rank,
+        line=line,
+    )
+
+
+def _part_one(results: Iterable[Any], what: str, rank: int, line: int, project: Any,
+              volume: str | None) -> Any:  # fmt: skip
+    """``_one`` for the work on a part: the worker's own text (it may cite a path) goes in
+    the details, with the destination's volume."""
+    try:
+        return _one(results, what)
+    except PrepareError as error:
+        code = Label(error.codes[0]) if error.codes else Label("worker_failed")
+        raise PrepareError(
+            f"part {{rank}} (line {{line}} of the table): the worker could not {what}",
+            error.details,
+            codes=[code],
+            project=project,
+            volume=volume,
+            rank=rank,
+            line=line,
+        ) from None
+
+
+def add_composite(
+    project: Any,
+    reference: TableReference,
+    *,
+    volume: str | None,
+    worker: Any,
+    settings: ReferenceSettings | None = None,
+) -> AddResult:
+    """Make a reference of several parts (rows of a table with a ``part``) and write it as
+    ``add_reference`` writes one: all or nothing, copies kept aside, approvals withdrawn.
+
+    Each part (its window ``from``-``to`` of its recording) is cut on the words heard in it,
+    first to last (``parts.choose_part_cut``), cut again with its fades, transcribed as cut
+    (its text: the one given, compared with the words heard, else the words heard) and
+    embedded; the last part ends as a reference ends (``end_and_text_findings``), and gives
+    the tone. The parts are joined with their gaps (``media_join``); the joined file is
+    judged on its length; a part far from the others is a warning (``part_other_voice``).
+    A part refused refuses the reference, named by its rank and its table line.
+    ``worker``: an open session; ``settings``: the ``[reference]`` settings (None: read
+    from ``media/media.toml``)."""
+    from fullcast.casting import parts
+    from fullcast.worker.protocol import CutItem, JoinItem, JoinPart
+
+    if settings is None:
+        from fullcast.media.config import load_config
+
+        settings = load_config(project).reference
+    rows = reference.rows
+    for rank, row in enumerate(rows, 1):
+        if not row.recording.is_file():
+            raise PrepareError(
+                "part {rank} (line {line} of the table): {path} does not exist",
+                codes=["recording_missing"], rank=rank, line=row.line, path=row.recording,
+            )  # fmt: skip
+    goal = prepare_target(project, reference.voice, reference.key, volume=volume,
+                          target=reference.target)  # fmt: skip
+    for row in rows:
+        _check_window(row.start, row.end)
+    goal, voice_change = timbre_rule(project, goal, reference.timbre_only)
+    from fullcast.casting.episode_check import check_admitted, episode_entry
+
+    episodes = [  # the reading boundary, part by part
+        episode_entry(check_admitted(project, row.recording, volume, rank=rank, line=row.line))
+        for rank, row in enumerate(rows, 1)
+    ]
+    language, timbre_only = goal.language, goal.timbre_only
+    texts = [row.text if row.text_file is None else read_text_file(row.text_file) for row in rows]
+    if timbre_only and any(text is not None for text in texts):
+        raise PrepareError(
+            "a timbre-only voice has no transcript: add its reference without a text",
+            codes=["text_timbre_only"],
+        )
+    given: list[str | None] = []
+    for rank, (row, text) in enumerate(zip(rows, texts, strict=True), 1):
+        if text is None:
+            given.append(None)
+            continue
+        try:
+            given.append(given_text(text, language) if rank == len(rows) else parts.part_text(text))
+        except PrepareError as error:
+            raise _part_refused([Finding(error.codes[0], str(error))], rank, row.line, None,
+                                project, volume) from None  # fmt: skip
+    code = None if timbre_only else language.whisper_code
+    work = Path(project.root) / TMP_DIR / uuid.uuid4().hex[:12]
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        files, vectors, said_texts, records = [], [], [], []
+        warnings: list[Finding] = []
+        for rank, (row, text) in enumerate(zip(rows, given, strict=True), 1):
+            last = rank == len(rows)
+
+            def one(results: Iterable[Any], what: str, rank: int = rank, row: TableRow = row):
+                return _part_one(results, what, rank, row.line, project, volume)
+
+            window_file = work / f"part-{rank}-window.wav"
+            window = one(worker.cut_audio([CutItem(f"part-{rank}-window", str(row.recording),
+                                                   str(window_file), row.start or 0.0,
+                                                   row.end)]), "read the recording")  # fmt: skip
+            heard = one(worker.transcribe([str(window_file)], code, True), "transcribe it")
+            # the window is already cut: the part is searched in the whole cut file
+            cut = parts.choose_part_cut(heard.words, _levels(window), language, settings,
+                                        start=None, end=None, last=last,
+                                        timbre_only=timbre_only, text=text)  # fmt: skip
+            if cut.refusals:
+                raise _part_refused(cut.refusals, rank, row.line, {"heard": heard.text.strip()},
+                                    project, volume)  # fmt: skip
+            part_file = work / f"part-{rank}.wav"
+            made = one(worker.cut_audio([CutItem(f"part-{rank}", str(window_file), str(part_file),
+                                                 cut.start, cut.end, cut.fade_in,
+                                                 cut.fade_out)]), "cut the part")  # fmt: skip
+            said = one(worker.transcribe([str(part_file)], code, True), "transcribe the part")
+            levels = _levels(made)
+            heard_text = re.sub(r"\s+", " ", said.text).strip() or words_text(said.words, language)
+            errors: list[Finding] = []
+            found = parts.part_edge_findings(said.words, levels, settings)
+            if text is not None and (mismatch := parts.part_text_finding(text, said, language,
+                                                                         settings)):  # fmt: skip
+                errors.append(mismatch)
+            if last:
+                if text is None:
+                    chosen = (cut.text.split()[-1:] or [None])[0]
+                    end_errors, end_warnings = end_and_text_findings(
+                        said.words, levels, language, expected_last=chosen,
+                        timbre_only=timbre_only, text=heard_text, start_rule=False,
+                    )  # fmt: skip
+                else:  # the text given is judged by part_text_finding, not its last word
+                    end_errors, end_warnings = end_and_text_findings(
+                        said.words, levels, language, expected_last=None, text=text,
+                        given=True, start_rule=False,
+                    )  # fmt: skip
+                errors += end_errors
+                found += end_warnings
+            if errors:
+                details = {"heard": said.text.strip()}
+                if text is not None:
+                    details = {"text given": text, **details}
+                raise _part_refused(errors, rank, row.line, details, project, volume)
+            embedded = [r.data.vector for r in worker.embed([str(part_file)]) if r.ok]
+            vectors.append(embedded[0] if embedded else None)
+            files.append(part_file)
+            if timbre_only:
+                part_text, source = None, "none"
+            elif text is not None:
+                part_text, source = text, "given"
+            else:
+                part_text = with_full_stop(heard_text, language) if last else heard_text
+                source = "heard"
+            said_texts.append(part_text)
+            offset = row.start or 0.0
+            warnings += [Finding(f.code, f"part {rank}: {f.message}") for f in found]
+            records.append({
+                "rank": rank,
+                "line": row.line,
+                "source_sha256": file_sha(row.recording),
+                "window": [round(offset + cut.start, 3), round(offset + cut.end, 3)],
+                "gap": 0.0 if last else (row.gap if row.gap is not None else settings.gap),
+                "text": {"source": source,
+                         "sha256": None if part_text is None else transcript_sha(part_text)},
+                "warnings": [{"code": f.code, "message": f.message} for f in found],
+            })  # fmt: skip
+            if episodes[rank - 1] is not None:
+                records[-1]["episode"] = episodes[rank - 1]
+        gaps = [record["gap"] for record in records]
+        joined_file = work / "reference.wav"
+        try:
+            joined = _one(
+                worker.media_join([JoinItem("reference", tuple(
+                    JoinPart(str(f), gap) for f, gap in zip(files, gaps, strict=True)
+                ), str(joined_file))]),
+                "join the parts",
+            )  # fmt: skip
+        except PrepareError as error:  # the worker's text in the details, as a part's
+            raise PrepareError("the worker could not join the parts", error.details,
+                               codes=["worker_failed"], project=project,
+                               volume=volume) from None  # fmt: skip
+        joined_levels = _levels(joined)
+        errors, whole_warnings = length_findings(joined_levels)
+        if errors:
+            raise _refused(errors, None, project, volume)
+        if all(v is not None for v in vectors):
+            for rank in parts.other_voice_parts(vectors, settings):
+                whole_warnings.append(Finding(
+                    "part_other_voice",
+                    f"part {rank} sounds further than {settings.part_other_voice:.2f} from the "
+                    "other parts: maybe another voice; listen to it",
+                ))  # fmt: skip
+        text = None
+        if not timbre_only:
+            text = parts.joined_text(said_texts, gaps, language, settings)
+        record: dict[str, Any] = {
+            "sha256": file_sha(joined_file),
+            "date": date.today().isoformat(),
+            "seconds": round(joined.seconds, 3),
+            "tail_db": None if joined_levels.tail is None else round(joined_levels.tail, 1),
+            "errors": [],
+            "warnings": [{"code": w.code, "message": w.message} for w in whole_warnings],
+            "destination": volume,
+            "parts": records,
+        }
+        if text is not None:
+            source = "given" if all(t is not None for t in given) else "heard"
+            record["transcript"] = {"source": source, "sha256": transcript_sha(text)}
+        replaced, leftovers = write_reference(project, goal, joined_file, text, record,
+                                              voice_change=voice_change)  # fmt: skip
+        return AddResult(goal.final, text, joined.seconds, 0.0, joined.seconds, [],
+                         whole_warnings + warnings, replaced,
+                         given=text is not None and all(t is not None for t in given),
+                         leftovers=leftovers, parts=len(rows))  # fmt: skip
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 # -- cast add-many ---------------------------------------------------------------------------
 
 # The table of ``fullcast cast add-many``: UTF-8, tab-separated, a header row naming its
 # columns; blank lines and lines starting with # are skipped. Paths are relative to the
 # table's folder (``file``: to the project, as ``--file``).
 TABLE_COLUMNS = ("voice", "key", "recording")
-TABLE_OPTIONAL = ("from", "to", "as_is", "file", "text", "text_file")
+TABLE_OPTIONAL = ("from", "to", "as_is", "file", "text", "text_file", "part", "gap", "timbre_only")
 _YES = frozenset({"yes", "y", "true", "1", "x"})
 _NO = frozenset({"", "no", "n", "false", "0"})
 
 
 @dataclass(frozen=True)
 class TableRow:
-    """One reference of a table: the arguments of one ``cast add`` (``line``: its line)."""
+    """One row of a table: the arguments of one ``cast add`` (``line``: its line), or one
+    part of a composite reference (``part``: its rank from 1; ``gap``: the seconds of silence
+    before the next part; ``timbre_only``: ``yes`` or ``no`` written, else None)."""
 
     line: int
     voice: str
@@ -1153,6 +1532,41 @@ class TableRow:
     target: str | None = None
     text: str | None = None
     text_file: Path | None = None
+    part: int | None = None
+    gap: float | None = None
+    timbre_only: bool | None = None
+
+
+@dataclass(frozen=True)
+class TableReference:
+    """One reference of a table: its rows (one, or its parts in their order), and the values
+    of the whole reference (``target``: its ``file``)."""
+
+    voice: str
+    key: str
+    rows: tuple[TableRow, ...]
+    target: str | None
+    timbre_only: bool | None
+
+    @property
+    def composite(self) -> bool:
+        """Whether it is made of parts (a row with a ``part``, even a single one)."""
+        return any(row.part is not None for row in self.rows)
+
+
+def group_rows(rows: Sequence[TableRow]) -> list[TableReference]:
+    """The references of a table's rows, grouped by voice and key, in the order of their
+    first row; the parts of each sorted by rank."""
+    groups: dict[tuple[str, str], list[TableRow]] = {}
+    for row in rows:
+        groups.setdefault((row.voice, row.key), []).append(row)
+    references = []
+    for (voice, key), members in groups.items():
+        members.sort(key=lambda row: (row.part or 0, row.line))
+        target = next((row.target for row in members if row.target is not None), None)
+        timbre = next((row.timbre_only for row in members if row.timbre_only is not None), None)
+        references.append(TableReference(voice, key, tuple(members), target, timbre))
+    return references
 
 
 def read_text_file(path: Path) -> str:
@@ -1169,9 +1583,15 @@ def _table_error(message: str, path: Path, details: Any = None, **params: Any) -
     return PrepareError(message, details, codes=["table"], path=path, **params)
 
 
-def read_table(path: Path) -> list[TableRow]:
+def read_table(
+    path: Path, *, settings: Callable[[], ReferenceSettings] | None = None
+) -> list[TableRow]:
     """The rows of a table of references; refused whole (``table``) when a row cannot be
-    read, or when two rows write one reference (a voice and key, or a ``file``)."""
+    read, when two rows write one reference (a voice and key, or a ``file``) without each
+    being a ``part`` of it, or when the parts of a composite reference do not hold together.
+
+    ``settings``: called once at most, and only when a row has a ``gap`` (the bounds of a
+    gap); None: the default ``ReferenceSettings``."""
     path = Path(path)
     try:
         content = path.read_text(encoding="utf-8-sig")
@@ -1213,24 +1633,121 @@ def read_table(path: Path) -> list[TableRow]:
         if row.get("text") and row.get("text_file"):
             raise _table_error("line {line} of {path}: text or text_file, not both", path,
                                line=number)  # fmt: skip
+        part, gap, timbre = _part_cells(row, path, number)
+        if part is not None and as_is in _YES:
+            raise _table_error("line {line} of {path}: as_is is not for a part of a reference",
+                               path, line=number)  # fmt: skip
+        if timbre and (row.get("text") or row.get("text_file")):
+            raise _table_error("line {line} of {path}: a timbre_only row carries no text", path,
+                               line=number)  # fmt: skip
         rows.append(TableRow(
             number, row["voice"], row["key"], (folder / row["recording"]).resolve(),
             times[0], times[1], as_is in _YES, row.get("file") or None,
             row.get("text") or None,
             (folder / row["text_file"]).resolve() if row.get("text_file") else None,
+            part, gap, timbre,
         ))  # fmt: skip
-    seen: dict[Any, int] = {}
-    for row in rows:
-        for mark in ((row.voice, row.key), ("file", row.target)):
-            if mark[1] is None:
-                continue
-            if mark in seen:
-                raise _table_error(
-                    "lines {first} and {line} of {path} write the same reference (a voice "
-                    "and key, or a file): one row each", path, first=seen[mark], line=row.line,
-                )  # fmt: skip
-            seen[mark] = row.line
+    _check_references(rows, path, settings)
     return rows
+
+
+def _part_cells(row: dict[str, str], path: Path, number: int):
+    """The ``part``, ``gap`` and ``timbre_only`` of a row (None when not written)."""
+    part = gap = timbre = None
+    if row.get("part"):
+        if not row["part"].isdigit() or int(row["part"]) < 1:
+            raise _table_error("line {line} of {path}: part is a whole number from 1", path,
+                               line=number)  # fmt: skip
+        part = int(row["part"])
+    if row.get("gap"):
+        try:
+            gap = float(row["gap"])
+        except ValueError:
+            raise _table_error("line {line} of {path}: gap is seconds", path,
+                               line=number) from None  # fmt: skip
+        if not math.isfinite(gap):
+            raise _table_error("line {line} of {path}: gap is seconds", path, line=number)
+    value = row.get("timbre_only", "").lower()
+    if value not in ("", "yes", "no"):
+        raise _table_error("line {line} of {path}: timbre_only is yes or no", path, line=number)
+    if value:
+        timbre = value == "yes"
+    return part, gap, timbre
+
+
+def _check_references(
+    rows: list[TableRow], path: Path, settings: Callable[[], ReferenceSettings] | None
+) -> None:
+    """The rows grouped into references hold together (see ``read_table``)."""
+    bounds = None
+    if any(row.gap is not None for row in rows):
+        if settings is None:
+            from fullcast.media.config import ReferenceSettings
+
+            settings = ReferenceSettings
+        bounds = settings()
+    targets: dict[str, int] = {}
+    for reference in group_rows(rows):
+        members = reference.rows
+        first = members[0].line
+        if len(members) > 1 and any(row.part is None for row in members):
+            loose = next(row for row in members if row.part is None)
+            other = next(row for row in members if row is not loose)
+            raise _table_error(
+                "lines {first} and {line} of {path} write the same reference (a voice and "
+                "key): one row each, or a part on every row", path,
+                first=min(loose.line, other.line), line=max(loose.line, other.line),
+            )  # fmt: skip
+        if reference.composite:
+            _check_parts(members, path)
+        last = members[-1]
+        if last.gap is not None:
+            raise _table_error("line {line} of {path}: no gap after the last part", path,
+                               line=last.line)  # fmt: skip
+        for row in members:
+            if (
+                row.gap is not None
+                and bounds is not None
+                and not (bounds.gap_min <= row.gap <= bounds.gap_max)
+            ):
+                raise _table_error(
+                    "line {line} of {path}: the gap is {low} to {high} s", path,
+                    line=row.line, low=bounds.gap_min, high=bounds.gap_max,
+                )  # fmt: skip
+        if reference.target is not None:
+            if reference.target in targets:
+                raise _table_error(
+                    "lines {first} and {line} of {path} write the same reference (a file): "
+                    "one reference each", path, first=targets[reference.target], line=first,
+                )  # fmt: skip
+            targets[reference.target] = first
+
+
+def _check_parts(members: Sequence[TableRow], path: Path) -> None:
+    """The parts of one reference (sorted by rank): numbered 1 to N, each once; ``file`` and
+    ``timbre_only`` the same wherever written."""
+    for before, row in zip(members, members[1:], strict=False):
+        if before.part == row.part:
+            raise _table_error(
+                "lines {first} and {line} of {path} are both part {part} of one reference",
+                path, first=min(before.line, row.line), line=max(before.line, row.line),
+                part=row.part,
+            )  # fmt: skip
+    for rank, row in enumerate(members, 1):
+        if row.part != rank:
+            raise _table_error(
+                "line {line} of {path}: the parts of its reference are numbered from 1 to "
+                "{count}, and part {part} is missing", path,
+                line=members[0].line, count=len(members), part=rank,
+            )  # fmt: skip
+    for name, column in (("target", "file"), ("timbre_only", "timbre_only")):
+        written = [row for row in members if getattr(row, name) is not None]
+        for row in written[1:]:
+            if getattr(row, name) != getattr(written[0], name):
+                raise _table_error(
+                    "lines {first} and {line} of {path}: the parts of one reference give "
+                    f"two values of {column}", path, first=written[0].line, line=row.line,
+                )  # fmt: skip
 
 
 def add_references(
@@ -1242,9 +1759,12 @@ def add_references(
     into: list[tuple[TableRow, AddResult | FullcastError]] | None = None,
 ) -> list[tuple[TableRow, AddResult | FullcastError]]:
     """Add each row as ``add_reference`` would, in one worker session (every recording given
-    to it at its start: a path first seen later would restart the worker). Each row is
-    checked and written on its own, with the guarantees of a single add: a refusal of one
-    (``PrepareError``, ``CastingError``) is kept as its result and the next row goes on. An
+    to it at its start: a path first seen later would restart the worker). A reference made
+    of parts (rows with a ``part``) is added by ``add_composite``, its ``[reference]``
+    settings read once, before any work; one result per reference (its first row). Each
+    reference is checked and written on its own, with the guarantees of a single add: a
+    refusal of one (``PrepareError``, ``CastingError``) is kept as its result and the next
+    reference goes on. An
     add that could not be undone (``not_restored``), a stop asked, or a worker that failed
     ends the batch: the rows before it stay written. ``into``: the list the results are
     appended to as they come (the caller still has them when the batch ends that way)."""
@@ -1253,6 +1773,22 @@ def add_references(
     from fullcast.casting.errors import CastingError
 
     results: list[tuple[TableRow, AddResult | FullcastError]] = [] if into is None else into
+    references = group_rows(rows)
+    settings = None
+    if any(reference.composite for reference in references):
+        # read once, before any work: a settings file that cannot be read writes nothing
+        from fullcast.media.config import load_config
+
+        settings = load_config(project).reference
+    else:
+        from fullcast.casting.episode_check import episode_of
+
+        if any(r.recording.is_file() and episode_of(project, r.recording) for r in rows):
+            # a clip of an episode is judged against media.toml: one that cannot be read
+            # writes nothing, before any work
+            from fullcast.media.config import load_config
+
+            load_config(project)
     outside = list(dict.fromkeys(r.recording for r in rows if r.recording.is_file()))
     factory = session or default_session()
     with factory(project, volume or NO_VOLUME, outside=outside) as worker:
@@ -1260,13 +1796,19 @@ def add_references(
         def shared(*_args: Any, **_kwargs: Any) -> Any:
             return contextlib.nullcontext(worker)
 
-        for row in rows:
+        for reference in references:
+            row = reference.rows[0]
             try:
+                if reference.composite:
+                    result = add_composite(project, reference, volume=volume, worker=worker,
+                                           settings=settings)  # fmt: skip
+                    results.append((row, result))
+                    continue
                 text = row.text if row.text_file is None else read_text_file(row.text_file)
                 result = add_reference(
                     project, row.voice, row.key, row.recording, start=row.start, end=row.end,
                     whole=row.whole, volume=volume, target=row.target, session=shared,
-                    text=text,
+                    text=text, timbre=reference.timbre_only,
                 )  # fmt: skip
             except (PrepareError, CastingError) as error:
                 if "not_restored" in getattr(error, "codes", ()):

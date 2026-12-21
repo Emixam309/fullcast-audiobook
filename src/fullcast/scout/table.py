@@ -116,12 +116,12 @@ def _other_dub_made(project: Project, proposal: Proposal, path: Path) -> bool:
 def check_proposal(
     project: Project, config: MediaConfig, table: Table, proposal: Proposal, path: Path
 ) -> TableCheck:
-    from fullcast.casting.commands import shown_voices
+    from fullcast.casting.commands import showable_voices
     from fullcast.languages import get_language
 
     check = TableCheck()
     error, warn = check.errors.append, check.warnings.append
-    hidden = is_hidden_proposal(project, proposal.voice, proposal.volume, shown_voices(project))
+    hidden = is_hidden_proposal(project, proposal.voice, proposal.volume, showable_voices(project))
     if hidden and path.resolve().is_relative_to(paths.media_dir(project).resolve()):
         error(Finding("proposal_misplaced", "a hidden proposal is in media/: it belongs to "
                       "media-store/proposals/"))  # fmt: skip

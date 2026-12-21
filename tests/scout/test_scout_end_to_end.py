@@ -1,6 +1,7 @@
 """From a source of invented episodes with named subtitles to the table of a voice's references,
 by the commands alone: media prepare, scout speakers, scout clips, scout candidates, a proposal of
-three parts written by hand, scout table.
+three parts written by hand, scout table, and the cast add-many its last line names, which
+writes the reference (the boundary of V2b: tests/casting/test_cast_episode_boundary.py).
 
 Where each criterion of the slice V2 (spec section 11, "Done when" and "Boundary, done when")
 is tested:
@@ -35,10 +36,13 @@ is tested:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fake_media_session import install, speech
 from fullcast import cli
+from fullcast.casting.prepare import reference_record
 from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack
-from fullcast.scout.clips import read_clips
+from fullcast.scout.clips import clip_path, read_clips
 from fullcast.scout.proposals import Part, Proposal, RefProposal, save_proposal, window_of
 from fullcast.scout.speakers import load_table
 from media_builder import add_source, episode_description, media_project
@@ -46,6 +50,16 @@ from scout_builder import write_cast
 from subtitle_builder import ass_text
 
 SOURCE = "serie-s1"
+SAID = "we ride at dawn."  # its full stop: the last part ends a sentence
+
+
+def sound() -> dict:
+    """60 s saying SAID every 10 s, the sound down as soon as its last word ends (a clean end)."""
+    said = speech(60.0, said=SAID)
+    said["loud"] = [[a, b - 0.05] for a, b in said["loud"]]
+    return said
+
+
 LINES = [
     (1.0, 2.4, "Ilse", "We ride at dawn."),
     (11.0, 12.4, "Ilse", "We ride at dawn."),
@@ -65,7 +79,7 @@ def test_from_named_subtitles_to_the_table_of_a_voice(tmp_path, monkeypatch, cap
     project = media_project(tmp_path)
     write_cast(project, ["Ilse"])
     episode = episode_description(
-        "e01", seconds=60.0, audio=speech(60.0), subtitles={2: ass_text(LINES)}
+        "e01", seconds=60.0, audio=sound(), subtitles={2: ass_text(LINES)}
     )
     add_source(
         project, codes=("e01",), volumes=("vol01",), episodes={"e01": episode},
@@ -85,14 +99,71 @@ def test_from_named_subtitles_to_the_table_of_a_voice(tmp_path, monkeypatch, cap
     save_proposal(path, Proposal("Ilse", SOURCE, None, False, {"calm": RefProposal(parts)}, {}))
     code, out = run(project, capsys, "scout", "table", str(path))
     assert code == 0, out
-    last = out.strip().splitlines()[-1]
-    assert last.startswith("next: ") and "fullcast" not in last
-    table = project.root / last.removeprefix("next: ").strip()
-    lines = table.read_text(encoding="utf-8").splitlines()
-    header = lines[0].split("\t")
-    rows = [dict(zip(header, line.split("\t"), strict=True)) for line in lines[1:]]
+    table, command = next_command(out)
+    rows = table_rows(table)
     assert [r["part"] for r in rows] == ["1", "2", "3"]
     for row in rows:
         assert (table.parent / row["recording"]).is_file()
         text = (table.parent / row["text_file"]).read_text(encoding="utf-8").strip()
         assert text.lower().startswith("we ride at dawn")
+    # the command scout table names, as it is: a reference of three parts is written
+    code, out = run(project, capsys, *command)
+    assert code == 0, out
+    reference = project.root / "voices" / "ilse" / "calm.wav"
+    record = reference_record(reference)
+    assert reference.is_file() and record["destination"] is None
+    assert [p["rank"] for p in record["parts"]] == [1, 2, 3]
+    assert all(p["episode"] == {"source": SOURCE, "code": "e01"} for p in record["parts"])
+
+
+def next_command(out: str):
+    """The table and the command (``cast add-many …``) of the last line of scout table."""
+    last = out.strip().splitlines()[-1]
+    words = last.removeprefix("next: ").split()
+    assert words[:3] == ["fullcast", "cast", "add-many"], last
+    return Path(words[3].strip('"')), words[1:]
+
+
+def table_rows(table: Path) -> list[dict[str, str]]:
+    lines = table.read_text(encoding="utf-8").splitlines()
+    header = lines[0].split("\t")
+    return [dict(zip(header, line.split("\t"), strict=True)) for line in lines[1:]]
+
+
+def test_a_hidden_part_put_back_by_hand_is_refused_by_add_many(tmp_path, monkeypatch, capsys):
+    """The table edited by hand so that a part is a clip of a hidden episode (vol02, read up to
+    vol01): cast add-many refuses the reference before any work, and writes nothing."""
+    install(monkeypatch)
+    project = media_project(tmp_path, "vol01")
+    write_cast(project, ["Ilse"])
+    episodes = {
+        code: episode_description(code, seconds=60.0, audio=sound(),
+                                  subtitles={2: ass_text(LINES)})
+        for code in ("e01", "e02")
+    }  # fmt: skip
+    add_source(
+        project, codes=("e01", "e02"), volumes=("vol01", "vol02"), episodes=episodes,
+        subtitles=(SubtitleTrack("speakers", Selector()),),
+    )  # fmt: skip
+    assert run(project, capsys, "media", "prepare", SOURCE)[0] == 0
+    assert run(project, capsys, "scout", "speakers", SOURCE)[0] == 0
+    ilse = load_table(project).find(SOURCE, "Ilse")[0]
+    assert run(project, capsys, "scout", "speakers", SOURCE, "--set", ilse.id, "voice=Ilse")[0] == 0
+    assert run(project, capsys, "scout", "clips", SOURCE, "--all")[0] == 0
+    clips = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e01"))]
+    hidden = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e02"))]
+    assert hidden
+    parts = tuple(Part(c, window_of(project, c)) for c in clips[:3])
+    path = project.root / "media" / "proposals" / "ilse.json"
+    save_proposal(path, Proposal("Ilse", SOURCE, None, False, {"calm": RefProposal(parts)}, {}))
+    code, out = run(project, capsys, "scout", "table", str(path))
+    assert code == 0, out
+    table, command = next_command(out)
+    text = table.read_text(encoding="utf-8")
+    row = table_rows(table)[1]
+    swapped = clip_path(project, hidden[0])
+    table.write_text(text.replace(row["recording"], str(swapped)), encoding="utf-8")
+    code, out = run(project, capsys, *command)
+    assert code == 1 and "0 written, 1 refused" in out and "not admitted" in out, out
+    assert "e02" not in out and "We ride" not in out
+    assert not (project.root / "voices" / "ilse" / "calm.wav").exists()

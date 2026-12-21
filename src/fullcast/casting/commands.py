@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +171,31 @@ def shown_voices(project: Project) -> set[str] | None:
     return {name for name in cast.voices if visible is None or name in visible}
 
 
+def showable_voices(project: Project) -> set[str] | None:
+    """The voices that may be named on screen, whether ``cast.json`` holds them yet or not: the
+    narrator, every voice the annotations of a volume read name, and the voices they borrow.
+    It holds every voice ``shown_voices`` gives, and the new voices of the volumes read (the
+    normal state before their first ``cast add``). None without a reading boundary. The one
+    rule for a hidden proposal (``scout.proposals.is_hidden_proposal``) and for
+    ``cast add-many`` without ``--volume``."""
+    if project.read_up_to is None:
+        return None
+    cast = Cast.load(project, None)
+    seen = {NARRATOR}
+    for name in project.volumes():
+        if project.is_restricted(name):
+            continue
+        known = Cast(project=project, volume=name, characters=cast.characters)
+        for annotation in volume_annotations(project, name):
+            for segment in annotation.segments:
+                if segment.voice:  # the name annotated, and the voice that reads it
+                    seen.add(segment.voice)
+                    if voice := known.voice_name(segment.voice):
+                        seen.add(voice)
+    lenders = {cast.voices[v].same_as for v in seen if v in cast.voices}
+    return seen | {v for v in lenders if v}
+
+
 def _voice_lines(name: str, voice: Voice) -> list[str]:
     marks = [
         word
@@ -305,6 +331,8 @@ def _batch_line(project: Project, row: Any, outcome: Any, hidden: bool) -> str:
         where = outcome.path.relative_to(project.root).as_posix()
         state = "replaced: listen to it again" if outcome.replaced else "new"
         line = f"written: {row.voice} [{row.key}]: {where}, {outcome.seconds:.2f} s ({state})"
+        if outcome.parts:
+            line += f"; {outcome.parts} part(s) joined"
         if outcome.text is not None:
             line += "; transcript " + ("given and verified" if outcome.given else "heard")
         if outcome.warnings:
@@ -328,7 +356,24 @@ def _run_add_many(args: argparse.Namespace) -> int:
     from fullcast.casting import prepare
 
     project = _project(args)
-    rows = prepare.read_table(Path(args.table))
+
+    def settings() -> Any:
+        from fullcast.media.config import load_config
+
+        return load_config(project).reference
+
+    rows = prepare.read_table(Path(args.table), settings=settings)
+    if args.volume is None and _hidden_table(project, Path(args.table), rows):
+        # before any work, and without a name: the voice belongs to a volume not read yet
+        raise CastingError(
+            "this table is for a volume past read_up_to: nothing written; run it again "
+            "with --volume <vol>, the volume its proposal was made for"
+        )
+    voices = {row.voice for row in rows}
+    # a voice not showable (a hidden proposal for a volume read): its output stays private
+    masked = args.volume is not None and bool(voices - (showable_voices(project) or voices))
+    references = prepare.group_rows(rows)  # a reference made of parts counts as one
+    unit = "reference(s)" if any(r.composite for r in references) else "row(s)"
     results: list[Any] = []
     try:
         prepare.add_references(
@@ -336,10 +381,10 @@ def _run_add_many(args: argparse.Namespace) -> int:
         )
     except BaseException:
         # a stop, a worker failure or an add not undone ends the batch: what was done is told
-        _print_batch(project, args.volume, results, f"stopped after {len(results)} row(s) "
-                     f"of {len(rows)}: ")  # fmt: skip
+        _print_batch(project, args.volume, results, f"stopped after {len(results)} {unit} "
+                     f"of {len(references)}: ", masked)  # fmt: skip
         raise
-    written = _print_batch(project, args.volume, results)
+    written = _print_batch(project, args.volume, results, masked=masked)
     print(LIMITS)
     volume = args.volume or "<vol>"
     print(
@@ -349,8 +394,73 @@ def _run_add_many(args: argparse.Namespace) -> int:
     return 0 if written == len(results) else 1
 
 
-def _print_batch(project: Project, volume: str | None, results: list[Any], lead: str = "") -> int:
-    """The summary of ``cast add-many``; returns the number of rows written."""
+# the table scout table writes for a hidden proposal: the name of the proposal in the store
+HIDDEN_TABLE = re.compile(r"prop-\d{4,}")
+
+
+def _hidden_table(project: Project, table: Path, rows: Any) -> bool:
+    """Whether a table run without ``--volume`` would name, or put in the shared part, a voice
+    of a volume not read yet. The table of a proposal of the store (``prop-NNNN.tsv``): when
+    that proposal is for a volume past ``read_up_to``, or for no volume and a voice that is not
+    showable. Any table: a row whose voice is not showable (``showable_voices``) and is known
+    only by a volume past ``read_up_to`` (its block of cast.json, or its annotations). A new
+    voice, known by no volume, is not judged. Never with no boundary, nor when no volume past
+    ``read_up_to`` exists; an annotation of such a volume that cannot be read leaves its
+    voices in doubt, which refuses (no error that would cite its path)."""
+    from fullcast.spoilers import FullcastError
+
+    if project.read_up_to is None:
+        return False
+    wanted = {row.voice for row in rows}
+    if HIDDEN_TABLE.fullmatch(table.stem):
+        from fullcast.scout.proposals import load_proposal, store_proposals_dir
+
+        stored = store_proposals_dir(project) / f"{table.stem}.json"
+        if stored.is_file():
+            try:
+                proposal = load_proposal(stored)
+            except FullcastError:
+                return True  # in doubt: refused
+            if proposal.volume is not None and project.is_restricted(proposal.volume):
+                return True
+            wanted |= {proposal.voice}  # for a volume read, hidden only if not showable
+    try:
+        raw = json.loads((project.root / "cast.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    blocks = raw.get("volumes", {}) if isinstance(raw, dict) else {}
+    hidden_blocks = {n: b for n, b in blocks.items() if project.is_restricted(n)}
+    hidden_volumes = [n for n in project.volumes() if project.is_restricted(n)]
+    if not hidden_blocks and not hidden_volumes:
+        return False  # nothing past read_up_to: no voice of it to show
+    wanted -= showable_voices(project) or set()
+    if not wanted:
+        return False
+    hidden: set[str] = set()
+    for block in hidden_blocks.values():
+        hidden |= set(block) if isinstance(block, dict) else set()
+    cast = Cast.load(project, None)
+    for name in hidden_volumes:
+        if not wanted - hidden:
+            break
+        known = Cast(project=project, volume=name, characters=cast.characters)
+        try:
+            annotations = volume_annotations(project, name)
+        except (FullcastError, OSError, ValueError):
+            return True  # a voice of this volume in doubt: refused, its path never shown
+        for annotation in annotations:
+            for segment in annotation.segments:
+                if segment.voice:
+                    hidden.add(segment.voice)
+                    if voice := known.voice_name(segment.voice):
+                        hidden.add(voice)
+    return bool(wanted & hidden)
+
+
+def _print_batch(project: Project, volume: str | None, results: list[Any], lead: str = "",
+                 masked: bool = False) -> int:  # fmt: skip
+    """The summary of ``cast add-many``, one line per reference (a reference made of parts
+    counts as one); returns the number of references written."""
     from fullcast.casting import prepare
 
     written = sum(isinstance(outcome, prepare.AddResult) for _, outcome in results)
@@ -360,7 +470,11 @@ def _print_batch(project: Project, volume: str | None, results: list[Any], lead:
     if hidden:
         # voice names and file names are story information: details, hidden past read_up_to
         details = {f"{n + 1:03d}": line for n, line in enumerate(lines)} or None
-        print(spoilers.redact(project, volume, message, details))
+        if masked:  # a voice not showable: as for a hidden volume, whatever the volume
+            where = spoilers.write_private(project, volume, {"message": message, **(details or {})})
+            print(f"{message} [details: {where}]")
+        else:
+            print(spoilers.redact(project, volume, message, details))
     else:
         print("\n".join([message] + [f"  {line}" for line in lines]))
     return written
@@ -441,7 +555,9 @@ def register(subparsers: Any) -> None:
     many.add_argument(
         "table",
         help="UTF-8, tab-separated, a header row: voice, key, recording, and as needed from, "
-        "to, as_is, file, text, text_file (paths relative to the table)",
+        "to, as_is, file, text, text_file, part, gap, timbre_only (paths relative to the "
+        "table; rows sharing a voice and key, each with a part, make one reference of "
+        "several parts)",
     )
     many.add_argument("--volume", help="write every reference in this volume's block")
     many.set_defaults(handler=_run_add_many)

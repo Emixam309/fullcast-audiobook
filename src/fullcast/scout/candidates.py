@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from fullcast.media import paths
 from fullcast.media.boundary import is_admitted, redaction_volume
 from fullcast.media.config import MediaConfig
-from fullcast.scout.clips import ClipText, read_texts
+from fullcast.scout.clips import ClipText, clip_path, read_texts
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.rows import RowClip, row_clips
 from fullcast.scout.speakers import Row, Table, covered
@@ -32,7 +32,7 @@ QUIET_KEYS = ("calm", "neutral")
 CANDIDATES_DIR = "candidates"
 COLUMNS = (
     "clip", "source", "episode", "volume", "seconds", "level", "intensity", "distance",
-    "worst_window", "agreement", "flags",
+    "worst_window", "agreement", "flags", "start", "end", "path",
 )  # fmt: skip
 TEXT_COLUMNS = ("text_source", "text", "heard", "subtitle")
 
@@ -55,6 +55,9 @@ class Candidate:
     heard: str
     subtitle: str
     text_source: str
+    start: float
+    end: float
+    path: str
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,9 @@ def _candidate(project: Project, config: MediaConfig, found: RowClip, text: Clip
         heard=text.heard,
         subtitle=text.subtitle,
         text_source=clip.text_source,
+        start=clip.start,
+        end=round(clip.start + clip.seconds, 3),
+        path=clip_path(project, clip.id).relative_to(project.root).as_posix(),
     )
 
 

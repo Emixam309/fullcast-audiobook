@@ -164,8 +164,9 @@ def save_proposal(path: Path, proposal: Proposal) -> None:
 def is_hidden_proposal(
     project: Project, voice: str, volume: str | None, shown: set[str] | None
 ) -> bool:
-    """For a hidden volume, or for a voice ``cast show`` would not name. Never without a
-    boundary."""
+    """For a hidden volume, or for a voice not in ``shown``: the callers pass
+    ``casting.commands.showable_voices`` (a voice the annotations of a volume read name is
+    showable, in cast.json or not). Never without a boundary."""
     if project.read_up_to is None:
         return False
     if volume is not None and project.is_restricted(volume):

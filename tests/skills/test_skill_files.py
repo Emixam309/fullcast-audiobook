@@ -24,7 +24,7 @@ from plugin_text import (
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 SETUP = ROOT / "docs" / "setup.md"
-NAMES = ["new-audiobook", "cast-voices", "produce-volume", "listening-feedback"]
+NAMES = ["new-audiobook", "cast-voices", "produce-volume", "listening-feedback", "find-voices"]
 # SKILL.md front-matter keys Claude Code reads (an unknown key is silently ignored).
 ALLOWED_KEYS = {
     "name",
@@ -189,6 +189,14 @@ STOPS = {
         "a rule of the work is the owner's": r"`decisions\.md`.*owner's words",
         "a change of the repository is the owner's": r"entry of `proposals\.md`",
         "redoing volumes already made": r"(re-review|made again)",
+    },
+    "find-voices": {
+        "where the media come from and the rights": r"rights to use.*recordings",
+        "the dubbed track and the subtitles": r"`fullcast media tracks <source>`",
+        "which volume each episode covers": r"`fullcast media assign`",
+        "the voice of each main speaker": r"`media/speakers\.tsv`.*main",
+        "timbre only for a main voice": r"timbre only.*main",
+        "every reference of a main voice": r"`cast-voices` skill and its stops",
     },
 }
 DECIDES = re.compile(r"\b(owner|asked|ask|yes|approv\w*|agree\w*|decid\w*|says?)\b", re.I)

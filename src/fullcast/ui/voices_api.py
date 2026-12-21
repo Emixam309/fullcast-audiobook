@@ -80,6 +80,9 @@ REF_CODES = (
     "too_short", "short", "long", "loud_end", "end_not_silent", "end_above_room_tone",
     "room_tone_unknown", "digital_silence_end", "no_sentence_end", "end_unmarked",
     "last_word_changed", "two_voices", "nothing_heard", "text_mismatch", "no_start", "no_end",
+    "part_too_short", "part_nothing_heard", "part_tight_edge", "part_text_mismatch",
+    "part_other_voice", "timbre_only_mismatch",
+    "episode_past_volume", "reference_past_volume",
 )  # fmt: skip
 FINDING_CODES = (*NEED_KINDS, *REF_CODES, "unknown")
 # the restricted views' own field names (``volume_view(fields=...)``)

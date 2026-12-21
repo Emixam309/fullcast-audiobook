@@ -82,6 +82,15 @@ def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> l
                 add("error", item.get("code", "error"), item.get("message", ""))
             for item in record.get("warnings", []):
                 add("warning", item.get("code", "warning"), item.get("message", ""))
+            for part in record.get("parts", []):  # a reference made of parts: their warnings
+                for item in part.get("warnings", []):
+                    add("warning", item.get("code", "warning"),
+                        f"part {part.get('rank')}: {item.get('message', '')}")  # fmt: skip
+        if record is not None:  # the reading boundary, judged again today
+            from fullcast.casting.episode_check import past_volume_findings
+
+            for finding in past_volume_findings(project, record, cast.volume):
+                add("warning", finding.code, finding.message)
         transcript = path.with_suffix(".txt")
         checked = (record or {}).get("transcript")
         if not timbre_only and transcript.is_file() and isinstance(checked, dict):

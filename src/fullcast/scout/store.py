@@ -101,13 +101,13 @@ def _reveal_proposals(project: Project) -> tuple[int, tuple[str, ...]]:
     """Each stored proposal that became readable goes to ``media/proposals/``: the target
     written first, then the entry removed; the same content already there: the entry is only
     removed; another content: a conflict, both kept."""
-    from fullcast.casting.commands import shown_voices
+    from fullcast.casting.commands import showable_voices
     from fullcast.scout.proposals import is_hidden_proposal, readable_path, stored_proposals
 
     stored = stored_proposals(project)
     if not stored:
         return 0, ()
-    shown = shown_voices(project)
+    shown = showable_voices(project)
     revealed, conflicts = 0, []
     for path, proposal in stored:
         if is_hidden_proposal(project, proposal.voice, proposal.volume, shown):

@@ -223,6 +223,8 @@ class ReferenceSettings:
     part_end_pad: float = 0.10
     part_text_score: float = 0.9
     part_other_voice: float = 0.60
+    draft_clip_seconds: tuple[float, float] = (1.0, 6.0)  # a clip scout draft may take
+    draft_min_words: int = 2  # words of two letters or more in its text (not in timbre only)
 
 
 @dataclass(frozen=True)

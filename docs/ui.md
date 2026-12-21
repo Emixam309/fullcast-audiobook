@@ -255,6 +255,11 @@ one row each with their lines in all.
   whose name is over 200 characters cannot be refused with a remark: the page says so. Examples appear in the tab as they are written,
   without a reload.
 
+A reference made of parts (`fullcast cast add-many`, [casting](casting.md), section 6) shows
+what `cast check` says of it like any other, its parts' findings included: a part too short or
+with nothing heard, a part's text that does not match, a part with tight edges, a part that may
+be another voice, and timbre only asked for a voice that has references with a transcript.
+
 For a volume past `read_up_to`, the tab counts its voices by state: no name, no transcript, no
 sound; approving, refusing and auditioning are refused there.
 

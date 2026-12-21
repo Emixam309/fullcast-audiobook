@@ -76,7 +76,11 @@ def test_three_parts_give_a_table_of_three_lines(tmp_path, monkeypatch, capsys):
     assert code == 0, out
     last = out.strip().splitlines()[-1]
     table = paths.private_media_dir(project) / "tables" / "ilse.tsv"
-    assert last == f"next: {table}" and "fullcast" not in last
+    # the last part's text ("we ride") ends on no sentence end: add-many would refuse it
+    assert last == (
+        "next: correct the proposal first (last_part_no_sentence_end: cast add-many refuses it), "
+        f"run scout table again, then: fullcast cast add-many {table}"
+    )
     rows = read_table(table)
     assert [(r["part"], r["gap"], r["timbre_only"]) for r in rows] == [
         ("1", "0.35", "no"), ("2", "0.2", "no"), ("3", "", "no"),
@@ -125,6 +129,7 @@ def test_a_voice_in_timbre_only_gets_no_text(tmp_path, monkeypatch, capsys):
     assert [(r["timbre_only"], r["text_file"]) for r in rows] == [("yes", ""), ("yes", "")]
     assert not (paths.private_media_dir(project) / "tables" / "texts").exists()
     assert "last_part_no_sentence_end" not in out
+    assert out.strip().splitlines()[-1] == f"next: fullcast cast add-many {tables(project)[0]}"
 
 
 def test_a_hidden_proposal_says_nothing_and_comes_out_when_read(tmp_path, monkeypatch, capsys):
