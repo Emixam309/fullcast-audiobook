@@ -281,7 +281,13 @@ class TakeState:
 
 def read_take_states(plan: Plan, root: Path, project: Any = None) -> dict[str, TakeState]:
     """Verdict, rate and length of every take of the plan (headers only). Refused, with
-    the keys (counted past ``read_up_to``): takes not made, then takes unreadable."""
+    the keys (counted past ``read_up_to``): takes not made, then takes unreadable.
+
+    The verdict is the stored one judged as the rule stands now (``quality.forced
+    .current_verdict``) when ``project`` is given."""
+    from fullcast.quality.forced import Rejudge
+
+    rejudge = Rejudge.for_project(project, plan.volume) if project is not None else None
     states: dict[str, TakeState] = {}
     missing: list[str] = []
     unreadable: list[str] = []
@@ -298,7 +304,8 @@ def read_take_states(plan: Plan, root: Path, project: Any = None) -> dict[str, T
         except (OSError, ValueError):
             unreadable.append(take.key)
             continue
-        states[take.key] = TakeState(record.verdict, rate, count, record.gain)
+        verdict = rejudge.of_take(record, take) if rejudge is not None else record.verdict
+        states[take.key] = TakeState(verdict or record.verdict, rate, count, record.gain)
     if missing:
         raise MissingTakes(missing, plan, project)
     if unreadable:
@@ -492,12 +499,14 @@ def assemble_chapter(
 
 
 def _with_extracts(plan: Plan, timeline: Timeline, audio: Path, states: dict[str, TakeState],
-                   root: Path) -> ChapterAudio:  # fmt: skip
+                   root: Path, keep_listened: bool = False,
+                   suspect: frozenset[str] | set[str] = frozenset()) -> ChapterAudio:  # fmt: skip
     from fullcast.assembly import relisten as relistening
 
     folder = relistening.folder_for(root, plan)
+    write = relistening.refresh_extracts if keep_listened else relistening.write_extracts
     try:
-        result = relistening.write_extracts(plan, timeline, audio, states, folder)
+        result = write(plan, timeline, audio, states, folder, suspect)
     except OSError as error:
         # an extract open in a player: the chapter itself is written; nothing is lost
         raise write_error(folder, error, "replace the extracts to relisten in") from None
@@ -505,14 +514,24 @@ def _with_extracts(plan: Plan, timeline: Timeline, audio: Path, states: dict[str
 
 
 def relisten_chapter(
-    plan: Plan, cache_root: Path, *, project: Any = None
+    plan: Plan,
+    cache_root: Path,
+    *,
+    project: Any = None,
+    keep_listened: bool = False,
+    suspect: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[ChapterAudio, dict[str, TakeState]]:
     """The extracts of a chapter already assembled (``fullcast assemble --no-relisten``, then
-    this), and the state of its takes. Its audio and timeline must match."""
+    this), and the state of its takes. Its audio and timeline must match.
+
+    ``keep_listened``: the extracts written again for the takes' verdicts as they stand now
+    (``relisten.refresh_extracts``), ``listened.json`` and what was offered as changed or
+    whole left as they were. ``suspect``: keys of the volume's most suspect takes
+    (``fullcast audit``), offered as such."""
     root = Path(cache_root)
     audio = chapter_path(root, plan.volume, plan.chapter)
     timeline = read_chapter(audio, project)
     if [e.key for e in timeline.takes] != [t.key for t in plan]:
         raise _refuse(plan, project, "{where}: chapter uses other takes; assemble it again")
     states = read_take_states(plan, root, project)
-    return _with_extracts(plan, timeline, audio, states, root), states
+    return _with_extracts(plan, timeline, audio, states, root, keep_listened, suspect), states

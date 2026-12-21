@@ -7,7 +7,9 @@ it (both junctions, whatever the pauses), with ``MARGIN_SECONDS`` more on both s
 - ``below_threshold``: a take kept under the threshold (its best try was still refused);
 - ``changed``: a take that is not the one offered at the same place when extracts were last
   written for the chapter (a retake, a new line, a take made again under the same key: its
-  audio's mark differs), whose pause before it changed, or that follows a removed take.
+  audio's mark differs), whose pause before it changed, or that follows a removed take;
+- ``suspect``: one of the volume's most suspect takes by sound, as ``fullcast audit`` lists
+  them (``quality.suspicion``), offered when the audit writes the extracts again.
 
 What was last offered is kept in ``listened.json`` and replaced only once the extracts of a
 change are written: an assembly without extracts (``--no-relisten``) loses nothing, its
@@ -62,7 +64,7 @@ MAX_EXTRACT_SECONDS = 30.0
 # came to 421 s, 21 % of it; a retake pass of a few dozen lines, at about 8 s each, stays
 # far under half. Not chosen by ear.
 WHOLE_SHARE = 0.5
-KINDS = ("tag", "below_threshold", "changed")
+KINDS = ("tag", "below_threshold", "changed", "suspect")
 
 Place = tuple[tuple[str, ...], int]
 
@@ -160,7 +162,11 @@ def _spans(plan: Plan, timeline: Timeline, flagged: dict[int, list[str]]) -> lis
 
 
 def extracts_for(
-    plan: Plan, timeline: Timeline, baseline: list[tuple[Place, Any]] | None, below: set[str]
+    plan: Plan,
+    timeline: Timeline,
+    baseline: list[tuple[Place, Any]] | None,
+    below: set[str],
+    suspect: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[list[Extract], bool]:
     """The extracts of ``timeline`` to listen to (module docstring), in chapter order, and
     whether the chapter is to be listened to whole."""
@@ -180,6 +186,8 @@ def extracts_for(
             kinds.append("below_threshold")
         if index in changed:
             kinds.append("changed")
+        if take.key in suspect:
+            kinds.append("suspect")
         if kinds:
             flagged[index] = kinds
     return _spans(plan, timeline, flagged), whole
@@ -199,13 +207,64 @@ def write_extracts(
     audio: Path,
     states: dict[str, TakeState],
     folder: Path,
+    suspect: frozenset[str] | set[str] = frozenset(),
 ) -> Relisten:
     """Write the extracts of the chapter ``audio`` into ``folder``, then record what they
-    offer (``listened.json``). The previous extracts are removed first; the new ones are
-    written in a folder of their own and moved in only once all are written, so a failure
-    leaves no extract without its list, and ``listened.json`` as it was."""
+    offer (``listened.json``); ``suspect``: keys of suspect takes. The previous extracts are
+    removed first; the new ones are written in a folder of their own and moved in only once
+    all are written, so a failure leaves no extract without its list, and ``listened.json``
+    as it was."""
     below = {key for key, state in states.items() if not state.verdict.accepted}
-    extracts, whole = extracts_for(plan, timeline, read_baseline(folder), below)
+    extracts, whole = extracts_for(plan, timeline, read_baseline(folder), below, suspect)
+    result = _write(timeline, audio, extracts, whole, folder)
+    baseline = [[list(ids), n, *state] for (ids, n), state in _places(timeline)]
+    atomic_write_text(folder / BASELINE_FILE, json.dumps(baseline) + "\n")
+    return result
+
+
+def refresh_extracts(
+    plan: Plan,
+    timeline: Timeline,
+    audio: Path,
+    states: dict[str, TakeState],
+    folder: Path,
+    suspect: frozenset[str] | set[str] = frozenset(),
+) -> Relisten:
+    """The extracts of ``folder`` written again for the takes' verdicts as they stand now
+    (``quality.forced.current_verdict``: a take accepted now leaves the list), without
+    touching ``listened.json``: what was offered as ``changed``, and ``whole_chapter``, stay
+    as the last list said (a take is changed when it lies inside an extract of that kind)."""
+    below = {key for key, state in states.items() if not state.verdict.accepted}
+    whole = False
+    changed: set[int] = set()
+    try:
+        index = json.loads((folder / INDEX_FILE).read_text(encoding="utf-8"))
+        whole = bool(index.get("whole_chapter"))
+        for extract in index.get("extracts", []):
+            if "changed" not in extract.get("kinds", []):
+                continue
+            start = round(float(extract["start"]) * timeline.rate)
+            end = round(float(extract["end"]) * timeline.rate)
+            ids = set(extract.get("segment_ids", []))
+            for i, entry in enumerate(timeline.takes):
+                if set(entry.segment_ids) <= ids and start <= entry.start_sample < end:
+                    changed.add(i)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    flagged: dict[int, list[str]] = {}
+    for i, take in enumerate(plan):
+        kinds = [k for k, on in (("tag", bool(take.carrier)), ("below_threshold",
+                 take.key in below), ("changed", i in changed),
+                 ("suspect", take.key in suspect)) if on]  # fmt: skip
+        if kinds:
+            flagged[i] = kinds
+    return _write(timeline, audio, _spans(plan, timeline, flagged), whole, folder)
+
+
+def _write(
+    timeline: Timeline, audio: Path, extracts: list[Extract], whole: bool, folder: Path
+) -> Relisten:
+    """The extracts and their list (``relisten.json``), the old ones removed first."""
     clear_extracts(folder)
     folder.mkdir(parents=True, exist_ok=True)
     staging = folder.with_name(folder.name + ".part")
@@ -241,6 +300,4 @@ def write_extracts(
         shutil.rmtree(staging, ignore_errors=True)
     body = {"whole_chapter": whole, "extracts": index}
     atomic_write_text(folder / INDEX_FILE, json.dumps(body, indent=1) + "\n")
-    baseline = [[list(ids), n, *state] for (ids, n), state in _places(timeline)]
-    atomic_write_text(folder / BASELINE_FILE, json.dumps(baseline) + "\n")
     return Relisten(tuple(folder / n for n in names), tuple(extracts), whole)

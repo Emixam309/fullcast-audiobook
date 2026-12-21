@@ -457,7 +457,10 @@ tag said behind its line. No gain is applied to the chapter as a whole.
 
 A take's gain is measured once, when the worker stores the take, and kept in its record
 (`build/takes/<key>.transcript.json`, field `gain`: the level and measure it was made for, and
-the gain, `null` for a take left as it is). A take stored before gains were kept is measured at
+the gain, `null` for a take left as it is). A take whose words differ from its text also has
+`forced`: per expected reading, `{"text", "words": [[token index, expected, heard,
+probability], ...]}`, Whisper's probability of each expected word at stake given the sound
+(docs/checks.md; added to older records by `fullcast audit <vol> --complete-records`). A take stored before gains were kept is measured at
 its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
 several at once; the bytes are the same as one after the other.
 
@@ -513,6 +516,8 @@ both sides; one file per extract (`001-tag.wav`, `002-below_threshold+changed.wa
 - `below_threshold`: a take kept under the threshold;
 - `changed`: a take that is not the one offered at the same place the last time extracts were
   written (a retake, a take made again), whose pause changed, or that follows a removed take.
+- `suspect`: one of the volume's most suspect takes by sound, as `fullcast audit` lists them
+  (section 11); only the audit writes these, keeping what was offered before.
 
 Neighbouring places are merged up to 30 s; a longer run gives several extracts (one take
 longer than that alone is given whole with its margins). A first assembly, or one whose
@@ -527,7 +532,7 @@ when extracts are written, so the changes of an assembly made with `--no-reliste
 by the next one. Each assembly removes the previous extracts, with or without new ones. File
 names hold a number and the kinds only.
 
-## 11. Audit of a volume (`fullcast audit <vol> [--retake]`)
+## 11. Audit of a volume (`fullcast audit <vol> [--retake] [--complete-records]`)
 
 Words said wrong across a volume, from the transcripts stored with the takes (no new
 transcription). The screen shows counts. The details go to `build/audit/<vol>.json`, or to
@@ -551,6 +556,18 @@ otherwise digits heard for words are warnings that never weigh. `to_listen` list
 kept with a note only an ear can judge: a speech tag spoken alone, without its line, because
 no take of the line gave a clean cut (`reason`: `tag_alone`; with `chapter`, `segment_ids`,
 `places`, `key`, `voice` and `in_chapter` when assembled); the screen gives their count.
+`to_listen` also lists the volume's most suspect takes by sound (`reason`: `suspect`), highest
+first: the sum of the old glitch scan's deviations, read from each take's record, never
+measured again. The voice's distance to the centre of its references, whole and on its worst
+1.2 s (`max(0, distance - 0.45) * 4`, `max(0, distance - 0.6) * 2`), the pace over the
+voice's median (`max(0, pace - 1.6)`), the share of hissing loud frames (`hiss * 3`), and for
+a take over 1.5 s its score as the rule stands now (`max(0, 0.85 - score)`). The record keeps
+the sound values only as notes, past their bounds (distance 0.6, pace 1.6, hiss 0.3): under
+those, they add nothing. Each gives `suspicion` and its non-zero `parts` (`[code, value]`); a
+take of suspicion 0 is never listed. `[engine] suspects` sets how many (20 by default; 0: none).
+The audit then writes again the extracts to relisten of each chapter assembled from its current
+takes, with these as `suspect` (`listened.json` untouched, what was offered stays offered), and
+the local page shows each with its suspicion and parts beside its extract.
 `--retake` asks a retake of every line found (`retakes/<vol>.json`). Exit code 1 when takes of the volume are not made
 (the audit is incomplete), 0 otherwise.
 

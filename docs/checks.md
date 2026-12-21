@@ -226,6 +226,28 @@ is the log of a try that could never be kept: it carries the note
 `text_mismatch`, `end_missing` and the other word reasons are not counted for it.
 `fullcast status`, the summary of `generate` and `produce` say how many such tries there were.
 
+**Whisper's spelling of a word said right** (`src/fullcast/quality/forced.py`). Whisper writes
+a homophone, an agreement or a name its own way when the word was said right, and comparing
+its text with the line refused good takes. When the words heard differ from the line, the
+worker also imposes the line on the sound and reads the probability Whisper gives each
+expected word (forced alignment, the lowest of the word's tokens; one more decoder pass, about
+0.1 s). A span written otherwise is left out of both sides before the similarity, and never
+counts in `words_missed` or `start_missing`, when each of its expected words has at least
+`[engine] plausible_word` (0.005 by default), or when the volume audit already forgives it
+(numbers, the language's homophones, the lexicon's spellings). A word not heard at all, words
+heard in excess, `end_missing`, a wrong language and every sound, voice and tag reason are
+judged as before. The probabilities of the words at stake are kept in the take's record
+(field `forced`), and every reader that says "below the threshold" (the page, the extracts to
+relisten, `produce`) judges a stored take again as the rule stands now: a record without
+them is judged with the audit's rule only, and the rule only forgives, never refuses a take
+accepted when it was made. `fullcast audit <vol> --complete-records` adds them to the records
+of takes already made, from the kept audio (no take is made again, no key changes), then
+writes the extracts to relisten again (`listened.json` stays). Limits: measured on a single
+chapter (takes refused for their words went from 48 to 12; a word replaced by another never
+scored above 0.000, the same word with its vowels changed at most 0.009); the hardest case, a
+near word of another sound really said instead, has no labelled examples, which is why the
+threshold stays a setting.
+
 ## Sound and voice checks
 
 A note alone never lowers the score. If every primary seed continues the reference

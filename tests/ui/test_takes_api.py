@@ -802,3 +802,88 @@ def test_remarks_of_a_chapter_that_left_the_list_are_still_shown(server, project
     # past the boundary: counts only, no remark
     assembled(project, volume="vol03")
     assert "elsewhere_remarks" not in get(server, "/api/volumes/vol03/chapters")
+
+
+def _heard(project, key, words, verdict):
+    """The record of take ``key`` written again with ``words`` heard (word, probability)."""
+    from fullcast.engine import cache
+    from fullcast.quality.transcript import Transcript, Word, write_take_record
+
+    heard = tuple(Word(w, i * 0.3, i * 0.3 + 0.25, p) for i, (w, p) in enumerate(words))
+    transcript = Transcript(" ".join(w for w, _ in words), "en", heard)
+    write_take_record(cache.take_audio(project.root, key), transcript, verdict, 3)
+
+
+def test_a_take_to_listen_shows_the_words_heard_its_score_reasons_and_tries(server, project):
+    from fullcast.quality.verdict import Reason, Verdict
+
+    plan = assembled(project)
+    below = Verdict(0.6, (Reason("text_mismatch", 0.6), Reason("start_missing", 0.42)))
+    _heard(project, list(plan)[4].key, [("Zq", 0.9), ("knight", 0.3), ("fell", 0.9), ("over", 0.9),
+                                  ("hill.", 0.9)], below)  # fmt: skip
+    data = get(server, "/api/volumes/vol01/to-listen")
+    entry = next(e for e in data["entries"] if e["takes"] == [4])
+    (check,) = entry["checks"]
+    assert check["index"] == 4 and check["score"] == 0.6 and check["threshold"] == 0.9
+    assert check["tries"] == 3 and check["accepted"] is False
+    assert check["reasons"] == [
+        {"code": "text_mismatch", "value": 0.6, "unit": "ratio"},
+        {"code": "start_missing", "value": 0.42, "unit": "ratio"},
+    ]
+    words = check["words"]
+    assert words["heard_text"] == "Zq knight fell over hill."
+    assert [w["text"] for w in words["expected"]] == ["Zq", "night", "fell", "over", "the",
+                                                      "hill."]  # fmt: skip
+    assert words["expected"][1]["marks"] == ["replaced"]
+    assert words["expected"][4]["marks"] == ["missing"]
+    assert words["heard"][1] == {"text": "knight", "marks": ["replaced"], "probability": 0.3}
+
+
+def test_the_words_of_a_restricted_volume_never_leave_the_server(server, project):
+    from fullcast.quality.verdict import Reason, Verdict
+
+    plan = assembled(project, volume="vol03")
+    _heard(project, list(plan)[4].key, [("Zq", 0.9), ("knight", 0.3), ("fell", 0.9)],
+           Verdict(0.5, (Reason("end_missing", 2.0),)))  # fmt: skip
+    answer = call(server, "/api/volumes/vol03/to-listen")
+    assert answer.status == 200 and answer.json()["count"] >= 1
+    text = no_secret(answer)
+    for word in ("knight", "checks", "heard", "expected", "night"):
+        assert word not in text, word
+
+
+# -- the volume's most suspect takes by sound ---------------------------------------------
+
+
+def hissing():
+    from fullcast.quality.verdict import Reason, Verdict
+
+    return Verdict(0.95, (Reason("hiss", 0.5),))
+
+
+def test_the_audits_suspect_takes_are_offered_with_their_suspicion(server, project):
+    from fullcast import cli
+
+    plan = assembled(project, verdicts={"0002": hissing()})
+    assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
+    index = project.root / "build" / "relisten" / "vol01" / "01" / "relisten.json"
+    kinds = [e["kinds"] for e in json.loads(index.read_text("utf-8"))["extracts"]]
+    assert any("suspect" in k for k in kinds)
+    data = get(server, "/api/volumes/vol01/to-listen")
+    entry = next(e for e in data["entries"] if "suspect" in e["reasons"])
+    check = next(c for c in entry["checks"] if c["index"] == 1)
+    assert plan.takes[1].segment_ids == ("0002",)
+    assert check["suspicion"] == {"value": 1.5, "parts": [{"code": "hiss", "value": 1.5}]}
+
+
+def test_past_the_boundary_the_suspect_takes_are_counted_only(server, project, capsys):
+    from fullcast import cli
+
+    assembled(project, volume="vol03", verdicts={"0002": hissing()})
+    assert cli.main(["audit", "vol03", "--project", str(project.root)]) == 0
+    out = capsys.readouterr().out
+    assert "1 take(s) the most suspect by sound" in out
+    assert not any(secret in out for secret in SECRETS)
+    answer = call(server, "/api/volumes/vol03/to-listen")
+    no_secret(answer)
+    assert answer.json()["chapters"][0]["reasons"]["suspect"] == 1

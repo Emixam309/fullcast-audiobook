@@ -150,7 +150,8 @@ class TakeJudge:
         )
         judged = judge(Sound(samples, rate), take, get_language(info["language"]),
                        models, profile, self.tracker(), defer=bool(info.get("defer")),
-                       batch_windows=bool(info.get("batch_voice_windows")))  # fmt: skip
+                       batch_windows=bool(info.get("batch_voice_windows")),
+                       **_plausible(info))  # fmt: skip
         if judged.later is None:
             return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
         from fullcast.worker.lines import Unheard
@@ -168,6 +169,12 @@ class TakeJudge:
         self._last_models = engine
         judged = later(_TimedModels(engine, self._clock, timing))
         return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
+
+
+def _plausible(info: dict) -> dict:
+    """``plausible`` for ``judge``, from ``[engine] plausible_word`` when the host sent it."""
+    value = info.get("plausible_word")
+    return {} if value is None else {"plausible": float(value)}
 
 
 class _TimedModels:
@@ -196,3 +203,11 @@ class _TimedModels:
 
     def embed(self, *args: Any, **kwargs: Any) -> Any:
         return self._timed("embed", self._models.embed, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        if name != "force":
+            raise AttributeError(name)
+        force = getattr(self._models, "force", None)
+        if force is None:
+            raise AttributeError(name)
+        return lambda *args, **kwargs: self._timed("transcribe", force, *args, **kwargs)

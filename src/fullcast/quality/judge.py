@@ -16,6 +16,11 @@
 5. The voice is compared with the centre of its references; pace and hiss are noted.
 
 Transcriptions per take: one for a line, two for a speech tag (the whole take, then the tag).
+When the words kept differ from their text, Whisper also weighs each expected word given the
+sound (``Models.force``, ``quality.forced``): the words check forgives a word written
+otherwise that it finds plausible, and the probabilities are stored with the transcript. For
+a speech tag, that is the cut tag against its own words (what the record holds); its words
+check, on the whole take, forgives only what the audit forgives.
 In a language Whisper transcribes poorly, the cut tag is judged on its sound only.
 
 A plain take (no carrier) is checked on its sound and voice before its words. With ``defer``,
@@ -27,21 +32,29 @@ tag is always transcribed at once: its cut, hence what is kept, reads the words.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
 from fullcast.quality import signal, tag_cut, voice_drift
+from fullcast.quality.forced import (
+    CUT_AWAY,
+    PLAUSIBLE_WORD,
+    at_stake,
+    differs,
+    token_probabilities,
+)
 from fullcast.quality.signal import PitchTracker, Sound
 from fullcast.quality.take_check import (
     CheckedTake,
     Language,
     VoiceProfile,
-    check_take,
     letters,
+    readings_of,
     sound_caps,
     with_caps,
     words_verdict,
@@ -60,6 +73,10 @@ class Models(Protocol):
     ) -> Transcript: ...  # fmt: skip
 
     def embed(self, clips: Sequence[np.ndarray], rate: int) -> list[np.ndarray]: ...
+
+    # also ``force(sound, language, texts)``: for each text imposed on the sound, Whisper's
+    # words with their probabilities (``worker.models.LocalModels.force``); models without it
+    # give no forced probabilities
 
     # with ``[engine] batch_voice_windows``, also ``embed(clips, rate, batched=True)``
 
@@ -98,6 +115,7 @@ def judge(
     *,
     defer: bool = False,
     batch_windows: bool = False,
+    plausible: float = PLAUSIBLE_WORD,
 ) -> Judged:
     """Check one raw take and give what to keep, its transcript and its verdict.
 
@@ -119,8 +137,13 @@ def judge(
     code = language.code
     if take.carrier:
         whole = models.transcribe(audio, code, detect_language=detect)
-        verdict = check_take(audio, whole, take, language, voice, tracker)
+        # the raw take starts with the carrier, cut away: a burst there is not in the tag
+        caps = sound_caps(audio, take, language, voice, tracker)
+        caps = [c for c in caps if c[0] not in CUT_AWAY]
+        verdict = with_caps(words_verdict(whole, take, language, plausible), caps)
         kept, transcript, problems = _cut_tag(audio, whole, take, language, models, tracker)
+        transcript = with_forced(models, kept, transcript, _readings_of_tag(take, language),
+                                 language)  # fmt: skip
         refusals, notes = _voice_and_notes(kept, take.tag_text, language, models, voice, tracker,
                                            batch_windows)  # fmt: skip
         problems += refusals
@@ -135,7 +158,8 @@ def judge(
 
     def heard(with_models: Models) -> Judged:
         transcript = with_models.transcribe(kept, code, detect_language=detect)
-        verdict = with_caps(words_verdict(transcript, take, language), caps)
+        transcript = with_forced(with_models, kept, transcript, readings_of(take), language)
+        verdict = with_caps(words_verdict(transcript, take, language, plausible), caps)
         if refusals or notes:
             verdict = _with(verdict, refusals, notes)
         return Judged(kept, transcript, verdict)
@@ -151,6 +175,31 @@ def judge(
         scorer.note(c, value)
     scorer.note("not_transcribed", high)
     return Judged(kept, None, scorer.verdict(), heard, min(0.0, high), high)
+
+
+def with_forced(
+    models: Models, sound: Sound, transcript: Transcript, readings: Sequence[str], language: Any
+) -> Transcript:
+    """``transcript`` with the forced probabilities of the words at stake of each reading,
+    when its words differ from all of them (else as it is)."""
+    readings = list(dict.fromkeys(r for r in readings if r and r.strip()))
+    force = getattr(models, "force", None)
+    if force is None or not readings or language.code in POORLY_TRANSCRIBED:
+        return transcript
+    if not differs(readings, transcript, language):
+        return transcript
+    scored = force(sound, language.code, readings)
+    found = tuple(
+        at_stake(text, token_probabilities(text, words, language), transcript, language)
+        for text, words in zip(readings, scored, strict=True)
+    )
+    return dataclasses.replace(transcript, forced=found)
+
+
+def _readings_of_tag(take: CheckedTake, language: Any) -> list[str]:
+    from fullcast.engine.carrier import tag_of
+
+    return [take.tag_text, tag_of(take.original, language)]
 
 
 def _voice_and_notes(

@@ -217,6 +217,8 @@ class EngineConfig:
     # the voice drift embeds the windows of a take in one batch (``[engine]
     # batch_voice_windows``); a judging setting, it never restarts the engine
     batch_voice_windows: bool = False
+    # ``[engine] plausible_word`` (``quality.forced``); a judging setting, as above
+    plausible_word: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1479,3 +1481,45 @@ class EmotionScores:
 
 _EMOTION = OpSpec("media_emotion", MediaEmotionParams, EmotionScores, "items", _by_id)
 OPS.update({"media_emotion": _EMOTION})
+
+
+# -- forced word probabilities (task G2) --
+
+
+@dataclass(frozen=True)
+class ForceItem:
+    """A kept take (``audio``) and the texts to impose on it (``readings``)."""
+
+    id: str
+    audio: str
+    readings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ForceParams:
+    items: tuple[ForceItem, ...]
+    language: str
+
+
+@dataclass(frozen=True)
+class ForcedToken:
+    """One of Whisper's words of an imposed text, with its probability given the sound."""
+
+    text: str
+    probability: float
+
+
+@dataclass(frozen=True)
+class ForcedText:
+    text: str
+    words: tuple[ForcedToken, ...] = ()
+
+
+@dataclass(frozen=True)
+class ForcedWords:
+    """Per reading of a ``ForceItem``, in its order (``quality.forced``)."""
+
+    readings: tuple[ForcedText, ...] = ()
+
+
+OPS.update({"force_words": OpSpec("force_words", ForceParams, ForcedWords, "items", _by_id)})

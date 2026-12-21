@@ -389,7 +389,8 @@ class WorkerSession:
         for steps in order:
             group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
             engine = EngineConfig(steps, self.max_sequences, tuple(folders),
-                                  self.settings.batch_voice_windows)  # fmt: skip
+                                  self.settings.batch_voice_windows,
+                                  self.settings.plausible_word)  # fmt: skip
             params = SynthesizeParams(engine, tuple(group), language, shared, every)
             self._engine_steps = steps
             yield from self._run("synthesize", params, sources)
@@ -1503,6 +1504,24 @@ class WorkerSession:
         if converted:
             params = media_protocol.MediaEmotionParams(tuple(converted))
             yield from self._run("media_emotion", params, sources)
+
+    def force_words(
+        self, items: Iterable[media_protocol.ForceItem], language: str
+    ) -> Iterator[ItemResult]:
+        """Whisper's probability of each word of each reading imposed on each kept take
+        (results carry ``ForcedWords``; ``quality.forced``)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, audio=audio))
+        if converted:
+            params = media_protocol.ForceParams(tuple(converted), language)
+            yield from self._run("force_words", params, sources)
 
 
 _NOTICE_SHOWN: set[Path] = set()

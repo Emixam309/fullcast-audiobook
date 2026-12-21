@@ -464,6 +464,17 @@ def _copy(source: Path, target: Path) -> None:
         raise
 
 
+def _current(project: Any, volume: str, record: Any, take: Any) -> Any:
+    """The verdict of a stored take as the rule stands now (``quality.forced``); the stored
+    one when the volume's settings or lexicon cannot be read."""
+    from fullcast.quality.forced import Rejudge
+
+    try:
+        return Rejudge.for_project(project, volume).of_take(record, take) or record.verdict
+    except (FullcastError, OSError, ValueError):
+        return record.verdict
+
+
 def _clear(folder: Path) -> None:
     """Remove the files an earlier audition wrote in a voice folder (and nothing else)."""
     if folder.is_dir():
@@ -545,7 +556,8 @@ def run_audition(
             _copy(take, sample)
             record = read_take_record(take)
             if record is not None and record.verdict is not None:
-                score = None if record.verdict.accepted else record.verdict.score
+                verdict = _current(project, volume, record, example.take)
+                score = None if verdict.accepted else verdict.score
         else:
             result.failed += 1
         result.heard.append(Heard(example, reference, sample, prepared.is_file(), score))

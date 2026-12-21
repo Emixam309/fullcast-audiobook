@@ -178,7 +178,7 @@ usual neighbours as advice (for `fear`: `worry`, `tension`, `surprise`, `sadness
 you decide, then add a reference or write the fallback. `cast check` prints how many lines
 of the volume use a written fallback, per voice.
 
-## 5. `fullcast cast check <vol>` and `fullcast cast show [voice]`
+## 5. `fullcast cast check <vol> [--similar]` and `fullcast cast show [voice]`
 
 `cast check` lists what volume `<vol>` still needs, grouped by kind, voice and key, with the
 number of lines and a few example segments (`07/0003`). Exit code 1 if anything is missing.
@@ -226,6 +226,20 @@ newline or byte order mark is no change. References added before the transcript 
 recorded (no `"transcript"` in their record) raise no such warning. A transcript that does
 not end on a sentence end (of the project's language) is an error, since the model continues
 the end of its reference at the start of every take. Errors make the exit code 1.
+
+`fullcast cast check <vol> --similar` also warns of the voices a listener may take for one
+another. It compares every voice of `cast.json` (with the volume's exceptions; a voice that is
+`same_as` another is that voice), not only those of the volume: the centre of a voice is the
+mean of the speaker embeddings of its references, as in the check of the takes, and two voices
+whose centres have a cosine similarity over `[engine] similar_voices` are listed, closest
+first. The default, 0.4, is the bound of `voice_drift` ([checks](checks.md)) seen from the
+other side: closer than that, a take of one voice could pass for the other's. It is a
+starting point, not measured on pairs judged by ear: raise it if it names voices you tell apart.
+Under each pair, every reference of both voices has its similarity to the two centres; one
+`nearer` the other voice is the first to replace. These are warnings: the exit code does not
+change. The option needs the engine image and waits for the GPU; without it `cast check` never
+starts the worker. A pair with a voice that `cast show` would hide is only counted, its names
+written to `build/private/`.
 
 ## 6. Making references and hearing the voices
 

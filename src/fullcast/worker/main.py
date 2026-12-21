@@ -206,6 +206,7 @@ def default_handlers() -> dict[str, Handler]:
         "cut_audio": cut_audio,
         "encode_m4b": encode_m4b,
         "probe": probe,
+        "force_words": force_words,
         **MUSIC_HANDLERS,
         **MEDIA_HANDLERS,
     }
@@ -869,6 +870,12 @@ def media_train_lora(ctx: RequestContext, params: Any) -> None:
 
 
 MEDIA_HANDLERS["media_train_lora"] = media_train_lora
+
+
+def force_words(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import checks
+
+    checks.force_words(ctx, params)
 
 
 if __name__ == "__main__":

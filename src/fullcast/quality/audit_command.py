@@ -3,7 +3,12 @@
 The screen shows counts only. The details (each line to retake with its words, the warnings,
 counts per word and per voice, the place of each in the assembled chapter when there is one)
 go to ``build/audit/<vol>.json``, or to ``build/private/`` past ``read_up_to``.
-``--retake`` asks a retake of every line found (``retakes/<vol>.json``).
+``--retake`` asks a retake of every line found (``retakes/<vol>.json``). The volume's most
+suspect takes by sound join ``to_listen`` (reason ``suspect``), and the extracts to relisten
+of each chapter assembled are written again with them (``listened.json`` untouched).
+``--complete-records`` first completes the records of takes already made with Whisper's
+probability of each expected word (``quality.complete``), then writes the extracts to
+relisten again.
 
 Exit code 0 when every take of the volume was audited; 1 when takes are not made (the audit
 is incomplete: what was audited is still reported and written).
@@ -22,7 +27,7 @@ from fullcast import spoilers
 from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter, timeline_path
 from fullcast.engine.retakes import Retakes
 from fullcast.project import Project
-from fullcast.quality.audit import AuditReport, Finding, audit_volume
+from fullcast.quality.audit import SUSPECT, AuditReport, Finding, audit_volume
 
 AUDIT_DIR = Path("build") / "audit"
 
@@ -36,7 +41,9 @@ def _places(
     not assembled has no places and no note."""
     places: dict[tuple[str, str], float] = {}
     unmatched: list[str] = []
-    chapters = {f.chapter for f in report.findings()} | {t.chapter for t in report.to_listen}
+    chapters = {f.chapter for f in report.findings()} | {
+        t.chapter for t in (*report.to_listen, *report.suspects)
+    }
     for chapter in sorted(chapters):
         audio = chapter_path(Path(project.root), report.volume, chapter)
         if not audio.exists() and not timeline_path(audio).exists():
@@ -100,6 +107,24 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
                 ),
             }
             for t in report.to_listen
+        ]
+        + [
+            {
+                "chapter": t.chapter,
+                "segment_ids": list(t.segment_ids),
+                "places": [[c, list(ids)] for c, ids in t.places],
+                "key": t.key,
+                "voice": t.voice,
+                "reason": SUSPECT,
+                "suspicion": t.suspicion,
+                "parts": [[code, value] for code, value in t.parts],
+                **(
+                    {"in_chapter": round(places[(t.chapter, t.key)], 1)}
+                    if (t.chapter, t.key) in places
+                    else {}
+                ),
+            }
+            for t in report.suspects
         ],
         "by_word": dict(report.by_word().most_common()),
         "by_kind": dict(report.by_kind().most_common()),
@@ -115,6 +140,33 @@ def write_details(project: Project, volume: str, payload: dict[str, Any]) -> Pat
     path = Path(project.root) / AUDIT_DIR / f"{volume}.json"
     spoilers.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1) + "\n")
     return path
+
+
+def relisten_suspects(project: Project, report: AuditReport, unmatched: list[str]) -> int:
+    """Write again the extracts to relisten of each chapter of the volume assembled from its
+    current takes (``unmatched`` aside), with the suspect takes among them
+    (``assembly.chapter.relisten_chapter`` with ``keep_listened``: what was offered stays
+    offered, ``listened.json`` is not touched). Returns the number of chapters."""
+    from fullcast.assembly.chapter import relisten_chapter
+    from fullcast.assembly.relisten import INDEX_FILE, folder_for
+    from fullcast.engine.commands import plan_volume
+
+    root = Path(project.root)
+    done = 0
+    for plan in plan_volume(project, report.volume):
+        if not plan.takes or plan.chapter in unmatched:
+            continue
+        if not chapter_path(root, plan.volume, plan.chapter).exists():
+            continue
+        if not (folder_for(root, plan) / INDEX_FILE).exists():
+            continue
+        keys = {s.key for s in report.suspects}
+        try:
+            relisten_chapter(plan, root, project=project, keep_listened=True, suspect=keys)
+        except AssemblyError:  # a take not made or unreadable: the extracts stay as they were
+            continue
+        done += 1
+    return done
 
 
 def ask_retakes(project: Project, report: AuditReport) -> int:
@@ -141,6 +193,11 @@ def ask_lines(
 
 def _run(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
+    if args.complete_records:
+        from fullcast.music.sessions import default_session
+        from fullcast.quality.complete import complete_records
+
+        complete_records(project, args.volume, default_session())
     report = audit_volume(project, args.volume)
     print(
         f"{args.volume}: {report.audited} takes audited ({report.not_made} not made, "
@@ -152,9 +209,16 @@ def _run(args: argparse.Namespace) -> int:
         f"{len(report.to_listen)} speech tag(s) spoken alone to listen to (no take of their "
         "line gave a clean cut; listed in the details under to_listen)"
     )
+    print(
+        f"{len(report.suspects)} take(s) the most suspect by sound to listen to (at most "
+        f"[engine] suspects; listed in the details under to_listen, reason {SUSPECT})"
+    )
     payload = details(project, report)
     where = spoilers.public_path(project, write_details(project, args.volume, payload))
     print(f"details: {where}")
+    chapters = relisten_suspects(project, report, payload["chapters_without_places"])
+    if chapters:
+        print(f"extracts to relisten written again for {chapters} chapter(s)")
     if payload["chapters_without_places"]:
         print(
             f"note: {len(payload['chapters_without_places'])} chapter(s) assembled but not "
@@ -182,4 +246,10 @@ def register(subparsers: Any) -> None:
     parser.add_argument("volume", help="volume name, e.g. vol03")
     parser.add_argument("--project", help="project folder (default: found from here)")
     parser.add_argument("--retake", action="store_true", help="ask a retake of every line found")
+    parser.add_argument(
+        "--complete-records",
+        action="store_true",
+        help="first add Whisper's probability of each expected word to the records of takes "
+        "already made (GPU), and write the extracts to relisten again",
+    )
     parser.set_defaults(handler=_run)

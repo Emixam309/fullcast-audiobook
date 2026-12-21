@@ -369,6 +369,47 @@ class LocalModels:
         text = " ".join(s.text for s in segments)
         return Transcript(text, language or info.language, words, probs)
 
+    def force(
+        self, sound: Any, language: str, texts: Sequence[str]
+    ) -> list[list[tuple[str, float]]]:
+        """For each of ``texts`` imposed on ``sound``: Whisper's words with the probability of
+        each given the sound, the lowest of its tokens (forced alignment, one decoder pass per
+        text over one encoding; ``quality.forced``). Typographic apostrophes become straight
+        ones first (Whisper's own: else every elided word falls to 0). A sound longer than one
+        Whisper window gives no words."""
+        from faster_whisper.audio import pad_or_trim
+        from faster_whisper.tokenizer import Tokenizer
+
+        whisper = self._whisper_model()
+        audio = self._to_16k(sound.samples, sound.rate)
+        tokenizer = Tokenizer(whisper.hf_tokenizer, whisper.model.is_multilingual,
+                              task="transcribe", language=language)  # fmt: skip
+        features = whisper.feature_extractor(audio)
+        frames = features.shape[-1] - 1
+        most = whisper.feature_extractor.nb_max_frames
+        if frames > most:
+            return [[] for _ in texts]
+        encoded = whisper.encode(pad_or_trim(features[:, :most]))
+        out: list[list[tuple[str, float]]] = []
+        for text in texts:
+            text = text.replace("\u2019", "'")
+            tokens = [t for t in tokenizer.encode(" " + text.strip()) if t < tokenizer.eot]
+            if not tokens:
+                out.append([])
+                continue
+            result = whisper.model.align(encoded, tokenizer.sot_sequence, [tokens], frames)[0]
+            probabilities = list(result.text_token_probs)
+            words, groups = tokenizer.split_to_word_tokens(tokens + [tokenizer.eot])
+            found: list[tuple[str, float]] = []
+            at = 0
+            for word, group in zip(words, groups, strict=False):
+                part = probabilities[at : at + len(group)]
+                at += len(group)
+                if part and word.strip():
+                    found.append((word, round(float(min(part)), 4)))
+            out.append(found)
+        return out
+
     def embed(self, clips: Sequence[Any], rate: int, *, batched: bool = False) -> list[Any]:
         """One vector per clip. ``batched`` (``[engine] batch_voice_windows``): the clips
         after the first (the windows of a take, all of one length) go through ECAPA in one
@@ -568,6 +609,11 @@ class ModelEngine:
             word_timestamps=word_timestamps,
             detect_language=detect_language,
         )
+
+    def force(
+        self, sound: Any, language: str, texts: Sequence[str]
+    ) -> list[list[tuple[str, float]]]:
+        return self._call("force", sound, language, list(texts))
 
     def embed(self, clips: Sequence[Any], rate: int, *, batched: bool = False) -> list[Any]:
         # off: the call exactly as before the option existed

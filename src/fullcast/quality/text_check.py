@@ -10,17 +10,22 @@ audit forgives (``quality.audit.number_excuse``) is left out of both sides befor
 judged, but only a short span (``NUMBER_SPAN``) said in words and heard as digits only; a
 number written in digits in the book, a line that is only a number and a whole line heard as
 digits are judged as written.
+
+Whisper's spelling of a word said right (a homophone, an agreement, a name): a span written
+otherwise is left out of both sides the same way when its expected words are plausible given
+the sound or the audit excuses it (``quality.forced``).
 """
 
 from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from fullcast.languages.base import AuditWords
 from fullcast.quality.audit import number_excuse
+from fullcast.quality.forced import PLAUSIBLE_WORD, by_reading, excuser
 from fullcast.quality.transcript import Transcript
 from fullcast.quality.verdict import THRESHOLD, Scorer, Verdict
 
@@ -72,8 +77,10 @@ class Language(Protocol):
 
 
 def text_verdict(
-    expected: Sequence[str], transcript: Transcript, language: Language, *, judge_start: bool = True
-) -> Verdict:
+    expected: Sequence[str], transcript: Transcript, language: Language, *,
+    judge_start: bool = True, plausible: float = PLAUSIBLE_WORD,
+    variants: list[set[str]] | None = None,
+) -> Verdict:  # fmt: skip
     """Score of the words heard against the best of ``expected`` (the text sent to the engine,
     then the book's text: a respelled name is written the book's way by Whisper).
 
@@ -83,6 +90,11 @@ def text_verdict(
     ``judge_start``: False for a speech tag
     said behind its carrier (what comes before the tag is cut away; the tag checks judge what
     is left in front of it).
+
+    A span written otherwise is excused (``quality.forced``) when each of its expected words
+    has a forced probability (``transcript.forced``, on the reading as written) of at least
+    ``plausible``, or when the audit excuses it (``variants``: the lexicon's spellings,
+    ``audit._variants``; the language's homophones).
     """
     if language.code in POORLY_TRANSCRIBED:
         scorer = Scorer(1.0)
@@ -94,10 +106,14 @@ def text_verdict(
     words = getattr(language, "audit_words", None)
     spoken = words.interjections if words is not None else frozenset()
     best: Scorer | None = None
+    forced = by_reading(transcript)
     for text in expected:
-        for said in _forms(text, language):
+        for form, said in enumerate(_forms(text, language)):
+            # the forced probabilities are those of the reading as written
+            probabilities = forced.get(text) if form == 0 else None
+            excuse = excuser(probabilities, plausible, variants or [], words)
             for heard in heard_forms:
-                scorer = _score_one(said, heard, spoken, judge_start, words)
+                scorer = _score_one(said, heard, spoken, judge_start, words, excuse)
                 if best is None or scorer.score > best.score:
                     best = scorer
     assert best is not None, "expected at least one text"
@@ -158,19 +174,26 @@ def _number_span_excused(said: list[str], got: list[str], words: AuditWords | No
     return number_excuse(" ".join(said), " ".join(got), words) is not None
 
 
+Excuse = Callable[[int, list[str], list[str]], bool]
+
+
 def _without_excused_numbers(
-    expected: list[str], heard: list[str], words: AuditWords | None
+    expected: list[str], heard: list[str], words: AuditWords | None, excuse: Excuse | None = None
 ) -> tuple[list[str], list[str]]:
-    """``expected`` and ``heard`` without the number spans ``_number_span_excused`` forgives;
-    the same lists when there is none, or when nothing else would be left on one side (a line
+    """``expected`` and ``heard`` without the number spans ``_number_span_excused`` forgives
+    and the replaced spans ``excuse(first, said, got)`` forgives (``quality.forced``); the
+    same lists when there is none, or when nothing else would be left on one side (a line
     that is only a number, or all replaced by digits, is judged as written)."""
-    if not any(_DIGIT.search(t) for t in heard):
+    if excuse is None and not any(_DIGIT.search(t) for t in heard):
         return expected, heard
     kept_expected: list[str] = []
     kept_heard: list[str] = []
     matcher = difflib.SequenceMatcher(None, expected, heard, autojunk=False)
     for op, i1, i2, j1, j2 in matcher.get_opcodes():
-        if op == "replace" and _number_span_excused(expected[i1:i2], heard[j1:j2], words):
+        if op == "replace" and (
+            _number_span_excused(expected[i1:i2], heard[j1:j2], words)
+            or (excuse is not None and excuse(i1, expected[i1:i2], heard[j1:j2]))
+        ):
             continue
         kept_expected += expected[i1:i2]
         kept_heard += heard[j1:j2]
@@ -182,8 +205,9 @@ def _without_excused_numbers(
 def _score_one(
     expected: list[str], heard: list[str], spoken: frozenset[str] = frozenset(),
     judge_start: bool = True, audit_words: AuditWords | None = None,
+    excuse: Excuse | None = None,
 ) -> Scorer:  # fmt: skip
-    expected, heard = _without_excused_numbers(expected, heard, audit_words)
+    expected, heard = _without_excused_numbers(expected, heard, audit_words, excuse)
     ratio = difflib.SequenceMatcher(None, expected, heard).ratio()
     scorer = Scorer(ratio)
     if ratio < THRESHOLD:
