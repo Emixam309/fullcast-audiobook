@@ -429,6 +429,8 @@ def fake_splice(ctx, item, scenario):
         gaps = {"same": 0, "rounding": 1, "tolerance": 3, "failed": 900}
         residual = -72.5 if how == "tolerance" else None
         return MusicSpliced("", 960000, digest, (480000,), how, gaps[how], residual)
+    if spec["mode"] == "heard":  # a sound heard elsewhere: nothing written, a splice at 10 s
+        return MusicSpliced("", 960000, digest, (480000,))
     path = ctx.resolve(item.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"fLaC")

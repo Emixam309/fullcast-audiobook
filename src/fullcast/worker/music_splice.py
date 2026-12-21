@@ -16,6 +16,10 @@ Its ``mode``:
   ``tolerance`` verdict also needs every splice at the sample it was heard at. Without the
   file heard, only ``same`` is possible, by the digest of the sound made again
   (``proof.pcm_sha256``).
+- ``heard``: a sound heard and decided elsewhere (``media``, imported into the project): the
+  digest of its samples, and the place of each splice in the window it was heard in
+  (``form``, ``before_s``, ``after_s``), as the rendering's geometry puts them; nothing is
+  written. ``missing_file`` when the sound is not there.
 
 A sound is written only under ``build/music/`` and never on a path the item reads, so a sound
 heard (kept under ``review/``) is never written over. Error codes: ``bad_request`` (a spec that
@@ -41,7 +45,7 @@ from fullcast.worker.music_geometry import RenderInputError
 from fullcast.worker.music_listen import FORMS, compare, listen_sound
 from fullcast.worker.protocol import MusicSpliced
 
-MODES = ("listen", "extract", "verify")
+MODES = ("listen", "extract", "verify", "heard")
 
 
 class _Refused(Exception):
@@ -179,6 +183,8 @@ def _one(ctx: Any, item: Any, io: Any) -> MusicSpliced:
                                spec.get("after_s"))  # fmt: skip
         _write(output, sound, io)
         return MusicSpliced(item.output, len(sound), pcm_sha256(sound), tuple(places))
+    if mode == "heard":
+        return _heard(ctx, spec, splice, tracks, io)
     return _verify(ctx, spec, splice, tracks, io)
 
 
@@ -203,3 +209,18 @@ def _verify(ctx: Any, spec: dict, splice: placing.Splice, tracks: list[str],
         how = "failed"  # a tolerance keeps every splice at the sample it was heard at
     return MusicSpliced("", len(sound), digest, tuple(places), how, verdict.max_diff,
                         verdict.residual_db)  # fmt: skip
+
+
+def _heard(ctx: Any, spec: dict, splice: placing.Splice, tracks: list[str],
+           io: Any) -> MusicSpliced:  # fmt: skip
+    """A sound heard elsewhere: its digest, and where the geometry places its splices."""
+    if not isinstance(spec.get("media"), str):
+        raise _Refused("bad_request", "spec_unreadable")
+    media = _confined(ctx, spec["media"])
+    if not media.is_file():
+        raise _Refused("missing_file", "heard_missing")
+    decodings = _decodings(ctx, spec, tracks, io)
+    _, places = _sound(decodings, splice, spec.get("form"), spec.get("before_s"),
+                       spec.get("after_s"))  # fmt: skip
+    heard = io.read_pcm16(media)
+    return MusicSpliced("", len(heard), pcm_sha256(heard), tuple(places))

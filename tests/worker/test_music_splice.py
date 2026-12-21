@@ -215,3 +215,26 @@ def test_without_the_sound_heard_verify_is_same_by_the_digest_or_failed(tmp_path
 
 def test_the_op_needs_no_gpu():
     assert OPS["music_splice"].gpu is False
+
+
+def test_a_sound_heard_elsewhere_is_measured_then_checked_by_tolerance_only(tmp_path):
+    (got,), fake = run(tmp_path / "made", listen_item("splice"))
+    elsewhere = fake.written["build/music/listen/x.flac"].copy()
+    elsewhere[1000:1100, 0] += 5  # made by another tool: a few units apart, far under the signal
+    before, after = WINDOW["splice"]
+    spec = {"mode": "heard", "tracks": tracks(), "transition": TRANSITIONS["splice"],
+            "media": MEDIA, "form": "splice", "before_s": before, "after_s": after}  # fmt: skip
+    (measured,), fake = run(tmp_path / "a", MusicSpliceItem("l2", json.dumps(spec)),
+                            media=elsewhere)  # fmt: skip
+    heard = from_dict(MusicSpliced, measured["data"])
+    assert heard.pcm_sha256 == pcm_sha256(elsewhere) and heard.samples == len(elsewhere)
+    assert heard.splices == from_dict(MusicSpliced, got["data"]).splices
+    assert fake.written == {}
+    strict, changed = (verify_item(heard.pcm_sha256, list(heard.splices), changed=c)
+                       for c in (False, True))  # fmt: skip
+    (by_rounding,), _ = run(tmp_path / "b", strict, media=elsewhere)
+    (by_tolerance,), _ = run(tmp_path / "c", changed, media=elsewhere)
+    assert from_dict(MusicSpliced, by_rounding["data"]).how == "failed"
+    assert from_dict(MusicSpliced, by_tolerance["data"]).how == "tolerance"
+    (missing,), _ = run(tmp_path / "d", MusicSpliceItem("l3", json.dumps(spec)))
+    assert (missing["code"], missing["message"]) == ("missing_file", "heard_missing")

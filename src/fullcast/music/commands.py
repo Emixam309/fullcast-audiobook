@@ -849,6 +849,12 @@ def register(subparsers: Any) -> None:
     pin.add_argument("--note", default="", help="why, in your words (never printed)")
     pin.add_argument("--project", help="project folder (default: search upwards from here)")
     pin.set_defaults(handler=_run_pin)
+    imported = steps.add_parser("import", help="transitions decided elsewhere, from a table")
+    imported.add_argument("table", help="the tab-separated table (docs/music.md)")
+    imported.add_argument("--dry-run", action="store_true",
+                          help="say what would be done; write and copy nothing")  # fmt: skip
+    imported.add_argument("--project", help="project folder (default: search upwards from here)")
+    imported.set_defaults(handler=_run_import)
 
 
 # -- the planner's brief, and the owner's pins -------------------------------------------------
@@ -977,4 +983,19 @@ def _run_record(args: argparse.Namespace) -> int:
     paths.require_music(project)
     done = record(project, args.request, out=print)
     print(f"{done.kept} kept, {done.refused} refused, {done.skipped} skipped")
+    return 0
+
+
+# -- transitions decided elsewhere ---------------------------------------------------------------
+
+
+def _run_import(args: argparse.Namespace) -> int:
+    from fullcast.music.importing import import_table, report
+
+    project = _project(args)
+    done = import_table(project, Path(args.table).resolve(), sessions.default_session(),
+                        dry_run=args.dry_run)  # fmt: skip
+    if args.dry_run:
+        print("dry run: nothing written, nothing copied")
+    report(done, print)
     return 0

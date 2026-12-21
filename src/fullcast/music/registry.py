@@ -40,7 +40,8 @@ from fullcast.spoilers import atomic_write_text
 FORMAT = 1
 KINDS = ("loop", "jump", "entry", "stop", "cross")
 STATES = ("proposed", "kept", "refused")
-ORIGINS = ("sections", "repeats", "silence", "source", "manual", "structure")
+# ``imported``: decided elsewhere and taken in from a table (fullcast.music.importing)
+ORIGINS = ("sections", "repeats", "silence", "source", "manual", "structure", "imported")
 # The fade shapes of the geometry (fullcast.worker.music_geometry: the host may not import it;
 # a test keeps the two copies equal). ``ramp`` and ``sqrt`` take an odd number of samples.
 SHAPES = ("linear", "power", "ramp", "sqrt")

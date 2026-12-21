@@ -9,6 +9,7 @@ fullcast music render VOLUME [CHAPTER ...] [--project FOLDER]
 fullcast music recognize SOURCE [EPISODE ...] [--project FOLDER]
 fullcast music brief VOLUME [CHAPTER ...] [--project FOLDER]
 fullcast music pin --volume VOLUME --chapter CHAPTER --segment SEGMENT --track TRACK [--note TEXT] [--project FOLDER]
+fullcast music import TABLE [--dry-run] [--project FOLDER]
 ```
 
 A work can have music under its narration: tracks you own, laid under the chapters at a level
@@ -994,7 +995,7 @@ lists.
 | `pre_roll` | information: `to + pre_roll` is the attack (12 ms, 576 samples, by default); never read by the rendering |
 | `silence_after_s` | a `stop`: the length of the silence that follows (information) |
 | `bars`, `on_articulation`, `grid` | facts shown when you listen, never a reason to refuse: the bars between the two points of a loop or a jump; whether every point falls within 20 ms of a section or phrase start, or of an articulation of novelty 0.3 or more; where the bars came from (`full`, `manual`, `degraded` when the analysis of either track is degraded, or `none`: no analysis of the decoding in place; `bars` is `null` without reliable bars) |
-| `origin` | `sections`, `repeats`, `silence`, `structure`, `source` or `manual` (`fullcast music propose`) |
+| `origin` | `sections`, `repeats`, `silence`, `structure`, `source`, `manual` (`fullcast music propose`) or `imported` (`fullcast music import`) |
 | `state` | `proposed`, `kept`, `refused` |
 | `proposed_at`, `decided_at`, `request`, `item`, `remark`, `defects` | when it was proposed and decided, the request and item of your answer, your remark and the defects you heard |
 | `listen` | the sound you heard: `{media, pcm_sha256, form, splices, before_s, after_s, geometry, pcm}`; `form` is `splice`, `entry`, `stop` or `loop3`, `splices` the place of each splice in it in samples, `pcm` the decodings it was made from (`{track: pcm_sha256}`) |
@@ -1068,6 +1069,64 @@ transition with its sound heard (the tracks are decoded first where needed), and
 line of numbers: transitions verified, by tolerance, to hear again, not checked. A transition
 to hear again, or one that could not be checked, gives exit code 1. It prints ids, numbers and
 codes only.
+
+### Importing transitions decided elsewhere
+
+```
+fullcast music import decided.tsv --dry-run
+fullcast music import decided.tsv
+```
+
+Transitions you heard and decided with another tool, or in an earlier project, are taken into
+the register from a table, so that none is proposed to you again and the ones you kept keep
+their exact points. The import never decides a state: each row carries its own, and it is
+written as it is.
+
+**The table.** UTF-8 text, one transition per line, cells separated by tabs, a first line naming
+the columns (in any order; an unknown column is refused; an empty line is skipped):
+
+| Column | Value |
+|---|---|
+| `track` | required: a track id (`t0012`) or the path of the track's file exactly as `music/library.json` records it |
+| `kind` | required: `loop`, `jump`, `entry`, `stop` or `cross` |
+| `to_track` | a `cross` only: the track taken up, in the same two forms |
+| `to_ending` | `yes` for a jump to the real end of the track, else empty |
+| `from`, `to` | integer samples of the track's decoding, empty where the kind has none (as in the register) |
+| `fade`, `shape` | required: the fade in samples and its shape (`linear`, `power`, `ramp`, `sqrt`) |
+| `splice` | `centred` (the register's own geometry; the default) or `overlap`: a splice made "by overlap", converted as Fade shapes of a change says (`from = d − (k − k // 2)`, `to = v + k // 2`), its shape `ramp` or `sqrt` only |
+| `state` | required: `proposed`, `kept` or `refused` |
+| `heard` | a `kept` row: the sound you heard and decided on, a path absolute or relative to the table's folder; ignored (and counted) on another state |
+| `heard_form`, `heard_before_s`, `heard_after_s` | with `heard`: its form (`splice`, `entry`, `stop`, `loop3`, as in the table above) and the seconds it plays before and after the transition |
+| `decided_at` | the date of the decision (`2026-10-13`); the time of the import when empty |
+| `remark` | your words, kept as the entry's remark |
+
+**What it does.**
+
+1. The whole table is read and checked first. One wrong row (a value that cannot be read, a
+   point or a fade the register refuses at writing, a track not in the catalogue, `overlap`
+   with another shape, a `kept` row whose `heard` file is not there) and nothing is written:
+   every problem is listed with its line number. A row whose track is in the catalogue but not
+   decoded yet is **held**: not written, counted, with the command that decodes it; run the
+   import again afterwards.
+2. Each row is judged against every entry of the register near it (same kind and tracks,
+   every point within 20 ms). An entry already decided stands, whatever the row says: the row
+   is counted as agreeing or disagreeing, each disagreement by entry id and both states. A
+   `proposed` entry at the very same points and fade is decided by a `kept` or `refused` row,
+   and left as it is by a `proposed` one. Otherwise the row is added, origin `imported`. So
+   the same table imported twice writes once, and a refusal is never proposed again.
+3. A `kept` row's sound is copied to `music/imported/`, named by the digest of its bytes (a
+   file of that name is never written over), and becomes the entry's sound heard. The worker
+   (no GPU; a session opens only for these rows) reads the digest of its samples and places
+   its splices in its window as the rendering's geometry does. Since that sound was not made
+   from this project's decodings, its `pcm` is empty: its check goes by outcome 3 above
+   (tolerance), never by the rounding rule alone. Run `fullcast music check --sounds`: a
+   transition that passes is placed; one that fails is to hear again, and comes back through
+   `fullcast music ask`. A `kept` row without `heard` is kept without a sound heard, and stays
+   to verify.
+4. One write of the register, under its lock. The counts are printed by kind and by state:
+   added, decided, already there, agreeing, disagreeing, held, files copied; ids, line numbers
+   and codes only, never a title or a file name. With `--dry-run`, the same counts, and
+   nothing is written or copied.
 
 ### `fullcast music extract`
 
