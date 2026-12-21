@@ -62,7 +62,8 @@ to, make the change there, with a test, as that repository asks.
   `fullcast:volume-reviewer` agent per volume with `<vol> <CC> <CC>...` naming every chapter
   (it reviews again only the chapters its caller names; with `<vol>` alone it skips chapters
   already reviewed) and the new rule in the prompt. For a few known lines, review rows are
-  enough.
+  enough. If `vault-store/vault.toml` exists, launch one `fullcast:vault-keeper` with `<vol>`
+  for each volume reviewed again, after its volume reviewer.
 - **A remark for "every book of the series"** goes into every work folder of the series, if
   the series is split into several.
 - **A one-off that comes back** in several lines is a rule: ask the owner.

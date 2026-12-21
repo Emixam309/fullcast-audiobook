@@ -227,7 +227,9 @@ right-hand entity: the section `B` may list `A` among its aliases.
 as they stand after the last one read. What a reader sees before a chapter is what the tool
 holds when it has not read that chapter, nor any after it; it is never had by filtering the
 dates of a later state. After a `same`, what the kept entity inherits (the aliases, facts and
-mentions of the other) keeps its own chapter and line, earlier than the `same`. A kind is not
+mentions of the other) keeps its own chapter and line, earlier than the `same`; it also
+inherits the other's `first` appearance and its rank in the order of entities, when they are
+earlier. A kind is not
 dated: it is the first explicit one.
 
 **Kinds.** An absent kind means no opinion: the entity keeps the kind of its first explicit
@@ -302,6 +304,335 @@ declared in `voice:` is printed on the line of its section's title; one of a voi
 text, that follow each other in one of its parts. A quote copied from a comparison text, or
 from a sentence corrected in review, is accepted.
 
+## Writing an extract
+
+An extract is written by the agent that reads the chapter: the chapter reviewer in review,
+the vault keeper in catch-up. Its readers are the agents that annotate and review the chapters
+after it: what the extract leaves out, their context pack lacks.
+
+**What to record.**
+
+- **Every entity the chapter names** has its section, even without a fact: a character only
+  mentioned in passing, a place, a term, an event. When in doubt about an entity, record it.
+- **The facts that establish or change a state**: identity, age, status, place, relation,
+  the definition of a term, an event and who took part (`with`), a time marker. A state that
+  changes is written as a change at this chapter (`- status: marries [[Tobin]]`), never as a
+  timeless truth (`- identity: Tobin's wife`).
+- **Forms of address, always.** For each pair of characters who speak to each other in the
+  chapter, an `address` fact each way: the form actually used, in a word or two (familiar or
+  polite, a title, a first name, a nickname). Give it a `quote:` when it first appears and when
+  it changes; a change is a new `address` fact at the chapter where it happens, never a
+  correction of the old one. The context pack shows the form of each pair as of the chapter,
+  since when, and the one before: that is how an annotator knows which form to keep.
+- **How a character speaks**: `speech` facts (level of language, how they refer to themselves
+  and call others, a habit of speech, an accent the text describes), when the chapter shows it.
+  A voice is cast and a line is read from them.
+- **Time markers, always quoted.** Each `time` fact (the chapter's own under `## @chapter`, or
+  an event's) carries a short `quote:` line: the words of the text that date it.
+- **No narration**: the chapter summary tells the story. About a hundred lines at most.
+
+**Where names come from.** From the text of this chapter, as it writes them: never from
+`characters.json` (which may hold a name learned in a later volume) nor from `lexicon.tsv`
+(spellings made for pronunciation). An event too is titled with words of the text whenever
+possible: a label the text does not use would be held out of the view as soon as a later
+volume uses it. Other names, nicknames and titles of the chapter go in `aliases:`. An identity
+the text still hides is not revealed: write what the chapter shows, and the `rename` or `same`
+at the chapter that reveals it.
+
+**Nothing from elsewhere.** Only what the reference text of the chapter and the project's
+comparison texts establish: no later chapter, no adaptation, no outside knowledge. What the text
+does not say in so many words carries `(deduced)`, and the line gives the reasoning
+(`- age (deduced): about twelve, two years younger than [[Maren]]`).
+
+**An extract that exists** (a catch-up, an earlier review, the owner's correction) is
+completed, not rewritten: read it in full first, remove a line only when the text contradicts
+it, and say so in your notes. In a volume already merged, each line you add or change carries
+its `quote:` line, or the merge refuses (`missing_quote`); a line removed, or a section only
+retitled, needs none.
+
+**In review.** When a vault exists, the chapter reviewer writes the extract of its chapter
+after its review rows and notes, with the context pack `--for reviewer` in hand: it records
+what is above, does not discover again what the pack knows, and does not contradict it without
+the text. It opens nothing else under `vault-store/` than its own extract, and only looks
+whether its merged copy `vault-store/<vol>/merged/<CC>.md` exists (then each line added or
+changed carries its `quote:`). It runs `fullcast vault check <vol> <CC>` until no error is
+left, and settles the `name_from_cast` and `name_not_in_text` warnings too, which the volume's
+merge refuses, except for a name an earlier chapter of the volume introduced. What it finds at
+odds with the pack goes under `Vault` in `<CC>_review_notes.md`, each with one recommendation:
+correct the text (a review row), write in this extract what the chapter newly establishes,
+check again the extract of another chapter (its volume and chapter only, a row the vault keeper
+adds to `vault-store/recheck.tsv`), or a question for the owner. Past `read_up_to`, that
+heading gives a count, the details go to the reviewer's private file, and of the extracts to
+check again it says only how many. It never merges and never writes another chapter's extract.
+
+**Two things the checks do that are easy to misread.**
+
+- A volume's whole comparison text, `source/<vol>/<lang>.txt`, counts for each of its
+  chapters. A name that only a later chapter of the same volume teaches therefore passes the
+  name check when that file exists; it never does across volumes. Write a name in the
+  chapter's extract only when this chapter's text gives it.
+- Where to read a problem: a check line without a line number is the whole file (a voice
+  without a section, a voice of `unnamed:`); `bad_quote` is printed on the line after the one
+  the quote goes with.
+
+## In a production
+
+With a vault (`vault-store/vault.toml` exists), the production of a volume fills it without a
+step of its own; without one, nothing of this happens and the production is the same.
+
+- **Who writes.** In the review, each chapter reviewer writes the extract of its chapter and
+  lists under `Vault`, in its notes, the gaps between the chapter and its context pack (see
+  "Writing an extract", "In review"). The volume reviewer decides those items like its other
+  notes, puts the questions they raise and the extracts to check again (volume and chapter
+  only) in a `Vault` section of `volume_review.md`, and writes no extract.
+- **Who merges.** One `fullcast:vault-keeper` with `<vol>`, launched by the `produce-volume`
+  skill once the review is done and the owner's answers are applied: it writes the extracts of
+  the chapters reviewed before the vault existed, carries into the volume's extracts what the
+  review changed, adds the doubts about other volumes to `vault-store/recheck.tsv`, checks the
+  volume and runs `fullcast vault merge <vol>`. It is the only agent that merges. After a new
+  review that follows a listening remark, the `listening-feedback` skill launches it the same
+  way, after the volume reviewer. On resuming a production, a volume whose review is complete
+  and whose `merged.json` is missing, or that `fullcast vault status` lists as not merged, to
+  merge again, with pending extracts or with chapters without extract, gets that keeper again.
+- **An earlier volume not merged.** The merge refuses (`out_of_order`) and the keeper says so;
+  the production goes on all the same, through the checks, the generation and the book: the
+  vault never stops a production. The owner is told at the end and offered a catch-up (the
+  `keep-vault` skill), which fills the earlier volumes in order.
+- **Upkeep at the start of a volume not read.** Before the summaries of a volume past
+  `read_up_to`, `produce-volume` runs `fullcast vault status`; when its last line is
+  `past the boundary: upkeep needed`, it launches one `fullcast:vault-keeper` with the single
+  word `upkeep`, without a volume, so that the context packs of the new volume do not stop
+  before a volume to merge again. The owner is never told which volumes; the keeper gives
+  numbers only. Upkeep merges again, settles pending extracts and the requests of the queue; it
+  never catches up a volume never merged, which needs the owner's yes.
+
+## Commands
+
+```
+fullcast vault check [<vol> [<CC>]] --project <folder>
+fullcast vault merge <vol> --project <folder>
+fullcast vault status --project <folder>
+fullcast vault show <name-or-handle> [--as-of <vol> [<CC>]] --project <folder>
+```
+
+Without a vault, all four refuse: `error: no vault in this project: run fullcast vault init`,
+exit code 1. Every line they print is a number, a code or a path, never a word of an extract.
+
+**`fullcast vault check`** writes nothing but the private upkeep file. It prints one line per problem,
+`<path>:<line>: <severity> <code>` (with a count after the code for the lines that count), then
+`<n> errors, <n> warnings`; exit code 1 when there is an error.
+
+- `check <vol> <CC>`: one working extract alone, against the volumes merged before its volume.
+  `name_from_cast` and `name_not_in_text` are only warnings here, and `out_of_order` too: a
+  chapter reviewer is never stopped by a vault that lags behind.
+- `check <vol>`: the whole volume, as a merge would check it (a dry run), with `out_of_order`,
+  `missing_extract` and `unexpected_extract`, and a `needs_merge` error on each merged copy that
+  no longer reads as an extract (merge that volume again).
+- `check` alone: each merged volume up to `read_up_to`, then the lines of the store as a whole:
+  `pending`, `needs_merge` and `recheck` for the volumes read, and a single `upkeep` line, with
+  no number, when a volume past the boundary needs upkeep. A volume past the boundary is
+  checked by naming it.
+
+**`fullcast vault merge <vol>`** merges a volume, all or nothing, and only in order: every
+earlier annotated volume must be merged (`out_of_order`, with the number of those that are
+not, and the paths of those read). `out_of_order` without a number means that an earlier volume
+changed while the merge was checking: nothing was written, run it again. On a refusal it prints
+the problem lines and the counts, writes nothing, exit code 1. On success:
+
+```
+merged vol03: 7 extracts, 12 entities, 85 facts
+later volumes: 1 still merged, 1 to merge again
+  vault-store/vol04/merged.json
+```
+
+The second line comes only when later volumes exist up to the boundary, and it speaks of them
+alone: of the volumes past the boundary the merge says nothing, not even when one of their
+inputs does not read. A later merged volume is checked again in silence after the merge; one
+that no longer passes, and those after it, are to merge again.
+
+**To merge again** has one sense, the same in `status`, in the `later volumes` line of `merge`
+and in the upkeep file: the merged state of the volume no longer holds (an earlier volume was
+merged again, a copy changed), or a chapter of its merged table is no longer kept or no longer
+annotated (its copy is still read until the next merge). A volume whose chapters all left the
+annotation leaves the vault: the volumes after it are to merge again, and so is it as long as
+its copies remain. Merging it removes them.
+
+**`fullcast vault status`** prints, in this order:
+
+```
+vault: vault-store
+boundary: vol02
+merged: 2 volumes
+not merged yet: 0
+to merge again: 1
+  vault-store/vol02/merged.json
+pending extracts: 1
+  vault-store/vol01/02.md
+chapters without extract: 0
+recheck: 0
+past the boundary: nothing to do
+```
+
+`merged` counts the volumes read; `not merged yet` lists the volumes read never merged;
+`pending extracts`, the working extracts that differ from their merged copy, or that have none
+yet (a chapter annotated since the merge); `chapters without extract`, the kept and annotated
+chapters with no working extract; `recheck`, the extract named by each request that can be
+treated. The last line is `past the boundary: upkeep needed` or
+`past the boundary: nothing to do`.
+
+The voices of a chapter are read in its annotation at each reading: an annotation changed
+after the merge changes who carries a voice, without putting anything "pending".
+
+**The re-check queue** (`vault-store/recheck.tsv`): one request per line, the volume and
+chapter of the extract to check again and the volume that asks, separated by tabs. A request
+between two volumes read can be treated, and counts under `recheck`. One that names a volume
+past the boundary counts in that volume's upkeep. One asked by a volume past the boundary about
+a volume read counts nowhere until the boundary reaches the volume that asks: counting it would
+say that an unread volume doubts a read one. A line that holds anything else is a `bad_line`
+error at its number, without its words.
+
+**Upkeep past the boundary.** `status` and `check` say one bit of the volumes past the
+boundary, upkeep needed or nothing to do, never a number nor a volume: a count, or which volume
+broke, would tell what an unread volume holds. The reasons, volume by volume (`unmerged`,
+`needs_merge`, `pending`, `missing`, `recheck`, `input`), go to the private file
+`build/private/vault/upkeep.json`, for the agents that keep those volumes.
+
+**Inputs that do not read.** A list of chapters (`text/<vol>/chapters.toml`) or an annotation
+that does not read stops the state at its volume: no reader goes through it. `status` then
+prints `unreadable inputs: <n>` and the path of each file, right after the boundary, and its
+other lines speak of the volumes before it only; when volumes exist past the boundary, the last
+line says `upkeep needed`: they were not looked at. `check` gives `<path>: error bad_line`,
+without a line number (the whole file). `check <vol>`, `check <vol> <CC>` and `merge <vol>`
+look first at the volumes up to `<vol>`, and give that line without writing anything. Past the
+boundary, only the list of chapters is looked at, and nothing of it is named: it is the upkeep
+bit, with the reason `input`; a command on another volume past the boundary names nothing of
+it either, only a count on its own volume (`vault-store/vol05: error bad_line 1`).
+
+`missing` is a merged volume past the boundary with a kept and annotated chapter that has no
+working extract (annotated or cut out since the merge).
+
+## The note of an entity
+
+```
+fullcast vault show <name-or-handle> [--as-of <vol> [<CC>]] --project <folder>
+```
+
+It writes the note of one entity, as the vault knows it at a point, to a private file, and
+prints only its path and the last volume it read:
+
+```
+show: build/private/vault/show/3fa29c01-vol02.md
+merged through: vol02
+```
+
+**The point.** Without `--as-of`, the end of the volume `read_up_to`; without a boundary,
+everything merged. `--as-of vol03` is the end of that volume; `--as-of vol03 07` is the point
+just before that chapter, the same as the context pack of that chapter. The note is that of a
+vault that never read anything past the point: no extract after it enters. `merged through`
+gives the last volume read (`none` when nothing was): a volume that is not merged yet stops the
+reading before it, and the line says so.
+
+**The entity.** A name is looked for as a name of the moment, then as a former name, then as
+an alias known at the point: an alias borne by one entity at the point finds it; an alias that
+several entities bear is refused; an alias the story gives only after the point finds nothing.
+
+**The file.** `build/private/vault/show/<handle>-<vol>[-<CC>].md`, or `<handle>-all.md` without
+a boundary nor `--as-of`: no file name comes from the work. Given a handle, the file bears that
+handle as typed (in lower case), even when a `same` joined its entity to another one. The screen never shows a word of
+the note, whatever the point.
+
+**The note.** The title is the entity's name at the point; then its type, its kind and its
+handle; its aliases, each with its date; then four fixed sections:
+
+- `## Identity`: the `identity`, `age`, `status` and `place` facts;
+- `## Relations`: one sub-section per other entity, with the `relation`, `address` and `with`
+  lines of the pair; a form of address that differs from the one before is marked
+  `(changed)`; a line written on the other entity's side appears too, after `From:`;
+- `## Speech`: the `speech` facts;
+- `## Facts by volume`: every other fact (`fact`, `time`), one sub-section per volume.
+
+Each line starts with its date (`**vol03 ch07**`); a deduced fact keeps `(deduced)`; a link
+leads to the entity's name at the point and shows the name as written. Voices are never shown.
+The note is not passed through the view's guard: an earlier fact that uses a name the story
+gives later is written as it is.
+
+**Refusals**, exit code 1, with fixed texts that never repeat the argument:
+
+| Case | Text |
+|---|---|
+| nothing has that name or handle at the point, whether it exists later or not | `nothing by that name or handle at this point` |
+| a point past `read_up_to` with a name: a handle (eight hexadecimal characters or more) is needed, so that no word of the story is on a command line | `past read_up_to, name the entity by its handle` |
+| a name that is no name at the point but an alias several entities bear | `several entities go by that name: use a handle` |
+| `read_up_to = "vol00"` without `--as-of` | `nothing is readable yet: read_up_to is vol00` |
+| a list of chapters or an annotation up to the point does not read | `an input file does not read: run fullcast vault check` |
+
+The command opens no volume after its point.
+
+## The context pack
+
+```
+fullcast vault context <vol> <CC> [--for annotator|reviewer] --project <folder>
+```
+
+It answers one question for the agent that annotates or reviews a chapter: what did the vault
+know, just before this chapter, of what the chapter names? It writes a private file,
+`build/private/vault/context/<vol>-<CC>.md` (`<vol>-<CC>-reviewer.md` with `--for reviewer`),
+and prints only its path and numbers:
+
+```
+context: build/private/vault/context/vol03-07.md
+entities: 4 characters, 1 places, 2 terms; left out: 0; size: 6120; merged through: vol02
+```
+
+`merged through` is the last volume read (`none` when nothing was). Without a vault it prints
+the single line `no vault in this project`, writes nothing and exits with code 0: an agent may
+always call it, and reads a file only when a path is printed.
+
+**Before this chapter.** The merged copies of the earlier volumes, and those of the earlier
+chapters of the same volume when it is already merged; never the chapter itself, never what
+follows. On the first pass of a volume its chapters are not merged yet: the pack reflects the
+end of the volume before. A volume that waits for its merge stops the reading before it, and
+the pack says so. The pack comes in addition to the summaries and annotations of the earlier
+chapters, which the agents read anyway; it does not replace them.
+
+**The entities.** Those known at that point whose name of the moment or a known alias is in the
+chapter (its text, its summary), or that carried one of its voices in an earlier chapter, by
+class: speakers, characters named, characters known by an alias they alone bear, places, terms,
+then entities known by an alias several bear (marked `ambiguous`). The pack fills in that order
+up to its budget, `max_chars` (`reviewer_max_chars` with `--for reviewer`); a pair of characters
+counts when its second member enters, and an entity whose entry, pairs included, would go over
+the budget is left out. A tenth of the budget is kept for `Recently`.
+
+**The content**, under fixed titles; each entity with its type, its kind and its handle, each
+line with its date:
+
+- `## Sources`: how far the vault is merged, in numbers; the volume and chapter of each merged
+  copy that does not read and is left out;
+- `## Who is here`: per character, the name of the moment, the known aliases, the last `age`,
+  the last `place`, the `status_lines` latest `status`, the first `identity` line and the
+  `identity_lines` latest, the `speech_lines` latest `speech`;
+- `## Pairs`: only the pairs of characters kept that have an `address` or `relation` fact
+  between them; each way, the form of address of the moment, since when, and the one before;
+  the `relation_lines` latest relations;
+- `## Places`, `## Terms`: the first `identity` line and the last fact;
+- `## Recently`: the `recent_lines` latest time markers and event lines;
+- `## Not included`: one line per entity left out, with name, type, kind and handle; beyond
+  `not_included_max`, a count.
+
+`--for reviewer` doubles the line counts of each entity and adds its `reviewer_fact_lines`
+latest `fact` lines. Voices and `main` never appear. Nothing depends on the day: two runs give
+the same bytes. The pack is not passed through the view's guard: an earlier fact that uses a
+name the story gives later is written as it is.
+
+**Refusals**, exit code 1, on the error output:
+
+| Case | Text |
+|---|---|
+| the chapter has neither a text nor an annotation in that volume | `no such chapter in this volume` |
+| a list of chapters or an annotation up to the chapter does not read | `an input file does not read: run fullcast vault check` |
+
+The command opens no volume after its chapter.
+
 ## Case table
 
 Each line is tested. A code is printed as `<path>:<line>: <severity> <code>`, without a word of
@@ -365,3 +696,13 @@ the extract.
 | a voice in `voice:` or `unnamed:` that is not a voice of the chapter's annotation | `voice_unknown` |
 | `narrator` in `voice:` or `unnamed:` (never a voice to carry) | `voice_unknown` |
 | a section for each member of a `same` of the same extract | `duplicate_section` |
+| in a volume already merged, a line added or changed since its merged copy, without `quote:` | `missing_quote` |
+| a kept and annotated chapter without a working extract | `missing_extract` |
+| an earlier annotated volume not merged (merge); without a count, an earlier volume changed during the merge | `out_of_order` |
+| the same, for `check <vol> <CC>` | `out_of_order` (warning) |
+| a working extract of a chapter not kept or not annotated | `unexpected_extract` |
+| a merged copy that does not read as an extract | `needs_merge` (error) |
+| a list of chapters or an annotation that does not read | `bad_line`, line 0 |
+| a line of `recheck.tsv` that is not a volume, a chapter and a volume | `bad_line` |
+| a volume read with pending extracts; to merge again; with requests to re-check | `pending`, `needs_merge`, `recheck` (information) |
+| a volume past the boundary that needs upkeep, whatever the reason | `upkeep` (information, no count) |

@@ -41,7 +41,10 @@ The full rules are section 2 of the guide.
    an image only), write a one-line summary that says so and stop.
 2. Context, read only: `characters.json`; the `volume_summary.md` of the previous volumes (at
    least the last one, up to three); the `CC_summary.md` of earlier chapters of this volume that
-   already exist (others run in parallel: do not wait for them).
+   already exist (others run in parallel: do not wait for them); and the vault's context pack:
+   run `fullcast vault context <vol> <CC>` and, when it prints a `context: <path>` line, read
+   that file (the Vault paragraph below). Use it to recognise who is who under an alias or a
+   description, and never mark `new:` someone the vault already knows.
 3. Write `annotations/<vol>/<CC>_summary.md`, 15 to 40 lines, with these headings:
    - `Events`: what happens, in order, scene by scene (scene breaks and headings included).
    - `Speakers`: every character who speaks, with the `name` of `characters.json`, and the
@@ -66,6 +69,11 @@ The full rules are section 2 of the guide.
 4. Final message: five lines at most (the path written, speakers, new speakers, point-of-view
    passages, traps). Past the boundary: those counts and the path only.
 
+**Vault.** In chapter mode only (the volume summary reads no pack), run
+`fullcast vault context <vol> <CC>` at step 2: it writes the pack under
+`build/private/vault/context/` and prints a `context: <path>` line and counts; read the file
+when a path is printed. To learn about the story, read the vault only through its commands, starting with `fullcast vault context` with your volume and chapter: never open `vault-store/` for that. The pack informs, it does not decide: `decisions.md` and `listening.md` come first, the text of the chapter wins, and a gap is reported, not fixed in the text. If the command fails, go on without the pack and say so in the final message. With `no vault in this project`, work as before.
+
 ## Volume: input "vol03"
 
 1. Every kept chapter (`chapters.toml`, `kept = true`) must have its `CC_summary.md`; list the
@@ -88,4 +96,4 @@ The full rules are section 2 of the guide.
 ## Never
 
 - Write anything else than the summary files and the new entries of `characters.json`.
-- Run `fullcast` commands that write (`import`, `annotate`, `generate`...): you only read text.
+- The only `fullcast` command you run is `fullcast vault context`, which writes nothing but its own file under `build/private/vault/`.

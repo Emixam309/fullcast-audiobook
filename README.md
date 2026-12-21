@@ -134,6 +134,9 @@ claude plugin marketplace add <path of this repository>
 claude plugin install fullcast@fullcast-audiobook
 ```
 
+The `keep-vault` skill keeps a vault of the story (who is who, forms of address, timeline)
+that the agents read before each chapter: see [vault](docs/vault.md).
+
 The skills check the `fullcast` command, Docker and the engine image as
 [setup](docs/setup.md) says, and ask before installing anything.
 
