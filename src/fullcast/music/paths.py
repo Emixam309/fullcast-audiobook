@@ -95,6 +95,11 @@ def bookends_plan_path(project: Project, volume: str) -> Path:
     return music_dir(project) / "plans" / volume / "bookends.json"
 
 
+def bookends_written_path(project: Project, volume: str) -> Path:
+    """The digests of the bookend files the command wrote: never a plan, never under ``build/``."""
+    return music_dir(project) / "plans" / volume / "bookends.written.json"
+
+
 def decoded_path(project: Project, track: str) -> Path:
     return project.root / BUILD_DIR / "decoded" / f"{track}.flac"
 

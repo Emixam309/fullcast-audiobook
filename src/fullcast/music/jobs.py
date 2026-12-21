@@ -193,6 +193,8 @@ def bookend_job(project: Project, volume: str, chapter: str,
         "part": {"track": track, "vocal_free": [list(p) for p in part.get("vocal_free", [])]},
         "continue_from": None, "continue_gain_db": None,
     }  # fmt: skip
+    if "together" in part:  # the lines of the credits never parted by the singing
+        job["part"]["together"] = list(part["together"])
     if part["kind"] == "ending":  # the ending started early under the last chapter goes on
         from fullcast.music.mixes import ending_continuation
 

@@ -379,7 +379,7 @@ def early_start(voice: Voice, placement: Placement, before_end: int,
     voice's pause (``MIN_PAUSE`` or longer) nearest to the end of the last take less
     ``before_end``, not before ``min_gap`` after the chapter's own music. None when
     ``before_end`` is 0, when no such pause is left, or when less than ``EARLY_MIN`` of the
-    chapter would be left over it (then the ending starts after the usual gap)."""
+    chapter would be left over it (then the ending starts after its ``ending_gap_s``)."""
     if before_end <= 0 or not voice.takes:
         return None
     offset = placement.voice_offset
@@ -434,6 +434,23 @@ def free_samples(passages: Sequence[Sequence[float]]) -> list[tuple[int, int]]:
     return [(round(float(a) * RATE), round(float(b) * RATE)) for a, b in passages]
 
 
+def held_takes(voice: Voice, together: Sequence[int] | None) -> tuple[int, int] | None:
+    """The first and last takes of the lines ``together`` (first, last: positions in the
+    chapter) of an ending. One take per line, except a line longer than the engine reads at
+    once (``speech.chunks``): its takes carry the same segment. None when the chapter has
+    fewer lines (retouched)."""
+    if together is None:
+        return None
+    line_of: list[int] = []
+    for index, take in enumerate(voice.takes):
+        new = index == 0 or take.segments != voice.takes[index - 1].segments
+        line_of.append((line_of[-1] if line_of else -1) + new)
+    first, last = together
+    if not line_of or not 0 <= first <= last <= line_of[-1]:
+        return None
+    return line_of.index(first), len(line_of) - 1 - line_of[::-1].index(last)
+
+
 def _opening(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple[int, int]],
              offset: int) -> list[int]:  # fmt: skip
     """The announcement in the passages of the intro (those starting before ``INTRO_LIMIT``,
@@ -466,22 +483,28 @@ def _opening(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple
 
 
 def _ending(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple[int, int]],
-            offset: int) -> list[int]:  # fmt: skip
+            offset: int, together: tuple[int, int] | None = None) -> list[int]:  # fmt: skip
     """The credits in the passages but the last, each in the first one still free that holds
     it whole with ``LINE_MARGIN`` on both sides, from ``ENDING_LEAD`` on; the lines left over
     are one block that ends with the last passage (``LINE_MARGIN`` before its end), never
-    before the previous line: rather over the singing before it than an empty gap."""
+    before the previous line: rather over the singing before it than an empty gap. The lines
+    ``together`` (first, last) go whole in one passage, or join the lines left over."""
+    first, last = together or (0, 0)
+    groups = [[i] for i in range(first)] + [list(range(first, last + 1))]
+    groups = [g for g in groups + [[i] for i in range(last + 1, len(lengths))] if lengths]
     starts: list[int] = []
     at, passage = offset + ENDING_LEAD, 0
-    for index, length in enumerate(lengths):
+    for group in groups:
+        length = sum(lengths[i] for i in group) + sum(pauses[i] for i in group[:-1])
         while passage < len(free) - 1 and (max(at, free[passage][0] + LINE_MARGIN) + length
                                            + LINE_MARGIN > free[passage][1]):  # fmt: skip
             passage += 1
         if passage >= len(free) - 1:
             break
         at = max(at, free[passage][0] + LINE_MARGIN)
-        starts.append(at)
-        at += length + pauses[index]
+        for index in group:
+            starts.append(at)
+            at += lengths[index] + pauses[index]
     rest = range(len(starts), len(lengths))
     if free and rest:
         block = sum(lengths[i] for i in rest) + sum(pauses[i] for i in rest[:-1])
@@ -494,16 +517,22 @@ def _ending(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple[
 
 def place_lines(kind: str, lines: Sequence[tuple[int, int]], pauses: Sequence[int],
                 track_length: int, vocal_free: Sequence[tuple[int, int]], *,
-                offset: int = 0) -> LinePlacement:  # fmt: skip
+                offset: int = 0,
+                together: tuple[int, int] | None = None) -> LinePlacement:  # fmt: skip
     """Where each line of an opening (``_opening``) or an ending (``_ending``) starts in its
     track, as the tool validated by ear placed them (docs/music.md). No line starts before
-    ``offset``, the track's sample where the mix starts."""
+    ``offset``, the track's sample where the mix starts. ``together``: the first and last
+    lines of an ending never parted by the singing (``held_takes``); ignored past the lines."""
     if kind not in BOOKEND_KINDS:
         raise ValueError(kind)
     lengths = [end - start for start, end in lines]
     free = sorted((max(a, offset), b) for a, b in vocal_free if b > offset)
-    place = _opening if kind == "opening" else _ending
-    starts = place(lengths, pauses, free, offset)
+    if together is not None and not 0 <= together[0] <= together[1] < len(lengths):
+        together = None
+    if kind == "opening":
+        starts = _opening(lengths, pauses, free, offset)
+    else:
+        starts = _ending(lengths, pauses, free, offset, together)
     overflow = sum(1 for at, n in zip(starts, lengths, strict=True) if at + n > track_length)
     return LinePlacement(tuple(starts), overflow)
 

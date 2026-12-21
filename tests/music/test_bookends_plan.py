@@ -3,6 +3,7 @@ the check's rules on the bookends of a volume."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from fullcast import cli
@@ -99,6 +100,42 @@ def test_the_command_writes_the_plan_with_its_parts(project):
     assert not bookends.is_stale(project, "vol01")
     text = paths.bookends_plan_path(project, "vol01").read_text("utf-8")
     assert "Mill" not in text and "Sample" not in text and "Ilse" not in text
+
+
+def test_a_file_without_the_new_keys_gives_the_same_bytes_as_before(project):
+    """Values computed before ``closing_lines`` and the other keys existed (3ee349a)."""
+    project = volume(project)
+    assert run(project) == 0
+    assert plan_file(project)["from_sha256"] == (
+        "222d1e515be51ed8b0b1e5eeecdd4332f45cd89e129c90e1424e6052d2b04c26")  # fmt: skip
+    plan = paths.bookends_plan_path(project, "vol01").read_bytes()
+    assert hashlib.sha256(plan).hexdigest() == (
+        "4dc1dbb0fa4a9741f3d0ffc9f75701e389de3f195b0a0c63f6b94913c8395711")  # fmt: skip
+    chapters = hashlib.sha256()
+    for number in ("90", "91", "92"):
+        chapters.update((project.text_dir / "vol01" / f"{number}.txt").read_bytes())
+        chapters.update((project.annotations_dir / "vol01" / f"{number}.json").read_bytes())
+    assert chapters.hexdigest() == (
+        "329680cd51b51885d7c8a834b0dad8149ddd4cd294bb2d3fd7d71655eef7a674")  # fmt: skip
+
+
+def test_each_new_key_counts_in_the_digest(project):
+    project = volume(project)
+    seen = {bookends.from_digest(project, "vol01")}
+    for old, new in (
+        ("[credits.voices]", 'closing_lines = ["The end."]\n[credits.voices]'),
+        ("[credits.voices]", 'voices_heading = ["The voices:"]\n[credits.voices]'),
+        ("[credits.voices]", "voices_per_line = 3\n[credits.voices]"),
+        ("[vol01]", "[vol01]\ncredits_lines = []"),
+        ("[vol01]", "[vol01]\ncredits_closing_lines = []"),
+        ("[vol01]", "[vol01]\ncredits_voices_heading = []"),
+        ('mill."', 'mill.", "Ada Example."]'),
+    ):
+        edit(project, old, new)
+        if "Ada" in new:
+            edit(project, 'quote = "No', 'quote = ["No')
+        seen.add(bookends.from_digest(project, "vol01"))
+    assert len(seen) == 8
 
 
 def test_no_ending_start_without_an_early_start(project):

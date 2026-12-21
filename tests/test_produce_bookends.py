@@ -56,13 +56,15 @@ def test_the_chapters_written_by_the_command_are_checked_and_produced(work, engi
         'format = 1\n[credits]\nlines = ["Made with fullcast."]\n'
         '[credits.voices]\nOdile = "Odile: Jane Sample"\nNobody = "Nobody: John Sample"\n'
         '[vol01]\nopening_chapter = "90"\nquote_chapter = "91"\nending_chapter = "92"\n'
-        'opening_track = "t0001"\nending_track = "t0002"\nquote = "No mill runs twice."\n',
+        'opening_track = "t0001"\nending_track = "t0002"\n'
+        'quote = ["No mill runs twice.", "The Book of Mills", "Ada Example."]\n',
         encoding="utf-8",
     )
     project = unmerged(work, "90", "91", "92")
     bookends.write_chapters(project, "vol01")
     assert check_volume(project, "vol01").errors == []
     assert takes_of(project, "90") == 2 and takes_of(project, "92") == 2
+    assert takes_of(project, "91") == 3  # one take per line of the quote
     made = produced(project, engine)
     # no bookends plan, so no music: the bookends are left out of the book (task 34)
     assert [c["title"] for c in made["chapters"]] == ["One", "Two"]

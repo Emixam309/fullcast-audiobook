@@ -901,7 +901,9 @@ def register(subparsers: Any) -> None:
                                 "their plan from music/bookends.toml")  # fmt: skip
     bookends.add_argument("volume", help="the volume, e.g. vol03")
     bookends.add_argument("--force", action="store_true",
-                          help="write over bookend files that differ")  # fmt: skip
+                          help="write over the retouched bookends the command refuses (those it "
+                          "keeps stay; delete a chapter's text and annotation to have it "
+                          "written again)")  # fmt: skip
     bookends.add_argument("--project", help="project folder (default: search upwards from here)")
     bookends.set_defaults(handler=_run_bookends)
 
@@ -1074,11 +1076,14 @@ def _run_bookends(args: argparse.Namespace) -> int:
     if not chapters:
         print(f"no part for {args.volume} in music/bookends.toml: nothing to write")
         return 0
-    written = write_chapters(project, args.volume, force=args.force)
+    written, kept = write_chapters(project, args.volume, force=args.force)
     written.append(write_plan(project, args.volume))  # after the chapters: a refusal writes neither
     for path in written:
         print(paths.relative(project, path))
+    for path in kept:
+        print(f"{paths.relative(project, path)}: retouched by hand, kept as it is")
     shown = ", ".join(f"{number} ({kind})" for number, kind in chapters.items())
-    print(f"{args.volume}: bookend chapter(s) {shown} written; fullcast check, then fullcast "
+    print(f"{args.volume}: bookend chapter(s) {shown} {'in place' if kept else 'written'}; "
+          "fullcast check, then fullcast "
           "produce, read them like the other chapters")  # fmt: skip
     return 0

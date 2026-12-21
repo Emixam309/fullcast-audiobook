@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 from fullcast import cli
-from fullcast.music import paths
+from fullcast.music import bookends, paths
 from fullcast.music.check import RULES, check_volume
 from fullcast.music.jobs import chapter_job
 from fullcast.music.mixes import ending_continuation, gap_before, is_fresh, read_mix
@@ -121,7 +121,9 @@ def test_the_last_chapter_carries_the_start_of_the_ending(project, tmp_path):
     ending = jobs[-1]
     assert (ending["kind"], ending["continue_from"], ending["continue_gain_db"]) == (
         "ending", 10 * S, -20.0)  # fmt: skip
-    assert gap_before(project, "vol01", "92") == 0.0
+    text = paths.bookends_path(project).read_text("utf-8")
+    paths.bookends_path(project).write_text(text + "ending_gap_s = 1.5\n", encoding="utf-8")
+    assert gap_before(project, "vol01", "92") == 0.0  # never a silence inside the song
     assert gap_before(project, "vol01", "90") == 2.0
     assert is_fresh(project, "vol01", "92")
 
@@ -148,5 +150,10 @@ def test_rule_early_start_impossible(project, tmp_path):
     assert report.rendered == ("90", "02", "92")  # a positive early start is no longer refused
     assert read_mix(project, "vol01", "02").warnings == ("early_start_impossible",)
     assert jobs[-1]["continue_from"] is None
-    assert gap_before(project, "vol01", "92") == 2.0
+    assert gap_before(project, "vol01", "92") == 0.0  # the default of ending_gap_s
+    assert gap_before(project, "vol01", "90") == 2.0
+    text = paths.bookends_path(project).read_text("utf-8")
+    paths.bookends_path(project).write_text(text + "ending_gap_s = 1.5\n", encoding="utf-8")
+    assert gap_before(project, "vol01", "92") == 1.5
+    assert not bookends.is_stale(project, "vol01") and is_fresh(project, "vol01", "92")
     assert all("Mill" not in line for line in lines)
