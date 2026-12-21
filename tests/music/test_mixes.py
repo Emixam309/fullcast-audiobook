@@ -101,3 +101,69 @@ def test_a_sheet_changes_the_print_only_when_it_says_sung(project):
         assert chapter_print(project, "vol01", "07") == before
     sheet.write_text('{"format": 1, "vocals": "sung"}', encoding="utf-8")
     assert chapter_print(project, "vol01", "07") != before
+
+
+# -- the transitions a plan cites, and the answers not filed yet ------------------------------
+
+
+def with_loops(project):
+    """A plan taking x00001; x00002 another loop of the track, cited by nothing."""
+    from music_builder import kept, write_registry
+
+    mixable(project)
+    write_registry(project, kept("x00001", **{"from": 8 * 48000, "to": 4 * 48000}),
+                   kept("x00002", **{"from": 9 * 48000, "to": 2 * 48000}))  # fmt: skip
+    write_plan(project, plan_data(cue(path=["x00001"])))
+    return chapter_print(project, "vol01", "07")
+
+
+def decide(project, ident, **fields):
+    from fullcast.music.registry import update_registry
+
+    def change(registry):
+        from dataclasses import replace
+
+        from fullcast.music.registry import Registry
+
+        return Registry(tuple(replace(e, **fields) if e.id == ident else e
+                              for e in registry.entries), registry.next)  # fmt: skip
+
+    update_registry(project, change)
+
+
+def test_deciding_a_cited_transition_changes_the_print_an_uncited_one_does_not(project):
+    first = with_loops(project)
+    decide(project, "x00002", failed={"pcm": {"t0001": "d" * 64}, "geometry": 1,
+                                      "at": "2026-12-03T10:00:00+00:00", "how": None,
+                                      "max_diff": 900, "residual_db": None,
+                                      "reason": "made up"})  # fmt: skip
+    assert chapter_print(project, "vol01", "07") == first
+    decide(project, "x00001", failed={"pcm": {"t0001": "d" * 64}, "geometry": 1,
+                                      "at": "2026-12-03T10:00:00+00:00", "how": None,
+                                      "max_diff": 900, "residual_db": None,
+                                      "reason": "made up"})  # fmt: skip
+    assert chapter_print(project, "vol01", "07") != first
+
+
+def test_an_answer_not_filed_yet_on_a_cited_transition_or_its_hearing_again(project):
+    from fullcast.music.asking import pending, record
+    from music_builder import kept, submitted, write_registry
+
+    with_loops(project)
+    again = kept("x00003", state="proposed", supersedes="x00001", decided_at=None, verified=None,
+                 **{"from": 8 * 48000, "to": 4 * 48000})  # fmt: skip
+    other = kept("x00004", state="proposed", decided_at=None, verified=None,
+                 **{"from": 7 * 48000, "to": 1 * 48000})  # fmt: skip
+    registry = json.loads(paths.registry_path(project).read_text("utf-8"))["entries"]
+    write_registry(project, *registry, again, other)
+    first = chapter_print(project, "vol01", "07")
+    elsewhere = submitted(project, "x00004")
+    assert pending(project) == {elsewhere: ("x00004",)}
+    assert chapter_print(project, "vol01", "07") == first
+    submitted(project, "x00003")
+    waiting = chapter_print(project, "vol01", "07")
+    assert waiting != first
+    record(project, out=lambda line: None)
+    assert pending(project) == {}
+    filed = chapter_print(project, "vol01", "07")  # the new entry is played now
+    assert filed not in (first, waiting)

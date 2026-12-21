@@ -733,6 +733,18 @@ def music_analyze(ctx: RequestContext, params: Any) -> None:
     analyze.music_analyze(ctx, params)
 
 
+def music_candidates(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_candidates as candidates
+
+    candidates.music_candidates(ctx, params)
+
+
+def music_structure(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_structure as structure
+
+    structure.music_structure(ctx, params)
+
+
 MUSIC_HANDLERS: dict[str, Handler] = {
     "music_probe": music_probe,
     "music_decode": music_decode,
@@ -741,7 +753,18 @@ MUSIC_HANDLERS: dict[str, Handler] = {
     "music_recognize": music_recognize,
     "music_beats": music_beats,
     "music_analyze": music_analyze,
+    "music_candidates": music_candidates,
+    "music_structure": music_structure,
 }
+
+
+def music_splice(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_splice as splice
+
+    splice.music_splice(ctx, params)
+
+
+MUSIC_HANDLERS["music_splice"] = music_splice
 
 
 # -- media ops (lot V) --

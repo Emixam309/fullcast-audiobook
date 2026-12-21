@@ -317,3 +317,32 @@ def test_the_fake_worker_refuses_a_transition_by_its_scenario(tmp_path, op):
               if json.loads(m)["type"] == "result"]  # fmt: skip
     assert rendered_of(got).refused == ("x00041",)
     assert not (tmp_path / OUTPUT).exists()
+
+
+# -- the window of a comparison ---------------------------------------------------------------
+
+
+def test_a_fade_out_of_the_plan_over_a_splice_does_not_refuse_it(tmp_path):
+    # the cue fades out over its last 12 s, from 6 s of its track: the loop at 7 s is in it
+    faded = [
+        {
+            "cue": "storm",
+            "track": "t0012",
+            "enter": "x00030",
+            "path": ["x00041"],
+            "gain_db": 0.0,
+            "end": {"how": "fade", "transition": None, "fade_s": 12.0},
+        }
+    ]
+    job = make_job(faded)
+    (leg,) = the_chain(job).legs
+    assert leg.fade_samples == 12 * S
+    got, fake = render(tmp_path, job)
+    assert rendered_of(got).refused == ()
+    assert OUTPUT in fake.written
+
+
+def test_an_empty_window_proves_nothing():
+    heard = proof("x00041")[1]
+    verdict = compare_window(heard, 0, heard, 0, before=0, after=0, decode_changed=False)
+    assert verdict.how == "failed"

@@ -50,7 +50,12 @@ def test_analyze_decodes_measures_then_writes_the_analysis(work, tmp_path, monke
     fake = use(monkeypatch, tmp_path)
     code, said = music(work, "analyze", "t0001", capsys=capsys)
     assert code == 0, said
-    assert [r["op"] for r in fake.requests()] == ["music_decode", "music_beats", "music_analyze"]
+    assert [r["op"] for r in fake.requests()] == [
+        "music_decode",
+        "music_structure",
+        "music_beats",
+        "music_analyze",
+    ]
     (item,) = fake.requests("music_analyze")[0]["params"]["items"]
     assert item["beats"] == "build/music/beats/t0001.json" and item["grid"] == []
     assert load_analysis(work, "t0001").analyzer.mode == "full"
@@ -68,7 +73,7 @@ def test_an_unchanged_track_is_not_analysed_twice_and_a_change_analyses_it_again
     again = use(monkeypatch, tmp_path / "second")
     code, said = music(work, "analyze", "t0001", capsys=capsys)
     assert code == 0 and "0 track(s) analysed" in said
-    assert [r["op"] for r in again.requests()] == []
+    assert [r["op"] for r in again.requests()] == ["music_structure"]  # asked again, nothing made
     # new beats from the model
     beats = paths.beats_path(work, "t0001")
     pcm = load_analysis(work, "t0001").pcm_sha256
@@ -76,7 +81,7 @@ def test_an_unchanged_track_is_not_analysed_twice_and_a_change_analyses_it_again
                                  "downbeats": [0.0, 1.6], "bpm": 150.0}), "utf-8")  # fmt: skip
     fake = use(monkeypatch, tmp_path / "third")
     music(work, "analyze", "t0001", capsys=capsys)
-    assert [r["op"] for r in fake.requests()] == ["music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_analyze"]
     assert load_analysis(work, "t0001").downbeats == (0, 76800)
     # a grid written by hand wins: manual, without the beats model
     sheet = paths.sheet_path(work, "t0001")
@@ -85,7 +90,7 @@ def test_an_unchanged_track_is_not_analysed_twice_and_a_change_analyses_it_again
     sheet.write_text(json.dumps({"format": 1, "grid": grid}), "utf-8")
     fake = use(monkeypatch, tmp_path / "fourth")
     code, said = music(work, "analyze", "t0001", capsys=capsys)
-    assert [r["op"] for r in fake.requests()] == ["music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_analyze"]
     assert "t0001: analysed (manual)" in said
     assert json.loads(sheet.read_text("utf-8"))["grid"] == grid  # never written over
     # the decoding changed
@@ -95,7 +100,7 @@ def test_an_unchanged_track_is_not_analysed_twice_and_a_change_analyses_it_again
     library.write_text(json.dumps(data), "utf-8")
     fake = use(monkeypatch, tmp_path / "fifth")
     music(work, "analyze", "t0001", capsys=capsys)
-    assert [r["op"] for r in fake.requests()] == ["music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_analyze"]
     assert load_analysis(work, "t0001").pcm_sha256 == "e" * 64
 
 
@@ -176,7 +181,7 @@ def test_a_degraded_analysis_is_measured_again_with_the_gpu(work, tmp_path, monk
     assert load_analysis(work, "t0001").degraded == "no_model"
     fake = use(monkeypatch, tmp_path / "second")
     code, said = music(work, "analyze", "t0001", capsys=capsys)
-    assert [r["op"] for r in fake.requests()] == ["music_beats", "music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_beats", "music_analyze"]
     assert load_analysis(work, "t0001").analyzer.mode == "full"
 
 
@@ -187,7 +192,7 @@ def test_a_track_without_a_pulse_says_so_and_is_not_measured_again(work, tmp_pat
     assert load_analysis(work, "t0001").degraded == "no_beats"
     fake = use(monkeypatch, tmp_path / "second")
     music(work, "analyze", "t0001", capsys=capsys)
-    assert fake.requests() == []
+    assert [r["op"] for r in fake.requests()] == ["music_structure"]
 
 
 def test_a_decoding_made_again_alike_keeps_the_full_analysis(work, tmp_path, monkeypatch,
@@ -202,13 +207,17 @@ def test_a_decoding_made_again_alike_keeps_the_full_analysis(work, tmp_path, mon
     os.utime(decoded, (later, later))
     fake = use(monkeypatch, tmp_path / "second")
     music(work, "analyze", "t0001", capsys=capsys)
-    assert fake.requests() == [] and analysis.read_bytes() == before
+    assert [r["op"] for r in fake.requests()] == [
+        "music_structure"
+    ] and analysis.read_bytes() == before
     paths.beats_path(work, "t0001").unlink()
     for name in ("third", "fourth"):
         fake = use(monkeypatch, tmp_path / name)
         words = ("--no-gpu",) if name == "third" else ()
         code, said = music(work, "analyze", "t0001", *words, capsys=capsys)
-        assert fake.requests() == [] and analysis.read_bytes() == before, said
+        assert [r["op"] for r in fake.requests()] == (
+            [] if words else ["music_structure"]
+        ) and analysis.read_bytes() == before, said
 
 
 def test_no_gpu_never_replaces_a_full_analysis(work, tmp_path, monkeypatch, capsys):
@@ -223,4 +232,54 @@ def test_no_gpu_never_replaces_a_full_analysis(work, tmp_path, monkeypatch, caps
     use(monkeypatch, tmp_path / "second")
     code, said = music(work, "analyze", "t0001", "--no-gpu", capsys=capsys)
     assert analysis.read_bytes() == before
-    assert "1 full analysis(es) left as they are" in said
+    assert "1 analysis(es) left as they are" in said
+
+
+def test_without_the_structure_layer_a_count_says_the_segments_are_missing(
+    work, tmp_path, monkeypatch, capsys
+):
+    use(monkeypatch, tmp_path)
+    code, said = music(work, "analyze", "t0001", capsys=capsys)
+    assert code == 0 and load_analysis(work, "t0001").segments is None
+    assert "1 track(s) without segments" in said and "--build-arg STRUCTURE_MODEL=1" in said
+
+
+def test_with_the_structure_layer_the_analysis_takes_its_grid_and_its_segments(
+    work, tmp_path, monkeypatch, capsys
+):
+    fake = use(monkeypatch, tmp_path, "music-seconds=20,structure")
+    code, said = music(work, "analyze", "t0001", capsys=capsys)
+    assert code == 0, said
+    assert [r["op"] for r in fake.requests()] == ["music_decode", "music_structure",
+                                                  "music_analyze"]  # fmt: skip
+    found = load_analysis(work, "t0001")
+    assert found.analyzer.mode == "full" and found.bpm == 100.0
+    assert found.downbeats[:3] == (0, 115200, 230400)
+    # 9.5 s goes onto the downbeat at 9.6 s
+    assert found.segments == ({"start": 0, "end": 460800, "label": "intro"},
+                              {"start": 460800, "end": 960000, "label": "verse"})  # fmt: skip
+    again = use(monkeypatch, tmp_path / "again", "music-seconds=20,structure")
+    music(work, "analyze", "t0001", capsys=capsys)
+    assert again.requests() == []
+
+
+def test_an_analysis_without_segments_is_made_again_when_the_layer_comes_never_the_reverse(
+    work, tmp_path, monkeypatch, capsys
+):
+    use(monkeypatch, tmp_path / "first")
+    music(work, "analyze", "t0001", capsys=capsys)
+    assert load_analysis(work, "t0001").segments is None
+    use(monkeypatch, tmp_path / "second", "music-seconds=10,structure")
+    music(work, "analyze", "t0001", capsys=capsys)
+    assert load_analysis(work, "t0001").segments
+    analysis = paths.analysis_path(work, "t0001")
+    data = json.loads(analysis.read_text("utf-8"))
+    data["analyzer"]["version"] = 0  # an older analyzer: to be made again
+    analysis.write_text(json.dumps(data), "utf-8")
+    paths.structure_path(work, "t0001").unlink()
+    before = analysis.read_bytes()
+    for words in (("--no-gpu",), ()):  # without the GPU, then with an image without the layer
+        use(monkeypatch, tmp_path / f"run{len(words)}")
+        code, said = music(work, "analyze", "t0001", *words, capsys=capsys)
+        assert analysis.read_bytes() == before, said
+        assert "1 analysis(es) left as they are" in said

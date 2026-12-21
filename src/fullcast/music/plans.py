@@ -31,7 +31,11 @@ _CUE_KEYS = ("id", "track", "at", "lead_in_s", "anchor", "enter", "path", "cover
              "gain_db", "relay", "reserved_use", "why")  # fmt: skip
 _AT_KEYS = ("segment", "edge")
 _ANCHOR_KEYS = ("track_s", "pass")
-_END_KEYS = ("how", "transition", "fade_s", "reason")
+_END_KEYS = ("how", "transition", "fade_s", "reason", "shape")
+# The shapes of a cue's own fade-out (``end.how = "fade"``), those of the geometry; ``ramp``, the
+# straight line, is the one the owner heard at the ends of the mixes: the default.
+FADE_SHAPES = ("linear", "power", "ramp", "sqrt")
+FADE_SHAPE = "ramp"
 _NEED_KEYS = ("cue", "track", "missing_s", "reason")
 
 
@@ -57,6 +61,7 @@ class End:
     transition: str | None
     fade_s: float | None
     reason: str | None
+    shape: str = FADE_SHAPE
 
 
 @dataclass(frozen=True)
@@ -149,9 +154,12 @@ def _end(value: object, where: str, problems: list[str]) -> End | None:
         problems.append(f"{where} fade_s: expected a number of seconds > 0")
     if reason is not None and not isinstance(reason, str):
         problems.append(f"{where} reason: expected a string")
+    shape = value.get("shape", FADE_SHAPE)
+    if shape not in FADE_SHAPES:
+        problems.append(f"{where} shape: expected one of {', '.join(FADE_SHAPES)}")
     if len(problems) > bad:
         return None
-    return End(value["how"], transition, None if fade_s is None else float(fade_s), reason)
+    return End(value["how"], transition, None if fade_s is None else float(fade_s), reason, shape)
 
 
 def _cue(table: dict, where: str, problems: list[str]) -> Cue | None:

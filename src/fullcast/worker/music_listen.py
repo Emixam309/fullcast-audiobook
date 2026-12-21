@@ -138,12 +138,15 @@ def compare_window(listened: np.ndarray, listened_at: int, track: np.ndarray, tr
     """``compare`` on the window common to the sound listened to and a rendered track (16-bit
     integers, or a float music track, rounded here) around a splice, at ``listened_at`` in the
     one and ``track_at`` in the other: ``before`` samples before it and ``after`` after, bounded
-    by the caller at the neighbouring splice and here at the edges of both."""
+    by the caller at the neighbouring splice and here at the edges of both. An empty window
+    proves nothing: ``failed``."""
     rendered = np.asarray(track)
     if rendered.dtype.kind == "f":
         rendered = to_pcm16(rendered)
     ahead = min(before, listened_at, track_at)
     behind = min(after, len(listened) - listened_at, len(rendered) - track_at)
+    if ahead + behind <= 0:
+        return Verdict("failed", 0, None)
     return compare(listened[listened_at - ahead : listened_at + behind],
                    rendered[track_at - ahead : track_at + behind],
                    decode_changed=decode_changed)  # fmt: skip

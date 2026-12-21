@@ -8,7 +8,13 @@ ids, digests and codes only: never a text nor a title.
 A chapter's print says whether its mix is still the one its inputs would make: the digest of
 its source (its plan), the settings, the versions of the rendering and of the geometry, the
 part of each cited track's sheet that changes the mix (``sheet_digest``), and, by size and
-time, the voice chapter, its timeline and the decodings it cites. A chapter
+time, the voice chapter, its timeline and the decodings it cites; each transition the plan
+cites, and every entry that hears one again (its state, ``decided_at``, its last check and
+its last failure: the entry played follows); and each answer of the page submitted and not
+filed yet that bears on one of them or on an entry that hears one again (its request, and its
+``answer.json`` by size and time):
+``produce`` judges the step before it files the answers, so such an answer makes the chapter
+stale, the step files it and mixes again, and once filed it leaves the print. A chapter
 assembled again is mixed again; the others are not.
 """
 
@@ -69,9 +75,27 @@ def chapter_print(project: Project, volume: str, chapter: str) -> str | None:
         return None
     plan = load_plan(project, volume, chapter)
     assert plan is not None
+    from fullcast.music.asking import pending
+    from fullcast.music.check import related
+    from fullcast.music.jobs import cited
+    from fullcast.music.registry import load_registry
+    from fullcast.review.requests import RequestStore
+
     found = Print(project.root, "music-chapter", plan_digest(project, volume, chapter),
                   list(source.parts), settings_digest(load_settings(project)), RENDERER,
                   placing.GEOMETRY)  # fmt: skip
+    registry = load_registry(project)
+    ids = list(dict.fromkeys(i for cue in plan.cues for i in cited(cue)))
+    concerned = related(registry, ids)  # cited, played, and every hearing again of them
+    found.add(ids)
+    for entry in registry.entries:
+        if entry.id in concerned:
+            found.add(entry.id, entry.state, entry.decided_at, entry.verified, entry.failed)
+    store = RequestStore(project)
+    for request_id, bears_on in pending(project).items():
+        if set(bears_on) & concerned:
+            found.add(request_id)
+            found.stat(store.folder(request_id) / "answer.json")
     audio = chapter_path(project.root, volume, chapter)
     found.stat(audio)
     found.stat(timeline_path(audio))

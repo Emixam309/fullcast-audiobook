@@ -21,7 +21,8 @@ Geometry 1, with ``N`` the fade's samples (always even) and ``x = (k + 0.5) / N`
   (``in = sqrt(r)``, ``out = sqrt(1 - r)``). These two take an odd ``N`` too: the fade covers
   ``a[from - N // 2 + k]`` and ``b[to - N // 2 + k]``, and ``b`` goes on at ``to - N // 2 + N``;
   their tables stay in float64, so their fades are mixed in float64 before the track's float32;
-- a leg ending with ``fade`` fades out, power shape, over its last ``fade_samples``.
+- a leg ending with ``fade`` fades out over its last ``fade_samples``, in its ``fade_shape``
+  (``power`` unless the job names another; a plan's default is ``ramp``).
 """
 
 from __future__ import annotations
@@ -217,7 +218,8 @@ def music_track(decoded: Mapping[str, np.ndarray], legs: Sequence[Leg]) -> np.nd
                     "fade_too_long",
                     f"{leg.track}: a fade of {leg.fade_samples} samples is too long",
                 )
-            out[end - leg.fade_samples : end] *= _tables(leg.fade_samples, "power")[1][:, None]
+            shape = leg.fade_shape
+            out[end - leg.fade_samples : end] *= _tables(leg.fade_samples, shape)[1][:, None]
     return out
 
 

@@ -1,9 +1,15 @@
 """Rendering the mixes of a volume, chapter by chapter, in the book's order.
 
-The sources are checked first (``fullcast.music.check``): an error stops everything before
-any rendering. The tracks they cite are decoded where needed. Then one worker session renders
-each chapter whose mix is not fresh (``mixes.is_fresh``), the worker writing the ``.part``
-that ``mixes.write_mix`` renames. ``build/control.json`` is read between two chapters.
+The answers of the page are filed first (``asking.record``), then the sources are checked
+(``fullcast.music.check``): an error stops everything before any rendering. The tracks they
+cite are decoded where needed. Then one worker session verifies the kept transitions the
+sources cite that are to verify (``proofs.verify``: a sound that differs makes the transition
+to hear again, and the check refuses its chapter, with the list), and renders each chapter
+whose mix is not fresh (``mixes.is_fresh``), the worker writing the ``.part`` that
+``mixes.write_mix`` renames. A splice the worker finds not as heard (``MusicRendered.refused``)
+is written ``failed`` in the register and refuses its chapter, its transitions named by their
+ids; nothing of that chapter is written, and a mix it had stays as it was.
+``build/control.json`` is read between two chapters.
 
 No volume lock is taken here: ``produce`` holds it when its ``music`` step calls this, and
 ``fullcast music render`` takes it around its call. What is printed holds numbers, ids, codes
@@ -12,6 +18,7 @@ and project paths only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from collections.abc import Callable, Sequence
@@ -65,11 +72,19 @@ def _targets(project: Any, volume: str, chapters: Sequence[str] | None) -> list[
 
 
 def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[[str], None],
-                   events: Any) -> None:  # fmt: skip
-    """Check the plans of ``targets``; an error stops everything, its lines printed."""
+                   events: Any, warn: bool = False) -> None:  # fmt: skip
+    """Check the plans of ``targets``; an error stops everything, its lines printed; with
+    ``warn``, the warnings are printed too."""
     from fullcast.music.check import check_volume, has_errors
 
     findings = check_volume(project, volume, targets)
+    if warn:
+        for finding in findings:
+            if finding.level == "warning":
+                where = f"{volume}/{finding.chapter}"
+                if finding.cue:
+                    where += f" cue {finding.cue}"
+                out(f"warning {finding.code} {where}: {finding.text}")
     if not has_errors(findings):
         return
     errors: dict[str, int] = {}
@@ -86,6 +101,40 @@ def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[
                      f"them, then: {_resume(volume)}; or make the book without music: "
                      f"fullcast produce {volume} --no-music", project=project, volume=volume,
                      count=sum(errors.values()))  # fmt: skip
+
+
+def _to_verify(project: Any, volume: str, chapters: Sequence[str]) -> list[str]:
+    """The kept transitions the plans of ``chapters`` play that are to verify."""
+    from fullcast.music.jobs import cited, played_as
+    from fullcast.music.plans import load_plan
+    from fullcast.music.proofs import to_verify
+    from fullcast.music.registry import load_registry
+
+    registry = load_registry(project)
+    played: list[str] = []
+    for chapter in chapters:
+        cues = load_plan(project, volume, chapter).cues
+        ids = played_as(registry, cues)
+        played += [ids[i] for cue in cues for i in cited(cue) if i in ids]
+    return to_verify(project, list(dict.fromkeys(played))) if played else []
+
+
+def _refused(project: Any, volume: str, chapter: str, ids: Sequence[str],
+             out: Callable[[str], None], events: Any) -> None:  # fmt: skip
+    """The worker found these splices not as heard: ``failed`` in the register, the chapter
+    refused with their list; its old mix, if any, is left as it was."""
+    from fullcast.music.proofs import record_failed
+
+    record_failed(project, ids)
+    listed = " ".join(ids)
+    out(f"error transition_to_relisten {volume}/{chapter}: {listed} no longer sound(s) as "
+        "heard")  # fmt: skip
+    events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=len(ids))
+    raise MusicError(f"{volume}/{chapter}: not mixed: {{count}} transition(s) no longer sound "
+                     f"as heard: {listed}; hear them again (fullcast music ask), then: "
+                     f"{_resume(volume)}; or make the book without music: fullcast produce "
+                     f"{volume} --no-music", project=project, volume=volume,
+                     count=len(ids))  # fmt: skip
 
 
 def mixes_estimate(project: Any, volume: str, chapters: Sequence[str]) -> int:
@@ -134,6 +183,7 @@ def render_volume(
     """Mix the chapters of ``volume`` that have a source (module docstring)."""
     from fullcast.assembly.chapter import chapter_path, timeline_path
     from fullcast.events import EventLog
+    from fullcast.music.asking import record
     from fullcast.music.decoding import ensure_decoded
     from fullcast.music.jobs import chapter_job
     from fullcast.music.plans import load_plan
@@ -141,6 +191,7 @@ def render_volume(
 
     paths.require_music(project)
     events = events if events is not None else EventLog(project)
+    record(project, out=out, events=events)  # an answer submitted is filed before the checks
     targets = _targets(project, volume, chapters)
     _refuse_errors(project, volume, targets, out, events)
     sources = mixes.volume_sources(project, volume, targets)
@@ -162,15 +213,29 @@ def render_volume(
         raise MusicError(f"{volume}: {{count}} track(s) not decoded: {' '.join(missing)}",
                          project=project, volume=volume, count=len(missing))  # fmt: skip
     # decoded and assembled now: the timed rules are judged on the real instants
-    _refuse_errors(project, volume, targets, out, events)
-    kept = [c for c in sources if mixes.is_fresh(project, volume, c)]
-    todo = [c for c in sources if c not in kept]
-    _check_room(project, volume, todo, out, free)
-    for chapter in kept:
-        out(f"{volume}/{chapter}: mix unchanged")
+    _refuse_errors(project, volume, targets, out, events, warn=True)
     rendered: list[str] = []
-    if todo:
-        with open_session(project, volume) as session:
+    with contextlib.ExitStack() as stack:
+        opened: list[Any] = []
+
+        def session_() -> Any:
+            if not opened:
+                opened.append(stack.enter_context(open_session(project, volume)))
+            return opened[0]
+
+        checking = _to_verify(project, volume, list(sources))
+        if checking:
+            from fullcast.music.proofs import verify
+
+            verify(project, session_(), checking, out=out)
+            _refuse_errors(project, volume, targets, out, events)  # a sound changed: refused
+        kept = [c for c in sources if mixes.is_fresh(project, volume, c)]
+        todo = [c for c in sources if c not in kept]
+        _check_room(project, volume, todo, out, free)
+        for chapter in kept:
+            out(f"{volume}/{chapter}: mix unchanged")
+        if todo:
+            session = session_()
             for index, chapter in enumerate(todo):
                 if index:
                     _wait_for_control(project, sleep)
@@ -188,6 +253,8 @@ def render_volume(
                     raise MusicError(f"{volume}/{chapter}: not mixed ({result.error_code}); "
                                      f"then: fullcast music render {volume}",
                                      project=project, volume=volume)  # fmt: skip
+                if result.data.refused:
+                    _refused(project, volume, chapter, result.data.refused, out, events)
                 info = mixes.write_mix(project, volume, chapter, result.data, fingerprint)
                 events.emit("music_chapter_done", volume=volume, chapter=int(chapter),
                             cues=len(info.cues), coverage=info.coverage,

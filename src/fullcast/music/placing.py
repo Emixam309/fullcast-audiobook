@@ -119,6 +119,7 @@ class Leg:
     end_how: str
     end: Splice | None
     fade_samples: int
+    fade_shape: str = "power"  # of the leg's own fade-out; a job names it (a plan: ``ramp``)
 
 
 @dataclass(frozen=True)
@@ -261,6 +262,7 @@ def chains(job: Mapping, voice: Voice) -> tuple[Chain, ...]:
                 path=tuple(splice(ident) for ident in leg.get("path") or ()),
                 end_how=end["how"], end=splice(end.get("transition")),
                 fade_samples=_samples(fade_s) if fade_s else 0,
+                fade_shape=end.get("shape") or "power",
             ))  # fmt: skip
         at, exact = instant(voice, data["at"]["segment"], data["at"]["edge"])
         chain = Chain(tuple(legs), at, None, _samples(data.get("lead_in_s") or 0.0),

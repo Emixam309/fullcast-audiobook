@@ -83,3 +83,24 @@ def test_show_gives_the_bar_of_each_point_when_the_track_has_downbeats(project, 
     code, said = music(project, "show", "t0001", capsys=capsys)
     assert " *2.00 s  bar 2  phrase" in said and "  3.00 s  bar 2  entry" in said
     assert "2.00 s  bar 2 <-> 6.00 s  bar 4  8 bars" in said
+
+
+def test_show_gives_the_segments_with_their_length_label_and_bars(project, capsys):
+    shown_track(project)
+    path = paths.analysis_path(project, "t0001")
+    data = json.loads(path.read_text("utf-8"))
+    data["analyzer"]["mode"] = "full"
+    data["downbeats"] = [0, 96000, 192000, 288000]
+    data["segments"] = [{"start": 0, "end": 192000, "label": "intro"},
+                        {"start": 192000, "end": 480000, "label": "chorus"}]  # fmt: skip
+    path.write_text(json.dumps(data), "utf-8")
+    code, said = music(project, "show", "t0001", capsys=capsys)
+    assert "segments (2, labels of the structure model):" in said
+    assert "0.00 s  bar 1 - 4.00 s  bar 3  4.00 s  intro" in said
+    assert "4.00 s  bar 3 - 10.00 s  bar 4  6.00 s  chorus" in said
+
+
+def test_show_says_when_there_are_no_segments(project, capsys):
+    shown_track(project)
+    code, said = music(project, "show", "t0001", capsys=capsys)
+    assert "segments: none (analysed without the structure model)" in said

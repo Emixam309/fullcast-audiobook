@@ -210,12 +210,65 @@ MODELS: dict[str, PinnedModel | PinnedFile | PinnedBundle] = {
         ),
         "none stated",
     ),
+    # Optional structure model (All-In-One, the eight folds of harmonix-all): beats, downbeats
+    # and labelled segments. Its Hugging Face page says MIT; the checkpoint manifest of
+    # all-in-one-infer says CC-BY-NC-SA-4.0: not settled, hence an image layer off by default.
+    "structure": PinnedModel(
+        "taejunkim/allinone",
+        "379e5fd010b3fdd0ee8381ff8cbcfa51d70b5c19",
+        "MIT on its Hugging Face page; CC-BY-NC-SA-4.0 in the all-in-one-infer manifest",
+        allow_patterns=(
+            "harmonix-fold0-0vra4ys2.pth",
+            "harmonix-fold1-3ozjhtsj.pth",
+            "harmonix-fold2-gmgo0nsy.pth",
+            "harmonix-fold3-i92b7m8p.pth",
+            "harmonix-fold4-1bql5qo0.pth",
+            "harmonix-fold5-x4z5zeef.pth",
+            "harmonix-fold6-x7t226rq.pth",
+            "harmonix-fold7-qwwskhg6.pth",
+        ),
+        digests=(
+            (
+                "harmonix-fold0-0vra4ys2.pth",
+                "sha256:0db596dfb0995f41d62f6267d76a9d54c046f1649bd35e1dbeca0c5f9a7b8acd",
+            ),
+            (
+                "harmonix-fold1-3ozjhtsj.pth",
+                "sha256:607b4864eaabccd4f6951410d5ea6676666ad1cfa6ce2e18bc99f3824b77c3b7",
+            ),
+            (
+                "harmonix-fold2-gmgo0nsy.pth",
+                "sha256:67c28ec7ca612d365e5fcb152f6530eb53e34c4303940afb30fd17a295c958a4",
+            ),
+            (
+                "harmonix-fold3-i92b7m8p.pth",
+                "sha256:446d05672b2669cdb7d9b8bbbc228a4f3592484335a7995cca89a744e3950ddc",
+            ),
+            (
+                "harmonix-fold4-1bql5qo0.pth",
+                "sha256:96327222ab9b33c005388b788ba602f529aa03cc4dde1c859c011f1004490493",
+            ),
+            (
+                "harmonix-fold5-x4z5zeef.pth",
+                "sha256:c87f162a1090290bcbb863688746784919cf912c56744fb3d81a1a7dba3b114e",
+            ),
+            (
+                "harmonix-fold6-x7t226rq.pth",
+                "sha256:13e7e639bf30fcd3fa049ad863088773a4e57b06d7c68581385b3ef625c60688",
+            ),
+            (
+                "harmonix-fold7-qwwskhg6.pth",
+                "sha256:b888b7fba95efa3d5a37ca013fe7efe2741621ea9ca335e6b2723e4fd0fade57",
+            ),
+        ),
+    ),
 }
 
 # A model named here is served only by an image built with this argument; the folder is where the
 # Dockerfile installs the optional packages.
 LAYERS: dict[str, OptionalLayer] = {
     "separator_roformer": OptionalLayer("/opt/fullcast/separator-roformer", "SEPARATOR_ROFORMER=1"),
+    "structure": OptionalLayer("/opt/fullcast/structure-model", "STRUCTURE_MODEL=1"),
 }
 
 

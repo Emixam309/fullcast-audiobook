@@ -200,3 +200,69 @@ class FakeSessions:
         path = self.state / "requests.jsonl"
         found = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
         return [r for r in found if op is None or r["op"] == op]
+
+
+# -- the transitions register, kept entries as heard ------------------------------------------
+
+LONG_AGO = "2026-12-01T10:00:00+00:00"
+POINTS = {"loop": (20 * S, 10 * S), "jump": (12 * S, 22 * S), "entry": (None, 5 * S),
+          "stop": (25 * S, None), "cross": (25 * S, 2 * S)}  # fmt: skip
+
+
+def heard_as(track: str = "t0001", to_track: str | None = None, ident: str = "x00001",
+             pcm: str = "d" * 64) -> dict:  # fmt: skip
+    """A sound heard (``listen``) at the geometry in use, of decodings whose digest is
+    ``pcm`` (``write_tracks`` gives ``d`` * 64)."""
+    from fullcast.music import placing
+
+    tracks = [track] + ([to_track] if to_track else [])
+    return {"media": f"review/requests/r0001/media/{ident}.flac", "pcm_sha256": "a" * 64,
+            "form": "splice", "splices": [480000], "before_s": 10.0, "after_s": 10.0,
+            "geometry": placing.GEOMETRY, "pcm": {t: pcm for t in tracks}}  # fmt: skip
+
+
+def kept(ident: str, kind: str = "loop", track: str = "t0001", **fields) -> dict:
+    """An entry of the register kept, heard and verified for the decodings of
+    ``write_tracks`` and the geometry in use; ``fields`` change it."""
+    from fullcast.music import placing
+
+    to_track = fields.get("to_track", "t0002" if kind == "cross" else None)
+    points = POINTS[kind]
+    data = {"id": ident, "kind": kind, "track": track, "to_track": to_track,
+            "from": points[0], "to": points[1], "fade": {"samples": 240, "shape": "sqrt"},
+            "origin": "manual", "state": "kept", "proposed_at": LONG_AGO,
+            "decided_at": LONG_AGO, "listen": heard_as(track, to_track, ident),
+            "verified": {"pcm": {t: "d" * 64 for t in [track, to_track] if t},
+                         "geometry": placing.GEOMETRY, "at": LONG_AGO, "how": "same",
+                         "max_diff": 0, "residual_db": None}}  # fmt: skip
+    data.update(fields)
+    return data
+
+
+def write_registry(project: Project, *entries: dict) -> None:
+    data = {"format": 1, "next": max([int(e["id"][1:]) for e in entries], default=0) + 1,
+            "entries": list(entries)}  # fmt: skip
+    paths.registry_path(project).write_text(json.dumps(data), encoding="utf-8")
+
+
+def submitted(project: Project, ident: str, chosen: str = "keep") -> str:
+    """A ``transition`` request on ``ident`` answered in the page and not filed yet; its id.
+    The entry's sound heard is the request's own (as ``fullcast music ask`` writes it)."""
+    from fullcast.review.requests import RequestStore
+
+    sound = project.root / "build" / "music" / "listen" / f"{ident}.flac"
+    sound.parent.mkdir(parents=True, exist_ok=True)
+    sound.write_bytes(b"fLaC")
+    store = RequestStore(project)
+    item = {
+        "id": ident,
+        "question": "Keep this transition?",
+        "transition": ident,
+        "splices": [10.0],
+        "variants": [{"label": "t0001", "audio": sound.as_posix()}],
+    }
+    request_id = store.create({"kind": "transition", "title": "Transitions of t0001",
+                               "anonymous": True, "items": [item]})  # fmt: skip
+    media = store.load(request_id).items[0].variants[0].media
+    store.submit(request_id, {"items": {ident: {"chosen": [chosen], "defects": {media: []}}}})
+    return request_id

@@ -116,7 +116,7 @@ def trial(pins, monkeypatch):
 # -- the registry ---------------------------------------------------------------------------
 
 
-def test_the_registry_has_exactly_eight_names(pins):
+def test_the_registry_has_exactly_its_nine_names(pins):
     assert set(pins.MODELS) == {
         "voxcpm2",
         "whisper",
@@ -126,13 +126,20 @@ def test_the_registry_has_exactly_eight_names(pins):
         "emotion_encoder",
         "beats",
         "separator_roformer",
+        "structure",
     }
+
+
+# what marks a licence with a non-commercial clause
+NON_COMMERCIAL = ("NonCommercial", "-NC")
 
 
 def test_each_entry_has_the_right_shape(pins):
     for name, entry in pins.MODELS.items():
-        assert entry.license, name
-        assert "NonCommercial" not in entry.license and "-NC" not in entry.license, name
+        assert entry.license, name  # every licence is written, as it is
+        # "no non-commercial weights" protects the default image: such weights only in a layer
+        if any(mark in entry.license for mark in NON_COMMERCIAL):
+            assert name in pins.LAYERS, name
         if isinstance(entry, pins.PinnedModel):
             assert re.fullmatch(r"[0-9a-f]{40}", entry.revision), name
             if name in {"voxcpm2", "whisper", "ecapa"}:
@@ -935,7 +942,8 @@ def test_the_optional_layers_name_models_of_the_registry(pins):
     assert pins.LAYERS == {
         "separator_roformer": pins.OptionalLayer(
             "/opt/fullcast/separator-roformer", "SEPARATOR_ROFORMER=1"
-        )
+        ),
+        "structure": pins.OptionalLayer("/opt/fullcast/structure-model", "STRUCTURE_MODEL=1"),
     }
 
 
@@ -954,3 +962,13 @@ def test_a_refused_download_says_what_to_do(pins, tmp_path, trial, data):
     )
     assert "the registry of the engine image needs reviewing" in message
     assert "\n" not in message and "example.invalid" not in message
+
+
+def test_weights_whose_licence_is_not_settled_are_never_in_the_default_image(pins):
+    # the structure model's licence says MIT and CC-BY-NC-SA-4.0: it stays said, in a layer
+    structure = pins.MODELS["structure"].license
+    assert "MIT" in structure and "CC-BY-NC-SA-4.0" in structure
+    assert "structure" in pins.LAYERS
+    # the BS-Roformer weights state no licence: also only in a layer, the licence said as such
+    assert pins.MODELS["separator_roformer"].license == "none stated"
+    assert "separator_roformer" in pins.LAYERS

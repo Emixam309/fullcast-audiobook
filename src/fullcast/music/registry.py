@@ -40,7 +40,7 @@ from fullcast.spoilers import atomic_write_text
 FORMAT = 1
 KINDS = ("loop", "jump", "entry", "stop", "cross")
 STATES = ("proposed", "kept", "refused")
-ORIGINS = ("sections", "repeats", "silence", "source", "manual")
+ORIGINS = ("sections", "repeats", "silence", "source", "manual", "structure")
 # The fade shapes of the geometry (fullcast.worker.music_geometry: the host may not import it;
 # a test keeps the two copies equal). ``ramp`` and ``sqrt`` take an odd number of samples.
 SHAPES = ("linear", "power", "ramp", "sqrt")
@@ -622,7 +622,7 @@ def status(entry: Transition, library: Library) -> str:
     if entry.state != "kept":
         return "not_kept"
     verified, failed = entry.verified, entry.failed
-    if failed is not None and (verified is None or _when(failed["at"]) > _when(verified["at"])):
+    if failed is not None and (verified is None or _when(failed["at"]) >= _when(verified["at"])):
         return "to_relisten"
     if verified is None or verified.get("geometry") != placing.GEOMETRY:
         return "to_verify"
@@ -650,14 +650,14 @@ def decided_tracks(registry: Registry) -> frozenset[str]:
 
 
 def _usable(project: Project, track_id: str, library: Library) -> Any | None:
-    """The track's analysis when it speaks of the decoding in place and is not degraded."""
+    """The track's analysis when it speaks of the decoding in place (degraded or not)."""
     from fullcast.music.analysis import is_current, load_analysis
 
     try:
         analysis = load_analysis(project, track_id)
     except MusicError:
         return None
-    if analysis is None or analysis.analyzer.mode == "degraded":
+    if analysis is None:
         return None
     if not is_current(analysis, library.get(track_id)):
         return None
@@ -674,19 +674,24 @@ def _articulated(analysis: Any, point: int) -> bool:
 
 def facts(project: Project, library: Library, candidate: Candidate) -> Candidate:
     """``candidate`` with its facts measured on the analyses of its tracks: ``grid`` (``none``
-    without an analysis of the decoding in place, or with a degraded one), ``bars`` between the
-    two points of a loop or a jump, ``on_articulation`` when every point falls within ``NEAR``
-    of a section or phrase start or of a novelty of at least 0.3. Never a refusal."""
+    without an analysis of the decoding in place; ``degraded`` when either analysis is),
+    ``bars`` between the two points of a loop or a jump (``None`` without reliable bars),
+    ``on_articulation`` when every point falls within ``NEAR`` of a section or phrase start or
+    of a novelty of at least 0.3. Never a refusal."""
     a = _usable(project, candidate.track, library)
     b = _usable(project, candidate.to_track, library) if candidate.to_track else a
     if a is None or b is None:
         return replace(candidate, bars=None, on_articulation=False, grid="none")
     modes = {a.analyzer.mode, b.analyzer.mode}
-    grid = "full" if modes == {"full"} else "manual"
+    if "degraded" in modes:
+        grid = "degraded"
+    else:
+        grid = "full" if modes == {"full"} else "manual"
     points = [(a, candidate.from_), (b, candidate.to)]
     on = all(_articulated(x, p) for x, p in points if p is not None)
     bars = None
-    if candidate.kind in ("loop", "jump") and None not in (candidate.from_, candidate.to):
+    if (grid != "degraded" and candidate.kind in ("loop", "jump")
+            and None not in (candidate.from_, candidate.to)):  # fmt: skip
         low, high = sorted((candidate.from_, candidate.to))
         bars = sum(low <= d < high for d in a.downbeats)
     return replace(candidate, bars=bars, on_articulation=on, grid=grid)

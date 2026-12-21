@@ -102,6 +102,29 @@ Changing the pitch while separating is one setting that needs a package left out
 default, is the separator every image holds); chosen in an image built without it, the
 command stops with a line that says how to build it. Its model is listed in section 5.
 
+**An optional structure model.** The image can hold a model of the structure of music,
+All-In-One (its `harmonix-all` weights, run by all-in-one-infer): it gives the beats, the
+downbeats and the labelled segments of a track (intro, verse, chorus, solo...), from which
+`fullcast music analyze` takes the bars of a track and its segments (see
+[music](music.md), "The form of a track"). It is off by default, and you turn it on when you
+build the image.
+
+```
+docker build --build-arg STRUCTURE_MODEL=1 -t fullcast-engine:dev docker
+```
+
+An image built without this argument has the same packages as before: the optional packages
+go in a folder of their own, from a lock of their own (docker/requirements-structure.lock).
+The layer installs all-in-one-infer 3.1.0 (MIT), demucs-infer 4.4.0 (MIT), madmom-infer 0.2.0
+(BSD-2-Clause), hydra-core 1.3.8 (MIT), omegaconf 2.3.0 and antlr4-python3-runtime 4.9.3 (BSD);
+the last is published as source only, and the build makes it from its source, checked against
+its hash. Everything else these packages import is already in the image; NATTEN is left out
+(the package then uses its own attention in plain PyTorch). The model separates a track into
+four parts before it reads it: it is given those of the HTDemucs weights the image already
+pins (`adefossez/HTDemucs`), never weights of its own. Its weights are listed in section 5,
+with what is known of their licence. Built without the layer, `fullcast music analyze` works as
+before and says, in a count, that the segments are missing.
+
 ## 5. The models
 
 No model is in the image. Each is downloaded the first time it is needed, then reused
@@ -118,6 +141,7 @@ without the network: most from Hugging Face, at the exact revision pinned in
 | `facebook/wav2vec2-base` | the encoder that model loads | 380 MB | Apache-2.0 |
 | `beat_this final0` | beats and downbeats | 81 MB | MIT |
 | `TRvlvr/model_repo: model_bs_roformer_ep_317_sdr_12.9755.ckpt` | optional second separator | 639 MB | none found |
+| `taejunkim/allinone: harmonix-fold0 to harmonix-fold7` | optional structure model | 11 MB | not settled: see below |
 
 **What is known of these licences.** No licence is stated for the HTDemucs weights; the Demucs
 project that publishes them is under the MIT licence. The emotion model is under Apache-2.0;
@@ -126,7 +150,13 @@ weights are under the MIT licence; its authors note that some of the training da
 copyrighted or under limited Creative Commons licences. No licence could be found for the
 BS-Roformer weights or for the two small files that come with them (their configuration and a
 list of models): this separator is never part of the default image, and turning it on is your
-own decision.
+own decision. The licence of the structure model's weights is not settled: their page on
+Hugging Face (`taejunkim/allinone`) says MIT, while the repository of all-in-one-infer, the
+package that loads them (github.com/openmirlab/all-in-one-infer, its main branch), marks them
+CC-BY-NC-SA-4.0 (attribution, non-commercial, share-alike) in its checkpoint manifest
+(src/allin1_infer/config/checkpoints.toml) and its README; the 3.1.0 package the layer
+installs carries neither that manifest nor that mention. Until that contradiction is settled, take the stricter terms:
+the layer is off by default, and turning it on is your own decision.
 
 **How the added models are checked.** Every file of the four models added for separation,
 emotion scores and beats is checked against its pinned checksum before its first use, whether
@@ -141,7 +171,9 @@ comes with its weights (custom_interface.py, and the constructors named in hyper
 both files are pinned by the revision and checked against their SHA-256 checksums before they
 are loaded. The three files of the optional separator are checked the same way, each against
 its SHA-256 checksum; files you already have can be copied into its folder in the model cache,
-and are checked before they are used.
+and are checked before they are used. The eight files of the optional structure model are
+pinned by the revision of their repository and checked the same way, each against its SHA-256
+checksum; once they are in the model cache, the structure model reaches no network.
 
 They go into the Docker volume `fullcast-models` by default. To keep them in a folder of
 yours instead, set `model_cache` under `[gpu]` in `project.toml` (a path relative to the
@@ -186,4 +218,6 @@ Said plainly, so that nobody takes them for working:
   been rebuilt with it, none of it has run, and none of its models has been downloaded;
 - the optional BS-Roformer layer: its packages are locked and its three files pinned, but no
   image has been built with it;
+- the optional structure-model layer: its packages are locked and its eight files pinned, but
+  no image has been built with it;
 - the image built on another machine than the one it was made on.

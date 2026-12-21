@@ -88,6 +88,9 @@ def test_dockerfile_pins_base_and_installs_lock_without_resolving():
         " -r /tmp/requirements.lock \\",
         "pip install --no-cache-dir --no-deps --require-hashes --only-binary :all:"
         ' --target "$FULLCAST_SEPARATOR_ROFORMER" -r /tmp/requirements-roformer.lock \\',
+        "pip install --no-cache-dir --no-deps --require-hashes --only-binary :all:"
+        " --no-binary antlr4-python3-runtime --no-build-isolation"
+        ' --target "$FULLCAST_STRUCTURE_MODEL" -r /tmp/requirements-structure.lock \\',
     ]
 
 
@@ -326,9 +329,12 @@ def test_default_lock_holds_no_package_of_the_optional_layer():
 LAYER_IF = 'if [ "$SEPARATOR_ROFORMER" = "1" ]; then'
 
 
-def layer_block(text: str) -> str:
+STRUCTURE_IF = 'if [ "$STRUCTURE_MODEL" = "1" ]; then'
+
+
+def layer_block(text: str, condition: str = LAYER_IF) -> str:
     """The Dockerfile from the optional layer's condition to its closing fi."""
-    start = text.index(LAYER_IF)
+    start = text.index(condition)
     end = re.search(r"^\s*fi\b", text[start:], re.M)
     assert end, "the optional layer's if has no fi"
     return text[start : start + end.start()]
@@ -338,7 +344,7 @@ def test_default_image_is_untouched_by_the_optional_layer():
     text = (DOCKER / "Dockerfile").read_text(encoding="utf-8")
     assert re.search(r"^ARG SEPARATOR_ROFORMER=0$", text, re.M)
     block = layer_block(text)
-    outside = text.replace(block, "")
+    outside = text.replace(block, "").replace(layer_block(text, STRUCTURE_IF), "")
     assert "--target" in block and "requirements-roformer.lock" in block
     assert "--target" not in outside
     assert "audio_separator" in block and "audio_separator" not in outside
@@ -368,10 +374,62 @@ def test_layer_folder_and_argument_agree_with_the_registry():
     env = re.findall(r"^ENV FULLCAST_SEPARATOR_ROFORMER=(\S+)$", text, re.M)
     assert env == [layer.path]
     name, value = layer.build_arg.split("=")
-    assert re.findall(r"^ARG (\w+)=0$", text, re.M)[-1] == name
+    # the build arguments of the optional layers, in order: this layer's first
+    assert re.findall(r"^ARG (\w+)=0$", text, re.M) == [name, "STRUCTURE_MODEL"]
     assert f'if [ "${name}" = "{value}" ]; then' in text
 
 
 def test_dockerignore_lets_the_layer_lock_in():
     lines = (DOCKER / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "!requirements-roformer.lock" in lines
+
+
+STRUCTURE_LOCK = DOCKER / "requirements-structure.lock"
+STRUCTURE_PINS = (
+    "all-in-one-infer==3.1.0",
+    "antlr4-python3-runtime==4.9.3",
+    "demucs-infer==4.4.0",
+    "hydra-core==1.3.8",
+    "madmom-infer==0.2.0",
+    "omegaconf==2.3.0",
+)
+
+
+def test_structure_layer_lock_pins_its_packages_with_hashes_and_nothing_of_the_image():
+    blocks: list[list[str]] = []
+    for line in STRUCTURE_LOCK.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line[0].isspace():
+            blocks[-1].append(line.strip())
+        else:
+            blocks.append([line.strip()])
+    heads = [block[0].rstrip(" \\") for block in blocks]
+    assert heads == list(STRUCTURE_PINS)
+    for block in blocks:
+        assert any(line.startswith("--hash=sha256:") for line in block[1:]), block[0]
+    names = {head.split("==")[0] for head in heads}
+    default = {re.split(r"==| @ ", b[0])[0].lower() for b in lock_blocks()}
+    assert not names & default
+    assert not [n for n in names if re.match(r"^(torch|torchaudio|numpy|nvidia-.*|natten)$", n)]
+
+
+def test_structure_layer_is_built_only_on_request_and_checked():
+    text = (DOCKER / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^ARG STRUCTURE_MODEL=0$", text, re.M)
+    block = layer_block(text, STRUCTURE_IF)
+    assert "requirements-structure.lock" in block and "allin1_infer" in block
+    assert "omegaconf.__file__" in block
+    assert text.index(STRUCTURE_IF) < text.index("COPY pinned_models.py")
+    rest = text[text.index(block) + len(block) :]
+    assert re.match(r"\s*fi \\\n\s*&& rm /tmp/requirements-structure\.lock\n", rest)
+    path = DOCKER / "pinned_models.py"
+    spec = importlib.util.spec_from_file_location("pinned_models_for_structure", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["pinned_models_for_structure"] = module
+    spec.loader.exec_module(module)
+    layer = module.LAYERS["structure"]
+    assert re.findall(r"^ENV FULLCAST_STRUCTURE_MODEL=(\S+)$", text, re.M) == [layer.path]
+    assert layer.build_arg == "STRUCTURE_MODEL=1"
+    lines = (DOCKER / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "!requirements-structure.lock" in lines

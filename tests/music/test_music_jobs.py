@@ -44,7 +44,8 @@ def test_the_job_carries_levels_placing_tracks_and_chains(project):
         "at": {"segment": "0002", "edge": "start"}, "anchor": {"track_s": 2.0, "pass": 1},
         "lead_in_s": 0.0, "relay": True,
         "legs": [{"cue": "mill", "track": "t0001", "enter": None, "path": [], "gain_db": -3.0,
-                  "end": {"how": "track_end", "transition": None, "fade_s": None}}],
+                  "end": {"how": "track_end", "transition": None, "fade_s": None,
+                          "shape": "ramp"}}],
     }]  # fmt: skip
     assert job["voice"]["audio"] == "build/chapters/vol01/07.wav"
     assert job["voice"]["size"] == os.path.getsize(audio)

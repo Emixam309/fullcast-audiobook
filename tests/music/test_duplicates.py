@@ -12,7 +12,7 @@ from fullcast.music.sheets import load_sheets, parse_sheet
 from fullcast.worker.protocol import MusicMatch
 from music_builder import write_settings, write_tracks
 
-SAME = 0.5  # the default [library] same_share
+SAME = 0.20  # the default [library] same_share
 
 
 def sheet(project, track: str, **fields) -> None:
@@ -30,8 +30,8 @@ def library_of(project, *tracks) -> None:
 
 
 def test_the_same_recording_needs_the_share():
-    assert relation(0.20, 0.0, 60.0, 60.0) == "same"
-    assert relation(0.19, 0.0, 60.0, 60.0) is None
+    assert relation(0.05, 0.0, 60.0, 60.0) == "same"
+    assert relation(0.04, 0.0, 60.0, 60.0) is None
 
 
 def test_the_same_recording_needs_a_small_offset():
@@ -63,7 +63,7 @@ def test_a_high_share_links_the_two_tracks_and_each_keeps_its_id(project):
 
 def test_a_share_below_the_setting_is_a_same_as_proposal_without_effect(project):
     library_of(project, ("t0001", 60.0, None), ("t0002", 60.0, None))
-    counts = apply(project, {"t0002": [MusicMatch("t0001", 0.3, 0.0)]}, same_share=SAME)
+    counts = apply(project, {"t0002": [MusicMatch("t0001", 0.10, 0.0)]}, same_share=SAME)
     library = load_library(project)
     assert all(t.same_as is None for t in library.tracks) and counts["linked"] == 0
     assert group(library, "t0002", load_sheets(project)) == {"t0002"}

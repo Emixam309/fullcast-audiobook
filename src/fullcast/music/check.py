@@ -4,9 +4,12 @@
 judged in two passes, once it is known to be the plan of a kept, annotated chapter of the volume
 (else ``plan_without_chapter``, and nothing more). Static (always): the file is well formed,
 its tracks known and of a known length, its segments known,
-each cue has a reason, a full fade, a lead-in in its place, an ``at``, a reachable anchor, and
-uses nothing not handled yet. Timed: the cues that pass are placed by the rendering's own
-placing (``fullcast.music.placing``) on the chapter's voice. While the chapter is not
+each cue has a reason, a full fade, a lead-in in its place, an ``at`` (unless it enters by a
+crossing), a reachable anchor, and the transitions it cites are kept, of its track, of the right
+kind, in an order the track can play, and placed as heard (``registry.status``). Timed: the
+chains of the cues that pass (cues joined by crossings) are placed by the rendering's own
+placing (``fullcast.music.placing``) on the chapter's voice; two cues of one chain overlap by
+the fade of their crossing, which is no ``overlap``. While the chapter is not
 assembled, or a track it cites is not decoded, the voice or the track's length is an estimate,
 and every timed finding is then a warning marked ``estimated``, whatever its level.
 
@@ -32,10 +35,11 @@ from typing import Any
 from fullcast import spoilers
 from fullcast.engine.plan import chapter_annotation
 from fullcast.music import paths, placing
-from fullcast.music.jobs import chain_of, tracks_of
+from fullcast.music.jobs import chain_of, cited, grouped, played_as, tracks_of, transition_of
 from fullcast.music.library import Library, Track, load_library
 from fullcast.music.paths import MusicError
 from fullcast.music.plans import Anchor, At, Cue, load_plan, planned_chapters
+from fullcast.music.registry import Registry, Transition, current, load_registry, status
 from fullcast.music.settings import Settings, load_settings
 from fullcast.project import Project
 from fullcast.text.chapters import volume_chapters
@@ -52,7 +56,6 @@ RULES: dict[str, str] = {
     "anchor_pass_missing": "error",
     "overlap": "error",
     "past_outro": "error",
-    "not_supported_yet": "error",
     "track_length_unknown": "error",
     "gap_short": "warning",
     "relaunch_soon": "warning",
@@ -74,6 +77,22 @@ RULES: dict[str, str] = {
     "registry_track_unknown": "error",
     "registry_point_outside": "error",
     "registry_supersedes_unknown": "error",
+    "transition_unknown": "error",
+    "transition_other_track": "error",
+    "transition_not_kept": "error",
+    "transition_to_relisten": "error",
+    "path_kind": "error",
+    "path_impossible": "error",
+    "loop_repeats": "error",
+    "enter_invalid": "error",
+    "stop_invalid": "error",
+    "cross_invalid": "error",
+    "cross_entry_placed": "error",
+    "reopened_refused": "error",
+    "transition_to_verify": "warning",
+    "transition_superseded": "warning",
+    "grid_degraded": "warning",
+    "answer_pending": "warning",
 }
 # library warnings said once per code, their track ids listed under build/music/check/
 LISTED = {
@@ -310,14 +329,24 @@ def _voice(project: Project, volume: str, chapter: str,
     return placing.voice_of(timeline), False
 
 
+def _errors(state: _Chapter) -> int:
+    return sum(finding.level == "error" for finding, _ in state.found)
+
+
+def _entered_by_crossing(cue: Cue, registry: Registry) -> bool:
+    return any(e.id == cue.enter and e.kind == "cross" for e in registry.entries)
+
+
 def _static(state: _Chapter, cues: Sequence[Cue], settings: Settings, library: Library,
-            segments: set[str], first: str | None) -> list[int]:  # fmt: skip
-    """The static rules of each cue; the indexes of the cues that pass them."""
+            registry: Registry, segments: set[str], first: str | None) -> list[int]:  # fmt: skip
+    """The static rules of each cue; the indexes of the cues that pass them (a warning does
+    not stop a cue)."""
     intro_max = settings.placing.intro_max_s
     passing = []
     tracks = {t.id: t for t in library.tracks}
     for index, cue in enumerate(cues):
-        before = len(state.found)
+        before = _errors(state)
+        crossed = _entered_by_crossing(cue, registry)
         track = tracks.get(cue.track)
         if track is None:
             state.add("track_unknown", index, cue, f"track {cue.track} is not in the catalogue")
@@ -340,52 +369,202 @@ def _static(state: _Chapter, cues: Sequence[Cue], settings: Settings, library: L
             state.add("lead_in_misplaced", index, cue,
                       "lead_in_s only on a cue at the start of the first segment, without "
                       f"anchor, at most intro_max_s ({intro_max:g} s)")  # fmt: skip
-        if cue.at is None:
+        if cue.at is None and not crossed:
             state.add("cue_without_at", index, cue, "no at: where the cue starts in the text")
-        unsupported = []
-        if cue.enter != "start":
-            unsupported.append("enter other than start")
-        if cue.path:
-            unsupported.append("path")
-        if cue.end.how in ("stop", "cross"):
-            unsupported.append(f"end how {cue.end.how}")
-        for what in unsupported:
-            state.add("not_supported_yet", index, cue, f"{what}: not supported yet")
-        if len(state.found) == before:
+        if crossed and (cue.at is not None or cue.anchor is not None
+                        or cue.lead_in_s is not None):  # fmt: skip
+            state.add("cross_entry_placed", index, cue,
+                      "a cue entering by a crossing follows the one before: no at, anchor nor "
+                      "lead_in_s")  # fmt: skip
+        _transitions(state, index, cues, registry, library, settings.placing.max_loop_repeats)
+        if _errors(state) == before:
             passing.append(index)
     return passing
 
 
+def _transitions(state: _Chapter, index: int, cues: Sequence[Cue], registry: Registry,
+                 library: Library, max_repeats: int) -> None:  # fmt: skip
+    """The rules of the transitions cue ``index`` cites: each in the register, of its track,
+    kept and placed as heard; its entry, path and end each of the right kind; its path one the
+    track can play."""
+    cue = cues[index]
+    before = cues[index - 1] if index else None
+    after = cues[index + 1] if index + 1 < len(cues) else None
+    played: dict[str, Transition] = {}
+    for ident in dict.fromkeys(cited(cue)):
+        entry = _known(state, index, cue, registry, library, ident)
+        if entry is not None:
+            played[ident] = entry
+    end = cue.end
+    if end.how in ("stop", "cross") and not end.transition:
+        code = "stop_invalid" if end.how == "stop" else "cross_invalid"
+        state.add(code, index, cue, f"end how {end.how} names no transition")
+    at = 0  # the sample of the track reached
+    if cue.enter != "start" and cue.enter in played:
+        entry = played[cue.enter]
+        crossing = entry.kind == "cross"
+        if crossing and entry.to_track != cue.track:
+            _other_track(state, index, cue, entry, entry.to_track)
+        elif not crossing and entry.track != cue.track:
+            _other_track(state, index, cue, entry)
+        elif entry.kind not in ("entry", "cross") or crossing and not (
+            before is not None and before.end.how == "cross"
+            and before.end.transition is not None
+            and played_id(registry, before.end.transition) == entry.id
+        ):  # fmt: skip
+            state.add("enter_invalid", index, cue,
+                      f"enter {entry.id}: not a kept entry of {cue.track} nor the crossing the "
+                      "cue before ends by")  # fmt: skip
+        at = entry.to or 0
+    repeats, last = 0, None
+    for ident in cue.path:
+        entry = played.get(ident)
+        if entry is None:
+            continue
+        if entry.track != cue.track:
+            _other_track(state, index, cue, entry)
+            continue
+        if entry.kind not in ("loop", "jump"):
+            state.add("path_kind", index, cue,
+                      f"path {entry.id}: a {entry.kind}; a path takes loops and jumps")  # fmt: skip
+            continue
+        if entry.from_ is not None and entry.from_ <= at:
+            state.add("path_impossible", index, cue,
+                      f"path {entry.id} leaves from {_seconds(entry.from_)}, not after the "
+                      f"position reached ({_seconds(at)})")  # fmt: skip
+        repeats = repeats + 1 if entry.id == last and entry.kind == "loop" else 1
+        last = entry.id
+        if entry.kind == "loop" and repeats == max_repeats + 1:
+            state.add("loop_repeats", index, cue,
+                      f"path takes {entry.id} more than max_loop_repeats ({max_repeats}) times "
+                      "in a row: a longer return, or a later start")  # fmt: skip
+        at = entry.to or 0
+    entry = played.get(end.transition or "") if end.how in ("stop", "cross") else None
+    if entry is None:
+        return
+    if entry.track != cue.track:
+        _other_track(state, index, cue, entry)
+    elif end.how == "stop" and entry.kind != "stop":
+        state.add("stop_invalid", index, cue, f"end {entry.id}: a {entry.kind}, not a stop")
+    elif end.how == "cross" and (
+        entry.kind != "cross" or after is None or after.track != entry.to_track
+        or after.enter == "start" or played_id(registry, after.enter) != entry.id
+    ):  # fmt: skip
+        state.add("cross_invalid", index, cue,
+                  f"end {entry.id}: not a crossing of {cue.track} the next cue enters by, on "
+                  "its to_track")  # fmt: skip
+    elif entry.from_ is not None and entry.from_ <= at:
+        state.add("path_impossible", index, cue,
+                  f"end {entry.id} leaves from {_seconds(entry.from_)}, not after the position "
+                  f"reached ({_seconds(at)})")  # fmt: skip
+
+
+def played_id(registry: Registry, ident: str) -> str | None:
+    """The id of the entry ``ident`` is played as; None when it is not in the register."""
+    try:
+        return current(registry, ident).id
+    except MusicError:
+        return None
+
+
+def _other_track(state: _Chapter, index: int, cue: Cue, entry: Transition,
+                 track: str | None = None) -> None:  # fmt: skip
+    state.add("transition_other_track", index, cue,
+              f"{entry.id} leads to {track}, not to {cue.track}" if track is not None
+              else f"{entry.id} is a transition of {entry.track}, not of {cue.track}")  # fmt: skip
+
+
+def _known(state: _Chapter, index: int, cue: Cue, registry: Registry, library: Library,
+           ident: str) -> Transition | None:  # fmt: skip
+    """The entry cue ``index`` plays for ``ident`` when it may be placed (errors and warnings
+    said here); None when it may not be judged further."""
+    try:
+        cited_entry = registry.get(ident)
+    except MusicError:
+        state.add("transition_unknown", index, cue, f"{_id(ident)} is not in the register")
+        return None
+    entry = current(registry, ident)
+    if entry.id != cited_entry.id:
+        state.add("transition_superseded", index, cue,
+                  f"{ident} was heard again and kept at the same points: {entry.id} is played; "
+                  f"write {entry.id} in the plan")  # fmt: skip
+    if any(e.supersedes == entry.id and e.state == "refused" for e in registry.entries):
+        state.add(
+            "reopened_refused",
+            index,
+            cue,
+            f"{entry.id} was heard again and refused: choose another transition",
+        )
+        return None
+    if entry.state != "kept":
+        state.add("transition_not_kept", index, cue, f"{entry.id} is {entry.state}, not kept")
+        return None
+    seen = status(entry, library)
+    if seen == "to_relisten":
+        state.add(
+            "transition_to_relisten",
+            index,
+            cue,
+            f"{entry.id} no longer sounds as heard: hear it again (fullcast music ask)",
+        )
+    elif seen == "to_verify":
+        state.add("transition_to_verify", index, cue,
+                  f"{entry.id} is to verify against its sound heard (fullcast music check "
+                  "--sounds, or the rendering, does it)")  # fmt: skip
+    if entry.grid == "degraded":
+        state.add(
+            "grid_degraded",
+            index,
+            cue,
+            f"{entry.id} was found on a degraded grid: its bars are unreliable",
+        )
+    return entry
+
+
+def _id(ident: str) -> str:
+    return ident if re.fullmatch(r"x\d{5}", ident) else "a transition id"
+
+
 def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: Settings,
-           library: Library, voice: placing.Voice, voice_estimated: bool,
+           library: Library, registry: Registry, voice: placing.Voice, voice_estimated: bool,
            project: Project) -> None:  # fmt: skip
-    """Place the cues that passed, and say what the placing says."""
+    """Place the chains whose cues all passed, and say what the placing says."""
     chains, placed_at, estimated = [], [], voice_estimated
-    for index in passing:
-        cue = cues[index]
-        tracks = tracks_of(project, library, [cue.track])  # its length is known (static)
-        job = {"tracks": tracks, "chains": [chain_of(cue)]}
+    ids = played_as(registry, cues)
+    whole = [group for group in grouped(cues) if all(i in passing for i in group)]
+    for group in whole:
+        index, cue = group[0], cues[group[0]]
+        members = [cues[i] for i in group]
+        tracks = tracks_of(project, library, [c.track for c in members])  # lengths known
+        played = {ids[i] for c in members for i in cited(c)}
+        job = {"tracks": tracks, "chains": [chain_of(members, ids)],
+               "transitions": {i: transition_of(registry.get(i)) for i in played}}  # fmt: skip
         try:
             (chain,) = placing.chains(job, voice)
         except KeyError as missing:  # annotated, never spoken (an ignored segment)
             text = f"at: segment {missing.args[0]} is not spoken in the chapter's voice"
             state.add("segment_unknown", index, cue, text)
             continue
-        except ValueError:  # the passed cues with an anchor only can raise it
+        except ValueError:  # judged on the route really played: a loop passes twice
             anchor = cue.anchor or Anchor(0.0, 1)
             text = (f"the track's route does not pass {anchor.pass_} time(s) by "
                     f"{anchor.track_s:g} s of {cue.track}")  # fmt: skip
             state.add("anchor_pass_missing", index, cue, text)
             continue
-        cover_to = cue.cover_to
-        if cover_to is not None:  # resolved as at is, though nothing is judged on it yet
+        unspoken = False
+        for number, member in zip(group, members, strict=True):
+            cover_to = member.cover_to
+            if cover_to is None:  # resolved as at is, though nothing is judged on it yet
+                continue
             try:
                 placing.instant(voice, cover_to.segment, cover_to.edge)
             except KeyError:
                 text = f"cover_to: segment {cover_to.segment} is not spoken in the chapter's voice"
-                state.add("segment_unknown", index, cue, text)
-                continue
-        estimated = estimated or bool(tracks[cue.track].get("estimated"))
+                state.add("segment_unknown", number, member, text)
+                unspoken = True
+        if unspoken:
+            continue
+        estimated = estimated or any(t.get("estimated") for t in tracks.values())
         chains.append(chain)
         placed_at.append(index)
     if not chains:
@@ -394,7 +573,9 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
     placement = placing.place(voice, chains, placing.limits(asdict(rules)))
     texts = {
         "overlap": "starts {} before the end of the previous chain",
-        "past_outro": "music {} past outro_max_s after the last sentence",
+        "past_outro": "music {} past outro_max_s after the last sentence: the rendering never "
+        "ends it by itself; give the cue its end (a fade, a stop, or a jump to_ending in its "
+        "path, docs/music.md)",
         "gap_short": "starts {} after the previous chain" + f" (min_gap_s {rules.min_gap_s:g} s)",
         "relaunch_soon": "the same track starts again {} after it ended"
         + f" (relaunch_pause_s {rules.relaunch_pause_s:g} s)",
@@ -409,7 +590,7 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
         index = placed_at[note.chain]
         state.add(note.code, index, cues[index], texts[note.code].format(_seconds(note.samples)),
                   estimated)  # fmt: skip
-    if len(chains) == len(cues):
+    if len(chains) == len(grouped(cues)):
         share = placing.coverage(voice, placement)
         low, high = rules.coverage_target
         if share < rules.coverage_warn_below:
@@ -442,14 +623,46 @@ def check_chapter(project: Project, volume: str, chapter: str) -> list[Finding]:
     if plan is None:
         return []
     library = load_library(project)
+    registry = load_registry(project)
     segments = chapter_annotation(project, volume, chapter).segments
     spoken = [s for s in segments if not s.ignore]
-    passing = _static(state, plan.cues, settings, library, {s.id for s in segments},
+    passing = _static(state, plan.cues, settings, library, registry, {s.id for s in segments},
                       spoken[0].id if spoken else None)  # fmt: skip
+    _pending(state, plan.cues, registry, project)
     if plan.cues:
         voice, estimated = _voice(project, volume, chapter, spoken)
-        _timed(state, plan.cues, passing, settings, library, voice, estimated, project)
+        _timed(state, plan.cues, passing, settings, library, registry, voice, estimated,
+               project)  # fmt: skip
     return _shown(project, volume, state, hidden)
+
+
+def related(registry: Registry, ids: Sequence[str]) -> set[str]:
+    """``ids``, the entries they are played as, and every entry that hears one of them again
+    (``supersedes``), step by step."""
+    found = set(ids)
+    for ident in ids:
+        played = played_id(registry, ident)
+        if played is not None:
+            found.add(played)
+    while True:
+        more = {e.id for e in registry.entries if e.supersedes in found} - found
+        if not more:
+            return found
+        found |= more
+
+
+def _pending(state: _Chapter, cues: Sequence[Cue], registry: Registry, project: Project) -> None:
+    """An answer of the page submitted and not filed yet that bears on a transition the plan
+    cites, or on one that hears it again."""
+    from fullcast.music.asking import pending
+
+    concerned = related(registry, [i for cue in cues for i in cited(cue)])
+    for request_id, ids in pending(project).items():
+        touched = sorted(set(ids) & concerned)
+        if touched:
+            state.add("answer_pending", None, None,
+                      f"{request_id}: an answer on {' '.join(touched)} is not filed yet "
+                      "(fullcast music record files it)")  # fmt: skip
 
 
 def _shown(project: Project, volume: str, state: _Chapter, hidden: bool,

@@ -49,7 +49,7 @@ def test_propose_a_loop_in_samples_of_the_decoding(work, capsys):
     assert said.startswith("x00001: loop proposed (grid none")
     (entry,) = load_registry(work).entries
     assert (entry.from_, entry.to, entry.fade.samples, entry.fade.shape) == (408000, 108000, 240,
-                                                                             "power")  # fmt: skip
+                                                                             "sqrt")  # fmt: skip
     assert (entry.origin, entry.state, entry.grid, entry.bars) == ("manual", "proposed", "none",
                                                                    None)  # fmt: skip
 
@@ -87,7 +87,7 @@ def test_propose_an_entry_a_stop_and_a_cross(work, capsys):
         assert code == 0, said
     entry, stop, cross = load_registry(work).entries
     assert (entry.from_, entry.to, entry.fade) == (None, 3 * S, replace(entry.fade, samples=1440))
-    assert entry.fade.shape == "linear"
+    assert entry.fade.shape == "ramp"
     assert (stop.from_, stop.to, stop.fade.samples) == (9 * S, None, 0)
     assert (cross.to_track, cross.from_, cross.to, cross.fade.samples) == ("t0002", 7 * S, S, 1)
 
@@ -114,8 +114,8 @@ def test_reopen_and_the_list_of_show(work, capsys):
     code, said = music(work, "show", "t0001", capsys=capsys)
     assert code == 0, said
     assert "transitions (2):" in said
-    assert "x00001  loop  8.00 s -> 2.00 s  fade 240 power  kept" in said
-    assert "x00002  loop  8.00 s -> 2.00 s  fade 240 power  proposed, hears x00001 again" in said
+    assert "x00001  loop  8.00 s -> 2.00 s  fade 240 sqrt  kept" in said
+    assert "x00002  loop  8.00 s -> 2.00 s  fade 240 sqrt  proposed, hears x00001 again" in said
     assert "The Mill on the Hill" not in said  # the boundary: ids and instants only
 
 

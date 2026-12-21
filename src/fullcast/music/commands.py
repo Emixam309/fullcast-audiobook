@@ -534,7 +534,9 @@ def _run_analyze(args: argparse.Namespace) -> int:
 
 
 def _seconds(sample: int) -> str:
-    return f"{sample / 48000:.2f} s"
+    from fullcast.music.analysis import RATE
+
+    return f"{sample / RATE:.2f} s"
 
 
 # a point this close before a downbeat counts in that downbeat's bar (a repeat's exact return
@@ -546,9 +548,11 @@ def _bar(downbeats: tuple[int, ...], at: int) -> str:
     """``bar N`` of the point ``at``: bar 1 starts at the first downbeat; "" without bars."""
     import bisect
 
+    from fullcast.music.analysis import RATE
+
     if not downbeats:
         return ""
-    number = bisect.bisect_right(downbeats, at + round(BAR_TOLERANCE_S * 48000))
+    number = bisect.bisect_right(downbeats, at + round(BAR_TOLERANCE_S * RATE))
     return f"  bar {number}" if number else "  before bar 1"
 
 
@@ -595,6 +599,14 @@ def _show_form(project: Project, track: Any) -> list[str]:
     lines += [f"    {_seconds(x['a'])}{_bar(found.downbeats, x['a'])} <-> {_seconds(x['b'])}"
               f"{_bar(found.downbeats, x['b'])}  {x['bars']} bars, score "
               f"{x['score']:g}, gap {x['gap_db']:g} dB" for x in found.repeats]  # fmt: skip
+    if found.segments is None:
+        lines.append("  segments: none (analysed without the structure model)")
+    else:
+        lines.append(f"  segments ({len(found.segments)}, labels of the structure model):")
+        lines += [f"    {_seconds(x['start'])}{_bar(found.downbeats, x['start'])} - "
+                  f"{_seconds(x['end'])}{_bar(found.downbeats, x['end'])}  "
+                  f"{_seconds(x['end'] - x['start'])}  {x['label']}"
+                  for x in found.segments]  # fmt: skip
     return lines
 
 
@@ -646,11 +658,12 @@ def _run_show(args: argparse.Namespace) -> int:
 
 # -- the transitions register: propose, reopen, and the list of show ---------------------------
 
-# Defaults of a proposal by hand, from the owner's practice: loops and jumps 5 ms power, an
-# entry 30 ms linear, a stop cut on its silence, a crossing 1 s power.
+# Defaults of a proposal by hand, from the owner's practice and in the curves he heard
+# (docs/music.md, "Fade shapes of a change"): loops and jumps 5 ms sqrt, an entry 30 ms ramp,
+# a stop cut on its silence, a crossing 1 s sqrt.
 PROPOSE_FADE_MS = {"loop": 5.0, "jump": 5.0, "entry": 30.0, "stop": 0.0, "cross": 1000.0}
-PROPOSE_SHAPE = {"loop": "power", "jump": "power", "entry": "linear", "stop": "linear",
-                 "cross": "power"}  # fmt: skip
+PROPOSE_SHAPE = {"loop": "sqrt", "jump": "sqrt", "entry": "ramp", "stop": "linear",
+                 "cross": "sqrt"}  # fmt: skip
 
 
 def _show_transitions(project: Project, track_id: str) -> list[str]:
@@ -719,6 +732,19 @@ def _run_reopen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_candidates(args: argparse.Namespace) -> int:
+    from fullcast.music.candidates import propose_for
+
+    project = _project(args)
+    added = propose_for(project, sessions.default_session(), args.tracks, again=args.again,
+                        out=print)  # fmt: skip
+    for track, count in added.items():
+        print(f"{track}: {count} candidate(s) added")
+    print(f"{len(added)} track(s) passed, {sum(added.values())} candidate(s) added; they are "
+          "heard as the others are")  # fmt: skip
+    return 0
+
+
 def register(subparsers: Any) -> None:
     """Register ``fullcast music`` and its steps."""
     parser = subparsers.add_parser("music", help="music under the narration (docs/music.md)")
@@ -784,3 +810,134 @@ def register(subparsers: Any) -> None:
     for step in (init, add, status, check, render, recognize, clean, analyze, show, propose,
                  reopen):  # fmt: skip
         step.add_argument("--project", help="project folder (default: search upwards from here)")
+    candidates = steps.add_parser("candidates", help="propose the transitions a track's form gives")
+    candidates.add_argument("tracks", nargs="+", help="track ids, e.g. t0012")
+    candidates.add_argument("--again", action="store_true",
+                            help="pass tracks unchanged since their last pass again")  # fmt: skip
+    candidates.add_argument("--project", help="project folder (default: search upwards from here)")
+    candidates.set_defaults(handler=_run_candidates)
+    check.add_argument("--sounds", action="store_true",
+                       help="also check every kept transition against its sound heard")  # fmt: skip
+    check.set_defaults(handler=_run_check_sounds)
+    extract = steps.add_parser("extract", help="a passage of a track, as a file the page plays")
+    extract.add_argument("track", help="a track id, e.g. t0012")
+    extract.add_argument("--from", dest="from_s", type=float, required=True, metavar="SECONDS",
+                         help="where the passage starts, in seconds of the track")  # fmt: skip
+    extract.add_argument("--to", dest="to_s", type=float, required=True, metavar="SECONDS",
+                         help="where it ends (excluded)")  # fmt: skip
+    extract.add_argument("--project", help="project folder (default: search upwards from here)")
+    extract.set_defaults(handler=_run_extract)
+    ask = steps.add_parser("ask", help="make the listening sounds and the transition requests")
+    ask.add_argument("tracks", nargs="*", help="only the transitions of these tracks, e.g. t0012")
+    ask.add_argument("--volume", help="the volume the transitions are heard for, e.g. vol03")
+    ask.add_argument("--project", help="project folder (default: search upwards from here)")
+    ask.set_defaults(handler=_run_ask)
+    record = steps.add_parser("record", help="file the answers of transition requests")
+    record.add_argument("request", nargs="?", help="only this request (default: every answered)")
+    record.add_argument("--project", help="project folder (default: search upwards from here)")
+    record.set_defaults(handler=_run_record)
+
+
+# -- the sounds: extract, and the check by sound ------------------------------------------------
+
+
+def _run_check_sounds(args: argparse.Namespace) -> int:
+    """``check``, then with ``--sounds`` every kept transition against its sound heard, in
+    numbers and ids."""
+    _record_first(_project(args))
+    code = _run_check(args)
+    if not args.sounds:
+        return code
+    from fullcast.music.decoding import ensure_decoded
+    from fullcast.music.proofs import verify
+    from fullcast.music.registry import load_registry
+
+    project = _project(args)
+    kept = [e for e in load_registry(project).entries if e.state == "kept"]
+    heard = [e for e in kept if e.listen is not None]
+    if not heard:
+        print(f"sounds: no kept transition with its sound heard ({len(kept)} kept)")
+        return code
+    tracks = [t for e in heard for t in (e.track, e.to_track) if t is not None]
+    ensure_decoded(project, sessions.default_session(), tracks, out=print)
+    with sessions.default_session()(project, sessions.NO_VOLUME) as session:
+        verdicts = verify(project, session, [e.id for e in heard], out=print)
+    passed = sum(how in ("same", "rounding", "tolerance") for how in verdicts.values())
+    tolerance = sum(how == "tolerance" for how in verdicts.values())
+    failed = sum(how == "failed" for how in verdicts.values())
+    other = len(verdicts) - passed - failed
+    print(f"sounds: {passed} transition(s) verified ({tolerance} by tolerance), {failed} to "
+          f"hear again, {other} not checked, {len(kept) - len(heard)} kept without a sound "
+          "heard")  # fmt: skip
+    return 1 if failed or other else code
+
+
+def _run_extract(args: argparse.Namespace) -> int:
+    import json
+
+    from fullcast.music.decoding import ensure_decoded
+    from fullcast.worker.protocol import MusicSpliceItem
+
+    project = _project(args)
+    paths.require_music(project)
+    track = load_library(project).get(args.track)  # refuses an unknown id before anything runs
+    found = ensure_decoded(project, sessions.default_session(), [track.id], out=print)
+    if track.id not in found:
+        return 1
+    decoded = found[track.id]
+    start, stop = round(args.from_s * decoded.rate), round(args.to_s * decoded.rate)
+    if not 0 <= start < stop <= decoded.samples:
+        raise MusicError(f"the passage {args.from_s:g} s to {args.to_s:g} s is outside "
+                         f"{track.id} (0 s to {decoded.samples / decoded.rate:.2f} s)")  # fmt: skip
+    decoding = paths.relative(project, paths.decoded_path(project, track.id))
+    entry = {"decoded": decoding, "pcm_sha256": decoded.pcm_sha256}
+    spec = {"mode": "extract", "track": track.id, "from": start, "to": stop,
+            "tracks": {track.id: entry}}  # fmt: skip
+    output = paths.listen_dir(project) / f"{track.id}-{start}-{stop}.flac"
+    item = MusicSpliceItem(track.id, json.dumps(spec), str(output))
+    with sessions.default_session()(project, sessions.NO_VOLUME) as session:
+        (result,) = list(session.music_splice([item]))
+    if not result.ok:
+        line = f"{track.id}: not extracted ({result.error_code})"
+        if detail_open(project, load_settings(project), track.id) and result.error:
+            line += f": {result.error}"
+        print(line)
+        return 1
+    print(paths.relative(project, output))
+    return 0
+
+
+# -- hearing transitions: ask and record ----------------------------------------------------------
+
+
+def _record_first(project: Project) -> None:
+    """File the answers already submitted, so that none waits behind a check."""
+    from fullcast.music.asking import record
+
+    if paths.has_music(project):
+        record(project, out=print)
+
+
+def _run_ask(args: argparse.Namespace) -> int:
+    from fullcast.music.asking import ask, record
+
+    project = _project(args)
+    paths.require_music(project)
+    if args.volume is not None:
+        project.volume_settings(args.volume)  # validates the name
+    record(project, out=print)  # a point skipped in a submitted answer is asked again
+    made = ask(project, sessions.default_session(), args.tracks or None, volume=args.volume,
+               out=print)  # fmt: skip
+    print(f"{len(made)} request(s) made: answer them in the Requests tab, then: fullcast music "
+          "record")  # fmt: skip
+    return 0
+
+
+def _run_record(args: argparse.Namespace) -> int:
+    from fullcast.music.asking import record
+
+    project = _project(args)
+    paths.require_music(project)
+    done = record(project, args.request, out=print)
+    print(f"{done.kept} kept, {done.refused} refused, {done.skipped} skipped")
+    return 0

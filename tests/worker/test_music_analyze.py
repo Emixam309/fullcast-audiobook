@@ -34,13 +34,13 @@ def fallback(path):
     return [k * 0.5 for k in range(64)]
 
 
-def item(tmp_path, *, beats="", grid=(), sha=None) -> MusicAnalyzeItem:
+def item(tmp_path, *, beats="", grid=(), sha=None, structure="") -> MusicAnalyzeItem:
     source = tmp_path / "build/music/decoded/t0001.flac"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b"fLaC")
     return MusicAnalyzeItem("t0001", "build/music/decoded/t0001.flac",
                             sha or pcm_sha256(TRACK), "build/music/analysis/t0001.json", beats,
-                            grid)  # fmt: skip
+                            grid, structure)  # fmt: skip
 
 
 def run(tmp_path, *items):
@@ -122,3 +122,34 @@ def test_a_decoding_whose_samples_changed_is_stale(tmp_path):
     results = run(tmp_path, item(tmp_path, sha="0" * 64))
     assert results["t0001"]["code"] == "stale_input"
     assert not (tmp_path / "build/music/analysis/t0001.json").exists()
+
+
+def structure_file(tmp_path, beats, downbeats, segments) -> str:
+    path = tmp_path / "build/music/structure/t0001.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {"format": 1, "track": "t0001", "pcm_sha256": pcm_sha256(TRACK),
+                "model": {"name": "harmonix-all", "revision": "0" * 40}, "bpm": 120.0,
+                "beats": beats, "downbeats": downbeats, "segments": segments}  # fmt: skip
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return "build/music/structure/t0001.json"
+
+
+def test_the_structure_model_gives_the_whole_grid_and_the_segments_on_its_downbeats(tmp_path):
+    downbeats = [k * 96000 for k in range(16)]  # a bar every 2 s
+    beats = [k * 24000 for k in range(64)]
+    segments = [{"start": 0, "end": 400000, "label": "intro"},  # 8.33 s: onto 8 s
+                {"start": 400000, "end": 1000000, "label": "chorus"},  # 20.83 s: too far, stays
+                {"start": 1000000, "end": 1536000, "label": "end"}]  # fmt: skip
+    given = structure_file(tmp_path, beats, downbeats, segments)
+    full = beats_file(tmp_path, [0.0, 0.7], [0.0])  # the beats model is not used then
+    results = run(tmp_path, item(tmp_path, beats=full, structure=given))
+    assert from_dict(MusicAnalyzed, results["t0001"]["data"]).mode == "full"
+    document = json.loads((tmp_path / "build/music/analysis/t0001.json").read_text("utf-8"))
+    assert document["downbeats"] == downbeats and document["beats"] == beats
+    assert document["segments"] == [{"start": 0, "end": 384000, "label": "intro"},
+                                    {"start": 384000, "end": 1000000, "label": "chorus"},
+                                    {"start": 1000000, "end": 1536000, "label": "end"}]  # fmt: skip
+    # a grid of the owner wins; the segments go on its downbeats
+    results = run(tmp_path, item(tmp_path, grid=GRID, structure=given))
+    document = json.loads((tmp_path / "build/music/analysis/t0001.json").read_text("utf-8"))
+    assert document["analyzer"]["mode"] == "manual" and document["segments"][0]["end"] == 384000

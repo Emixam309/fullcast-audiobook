@@ -92,13 +92,13 @@ read`). A track known and unchanged that has no fingerprint yet is read once for
 - **A file identical to the byte** (the same SHA-256) is one track: it joins that track's
   `files[]`, with no id of its own.
 - **The same sound, proven**: at least `same_share` of their fingerprints match at one constant
-  offset (`[library]` in `music/music.toml`, `0.5` by default), that offset is under 0.5 s, and
+  offset (`[library]` in `music/music.toml`, `0.20` by default), that offset is under 0.5 s, and
   their lengths are equal within 2 s. The two tracks compared get a `same_as` link, from the more
   recent to the older (the other way when the more recent already has one). Each keeps its id,
   its first file, its decoding, its sheet, its analysis, its transitions and the plans that cite
   it: nothing is merged.
-- **Probable**: the same offset and lengths, with a share from 20 % to under `same_share` (an
-  instrumental version of a song may share that much), or any other match (a short version, an
+- **Probable**: the same offset and lengths, with a share from 5 % to under `same_share` (such a
+  pair may be the same recording or a related version, so you decide), or any other match (a short version, an
   edit, an excerpt). It is only **proposed**, in `build/music/similar.json` (`kind` `same_as` or
   `excerpt_of`, with `track`, `of`, `share`, `offset_s`), never in `music/`. A proposal has no
   effect until you write it in a sheet (`same_as`, `excerpt_of`); nothing is deduced from two
@@ -226,8 +226,12 @@ says "no music in this chapter, on purpose" and makes no mix.
   {"id": "storm", "track": "t0012",
    "at": {"segment": "0042", "edge": "start"},
    "anchor": {"track_s": 48.0, "pass": 1},
-   "end": {"how": "track_end"},
+   "enter": "start", "path": ["x00041", "x00055"],
+   "end": {"how": "cross", "transition": "x00077"},
    "why": "The rise ends on the lightning strike of segment 0042."},
+  {"id": "calm", "track": "t0033", "enter": "x00077",
+   "end": {"how": "stop", "transition": "x00060"},
+   "why": "Same theme, slower, once the storm has passed."},
   {"id": "letter", "track": "t0044", "at": {"segment": "0120", "edge": "start"},
    "end": {"how": "fade", "fade_s": 4.0, "reason": "the track ends on a loud chord"},
    "gain_db": -6.0, "why": "Quiet theme under the reading of the letter."}],
@@ -247,22 +251,57 @@ says "no music in this chapter, on purpose" and makes no mix.
 |---|---|
 | `id` | a label, unique in the plan |
 | `track` | the track's id (`t0012`) |
-| `at` | the segment of the text (`segment`: its `id` in the chapter's annotation) and its edge (`start` or `end`) where the cue starts |
+| `at` | the segment of the text (`segment`: its `id` in the chapter's annotation) and its edge (`start` or `end`) where the cue starts; required, except on a cue that enters by a crossing, where it is refused |
 | `lead_in_s` | optional: the music starts alone so many seconds before the first sentence (a **lead-in**, at most `intro_max_s`). Only on a cue at the start of the chapter's first spoken segment, and without `anchor` |
 | `anchor` | optional: the instant `track_s` (seconds) of the track, at its `pass`-th passage (default 1), falls on `at`. Without it, the start of the cue falls on `at`. A start wanted before the first sentence becomes a lead-in |
-| `enter` | `start` (the default): the track plays from its first sample |
-| `path` | the changes taken inside the track, in order; empty (the default): the track plays in one piece |
+| `enter` | `start` (the default): the track plays from its first sample; or the id of a kept `entry` of the track (it starts at its `to`); or the id of the `cross` the previous cue ends by |
+| `path` | the kept `loop` and `jump` transitions of the track, in the order they are taken; empty (the default): the track plays in one piece |
 | `cover_to` | optional: a segment and edge the music should last to |
-| `end` | `how` the cue ends: `track_end` (the track ends by itself) or `fade` (`fade_s`, more than 0, and `reason` required: a fade-out over the last `fade_s` seconds); `stop` and `cross` name a `transition` |
+| `end` | `how` the cue ends: `track_end` (the track ends by itself); `fade` (`fade_s`, more than 0, and `reason` required: a fade-out over the last `fade_s` seconds, in `shape`, `ramp` by default, a straight line; `linear`, `power` and `sqrt` also); `stop` (`transition`: a kept `stop` of the track, where it ends); `cross` (`transition`: a kept `cross` of the track; the next cue of the list enters by it) |
 | `gain_db` | optional: the cue's own cut, in dB (0 or less; default 0) |
 | `relay` | optional: `true` when the cue follows the previous one on purpose, without a sentence between them |
 | `reserved_use` | optional: what a track kept for special moments is used for here |
 | `why` | required: the reason for the choice, in the agent's words |
 
-**Not handled yet.** A cue that enters elsewhere than at its track's start (`enter`), takes
-changes inside its track (`path`), or ends on a stop or a crossing into the next cue (`end.how`
-`stop` or `cross`) is read, but refused by the check for now (`not_supported_yet`): those need
-the changes you will have heard and kept, which come later.
+**Transitions in a plan.** A plan only takes transitions of the register
+(`music/transitions.json`) that you have heard and kept, and that still sound as heard (see The
+sound heard, and its proof): what is rendered is what you heard. The route of a cue starts at
+its entry's `to` (the first sample without one), plays up to each transition of its `path`'s
+`from` (excluded) and goes on at its `to` (included), and ends before its stop's `from`, or at
+the end of the track. A transition whose `from` is behind the position reached cannot be taken.
+The same `loop` is taken at most `max_loop_repeats` times in a row: a longer return is better
+than several short loops, and a cue is set in time by its start, not by loops. An anchor counts
+the passages of the route: after a loop, the instant played again has a second passage.
+
+**A crossing between two cues.** It joins two cues that follow each other in the list: the
+first ends by it (`end: {"how": "cross", "transition": "x00077"}`), the second enters by it
+(`"enter": "x00077"`), on its `to_track`. The second has no `at`, `anchor` nor `lead_in_s`: it
+starts when the first reaches the splice. To have the crossing fall on an event of the text,
+anchor the first cue on the instant of the splice. The two are a **chain**, rendered as one
+music track; they overlap by the length of the crossing's fade, which is no `overlap`.
+
+**The true ending.** To end earlier on the track's own ending, take a `jump` marked `to_ending`
+in the `path`, then `end: {"how": "track_end"}`.
+
+**Every music still playing at the end of a chapter gets its own end.** The rendering never ends
+a cue by itself: music more than `outro_max_s` after the last sentence is an error of the plan
+(`past_outro`), not a fade. Write the end you want:
+
+- the last seconds of the music faded out: `end: {"how": "fade", "fade_s": 3, "reason": "…"}`
+  (a straight-line fade, `ramp`, the default shape);
+- music that would run past `outro_max_s`, ended earlier: a kept `stop` of the track (`end.how
+  = "stop"`), or a `jump` with `to_ending` in its `path` and then `track_end`;
+- the track held until a later sentence, then faded out: loops in its `path` to last that long,
+  `cover_to` on that sentence, and the `fade` end above.
+
+**What refuses a chapter.** An error of the check (below) refuses the chapter before anything is
+mixed. A kept transition the chapter takes is checked against the sound you heard when it is to
+verify (the decodings or the geometry changed since): a sound that differs makes it to hear again
+(`transition_to_relisten`), and the chapter is refused with the list of those transitions; the
+rendering compares each splice it lays once more, and a splice that does not sound as heard is
+written as failed and refuses the chapter the same way. A chapter refused keeps the mix it had.
+`fullcast music ask` proposes those transitions again; `fullcast produce vol03 --no-music` makes
+the book of the voice alone meanwhile.
 
 **Fade shapes of a change.** A change's fade (`samples` long, `N`) takes one of four shapes:
 `linear` and `power` (an even `N`, centred on the splice, `x = (k + 0.5) / N`), and `ramp`
@@ -307,18 +346,33 @@ Static rules, always:
 | `why_empty` | error | a cue without its reason |
 | `fade_incomplete` | error | `end.how = "fade"` without `fade_s` or without `reason` |
 | `lead_in_misplaced` | error | `lead_in_s` elsewhere than at the start of the first segment, with `anchor`, or beyond `intro_max_s` |
-| `cue_without_at` | error | a cue without `at` |
+| `cue_without_at` | error | a cue without `at`, unless it enters by a crossing |
 | `anchor_pass_missing` | error | an anchor the track does not reach `pass` times (a second passage asked of a track played in one piece, or an instant past its end) |
-| `not_supported_yet` | error | `enter` other than `start`, a `path`, `end.how` `stop` or `cross`: not handled yet |
 | `plan_without_chapter` | warning | a plan for a chapter that is not a kept, annotated chapter of the volume: it is never mixed, and it is not checked further |
+| `transition_unknown` | error | a transition not in the register |
+| `transition_other_track` | error | a transition of another track (a crossing entered: one that does not lead to the cue's track) |
+| `transition_not_kept` | error | a transition not `kept` |
+| `transition_to_relisten` | error | a kept transition that no longer sounds as heard (`failed`): to hear again |
+| `path_kind` | error | a `path` taking anything else than a `loop` or a `jump` |
+| `path_impossible` | error | a transition leaving from behind the position reached (a stop included) |
+| `loop_repeats` | error | the same `loop` taken more than `max_loop_repeats` times in a row |
+| `enter_invalid` | error | an `enter` that is neither `start`, a kept `entry` of the track, nor the `cross` the previous cue ends by |
+| `stop_invalid` | error | `end.how = "stop"` without a kept `stop` of the track |
+| `cross_invalid` | error | `end.how = "cross"`: not a kept `cross` of the track, or the next cue does not enter by it on its `to_track` |
+| `cross_entry_placed` | error | a cue entering by a crossing that has `at`, `anchor` or `lead_in_s` |
+| `reopened_refused` | error | a transition heard again and refused: choose another one |
+| `transition_to_verify` | warning | a kept transition to check against its sound heard (the decodings or the geometry changed): `fullcast music check --sounds` and the rendering do it |
+| `transition_superseded` | warning | a transition heard again and kept at the same points: the plan is read as citing the new entry |
+| `grid_degraded` | warning | a transition found on a degraded grid: its bars are unreliable |
+| `answer_pending` | warning | an answer of the page on a transition the plan cites, or on one that hears it again, not filed yet in the register |
 
-Timed rules: the cues that pass are placed as the mix will place them, on the chapter's
-voice.
+Timed rules: the chains that pass (a cue, or cues joined by crossings) are placed as the mix
+will place them, on the chapter's voice.
 
 | Code | Level | What it says |
 |---|---|---|
 | `overlap` | error | a cue wanted before the end of the previous one (with how far before) |
-| `past_outro` | error | music more than `outro_max_s` after the last sentence |
+| `past_outro` | error | music more than `outro_max_s` after the last sentence: give the cue its end (see Plans of the chapters) |
 | `gap_short` | warning | less than `min_gap_s` between two cues, without `relay` |
 | `relaunch_soon` | warning | the same track started again less than `relaunch_pause_s` after it ended |
 | `moved` | warning | a start moved more than `anchor_tolerance_s` from the one wanted (with the distance) |
@@ -369,9 +423,12 @@ chapter numbers (`fullcast music render vol03 07 08`), those only. In order:
 
 1. The plans are checked as by `fullcast music check`. An error stops everything before any
    chapter is mixed: its lines are printed, and the command to run again is given.
-2. The tracks the plans cite are decoded where needed (see Decoding).
-3. One worker session mixes the chapters, one by one, in the book's order. A chapter whose
-   mix carries its current print (below) is left as it is: `mix unchanged`.
+2. The tracks the plans cite are decoded where needed (see Decoding), and the plans checked
+   again on the true instants; their warnings are printed.
+3. One worker session checks the kept transitions the plans take that are to verify against
+   the sounds you heard (a sound that differs refuses its chapter, see Plans of the chapters),
+   then mixes the chapters, one by one, in the book's order. A chapter whose mix carries its
+   current print (below) is left as it is: `mix unchanged`.
 
 It takes the volume lock of `fullcast produce`: it is refused while a `produce` of the same
 volume runs. It asks for assembled chapters: a chapter with a plan but no voice yet is refused,
@@ -380,9 +437,13 @@ Past the reading boundary, it prints numbers, ids, codes and paths only.
 
 **The print of a chapter** says whether its mix is still the one its inputs would make: the
 digest of its plan, the settings that change a rendering, the versions of the rendering and of
-the geometry, and, by size and time, the voice chapter, its timeline and the decodings of the
-tracks it cites. A chapter assembled again, or whose plan changed, is mixed again; the other
-chapters are not.
+the geometry, by size and time, the voice chapter, its timeline and the decodings of the
+tracks it cites; and each transition the plan cites, with every entry that hears it again (its
+state, when it was decided, its last check and its last failure). An answer of the page
+submitted and not filed yet on one of them counts too (its request, and the size and time of
+its `answer.json`): the step of `fullcast produce` files the answers, and without this it would
+keep the old mix. Once filed, the answer leaves the print. A chapter assembled again, whose plan
+changed, or whose transitions were decided again, is mixed again; the other chapters are not.
 
 ### The mix of a chapter
 
@@ -659,6 +720,25 @@ is written: run it again once that is fixed, or with `--no-gpu`. The first use d
 model's weights (one file of about 81 MB) into the model cache, checked against their pinned
 checksum. A model that finds no beat at all in a track counts as no model for it: `degraded`.
 
+**The structure model (optional).** An engine image built with its optional structure layer
+(docs/install.md, section 4) holds a second model, All-In-One (`harmonix-all`), which gives a
+track's beats, downbeats and labelled segments. With the GPU, `analyze` asks it first; its
+answer is kept in `build/music/structure/<track>.json` (`{"format": 1, "track",
+"pcm_sha256", "model": {"name", "revision"}, "bpm", "beats", "downbeats", "segments":
+[{"start", "end", "label"}]}`, samples of the decoding; it serves only the decoding whose
+`pcm_sha256` it carries). Then the analysis takes from it the whole grid (tempo, beats and
+downbeats: mode `full`, and the beats model is not run) and its segments, unless the sheet has
+a `grid`, which still wins: the segments are then put on your grid's downbeats. With an image
+built without the layer nothing else changes: the beats model gives the bars, the analysis has
+no segments, and a count says how many tracks are without segments and how to build the
+image. An analysis made without segments is made again by the first `analyze` with the GPU
+that finds the layer; an analysis with segments is never replaced by one without them (without
+the GPU, or with an image without the layer, it is left as it is, and counted). Without the
+layer, each `analyze` with the GPU asks the worker once for the structure model of the tracks
+without segments; an image without it answers at once. Two passes of the structure model on
+the same track may differ very slightly: the separation it starts with shifts the sound by a
+random amount, as its package does by default.
+
 ### `music/analysis/<track>.json`
 
 Every instant is in samples of the track's canonical decoding (48 kHz).
@@ -676,6 +756,7 @@ Every instant is in samples of the track's canonical decoding (48 kHz).
 | `repeats` | `{a, b, bars, score, gap_db}`: two downbeats whose neighbouring bars sound the same, so that going from `b` back to `a` is not heard; `b` is the exact sample of the return, `bars` the bars between them, `score` the waveform correlation there, `gap_db` the sound gap of the bars. Best first (`gap_db - 2 * score` ascending), none left out |
 | `key_moment` | `{at, reason}`: the end of the rise, not the loudest point; `null` when there is none |
 | `uniform` | `true` when the sections' levels stay within 5 dB: no strong moment to place |
+| `segments` | only with the structure model: `{start, end, label}`, in the order of the track; `label` one of the model's fixed words `start`, `end`, `intro`, `outro`, `break`, `bridge`, `inst`, `solo`, `verse`, `chorus`; each bound between two segments is on the nearest downbeat of the analysis when one lies within 0.6 s (the first start and the last end stay where the model put them). Absent from analyses made without the structure model, and from those written before it |
 
 Analysing again never touches the transitions you decided: a point you validated is never moved
 onto another grid.
@@ -697,7 +778,9 @@ first downbeat is `before bar 1`); without downbeats the column is left out. An 
 may start or land on: a section or phrase start, or a novelty of 0.3 or more; nothing is left
 out of the list. Its title, files and the text of its sheet show when its titles may show (see
 Titles and the reading boundary); otherwise they are written to `build/private/` and the
-command gives that file's path.
+command gives that file's path. Last, the segments of the structure model, each with its start
+and end and their bars, its length in seconds and its label; without them, a line says the
+analysis was made without the structure model.
 
 ## The transitions register
 
@@ -720,8 +803,8 @@ the music is played up to (excluded; not for an entry), `--to` where it is taken
 (included; not for a stop): the point really taken up, a few milliseconds before the attack,
 since nothing is added to it. `--fade-ms` is the fade (0: a cut) and `--shape` its shape
 (`linear`, `power`, `ramp`, `sqrt`, see Fade shapes of a change); by default a loop or a jump
-fades 5 ms `power`, an entry 30 ms `linear`, a stop is a cut on its silence, a crossing 1 s
-`power`. `--to-ending` marks a jump that leads to the real end of the track; `--to-track`
+fades 5 ms `sqrt`, an entry 30 ms `ramp`, a stop is a cut on its silence, a crossing 1 s
+`sqrt` (the curves the owner's practice was heard with). `--to-ending` marks a jump that leads to the real end of the track; `--to-track`
 names the track a crossing takes up. Every track named must be decoded (`fullcast music
 analyze` decodes it). A proposal off a bar or off an articulation is written as it is: the
 facts below say it, they never refuse it. A proposal at the points of an entry already there
@@ -738,6 +821,64 @@ Hear a kept or refused transition again, when your taste has changed: a new entr
 with the same points and fade, citing the old one (`supersedes`). The old one stays as it is
 until the new one is decided. `fullcast music show t0012` lists the transitions of a track: id,
 kind, instants, fade and state.
+
+### `fullcast music candidates`
+
+```
+fullcast music candidates t0012 t0013
+fullcast music candidates t0012 --again
+```
+
+Proposes the transitions the form of each track gives (see The form of a track), in the
+worker, without the GPU; it decodes a track first when needed, and a track without an analysis
+of its decoding in place is said and left (run `fullcast music analyze` first). Every
+candidate comes from the structure of the track, never from a likeness of sound looked for
+beat by beat, and enters the register as `proposed`, with its origin, to be heard like the
+others:
+
+- `sections`: a loop over a whole stable section of 8 to 60 s, on its downbeats (an ambient
+  intro with a 0.75 s fade); the return from the start of the final part to the first
+  section; two jumps from section ends to the start of the final part (`to_ending`); up to
+  three entries at section starts (a 30 ms fade-in);
+- `repeats`: a loop over a real repeat of the analysis; two repeats in a row of the same
+  length give the whole loop, proposed first; one pair per repeat, the eight best (a 10 ms
+  fade);
+- `silence`: a stop where a real silence starts (no fade), at most eight spread over the
+  track; a splice from a silence to an attack at the same place in the bar under the same
+  tempo (within 3 %), left and taken up 40 ms before the attacks, the eight best; the first
+  attack after the opening silence counts as an arrival.
+
+- `structure`: when the analysis carries the `segments` of the structure model, they take the
+  place of the sections above, as the owner's earlier practice used them: every segment but
+  `start`; a loop over each segment of 8 to 60 s except `end` and `break` (the `intro` with a
+  0.75 s fade), so that one loop ends where the next starts; the return from the start of the
+  final part (`end` or `outro`) to the first segment; two jumps to the final part; three
+  entries. Their points are the segments' downbeats as they are; the rules of the form below
+  do not apply to them (the owner's ear decides), the sheet's bans and the register do.
+
+Loops and jumps cut in 5 ms, 0.75 s on a track without downbeats. Splices are written as the
+owner's earlier practice made them heard: the `k` samples before the departure mixed with the
+first `k` of the arrival, in `sqrt` (a cut, a long fade) or `ramp` (an entry, a repeat, a
+silence) (see Fade shapes of a change); the arrival is taken up 12 ms before its real attack,
+the departure moved with it so that the length played is kept.
+
+Never proposed: a crossing (propose a pair the sheets say are of one family by hand, with
+`fullcast music propose`); a departure or an arrival more than a beat from an articulation (a
+section or phrase start, or a novelty of 0.3 or more; a silence's edges for the `silence`
+candidates; a stop is free of it); a point in a rising section, an arrival inside the intro;
+an arrival in the sheet's `forbidden_arrivals`; any going back on a `forward_only` track; a
+loop inside a kept loop; anything within 20 ms of an entry of the register, for the track or a
+track of the same sound, whatever its state and its fade: a refusal never comes back. `bars`
+is reported, even or odd, never a filter; `grid` is the analysis's mode (`degraded` on a track
+whose analysis is).
+
+A track is passed once per decoding and analysis: `build/music/candidates.json` keeps what each
+was passed under (`{"format": 1, "tracks": {id: {"pcm_sha256", "analysis_sha256"}}}`, made
+again without loss), and a track is passed again only when one of them changed, or with
+`--again`. One line per track passed with the number of candidates added, one count line per
+worker error code, and a total; track ids and numbers only. A track poor in candidates is
+completed by hand with `fullcast music propose`, from the articulations `fullcast music show`
+lists.
 
 ### `music/transitions.json`
 
@@ -763,8 +904,8 @@ kind, instants, fade and state.
 | `fade` | `samples` (0: a cut) and `shape`; an odd number of samples for `ramp` and `sqrt` only |
 | `pre_roll` | information: `to + pre_roll` is the attack (12 ms, 576 samples, by default); never read by the rendering |
 | `silence_after_s` | a `stop`: the length of the silence that follows (information) |
-| `bars`, `on_articulation`, `grid` | facts shown when you listen, never a reason to refuse: the bars between the two points of a loop or a jump; whether every point falls within 20 ms of a section or phrase start, or of an articulation of novelty 0.3 or more; where the bars came from (`full`, `manual`, `degraded`, or `none`: no analysis of the decoding in place, or a degraded one, and then `bars` is `null`) |
-| `origin` | `sections`, `repeats`, `silence`, `source` or `manual` (`fullcast music propose`) |
+| `bars`, `on_articulation`, `grid` | facts shown when you listen, never a reason to refuse: the bars between the two points of a loop or a jump; whether every point falls within 20 ms of a section or phrase start, or of an articulation of novelty 0.3 or more; where the bars came from (`full`, `manual`, `degraded` when the analysis of either track is degraded, or `none`: no analysis of the decoding in place; `bars` is `null` without reliable bars) |
+| `origin` | `sections`, `repeats`, `silence`, `structure`, `source` or `manual` (`fullcast music propose`) |
 | `state` | `proposed`, `kept`, `refused` |
 | `proposed_at`, `decided_at`, `request`, `item`, `remark`, `defects` | when it was proposed and decided, the request and item of your answer, your remark and the defects you heard |
 | `listen` | the sound you heard: `{media, pcm_sha256, form, splices, before_s, after_s, geometry, pcm}`; `form` is `splice`, `entry`, `stop` or `loop3`, `splices` the place of each splice in it in samples, `pcm` the decodings it was made from (`{track: pcm_sha256}`) |
@@ -795,6 +936,115 @@ kind, instants, fade and state.
 `fullcast music check` checks it against the catalogue: an entry on a track not in the
 catalogue (`registry_track_unknown`), a point outside the decoding (`registry_point_outside`),
 `supersedes` naming an entry not in the register (`registry_supersedes_unknown`): errors.
+
+### The sound heard, and its proof
+
+A transition's listening sound is made by the worker (no GPU) with the very function that
+makes the music of a chapter, without any gain or normalization, rounded to 16-bit integers
+and written as FLAC, 48 kHz, stereo. Its form depends on the transition:
+
+| Form | For | What it plays |
+|---|---|---|
+| `splice` | a loop, a jump, a crossing | `before_s` before the splice, `after_s` after it (10 s and 10 s) |
+| `entry` | an entry | 1 s of silence, then `after_s` from the entry, faded in (10 s) |
+| `stop` | a stop | `before_s` up to the stop, faded out (10 s), then 2 s of silence |
+| `loop3` | a loop found by a repeat (origin `repeats`) | 3 s before the loop's start, the loop taken three times, then 6 s past its end |
+
+`before_s` and `after_s` come from `[listen]` of `music/music.toml`; the window of `loop3` is
+fixed. The register keeps, for each sound heard, the place of each splice in it (`splices`),
+the digest of its samples, the decodings and the version of the geometry it was made from.
+
+A kept transition is placed only when it is **verified** for the decodings in place and the
+geometry in use. Otherwise it is to verify: the worker makes its sound again from the
+decodings in place and compares it with the sound you heard, kept in its request's `media/`
+folder. Four outcomes:
+
+1. the same samples: verified, `how: same`;
+2. at most one 16-bit unit apart anywhere: verified, `how: rounding`;
+3. only when a decoding changed: the difference at least 60 dB under the sound over its whole
+   length, every splice at the sample where you heard it: verified, `how: tolerance`, with the
+   residual measured; how many transitions passed this way is said each time;
+4. anything else: the check fails (`failed`, with its reason). The transition is to hear
+   again; your decision stays as it is (still `kept`), and nothing of it is removed.
+
+Without the file you heard (a request folder removed by hand), only the first outcome is
+possible, by the digest of the sound made again. A check writes `verified` or `failed` only:
+the sound you heard is never written over. When a chapter is mixed, each splice it lays is
+compared again with the sound you heard, on the part of it the chapter really plays (another
+splice nearby bounds it), before any fade-out of the cue and any gain; an empty part proves
+nothing and refuses the transition.
+
+`fullcast music check --sounds` does the check, after the other rules, for every kept
+transition with its sound heard (the tracks are decoded first where needed), and ends with one
+line of numbers: transitions verified, by tolerance, to hear again, not checked. A transition
+to hear again, or one that could not be checked, gives exit code 1. It prints ids, numbers and
+codes only.
+
+### `fullcast music extract`
+
+```
+fullcast music extract t0012 --from 48.0 --to 63.5
+```
+
+A passage of a track, from `--from` to `--to` (seconds of the track; the end excluded), written
+as it is (no gain, no fade) to `build/music/listen/t0012-2304000-3048000.flac`, whose path it
+prints: the file to give as the `audio` of a `listen` request. The track is decoded first if it
+is not. A passage that leaves the track is refused, and nothing is written. Like every listening
+sound waiting for its request, the file can be made again: `fullcast music clean` may remove it
+once its request has copied it.
+
+### `fullcast music ask`
+
+```
+fullcast music ask
+fullcast music ask t0012 t0033 --volume vol03
+```
+
+Makes the listening sounds of the transitions still to hear and puts them to you as requests
+of kind `transition` (Transition requests, above). It takes every `proposed` entry of the
+register that no request still open holds (only those of the tracks named, when you name
+some), and first proposes again, once, every kept transition whose check failed (a new entry
+citing it). The tracks are decoded where needed; each sound is made in the form of its
+transition (The sound heard, and its proof) under `build/music/listen/`, then copied under
+`review/requests/<id>/media/` by its request and removed from `build/`. A point you skipped
+comes back with the sound you were first given.
+
+One request per track, its transitions in the order of the track (by where each starts), so
+that you hear them as they follow each other. Each item shows the track's id (`t0012`, or
+`t0012 → t0033` for a crossing; never a title: the page gives the label the titles rule
+allows), the sound with its splices marked, and facts in numbers and fixed words: the kind,
+the points (`m:ss.sss`), the fade, the length of a loop or a jump in bars and in seconds, whether
+its points fall on an articulation, where the bars come from (`full`, `manual`, `degraded`,
+`none`), for a crossing the tempo of each track and how far apart they are, its origin, and
+the entry it hears again. The bars of an analysis are not always regular (an equal length may
+count 9 or 16 bars, a tempo may be half or twice the real one): the seconds are given beside
+them, and an even or odd count is said only on a `full` or `manual` grid. None of these facts
+refuses a transition; you decide. The defects you may tick: rhythm breaks, a note carries
+over, wrong place, too abrupt.
+
+The request is anonymous as soon as `read_up_to` is set, unless `--volume` names a volume you
+have read. The register gets, for each transition asked, the sound you will hear (`listen`)
+and its request and item. The command first files any answer already submitted (as `fullcast
+music record`). It prints request ids, transition ids and numbers only.
+
+### `fullcast music record`
+
+```
+fullcast music record
+fullcast music record 20261221-100000-000000-ab12
+```
+
+Files your answers to transition requests in the register: every request answered and not
+closed yet, or the one named. Only a submitted answer is read, never a draft. A kept transition
+gets its state, the date, your remark and defects, and its first check, `how: same`, dated
+from the decodings and the geometry of the sound you heard: if a decoding changed between the
+sound and your answer, it is at once to verify. A refused one keeps your remark and defects,
+and is never proposed again. A skipped point stays `proposed` and comes back at the next
+`fullcast music ask`. The request is then closed. Run twice, it changes nothing; it removes
+nothing under `review/requests/`, where the sound you heard stays as the proof of your
+decision. It records a `music_answers_recorded` event (`kept`, `refused`, `skipped`) and prints
+numbers and ids only. `fullcast music check`, `fullcast music render` and the `music` step of
+`fullcast produce` file the answers first, so that none waits.
 
 ## `music/music.toml`
 
@@ -859,7 +1109,7 @@ or loudness units (LU).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `same_share` | `0.5` | the share of fingerprints in common (0 to 1) from which `fullcast music add` links two tracks as the same sound without asking you; below it, from 0.2, the link is only proposed. The default is provisional, to be set on a real library |
+| `same_share` | `0.20` | the share of fingerprints in common (0 to 1) from which `fullcast music add` links two tracks as the same sound without asking you; below it, from 0.05, the link is only proposed. Both numbers were measured on a real library of about 300 tracks: unrelated recordings never shared more than 0.3 % of their fingerprints, while the same recording from two editions shared most often between 20 and 100 % |
 
 Example, with one folder of tracks and one title allowed to show:
 

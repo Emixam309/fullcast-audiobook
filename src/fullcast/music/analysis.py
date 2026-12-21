@@ -45,6 +45,14 @@ ARTICULATION_KINDS = ("section", "phrase", "novelty", "entry")
 DEGRADED_REASONS = ("no_model", "no_beats")
 # The owner's rule for the points a transition may start or land on: a section or phrase
 # start, or any articulation of at least this novelty. ``show`` marks them; it filters nothing.
+# the labels of the structure model's segments (allin1_infer.HARMONIX_LABELS): fixed words
+HARMONIX_LABELS = ("start", "end", "intro", "outro", "break", "bridge", "inst", "solo", "verse",
+                   "chorus")  # fmt: skip
+# a segment bound this close to a downbeat is moved onto it (the owner's scripts: 0.6 s)
+SEGMENT_TO_DOWNBEAT_S = 0.6
+STRUCTURE_BUILD = (
+    "build the engine image with --build-arg STRUCTURE_MODEL=1 (docs/install.md, section 4)"
+)
 TRANSITION_KINDS = ("section", "phrase")
 TRANSITION_NOVELTY = 0.3
 _KEYS = ("format", "track", "pcm_sha256", "analyzer", "bpm", "beats", "downbeats", "sections",
@@ -80,6 +88,9 @@ class Analysis:
     key_moment: dict | None
     uniform: bool
     degraded: str = ""  # mode degraded: one of DEGRADED_REASONS ("" in older files)
+    # the structure model's segments {start, end, label}, bounds on the downbeats; None: the
+    # analysis was made without the structure model (and in files written before it)
+    segments: tuple[dict, ...] | None = None
 
 
 # -- beats shared with the worker -------------------------------------------------------------
@@ -137,6 +148,66 @@ def read_beats_file(path: Path, pcm_sha256: str) -> BeatsFile | None:
     return found
 
 
+@dataclass(frozen=True)
+class StructureFile:
+    """What the structure model gave for a decoding, in samples. Not ``usable`` without beats
+    or without downbeats (its segments still are)."""
+
+    bpm: float
+    beats: tuple[int, ...]
+    downbeats: tuple[int, ...]
+    segments: tuple[tuple[int, int, str], ...]
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.beats) and bool(self.downbeats)
+
+
+def read_structure_file(path: Path, pcm_sha256: str) -> StructureFile | None:
+    """The structure file at ``path`` (``music_structure``) when it was measured on the decoding
+    of ``pcm_sha256``; None when it is missing, unreadable, of another decoding, or not well
+    formed."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("format") != FORMAT or data.get("pcm_sha256") != pcm_sha256:
+            return None
+        beats = tuple(int(t) for t in data["beats"])
+        downbeats = tuple(int(t) for t in data["downbeats"])
+        segments = tuple((int(x["start"]), int(x["end"]), str(x["label"]))
+                         for x in data["segments"])  # fmt: skip
+        bpm = float(data["bpm"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    if any(label not in HARMONIX_LABELS or end <= start for start, end, label in segments):
+        return None
+    return StructureFile(bpm, beats, downbeats, segments)
+
+
+def snap_segments(
+    segments: Sequence[tuple[int, int, str]], downbeats: Sequence[int], rate: int = RATE
+) -> list[dict]:
+    """``segments`` as ``{start, end, label}``, in the order of the track, each bound between
+    two segments moved to the nearest downbeat when one lies within ``SEGMENT_TO_DOWNBEAT_S``
+    (the first start and the last end stay); a segment left empty is dropped."""
+    found = sorted(segments)
+    grid = sorted(downbeats)
+    tolerance = SEGMENT_TO_DOWNBEAT_S * rate
+
+    def snap(at: int) -> int:
+        if not grid:
+            return at
+        nearest = min(grid, key=lambda d: abs(d - at))
+        return nearest if abs(nearest - at) <= tolerance else at
+
+    out = []
+    for n, (start, end, label) in enumerate(found):
+        a = start if n == 0 else snap(start)
+        b = end if n == len(found) - 1 else snap(end)
+        if b > a:
+            out.append({"start": a, "end": b, "label": label})
+    return out
+
+
 def to_samples(seconds: Sequence[float], rate: int = RATE) -> list[int]:
     """Instants in seconds as samples, each once, in order."""
     return sorted({max(0, round(t * rate)) for t in seconds})
@@ -170,7 +241,7 @@ def parse_analysis(data: object, problems: list[str]) -> Analysis | None:
     if not isinstance(data, dict):
         problems.append("expected an object")
         return None
-    unknown = sorted(set(data) - set(_KEYS) - {"degraded"})
+    unknown = sorted(set(data) - set(_KEYS) - {"degraded", "segments"})
     missing = [k for k in _KEYS if k not in data]
     if unknown:
         problems.append(f"unknown keys: {', '.join(unknown)}")
@@ -232,6 +303,12 @@ def parse_analysis(data: object, problems: list[str]) -> Analysis | None:
         or analyzer.get("mode") != "degraded"
     ):  # fmt: skip
         problems.append(f"degraded: expected one of {DEGRADED_REASONS}, in mode degraded only")
+    segments = None  # absent from the files written before it, and without the structure model
+    if "segments" in data:
+        segments = _objects(data, "segments", ("start", "end", "label"), lambda x: (
+            _int(x["start"]) and _int(x["end"]) and x["end"] > x["start"]
+            and x["label"] in HARMONIX_LABELS
+        ), problems)  # fmt: skip
     if problems or analyzer is None:
         return None
     return Analysis(
@@ -239,7 +316,7 @@ def parse_analysis(data: object, problems: list[str]) -> Analysis | None:
         Analyzer(analyzer["name"], analyzer["version"], analyzer["mode"]),
         float(data["bpm"]), tuple(data["beats"]), tuple(data["downbeats"]), sections,
         tuple((a, b) for a, b in silences), articulations, repeats, key, data["uniform"],
-        reason,
+        reason, segments,
     )  # fmt: skip
 
 
@@ -297,36 +374,60 @@ def _current(project: Project, track: Track) -> Analysis | None:
     return found if (found.analyzer.name, found.analyzer.version) == ANALYZER else None
 
 
-def _full(project: Project, track: Track) -> bool:
-    """Whether the track has a full analysis of the decoding in place (any analyzer)."""
-    try:
-        found = load_analysis(project, track.id)
-    except MusicError:
-        return False
-    return found is not None and is_current(found, track) and found.analyzer.mode == "full"
+def _structure_of(project: Project, track: Track) -> StructureFile | None:
+    """The track's structure file, when it was measured on the decoding in place."""
+    if track.decoded is None:
+        return None
+    return read_structure_file(paths.structure_path(project, track.id), track.decoded.pcm_sha256)
 
 
 def _up_to_date(project: Project, track: Track, grid: Sequence[Any], gpu: bool) -> bool:
     """Whether the analysis in ``music/analysis/`` still matches the decoding, the grid, the
-    beats file and the analyzer; with ``gpu``, an analysis degraded for want of the model is
-    not (the track is measured again)."""
+    structure file, the beats file and the analyzer; with ``gpu``, an analysis degraded for
+    want of the model is not (the track is measured again)."""
     found = _current(project, track)
     if found is None:
         return False
     mode = found.analyzer.mode
+    structure = _structure_of(project, track)
+    if structure is not None and found.segments is None:
+        return False  # segments to be had
     if grid:
         beats, downbeats, _ = grid_beats(grid)
         return mode == "manual" and (found.beats, found.downbeats) == (
             tuple(beats), tuple(downbeats))  # fmt: skip
+    if structure is not None and structure.usable:
+        return mode == "full" and (found.beats, found.downbeats) == (
+            structure.beats, structure.downbeats)  # fmt: skip
     measured = _beats_of(project, track)
     if measured is not None and measured.usable:
         return mode == "full" and (found.beats, found.downbeats) == (
             tuple(to_samples(measured.beats)), tuple(to_samples(measured.downbeats)))  # fmt: skip
-    if measured is not None or found.degraded == "no_beats":  # the model found no pulse
-        return mode == "degraded"
+    if structure is not None or measured is not None or found.degraded == "no_beats":
+        return mode == "degraded"  # the model found no pulse
     if mode == "full":  # it carries its own beats: a beats file gone changes nothing
         return True
     return mode == "degraded" and not gpu
+
+
+def _worse(project: Project, track: Track, grid: Sequence[Any]) -> bool:
+    """Whether analysing ``track`` now, without the GPU's models, would replace its analysis of
+    the same samples by a poorer one: a full one by a degraded one, or one with segments by one
+    without. A grid of the owner always wins."""
+    if grid:
+        return False
+    try:
+        old = load_analysis(project, track.id)
+    except MusicError:
+        return False
+    if old is None or not is_current(old, track):
+        return False
+    structure = _structure_of(project, track)
+    measured = _beats_of(project, track)
+    if old.segments is not None and structure is None:
+        return True
+    usable = (structure is not None and structure.usable) or measured is not None
+    return old.analyzer.mode == "full" and not usable
 
 
 def _said(project: Project, settings: Any, result: Any) -> str:
@@ -336,6 +437,27 @@ def _said(project: Project, settings: Any, result: Any) -> str:
     if detail_open(project, settings, result.item) and result.error:
         line += f": {result.error}"
     return line
+
+
+def _gpu_request(project: Project, measure: list[str], what: str, run: Callable[[], list],
+                 out: Callable[[str], Any]) -> tuple[list, str | None]:  # fmt: skip
+    """The failed results of a GPU request, and the worker's line when the image lacks that
+    model (``not_implemented``); any other failure of the request stops (``MusicError``)."""
+    from fullcast.session import WorkerRequestError
+
+    try:
+        return [r for r in run() if not r.ok], None
+    except WorkerRequestError as error:
+        # the worker's line speaks of the model, never of a track: it is shown
+        said = str(error.details or error)
+        if error.code != "not_implemented":
+            out(f"the {what} failed: {said}")
+            raise MusicError(
+                "the model failed ({count} track(s) asked): nothing was analysed; run again "
+                "once fixed, or with --no-gpu to analyse without it",
+                project=project, count=len(measure),
+            ) from None  # fmt: skip
+        return [], said
 
 
 def analyze_tracks(
@@ -350,17 +472,24 @@ def analyze_tracks(
     """Analyse ``tracks`` whose analysis is missing or out of date; return the mode obtained
     by track analysed (a track left as it is, or that failed, is not in it).
 
-    Without ``gpu`` the beats model is not run. When the image has no beats model
-    (``not_implemented``) the line of the worker is said and the analysis goes on,
-    ``degraded``. Any other failure of the beats request stops here (``MusicError``, the
-    worker's line), before any analysis is written: there is no silent fallback."""
+    With ``gpu``, the structure model is asked first (beats, downbeats and segments), for the
+    tracks to analyse and for those whose analysis has no segments; an image without it
+    (``not_implemented``) is said by a count, and the beats model is asked instead. When the
+    image has no beats model either, the analysis goes on ``degraded``. Any other failure of a
+    model's request stops here (``MusicError``, the worker's line), before any analysis is
+    written: there is no silent fallback. Without ``gpu`` no model runs. An analysis is never
+    replaced by a poorer one of the same samples (``_worse``)."""
     from fullcast.events import EventLog
     from fullcast.music.decoding import ensure_decoded
     from fullcast.music.library import load_library
     from fullcast.music.settings import load_settings
     from fullcast.music.sheets import load_sheet
-    from fullcast.session import WorkerRequestError
-    from fullcast.worker.protocol import MusicAnalyzeItem, MusicBeatsItem, MusicGridSpan
+    from fullcast.worker.protocol import (
+        MusicAnalyzeItem,
+        MusicBeatsItem,
+        MusicGridSpan,
+        MusicStructureItem,
+    )
 
     paths.require_music(project)
     settings = load_settings(project)
@@ -369,62 +498,75 @@ def analyze_tracks(
     grids = {t: load_sheet(project, library.get(t).id).grid for t in wanted}
     decoded = ensure_decoded(project, open_session, wanted, out=out)
     library = load_library(project)
+    track = library.get
     todo = [t for t in wanted if t in decoded
-            and not _up_to_date(project, library.get(t), grids[t], gpu)]  # fmt: skip
-    if not todo:
+            and not _up_to_date(project, track(t), grids[t], gpu)]  # fmt: skip
+    for_segments = []  # up to date, but without segments: asked of the structure model
+    if gpu:
+        for t in wanted:
+            current = _current(project, track(t)) if t in decoded and t not in todo else None
+            if current is not None and current.segments is None:
+                for_segments.append(t)
+    if not todo and not for_segments:
         return {}
     relative = lambda path: paths.relative(project, path)  # noqa: E731
-    measure = [t for t in todo if gpu and not grids[t] and _beats_of(project, library.get(t))
-               is None]  # fmt: skip
     done: dict[str, str] = {}
+    layer_line = None
     with open_session(project, NO_VOLUME) as session:
+        structure = [t for t in todo + for_segments
+                     if gpu and _structure_of(project, track(t)) is None]  # fmt: skip
+        if structure:
+            out(f"structure: {len(structure)} track(s) to measure with the structure model")
+            items = [MusicStructureItem(t, relative(paths.decoded_path(project, t)),
+                                        relative(paths.structure_path(project, t)),
+                                        decoded[t].pcm_sha256) for t in structure]  # fmt: skip
+            failed, layer_line = _gpu_request(
+                project, structure, "structure model",
+                lambda: list(session.music_structure(items)), out,
+            )  # fmt: skip
+            for result in failed:
+                out(f"{_said(project, settings, result)}; not analysed")
+                for waiting in (todo, for_segments):
+                    if result.item in waiting:
+                        waiting.remove(result.item)
+        if layer_line is None:
+            todo += for_segments
+        measure = [t for t in todo if gpu and not grids[t] and _beats_of(project, track(t))
+                   is None and not _usable(_structure_of(project, track(t)))]  # fmt: skip
         if measure:
             out(f"beats: {len(measure)} track(s) to measure with the beats model")
-            items = [
-                MusicBeatsItem(
-                    t,
-                    relative(paths.decoded_path(project, t)),
-                    relative(paths.beats_path(project, t)),
-                    decoded[t].pcm_sha256,
-                )
-                for t in measure
-            ]
-            try:
-                failed = [r for r in session.music_beats(items) if not r.ok]
-            except WorkerRequestError as error:
-                # the worker's line speaks of the model, never of a track: it is shown
-                said = str(error.details or error)
-                if error.code != "not_implemented":
-                    out(f"the beats model failed: {said}")
-                    raise MusicError(
-                        "the beats model failed ({count} track(s) asked): nothing was "
-                        "analysed; run again once fixed, or with --no-gpu to analyse without it",
-                        project=project, count=len(measure),
-                    ) from None  # fmt: skip
+            items = [MusicBeatsItem(t, relative(paths.decoded_path(project, t)),
+                                    relative(paths.beats_path(project, t)),
+                                    decoded[t].pcm_sha256) for t in measure]  # fmt: skip
+            failed, said = _gpu_request(project, measure, "beats model",
+                                        lambda: list(session.music_beats(items)), out)  # fmt: skip
+            if said is not None:
                 out(f"beats model unavailable: {said}; analysing without it (degraded)")
-                failed = []
             for result in failed:
                 out(f"{_said(project, settings, result)}; not analysed")
                 todo.remove(result.item)
+        if structure or measure:
             session.release_gpu()
         items, kept = [], 0
         for t in todo:
-            beats = paths.beats_path(project, t)
-            measured = _beats_of(project, library.get(t))
-            if not grids[t] and measured is None and _full(project, library.get(t)):
-                kept += 1  # never a full analysis replaced by a degraded one
+            if _worse(project, track(t), grids[t]):
+                kept += 1  # never an analysis replaced by a poorer one
                 continue
+            measured = _beats_of(project, track(t))
+            found = _structure_of(project, track(t))
             spans = tuple(MusicGridSpan(s.from_s, s.to_s, s.bpm, s.downbeat_s, s.beats_per_bar)
                           for s in grids[t])  # fmt: skip
             items.append(MusicAnalyzeItem(
                 t, relative(paths.decoded_path(project, t)), decoded[t].pcm_sha256,
                 relative(paths.build_analysis_path(project, t)),
-                relative(beats) if measured is not None else "", spans,
+                relative(paths.beats_path(project, t)) if measured is not None else "", spans,
+                relative(paths.structure_path(project, t)) if found is not None else "",
             ))  # fmt: skip
         results = list(session.music_analyze(items)) if items else []
     if kept:
-        out(f"{kept} full analysis(es) left as they are: without the beats model they would "
-            "only be degraded")  # fmt: skip
+        out(f"{kept} analysis(es) left as they are: without the GPU's models they would only be "
+            "poorer (degraded, or without segments)")  # fmt: skip
+    without = 0
     for result in results:
         if not result.ok:
             out(f"{_said(project, settings, result)}; not analysed")
@@ -442,9 +584,21 @@ def analyze_tracks(
         atomic_write_text(paths.analysis_path(project, result.item), written.read_text("utf-8"))
         mode = found.analyzer.mode
         done[result.item] = mode
+        without += found.segments is None
         note = ": bars measured without the beats model, unreliable" if mode == "degraded" else ""
         out(f"{result.item}: analysed ({mode}){note}")
-    events = events if events is not None else EventLog(project)
-    degraded = sum(mode == "degraded" for mode in done.values())
-    events.emit("music_analyzed", tracks=len(done), degraded=degraded)
+    if layer_line is not None:
+        out(f"{without + len(for_segments)} track(s) without segments: the engine image has no "
+            f"structure model ({layer_line}); {STRUCTURE_BUILD}")  # fmt: skip
+    elif without and not gpu:
+        out(f"{without} track(s) analysed without segments: the structure model runs only with "
+            "the GPU (without --no-gpu)")  # fmt: skip
+    if done:
+        events = events if events is not None else EventLog(project)
+        degraded = sum(mode == "degraded" for mode in done.values())
+        events.emit("music_analyzed", tracks=len(done), degraded=degraded)
     return done
+
+
+def _usable(structure: StructureFile | None) -> bool:
+    return structure is not None and structure.usable
