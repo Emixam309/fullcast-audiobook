@@ -3,10 +3,9 @@
 How the `music-planner` agent chooses the music of a chapter and writes its plan. The rules
 come from the owner's listening: they hold for any work. The work's own rules are in
 `decisions.md` and `listening.md` of the project, and win over this page. The rules a work has
-for its key scenes (the music of its adaptation, in its order) come from there and from the
-data, `[source] follow` of `music/music.toml` once the uses seen in a video source are in
-(a later slice), never from this page. Every example on this page is invented. The plan's format and every check are in [music](music.md), sections "Plans
-of the chapters" and "`fullcast music check`".
+for its key scenes (the music of its adaptation, in its order) come from there, never from
+this page. Every example on this page is invented. The plan's format and every check are in
+[music](music.md), sections "Plans of the chapters" and "`fullcast music check`".
 
 ## 1. Who does what
 

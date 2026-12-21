@@ -619,7 +619,7 @@ No text and no title: it is written for a hidden episode as for any other.
 ## Transition requests
 
 A loop, a jump, an entry, a stop or a crossing enters a plan only once you have heard it and
-kept it. You hear it in the Requests tab of the local page ([ui.md](ui.md)), through a
+kept it. You hear it in the Requests tab or the Music tab of the local page ([ui.md](ui.md)), through a
 request of kind `transition` ([formats.md](formats.md), section 13): one item per transition,
 each with one listening sound, the splices marked on its player, two answers (keep, refuse)
 and a remark; the defects heard are offered only once you refuse it, and are optional (a kept

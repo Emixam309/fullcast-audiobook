@@ -14,7 +14,7 @@
 //   openTab("voices", { voice, volume })      show another tab, with what it should show
 //                                              first: kept in the page's state as
 //                                              state.focus.voices (never in the address)
-// The five tabs exist from the start with an empty state; registering a tab of the same name
+// The six tabs exist from the start with an empty state; registering a tab of the same name
 // replaces its render and keeps its place. render runs after each turn of the loop while its
 // tab is shown, and when the tab is opened: it updates the panel in place (a player that is
 // playing must not be rebuilt).
@@ -91,6 +91,6 @@ export function leaveEmptyState(panel) {
   delete panel.dataset.empty;
 }
 
-for (const name of ["followup", "requests", "takes", "voices", "guard"]) {
+for (const name of ["followup", "requests", "takes", "voices", "music", "guard"]) {
   registerTab(name, (panel) => emptyState(panel, `empty.${name}`));
 }

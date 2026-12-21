@@ -10,6 +10,9 @@
 //
 //   const player = createPlayer({ url, name: "A", region: { start: 12.5, end: 15.2 },
 //                                 label: "Take 3" });
+//   createPlayer({ url, marks: [8.2, 16.4] }); // a line across the slider at each of these
+//                                    // seconds (an SVG drawn by its attributes: the page takes
+//                                    // no inline style), placed once the sound's length is known
 //   panel.append(player.element);
 //   player.play(); player.pause(); player.toggle(); player.seek(seconds); player.seekBy(-5);
 //   player.playRegion(start, end);   // play from start, stop at end (seconds of the file),
@@ -114,11 +117,46 @@ const PAGE_TIMERS = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle),
 };
 
+// The SVG namespace, put together so that the page's text holds no address (test_static).
+const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
+const MARKS_WIDTH = 1000; // the marks' own units across the slider
+
+// The lines across a slider at `marks` seconds; svg.place(duration) puts them in proportion.
+function seekMarks(marks) {
+  const svg = document.createElementNS?.(SVG_NS, "svg");
+  if (!svg) return null;
+  svg.setAttribute("class", "seek-marks");
+  svg.setAttribute("viewBox", `0 0 ${MARKS_WIDTH} 10`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const lines = marks.map(() => {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("class", "seek-mark");
+    line.setAttribute("y1", "0");
+    line.setAttribute("y2", "10");
+    line.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.append(line);
+    return line;
+  });
+  svg.place = (duration) => {
+    const known = Number.isFinite(duration) && duration > 0;
+    svg.setAttribute("visibility", known ? "visible" : "hidden"); // an attribute of SVG
+    if (!known) return;
+    marks.forEach((at, index) => {
+      const x = String(Math.min(Math.max(at / duration, 0), 1) * MARKS_WIDTH);
+      lines[index].setAttribute("x1", x);
+      lines[index].setAttribute("x2", x);
+    });
+  };
+  svg.place(NaN);
+  return svg;
+}
+
 const MEDIA_ERRORS = { 1: "player.error.aborted", 2: "player.error.network",
   3: "player.error.decode", 4: "player.error.unsupported" };
 
 export function createPlayer({ url = null, name = "", region = null, label = "",
-  timers = PAGE_TIMERS } = {}) {
+  timers = PAGE_TIMERS, marks = null } = {}) {
   let span = normalRegion(region);
   const regionStop = createRegionStop(timers);
   let shownUrl = null;
@@ -143,7 +181,14 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   const error = element("p", "player-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
-  root.append(audio, button, slider, time, error);
+  // the marks: drawn over the slider, in a box of their own
+  const drawn = marks?.length ? seekMarks(marks) : null;
+  let seekPart = slider;
+  if (drawn) {
+    seekPart = element("span", "player-seek-box");
+    seekPart.append(slider, drawn);
+  }
+  root.append(audio, button, seekPart, time, error);
 
   const player = {
     element: root,
@@ -281,6 +326,19 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   });
   audio.addEventListener("loadedmetadata", refresh);
   audio.addEventListener("durationchange", refresh);
+  if (drawn) {
+    audio.addEventListener("durationchange", () => drawn.place(audio.duration));
+    // the marks need the sound's length: its first bytes only, once the player is in view
+    const Observer = globalThis.IntersectionObserver;
+    if (Observer) {
+      const seen = new Observer((found) => {
+        if (!found.some((one) => one.isIntersecting)) return;
+        seen.disconnect();
+        if (shownUrl && audio.preload === "none") audio.preload = "metadata";
+      });
+      seen.observe(root);
+    }
+  }
   audio.addEventListener("timeupdate", () => {
     if (pastRegionEnd(audio.currentTime, span)) {
       audio.pause(); // the timer missed it (a background tab slows timers): stop now

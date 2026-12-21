@@ -1,0 +1,164 @@
+"""Every open request is a folder in the Requests tab, whatever its kind (createFolder of
+transition.js): its title and how many of its items have an answer in its head; the first
+waiting opens by itself; open or closed holds across renders; the count follows an answer.
+The page's header and the head of an open folder stay in view (style.css)."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from page_driver import run_page
+from ui_client import call
+
+from fullcast.review.requests import RequestStore
+from fullcast.ui.server import static_files
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review"))
+from request_builder import choice_spec, listen_spec, voice_spec  # noqa: E402
+
+STEPS = r"""
+El.prototype.prepend = function (...ns) {
+  this.childNodes.unshift(...ns.map((n) => this._adopt(n)));
+};
+El.prototype.after = function (...ns) {
+  const p = this.parentElement;
+  p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, ...ns.map((n) => p._adopt(n)));
+};
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./requests.mjs");
+tabs.setShownTab("requests");
+const source = tabs.listSources().find(([key]) => key === "requests")[1];
+const tab = tabs.listTabs().find((item) => item.name === "requests");
+const state = {};
+const panel = new El("section");
+document.body.append(panel);
+const turn = async () => {
+  state.requests = await source(api, state.requests, state);
+  tab.render(panel, state);
+  await settle();
+};
+await turn();
+
+const seen = {};
+const folders = () => byClass(panel, "track-folder");
+seen.folders = folders().length;
+seen.names = folders().map((f) => byClass(f, "track-name")[0].textContent);
+seen.titles = folders().map((f) => byClass(f, "track-name")[0].getAttribute("title"));
+seen.counts = byClass(panel, "folder-count").map((n) => n.textContent);
+seen.open = folders().map((f) => Boolean(f.open));
+
+// a choice in the listening request: its count follows
+const radio = all(folders()[0]).find((n) => n.tagName === "INPUT" && n.type === "radio");
+radio.checked = true;
+radio.fire("change");
+await settle();
+seen.countAfter = byClass(folders()[0], "folder-count")[0].textContent;
+
+// the owner opens the choice and closes the listening; the page draws itself again
+const [first, second] = folders();
+second.open = true;
+first.open = false;
+await turn();
+seen.same = folders()[0] === first && folders()[1] === second;
+seen.openAfter = folders().map((f) => Boolean(f.open));
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_every_request_is_a_folder_with_its_count(tmp_path, server, project):
+    store = RequestStore(project)
+    for spec in (listen_spec(project.root, blind=True), choice_spec(), voice_spec()):
+        store.create(spec)
+    listing = call(server, "/api/requests").json()
+    answers = {"/api/requests": listing}
+    for request in listing["open"]:
+        answers[f"/api/requests/{request['id']}/draft"] = {"draft": None}
+    seen = run_page(tmp_path / "page", STEPS, answers)
+
+    assert seen["folders"] == 3
+    assert seen["names"] == ["Which take of the line by the mill?",
+                             "How to say the name of the river?",
+                             "Approve the voice of the ferryman"]  # fmt: skip
+    assert seen["titles"] == seen["names"]  # the whole name, when the head cuts it
+    assert seen["counts"] == ["0 / 2 answered", "0 / 1 answered", ""]  # a voice: nothing here
+    assert seen["open"] == [True, False, False]  # the first waiting, alone
+    assert seen["countAfter"] == "1 / 2 answered"
+    assert seen["same"] is True and seen["openAfter"] == [False, True, False]
+
+
+def rule(css: str, selector: str) -> str:
+    """Every declaration given to ``selector``, its rules put together."""
+    found = re.findall(r"(?:^|\n)" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+    assert found, selector
+    return "".join(found)
+
+
+def test_the_header_and_the_head_of_an_open_folder_stay_in_view():
+    css = static_files()["style.css"].decode("utf-8")
+    # the header stays put: the page does not scroll, the panels below it do
+    assert "position: sticky" in rule(css, ".top") and "top: 0" in rule(css, ".top")
+    panels = rule(css, ".panels")
+    assert "overflow-y: auto" in panels and "scroll-padding-top" in panels
+    head = rule(css, ".track-folder[open] > .folder-head")
+    assert "position: sticky" in head and "top: 0" in head and "background" in head
+
+
+def test_a_folder_in_an_open_folder_sticks_under_its_parents_head():
+    css = static_files()["style.css"].decode("utf-8")
+    inner = rule(css, ".track-folder[open] .track-folder[open] > .folder-head")
+    assert "top: var(--folder-head)" in inner and "z-index: 4" in inner
+    assert "z-index: 5" in rule(css, ".track-folder[open] > .folder-head")
+    assert "min-height: var(--folder-head)" in rule(css, ".track-folder > .folder-head")
+
+
+SPLICE_STEPS = r"""
+document.createElementNS = (ns, tag) => new El(tag);
+const { renderTransitionItem } = await import("./transition.mjs");
+const { emptyEntry } = await import("./answers.mjs");
+const item = { id: "x00041", question: "Keep?", transition: "x00041", splices: [10, 20.5],
+  variants: [{ media: "m1", url: "/media/m1?k=1" }], facts: [], defects: [] };
+const box = renderTransitionItem(item, emptyEntry(), () => {});
+const seen = {};
+seen.times = byClass(box, "splice-times")[0].textContent;
+seen.details = all(byClass(box, "splice-details")[0]).some((n) => n.textContent.includes("0:10"));
+const svgClass = (name) => all(box).filter((n) => n.getAttribute("class") === name); // SVG
+const [svg] = svgClass("seek-marks");
+const lines = svgClass("seek-mark");
+seen.before = svg.getAttribute("visibility");
+const audio = all(box).find((n) => n.tagName === "AUDIO");
+audio.duration = 40;
+audio.fire("durationchange");
+seen.after = svg.getAttribute("visibility");
+seen.x = lines.map((l) => [l.getAttribute("x1"), l.getAttribute("x2")]);
+byClass(box, "splice-time")[1].fire("click");
+await settle();
+seen.from = audio.currentTime;
+seen.playing = !audio.paused;
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_the_splices_are_written_beside_the_player_and_marked_on_its_slider(tmp_path):
+    seen = run_page(tmp_path / "page", SPLICE_STEPS, {})
+    assert seen["times"] == "Splices at0:10,0:20"  # spans side by side, spaced by the CSS
+    assert seen["details"] is False  # nothing to unfold
+    assert seen["before"] == "hidden" and seen["after"] == "visible"
+    assert seen["x"] == [["250", "250"], ["512.5", "512.5"]]  # in proportion of the 40 s
+    assert seen["from"] == 18.5 and seen["playing"] is True  # two seconds before the splice
+
+
+def test_a_head_sticks_flush_under_the_tabs_and_holds_one_line():
+    css = static_files()["style.css"].decode("utf-8")
+    # the panels' space at the top is content, not padding: nothing scrolls above a head
+    assert re.search(r"\n\.panels \{[^}]*padding: 0 ", css)
+    assert "height: var(--panels-top)" in rule(css, ".panels::before")
+    name = rule(css, ".track-folder > .folder-head > .track-name")
+    assert "white-space: nowrap" in name and "text-overflow: ellipsis" in name
+    assert "flex: none" in rule(css, ".folder-count")

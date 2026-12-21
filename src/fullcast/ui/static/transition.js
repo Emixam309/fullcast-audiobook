@@ -2,11 +2,11 @@
 // Requests tab and the Music tab.
 //
 // What it shows, compact: a head line (kind, points, length, from the item's facts; its answer
-// as a mark), the tracks for a crossing, one player for the listening sound with a mark on its
-// slider at each splice, the two answers as buttons, the defects heard (once refused,
-// optional); folded under "Details": the splice times, the other facts, "skip for now" and a
-// remark. A track is named by the label the server gives (`{ id, label }`, the titles rule).
-// createFolder makes the folder of one track (its head: the track, the count answered).
+// as a mark), the tracks for a crossing, one player for the listening sound with a line across
+// its slider at each splice, the splice times beside it (a click plays from just before one),
+// the two answers as buttons, the defects heard (once refused, optional); folded under
+// "Details": the other facts, "skip for now" and a remark. A track is named by the label the server gives (`{ id, label }`, the titles rule).
+// createFolder makes a folder (its head: a track or a title, the count answered).
 //
 //   const node = renderTransitionItem(item, entry, onChange);
 //   // entry: the item's answer as answers.js keeps it; onChange(next, now): the owner changed
@@ -26,6 +26,7 @@ import { createPlayer } from "./player.js";
 import { format, LANGUAGE, t, tn } from "./strings.js";
 
 const KEYS = { k: "keep", r: "refuse" };
+const BEFORE_SPLICE = 2; // seconds heard before a splice when its time is clicked
 const MAX_TEXT = 10000; // the store's limit for a remark
 const TEXT_INPUTS = new Set(["", "text", "search", "email", "url", "tel", "number", "password"]);
 
@@ -119,27 +120,46 @@ export function answered(entry) {
   return Boolean(entry?.skipped || entry?.chosen?.some((c) => TRANSITION_CHOICES.includes(c)));
 }
 
-// A folder per track: its head always shown (the track, how many transitions have an answer),
-// closed until opened. Shared by the Requests tab and the Music tab.
-//   const folder = createFolder(track);   // { id, label } or null
+// A folder: its head always shown (a track or a title, how many points have an answer),
+// closed until opened. The one folder of the page: a track's in the Requests and Music tabs,
+// every request of the Requests tab, a collection and a chapter of the Music tab. While open,
+// its head stays at the top of the panel as its content scrolls (style.css); folded from
+// there, the page comes back to it instead of leaving it far above.
+//   const folder = createFolder(track);   // { id, label } or null (then `title`)
 //   folder.root;  folder.body;            // the <details>, where its content goes
-//   folder.setCount(answered, total);
+//   folder.setCount(answered, total, key); // "7 / 20 transitions answered" (key: its string)
+//   folder.setCountText(text);            // another count in its head (a collection's tracks)
 export function createFolder(track, title = "") {
   const root = element("details", "track-folder");
   const summary = element("summary", "folder-head");
   const name = track ? trackNode(track) : element("span", "track-name", title);
+  name.setAttribute("title", track ? trackText(track) : title); // whole, when cut to a line
   const count = element("span", "folder-count");
   summary.append(name, count);
   const body = element("div", "folder-body");
   root.append(summary, body);
+  // folded by the owner while its head was held at the top (away from its place)
+  let back = false;
+  summary.addEventListener("click", () => {
+    const head = summary.getBoundingClientRect?.();
+    const box = root.getBoundingClientRect?.();
+    back = Boolean(root.open && head && box && head.top - box.top > 1);
+  });
+  root.addEventListener("toggle", () => {
+    if (back && !root.open) root.scrollIntoView?.({ block: "start" });
+    back = false;
+  });
   return {
     root,
     summary,
     body,
-    setCount(done, total) {
-      const text = tn("music.folder.count", total, { answered: format.number(done) });
+    setCount(done, total, key = "music.folder.count") {
+      const text = tn(key, total, { answered: format.number(done) });
       if (count.textContent !== text) count.textContent = text;
       root.classList.toggle("folder-done", total > 0 && done >= total);
+    },
+    setCountText(text) {
+      if (count.textContent !== text) count.textContent = text;
     },
   };
 }
@@ -174,18 +194,24 @@ export function renderTransitionItem(item, entry, onChange) {
     box.append(line);
   }
 
-  const player = createPlayer({ url: variant.url, label: t("music.transition.player") });
-  uid += 1;
-  const marks = element("datalist");
-  marks.id = `splices-${uid}`;
-  for (const at of splices) {
-    const option = element("option");
-    option.value = String(at);
-    marks.append(option);
-  }
-  player.element.querySelector?.('input[type="range"]')?.setAttribute("list", marks.id);
+  const player = createPlayer({ url: variant.url, label: t("music.transition.player"),
+    marks: splices });
+  // where each splice falls, beside the player: a click plays from just before it
+  const times = element("span", "splice-times");
+  times.append(element("span", null,
+    t(splices.length > 1 ? "music.transition.splices_at" : "music.transition.splice_at")));
+  splices.forEach((at, index) => {
+    if (index) times.append(element("span", null, t("music.transition.times_sep")));
+    const button = element("button", "splice-time", formatClock(at));
+    button.type = "button";
+    button.setAttribute("aria-label", t("music.transition.splice_from",
+      { time: formatClock(at), seconds: BEFORE_SPLICE }));
+    button.addEventListener("click", () => player.playFrom(Math.max(at - BEFORE_SPLICE, 0)));
+    times.append(button);
+  });
   const row = element("div", "splice-row");
-  row.append(player.element, marks);
+  row.append(player.element);
+  if (splices.length) row.append(times);
   box.append(row);
 
   const answers = element("div", "splice-answers");
@@ -238,9 +264,7 @@ export function renderTransitionItem(item, entry, onChange) {
   problem.hidden = true;
   // the rest, folded: where the splices are, the other facts, "not now" and a remark
   const more = element("details", "splice-details");
-  more.append(element("summary", null, t("music.transition.details")),
-    element("p", "hint", t("music.transition.splices",
-      { times: format.list(splices.map(formatClock)) })));
+  more.append(element("summary", null, t("music.transition.details")));
   const others = (item.facts ?? []).filter((fact) => !HEAD_FACTS.has(fact.label));
   if (others.length) more.append(factsList(others));
   more.append(labelled(skip, t("music.transition.skip")), remarkLabel, remark);

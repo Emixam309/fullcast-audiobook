@@ -12,6 +12,7 @@ import "./follow.js";
 import "./requests.js";
 import "./takes.js";
 import "./voices.js";
+import "./music.js";
 import "./guard.js";
 
 const POLL_MS = 2000;

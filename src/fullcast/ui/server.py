@@ -85,6 +85,7 @@ ROUTE_MODULES = (
     "fullcast.ui.requests_api",
     "fullcast.ui.takes_api",
     "fullcast.ui.voices_api",
+    "fullcast.ui.music_api",
 )
 _ADDRESS_IN_USE = {98, 48, 10048}  # EADDRINUSE on Linux, macOS, Windows
 _ACCESS_DENIED = {13, 10013}  # EACCES; a port Windows keeps for itself
