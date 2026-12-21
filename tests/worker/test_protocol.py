@@ -144,6 +144,7 @@ def test_every_op_has_items_and_keys():
         "media_clips",
         "media_voices",
         "media_join",
+        "media_train_lora",
     } | MUSIC_OPS  # fmt: skip
 
 

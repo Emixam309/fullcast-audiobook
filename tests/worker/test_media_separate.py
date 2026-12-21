@@ -129,7 +129,7 @@ def result_of(sink) -> Separated:
 
 def test_the_two_ops_need_the_gpu_and_have_handlers():
     assert SEPARATORS == ("htdemucs", "roformer") and SEPARATOR_RATE == 44100
-    assert ERROR_CODES[-1] == "model_unavailable" and "not_implemented" in ERROR_CODES
+    assert "model_unavailable" in ERROR_CODES and "not_implemented" in ERROR_CODES
     for name in ("separate", "media_transcribe"):
         assert OPS[name].gpu and name in default_handlers()
     params = SeparateParams((item(0), item(1)), "roformer")

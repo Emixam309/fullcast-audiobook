@@ -525,6 +525,98 @@ def _run_approve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_train(args: argparse.Namespace) -> int:
+    """Counts, setting names and paths only: nothing of the set's clips is said."""
+    from fullcast.casting import lora_train, prepare
+
+    project = _project(args)
+    dataset = Path(args.dataset) if args.dataset else None
+    # at a stop or a failure, train says the step reached and the resumes before raising
+    run = lora_train.train(project, args.voice, dataset=dataset, session=prepare.default_session())
+    for line in lora_train.summary(project, run):
+        print(line)
+    hidden = run.volume is not None and project.is_restricted(run.volume)
+    voice = "<voice>" if hidden else args.voice  # never named for a volume past read_up_to
+    print(f"next: fullcast cast compare-lora {voice} {run.volume or '<vol>'}")
+    return 0
+
+
+def _run_compare_lora(args: argparse.Namespace) -> int:
+    """Numbers, measure names, point labels and paths; the voice and the request are named
+    only for a volume read (the voice was given on the command line)."""
+    from fullcast.casting import lora_compare, lora_train, prepare
+
+    project = _project(args)
+    path = lora_compare.compare(
+        project, args.voice, args.volume, run=Path(args.run) if args.run else None,
+        lines=args.lines, session=prepare.default_session(),
+    )  # fmt: skip
+    data = json.loads(path.read_text(encoding="utf-8"))
+    hidden = project.is_restricted(args.volume)
+    who = "" if hidden else f"{args.voice}, "
+    print(f"{who}{args.volume}: {len(data['lines'])} line(s), seeds "
+          f"{', '.join(str(s) for s in data['seeds'])}, {data['failed_lines']} line(s) left "
+          "out (a take failed)")  # fmt: skip
+    for line in lora_train.summary(project, lora_train.read_run(path.parent)):
+        print(f"run compared: {line}")
+    if data.get("skipped_points"):
+        print(f"{data['skipped_points']} kept point(s) of the run left out: their folder is "
+              "missing")  # fmt: skip
+    names = lora_compare.MEASURES
+    print("noise (base, two seeds): " + ", ".join(f"{m} {data['noise'][m]}" for m in names))
+    for variant in data["variants"]:
+        means = ", ".join(f"{m} {variant['means'][m]}" for m in names)
+        print(f"{variant['label']}: {means}")
+        if variant["label"] == lora_compare.BASE:
+            continue
+        for m in names:
+            said = data["verdicts"].get(variant["label"], {}).get(m)
+            if said is None:
+                continue
+            gap = data["deltas"][variant["label"]][m]
+            line = f"  {m}: {said} (gap {gap:+}, noise {data['noise'][m]})"
+            if said == "within_noise":
+                line += ": the gap is under the noise of the measure, it proves nothing"
+            print(line)
+    print(f"written: {path.relative_to(project.root).as_posix()}")
+    if data["request"] is None:
+        print(f"no listening request: {args.volume} is past read_up_to (measures only)")
+        print("next: adopt a point only once its volume is read and heard, with "
+              "fullcast cast set-lora")  # fmt: skip
+    else:
+        print(f"listening request (blind): {data['request']}")
+        print(f"next: listen to request {data['request']} in the page, then fullcast cast "
+              f"set-lora {args.voice} <point folder>")  # fmt: skip
+    return 0
+
+
+def _run_set_lora(args: argparse.Namespace) -> int:
+    """The LoRA folder and the part of cast.json; the voice is named only when it may be."""
+    from fullcast.casting import lora_compare
+
+    project = _project(args)
+    folder = None
+    if args.folder != "none":
+        given = Path(args.folder)
+        folder = given if given.is_absolute() else Path(project.root) / given
+    changed = lora_compare.set_lora(project, args.voice, folder, args.volume)
+    if args.volume is not None:
+        hidden = project.is_restricted(args.volume)
+    else:
+        visible = _visible_voices(project, None, Cast.load(project, None))
+        hidden = visible is not None and args.voice not in visible
+    voice = "<voice>" if hidden else args.voice
+    part = f"the block of {args.volume}" if args.volume else "the shared part"
+    what = "no LoRA" if folder is None else lora_compare._rel(project, folder)
+    if not changed:
+        print(f"unchanged: {voice} already plays {what} in {part}")
+        return 0
+    print(f"{voice} plays {what} in {part}; its approval there is withdrawn")
+    print(f"next: listen again with fullcast audition, then fullcast cast approve {voice}"
+          + (f" --volume {args.volume}" if args.volume else ""))  # fmt: skip
+    return 0
+
+
 def register(subparsers: Any) -> None:
     """Register ``fullcast cast``."""
     parser = subparsers.add_parser("cast", help="check or show the voices and their references")
@@ -579,5 +671,38 @@ def register(subparsers: Any) -> None:
     show.add_argument("voice", nargs="?", help="one voice only")
     show.add_argument("--volume", help="with the exceptions of this volume")
     show.set_defaults(handler=_run_show)
-    for step in (add, many, approve, check, show):
+    train = steps.add_parser(
+        "train", help="train a LoRA of a voice on its training set (resumed where it stopped)"
+    )
+    train.add_argument("voice", help="the voice of the training set")
+    train.add_argument(
+        "--dataset", help="the dataset/ folder of a set (default: voices/<voice>/lora/dataset)"
+    )
+    train.set_defaults(handler=_run_train)
+    compare_lora = steps.add_parser(
+        "compare-lora",
+        help="compare a voice without its LoRA and with each point of a run (measures, "
+        "blind listening)",
+    )
+    compare_lora.add_argument("voice", help="the voice of the run")
+    compare_lora.add_argument("volume", help="the volume whose lines are read, such as vol03")
+    compare_lora.add_argument(
+        "--run", help="the run folder (default: the voice's last finished run)"
+    )
+    compare_lora.add_argument(
+        "--lines", type=int, help="how many lines (default: [lora] compare_lines)"
+    )
+    compare_lora.set_defaults(handler=_run_compare_lora)
+    set_lora = steps.add_parser(
+        "set-lora",
+        help="play a voice with a LoRA folder, or with none (a point trained here only once "
+        "compared); withdraws its approval",
+    )
+    set_lora.add_argument("voice", help="the voice of cast.json")
+    set_lora.add_argument(
+        "folder", help="the LoRA folder (relative to the project, or absolute), or none"
+    )
+    set_lora.add_argument("--volume", help="write it in this volume's block")
+    set_lora.set_defaults(handler=_run_set_lora)
+    for step in (add, many, approve, check, show, train, compare_lora, set_lora):
         step.add_argument("--project", help="project folder (default: search upwards from here)")

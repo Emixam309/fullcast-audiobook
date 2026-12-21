@@ -106,6 +106,23 @@ never stop the other program, and never change the guard on the owner's behalf.
    `fullcast audition <vol>`, the owner listens, approves or refuses with a remark. The owner's
    listening is required for every main voice and the narrator before its references serve:
    never approve for them. A refusal sends its remark back to the `voice-scout` of that voice.
+9. **A LoRA, later, for a main voice that deserves it.** Only once its references are approved,
+   and when the owner asks for it or agrees. `fullcast scout dataset <voice>` makes its
+   training set from its clean clips (refused under a minimum, with the figure). Then
+   `fullcast cast train <voice>`: tell the owner the duration it announces before it runs; it
+   takes the card for long, alone (see above), and resumes where it stopped. At the end it
+   gives its number of resumes: when it is not zero, say it back to the owner. Then
+   `fullcast cast compare-lora <voice> <vol>`, for a volume read: measures against the noise
+   of two seeds, and a blind listening request (one item per line, the variants unnamed). The
+   owner listens; a gap under the noise proves nothing. Only after the owner's yes for one
+   point, `fullcast cast set-lora <voice> <point folder>`: it refuses a point no comparison
+   holds, and withdraws the voice's approval, so the owner hears it again
+   (`fullcast audition <vol>`) and approves it. A LoRA adopted for a voice serves all its
+   volumes, as a person keeps one voice from volume to volume; `--volume <vol>` only for a
+   voice the owner decided changes at that volume. `set-lora` changes only the pointer in
+   `cast.json`: no LoRA or reference folder is moved or removed. **For a volume past
+   `read_up_to`**, the path stops at the measures: `compare-lora` makes no listening request,
+   and nothing is adopted until the owner has read that volume.
 
 ## No silent fallback
 
@@ -134,6 +151,8 @@ options. Never put another voice or another emotion in its place on your own.
 - The owner decides timbre only for a main voice (for a minor voice, the skill confirms it).
 - Every reference of a main voice: the owner listens and approves, through the `cast-voices`
   skill and its stops.
+- Adopting a LoRA is the owner's decision: `fullcast cast set-lora` only after the owner
+  listened to the blind comparison and said yes for that point.
 
 ## Local page
 

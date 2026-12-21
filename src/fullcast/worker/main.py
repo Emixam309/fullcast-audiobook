@@ -855,5 +855,14 @@ MEDIA_HANDLERS: dict[str, Handler] = {
 }
 
 
+def media_train_lora(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_lora
+
+    media_lora.media_train_lora(ctx, params)
+
+
+MEDIA_HANDLERS["media_train_lora"] = media_train_lora
+
+
 if __name__ == "__main__":
     main()

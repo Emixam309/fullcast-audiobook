@@ -68,7 +68,6 @@ def test_rules_of_the_method():
     assert re.search(r"do not take the card, so several run in parallel", body)
     # commands of later slices are not named before they exist
     assert "scout groups" not in body
-    assert not re.search(r"lora|cast train|scout dataset", body, re.I)
 
 
 def test_never_falls_back_or_reads_the_hidden_store():

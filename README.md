@@ -105,6 +105,8 @@ to the plugin's questions. Keep its address private. The command line works on i
 - Linux, macOS, other GPUs and smaller cards have not been tried.
 - **Voices invented by the engine alone**, with no recording, were tried and judged poor by
   ear: give every voice recordings.
+- **Training a LoRA** (`fullcast cast train`) has not been tried on the engine image yet: its
+  settings are provisional ([media](docs/media.md), "Training a LoRA").
 
 ## Voices and rights
 

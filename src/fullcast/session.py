@@ -1471,6 +1471,23 @@ class WorkerSession:
             params = media_protocol.MediaJoinParams(tuple(converted))
             yield from self._run("media_join", params, sources)
 
+    def media_train_lora(
+        self, items: Iterable[media_protocol.TrainMark], settings: media_protocol.TrainSettings
+    ) -> Iterator[ItemResult]:
+        """One LoRA training run, on the GPU, answered at each mark (results carry
+        ``TrainProgress``). The run's folder and the training set are inside the project."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            converted.append(dataclasses.replace(
+                item,
+                run=self._path_for_worker(item.run, writable=True),
+                dataset=self._path_for_worker(item.dataset),
+            ))  # fmt: skip
+        if converted:
+            params = media_protocol.MediaTrainLoraParams(tuple(converted), settings)
+            yield from self._run("media_train_lora", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

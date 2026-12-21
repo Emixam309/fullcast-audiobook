@@ -206,6 +206,7 @@ STOPS = {
         "the voice of each main speaker": r"`media/speakers\.tsv`.*main",
         "timbre only for a main voice": r"timbre only.*main",
         "every reference of a main voice": r"`cast-voices` skill and its stops",
+        "adopting a LoRA": r"`fullcast cast set-lora`.*only after",
     },
     "keep-vault": {
         "the yes before a catch-up": r"catch-up.*yes",

@@ -815,6 +815,44 @@ the ordinary tone and the strong ones); `distance`, how far the whole clip is fr
 distance of its least typical window (another voice for a moment); `agreement`, how well the two
 transcriptions match (the trust in the text).
 
+## Training set
+
+`fullcast scout dataset <voice> [--volume V]` writes the training set of a voice, for a LoRA of
+the engine: the clean clips of its lines in `media/speakers.tsv` (no flag that sets a clip aside,
+as in "Candidates"), with a text, lasting at least `[lora] min_clip_seconds`, from **one dub
+group** (the one of the voice's proposal for that destination; with no proposal and lines in
+two dub groups, it refuses with `two_dubs`) and from the episodes admitted for the destination
+only, as a reference: without `--volume`, the episodes of the volumes read; with `--volume V`,
+those admitted for V. A voice in timbre only has no text to train on: `dataset_needs_text`.
+Under `[lora] min_clips` clips or `[lora] min_seconds` seconds, it refuses with
+`dataset_too_small` and both numbers.
+
+One clip in `1 / [lora] validation_share`, by clip id, goes to the validation part: the same
+clips each time. The set is written under `voices/<voice>/lora/dataset/`
+(`voices/<voice>/volNN/lora/dataset/` for a volume): `train.jsonl` and `val.jsonl`, one object
+per line, `audio` (the clip, from the work's root), `text` and `duration` (seconds), the form the
+engine's official training code reads; and `dataset.json`, what it was made from (dub group,
+destination, the table lines used, counts and seconds of each part, the thresholds applied, the
+clips and their sha256, and the set's digest, which changes when a clip or a text changes). The
+set holds the text of its clips, in a file the owner may open. The screen gives counts, seconds
+and the path only; the last line gives the command that trains on it, `fullcast cast train`
+(see [casting](casting.md), "Training a LoRA").
+
+## Training a LoRA
+
+The whole path, for a main voice whose references are approved: `fullcast scout dataset`
+(the set, above), `fullcast cast train` (a run, resumed where it stopped; it announces its
+duration and, at the end, its number of resumes), `fullcast cast compare-lora` (measures
+against the noise of two seeds, and a blind listening request for a volume read), then, only
+after the owner listened and said yes for one point, `fullcast cast set-lora`. Each is
+described in [casting](casting.md), "Training a LoRA", "Comparing with and without a LoRA"
+and "Adopting a LoRA".
+
+Limits: the training has not been tried on the engine image yet; the `[lora]` values are
+provisional (see "Provisional values"); a point trained here is adopted only once a
+comparison holds its current weights; for a volume past `read_up_to` the path stops at the
+measures, and nothing is adopted until the owner has read that volume.
+
 ## With Claude Code
 
 The `find-voices` skill of the plugin leads this page's chain in a Claude Code session, from
@@ -915,14 +953,29 @@ in the table and under the key its name gives.
 | `lora.min_clips` | `200` |
 | `lora.min_seconds` | `600.0` |
 | `lora.validation_share` | `0.05` |
+| `lora.min_clip_seconds` | `1.0` |
 | `lora.rank` | `32` |
 | `lora.alpha` | `32` |
 | `lora.learning_rate` | `0.0001` |
-| `lora.steps` | `1000` |
+| `lora.passes` | `10` |
+| `lora.min_steps` | `200` |
+| `lora.max_steps` | `400` |
+| `lora.steps_rounding` | `100` |
 | `lora.batch` | `1` |
 | `lora.accumulation` | `16` |
-| `lora.save_every` | `250` |
+| `lora.save_every` | `100` |
 | `lora.keep` | `4` |
 | `lora.slice_steps` | `4` |
 | `lora.seconds_per_step` | `13.0` |
 | `lora.compare_lines` | `12` |
+| `lora.stop_seconds` | `90.0` |
+| `lora.warmup` | `30` |
+| `lora.workers` | `2` |
+
+`lora.slice_steps` is the number of steps between two marks of a training: how often
+`fullcast cast train` notes the progress (`run.json`, one event), about once a minute. It sets
+nothing of the training, which is one launch of the official code that goes to its end (see
+[casting](casting.md), "Training a LoRA"). A run's steps come from the size of its training set:
+`passes` passes over the training part, in steps of `batch` x `accumulation` clips, rounded to
+`steps_rounding` and held between `min_steps` and `max_steps`. `lora.stop_seconds` must lie in
+`0 < stop_seconds <= 110`, under the time the session gives a release of the card.
