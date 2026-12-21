@@ -59,7 +59,7 @@ seen.payload = answersJs.payloadOf(request.items, entries).items.x00041;
 
 const items = byClass(panel, "splice-item");
 seen.items = items.length;
-seen.tracks = byClass(panel, "splice-track").map((node) => node.textContent);
+seen.tracks = byClass(panel, "track-label").map((node) => node.textContent);
 const remark = all(panel).find((node) => node.tagName === "TEXTAREA");
 const play = all(items[0]).find((n) => n.tagName === "BUTTON");
 remark.focus();  // in an item: only the text guard refuses
@@ -127,7 +127,7 @@ def test_keep_and_refuse_by_keys_then_the_next_item(tmp_path, server, project):
 
     assert seen["emptyProblem"] == "choose_one" and seen["keptProblem"] is None
     assert seen["payload"] == {"skipped": False, "chosen": ["keep"], "defects": {}, "remark": ""}
-    assert seen["items"] == 2 and seen["tracks"] == ["Track t0012", "Track t0012"]
+    assert seen["items"] == 2 and seen["tracks"] == ["t0012"]  # the folder's head, once
     assert seen["inText"] is False and seen["withCtrl"] is False
     # only in the Requests tab, only in the transition item that holds the focus
     assert seen["unfocused"] is False and seen["elsewhere"] is False
@@ -146,3 +146,77 @@ def test_keep_and_refuse_by_keys_then_the_next_item(tmp_path, server, project):
     # the store takes what the page sends, complete
     assert check_answer(store.load(rid), {"items": kept}, complete=True)[1] == []
     assert check_answer(store.load(rid), {"items": last}, complete=True)[1] == []
+
+
+# the stand-ins of STEPS (prepend, after, keydown), then the steps
+DEFECT_STEPS = (
+    STEPS.split("const answersJs", 1)[0]
+    + r"""
+const answersJs = await import("./answers.mjs");
+const { defectLabel } = await import("./transition.mjs");
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./requests.mjs");
+tabs.setShownTab("requests");
+const source = tabs.listSources().find(([key]) => key === "requests")[1];
+const tab = tabs.listTabs().find((item) => item.name === "requests");
+const state = {};
+const panel = new El("section");
+document.body.append(panel);
+state.requests = await source(api, state.requests, state);
+tab.render(panel, state);
+await settle();
+
+const seen = {};
+const [request] = state.requests.open;
+const item = byClass(panel, "splice-item")[0];
+const group = byClass(item, "defects")[0];
+const [keep, refuse] = byClass(item, "splice-answer");
+const lastPut = () => calls.filter((c) => c.method === "PUT").at(-1)?.body.items.x00041;
+seen.how = byClass(panel, "hint").filter((n) => n.textContent.startsWith("For each one")).length;
+seen.legend = group.children[0].textContent;
+seen.hiddenBefore = group.hidden;
+refuse.fire("click");
+await settle();
+seen.hiddenRefused = group.hidden;
+seen.labels = byClass(group, "check").map((n) => n.textContent);
+const first = all(group).find((n) => n.tagName === "INPUT");
+first.checked = true;
+first.fire("change");
+await settle();
+seen.refusedPut = lastPut();
+keep.fire("click");
+await settle();
+seen.hiddenKept = group.hidden;
+seen.checkedKept = first.checked;
+seen.keptPut = lastPut();
+// a draft saved before the rule: kept, with a defect ticked
+const media = request.items[0].variants[0].media;
+const old = answersJs.entryFrom({ chosen: ["keep"], defects: { [media]: ["too abrupt"] } });
+seen.oldPayload = answersJs.payloadOf(request.items, { x00041: old }).items.x00041;
+seen.known = defectLabel("too abrupt");
+seen.unknown = defectLabel("odd one");
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_defects_only_after_a_refusal_and_never_on_a_kept_one(tmp_path, server, project):
+    store = RequestStore(project)
+    store.create(transition_spec(project.root))
+    listing = call(server, "/api/requests").json()
+    rid = listing["open"][0]["id"]
+    answers = {"/api/requests": listing, f"/api/requests/{rid}/draft": {"draft": None}}
+    seen = run_page(tmp_path / "page", DEFECT_STEPS, answers)
+
+    assert seen["how"] == 1 and seen["legend"] == "Why? (optional)"
+    assert seen["hiddenBefore"] is True and seen["hiddenRefused"] is False
+    assert seen["labels"][0] == "The rhythm breaks (a beat too many or missing)"
+    # the label sent stays the server's
+    assert list(seen["refusedPut"]["defects"].values()) == [["rhythm breaks"]]
+    assert seen["hiddenKept"] is True and seen["checkedKept"] is False
+    assert seen["keptPut"]["chosen"] == ["keep"] and seen["keptPut"]["defects"] == {}
+    assert seen["oldPayload"]["chosen"] == ["keep"] and seen["oldPayload"]["defects"] == {}
+    assert seen["known"] == "The cut can be heard (click, jump in level)"
+    assert seen["unknown"] == "odd one"

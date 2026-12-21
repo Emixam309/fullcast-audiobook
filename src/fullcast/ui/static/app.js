@@ -3,6 +3,7 @@
 // events, fetched first in each turn), and register themselves.
 
 import { api, ApiError, failureKind, initToken, watchToken } from "./api.js";
+import { volumeControl } from "./player.js";
 import { createPoller, fetchSources } from "./poller.js";
 import { pageTitle, projectNotice, t, tn, translatePage } from "./strings.js";
 import { listSources, listTabs, setShownTab, setTabOpener, sourceTab } from "./tabs.js";
@@ -198,6 +199,7 @@ const poller = createPoller({
 
 function start() {
   translatePage();
+  document.getElementById("page-volume")?.append(volumeControl()); // every tab's players
   buildTabs();
   let first = listTabs()[0].name;
   try {

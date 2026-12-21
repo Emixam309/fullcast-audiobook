@@ -1,9 +1,12 @@
 // One item of a transition request, answered by keeping or refusing it. Shared by the
 // Requests tab and the Music tab.
 //
-// What it shows: the track's label (the id the request carries), the facts, one player for
-// the listening sound with a mark on its slider at each splice and the splice times said in
-// words, the two answers as buttons, the defects heard, "skip for now" and a remark.
+// What it shows, compact: a head line (kind, points, length, from the item's facts; its answer
+// as a mark), the tracks for a crossing, one player for the listening sound with a mark on its
+// slider at each splice, the two answers as buttons, the defects heard (once refused,
+// optional); folded under "Details": the splice times, the other facts, "skip for now" and a
+// remark. A track is named by the label the server gives (`{ id, label }`, the titles rule).
+// createFolder makes the folder of one track (its head: the track, the count answered).
 //
 //   const node = renderTransitionItem(item, entry, onChange);
 //   // entry: the item's answer as answers.js keeps it; onChange(next, now): the owner changed
@@ -20,7 +23,7 @@
 import { decide, markDefect, TRANSITION_CHOICES } from "./answers.js";
 import { formatClock } from "./playback.js";
 import { createPlayer } from "./player.js";
-import { format, t } from "./strings.js";
+import { format, LANGUAGE, t, tn } from "./strings.js";
 
 const KEYS = { k: "keep", r: "refuse" };
 const MAX_TEXT = 10000; // the store's limit for a remark
@@ -47,10 +50,106 @@ function checkbox() {
   return input;
 }
 
+// A word of the server (a kind, a fact's label) by the page's string music.<group>.<word, any
+// run of characters outside a-z0-9 as "_">, else as it is.
+function wordOf(group, word) {
+  const key = `music.${group}.${String(word).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  const text = t(key);
+  return text === key ? word : text;
+}
+
 function factsList(facts) {
   const list = element("dl", "splice-facts");
-  for (const fact of facts) list.append(element("dt", null, fact.label), element("dd", null, fact.value));
+  for (const fact of facts) {
+    list.append(element("dt", null, wordOf("fact", fact.label)), element("dd", null, fact.value));
+  }
   return list;
+}
+
+const HEAD_FACTS = new Set(["Kind", "From → to", "Length"]);
+
+// The kind of a transition in the page's words: the first part of the server's "Kind" fact
+// ("loop", "jump to the ending", "cross, t0005 to t0007" -> "cross").
+export function kindLabel(value) {
+  const word = String(value ?? "").split(",")[0].trim();
+  return word ? wordOf("kind", word) : "";
+}
+
+// "4 bars (even), 9.60 s" -> "9,60 s · 4 mesures" in the page's language; the bars only when
+// the grid is reliable (music.asking.facts_of says "unreliable" or "unknown" otherwise, in
+// Length or in Grid: the seconds alone then); a value it does not read, as it is.
+function lengthText(value, grid) {
+  const seconds = /([0-9]+(?:\.[0-9]+)?) s\b/.exec(value ?? "");
+  const bars = /([0-9]+) bars/.exec(value ?? "");
+  if (!seconds) return value ?? "";
+  const parts = [t("music.transition.seconds", { seconds: Number(seconds[1]).toLocaleString(
+    LANGUAGE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })];
+  const unsure = /unreliable|unknown/.test(`${value} ${grid ?? ""}`);
+  if (bars && !unsure) parts.push(tn("music.count.bars", Number(bars[1])));
+  return parts.join(t("music.transition.sep"));
+}
+
+// The head line of a transition: its kind, its points and its length, from its facts.
+export function headLine(facts) {
+  const value = (label) => (facts ?? []).find((fact) => fact.label === label)?.value;
+  const length = value("Length");
+  return [kindLabel(value("Kind")), value("From → to"), length && lengthText(length, value("Grid"))]
+    .filter((part) => part).join(t("music.transition.sep"));
+}
+
+// A track as the page names it: its label (the server's, by the titles rule), then its id in
+// small when they differ. `track`: { id, label }.
+export function trackNode(track) {
+  const node = element("span", "track-name");
+  if (!track) return node;
+  node.append(element("span", "track-label", track.label ?? track.id));
+  if (track.label && track.label !== track.id) node.append(element("span", "track-id", track.id));
+  return node;
+}
+
+// The same in plain text: "Label (t0005)".
+export function trackText(track) {
+  if (!track) return "";
+  return track.label && track.label !== track.id
+    ? t("music.track.with_id", { label: track.label, id: track.id }) : track.id;
+}
+
+// Whether an item has an answer: kept, refused or put off.
+export function answered(entry) {
+  return Boolean(entry?.skipped || entry?.chosen?.some((c) => TRANSITION_CHOICES.includes(c)));
+}
+
+// A folder per track: its head always shown (the track, how many transitions have an answer),
+// closed until opened. Shared by the Requests tab and the Music tab.
+//   const folder = createFolder(track);   // { id, label } or null
+//   folder.root;  folder.body;            // the <details>, where its content goes
+//   folder.setCount(answered, total);
+export function createFolder(track, title = "") {
+  const root = element("details", "track-folder");
+  const summary = element("summary", "folder-head");
+  const name = track ? trackNode(track) : element("span", "track-name", title);
+  const count = element("span", "folder-count");
+  summary.append(name, count);
+  const body = element("div", "folder-body");
+  root.append(summary, body);
+  return {
+    root,
+    summary,
+    body,
+    setCount(done, total) {
+      const text = tn("music.folder.count", total, { answered: format.number(done) });
+      if (count.textContent !== text) count.textContent = text;
+      root.classList.toggle("folder-done", total > 0 && done >= total);
+    },
+  };
+}
+
+// A defect's label as the page says it: the server's label, by its string when the page has
+// one (music.defect.<label, any character outside a-z0-9 as "_">), else as it is.
+export function defectLabel(label) {
+  const key = `music.defect.${String(label).replace(/[^a-z0-9]/g, "_")}`;
+  const text = t(key);
+  return text === key ? label : text;
 }
 
 export function renderTransitionItem(item, entry, onChange) {
@@ -58,11 +157,22 @@ export function renderTransitionItem(item, entry, onChange) {
   let locked = false;
   const variant = item.variants?.[0] ?? {};
   const splices = Array.isArray(item.splices) ? item.splices : [];
-  const box = element("fieldset", "request-item splice-item");
-  box.append(element("legend", "item-question", item.question));
-  box.append(element("p", "splice-track",
-    t("music.transition.track", { track: variant.label ?? item.transition ?? "" })));
-  if (item.facts?.length) box.append(factsList(item.facts));
+  const box = element("fieldset", "splice-item");
+  // the head line: kind, points, length (the question is the request's, said once above)
+  const legend = element("legend", "splice-head");
+  const state = element("span", "splice-state");
+  legend.append(element("span", "splice-headline", headLine(item.facts) || item.question), state);
+  box.append(legend);
+  // the tracks, when the item names more than the folder's one (a crossing)
+  const tracks = Array.isArray(item.tracks) ? item.tracks : [];
+  if (tracks.length > 1) {
+    const line = element("p", "splice-track");
+    tracks.forEach((track, index) => {
+      if (index) line.append(element("span", "splice-arrow", t("music.transition.arrow")));
+      line.append(trackNode(track));
+    });
+    box.append(line);
+  }
 
   const player = createPlayer({ url: variant.url, label: t("music.transition.player") });
   uid += 1;
@@ -74,15 +184,17 @@ export function renderTransitionItem(item, entry, onChange) {
     marks.append(option);
   }
   player.element.querySelector?.('input[type="range"]')?.setAttribute("list", marks.id);
-  box.append(player.element, marks, element("p", "hint",
-    t("music.transition.splices", { times: format.list(splices.map(formatClock)) })));
+  const row = element("div", "splice-row");
+  row.append(player.element, marks);
+  box.append(row);
 
   const answers = element("div", "splice-answers");
   answers.setAttribute("role", "group");
   answers.setAttribute("aria-label", t("music.transition.choices"));
   const buttons = new Map();
   for (const choice of TRANSITION_CHOICES) {
-    const button = element("button", "action splice-answer", t(`music.transition.${choice}`));
+    const button = element("button", `action splice-answer splice-${choice}`,
+      t(`music.transition.${choice}`));
     button.type = "button";
     button.addEventListener("click", () => {
       change(decide(current, choice, !current.chosen.includes(choice)), true);
@@ -90,18 +202,20 @@ export function renderTransitionItem(item, entry, onChange) {
     buttons.set(choice, button);
     answers.append(button);
   }
-  box.append(answers);
+  row.append(answers);
 
+  // the defects heard: offered only once the transition is refused, and optional
   const defects = new Map();
+  let group = null;
   if (item.defects?.length) {
-    const group = element("fieldset", "defects");
+    group = element("fieldset", "defects");
     group.append(element("legend", null, t("music.transition.defects")));
     for (const label of item.defects) {
       const input = checkbox();
       input.addEventListener("change", () => change(markDefect(current, variant.media, label,
         input.checked), true));
       defects.set(label, input);
-      group.append(labelled(input, label));
+      group.append(labelled(input, defectLabel(label)));
     }
     box.append(group);
   }
@@ -122,7 +236,16 @@ export function renderTransitionItem(item, entry, onChange) {
   const problem = element("p", "action-error");
   problem.setAttribute("role", "alert");
   problem.hidden = true;
-  box.append(labelled(skip, t("music.transition.skip")), remarkLabel, remark, problem);
+  // the rest, folded: where the splices are, the other facts, "not now" and a remark
+  const more = element("details", "splice-details");
+  more.append(element("summary", null, t("music.transition.details")),
+    element("p", "hint", t("music.transition.splices",
+      { times: format.list(splices.map(formatClock)) })));
+  const others = (item.facts ?? []).filter((fact) => !HEAD_FACTS.has(fact.label));
+  if (others.length) more.append(factsList(others));
+  more.append(labelled(skip, t("music.transition.skip")), remarkLabel, remark);
+  more.open = Boolean(entry?.skipped || entry?.remark); // what the owner wrote is not hidden
+  box.append(more, problem);
 
   function change(next, now) {
     if (locked) return;
@@ -143,6 +266,11 @@ export function renderTransitionItem(item, entry, onChange) {
       input.checked = (current.defects?.[variant.media] ?? []).includes(label);
       input.disabled = locked || current.skipped;
     }
+    if (group) group.hidden = current.skipped || !current.chosen.includes("refuse");
+    const said = current.skipped ? "skipped" : TRANSITION_CHOICES.find((c) => current.chosen.includes(c));
+    const word = said ? t(`music.transition.state.${said}`) : "";
+    if (state.textContent !== word) state.textContent = word;
+    for (const name of ["keep", "refuse", "skipped"]) box.classList.toggle(`is-${name}`, said === name);
     skip.checked = current.skipped;
     skip.disabled = remark.disabled = locked;
     if (document.activeElement !== remark) remark.value = current.remark;
@@ -152,6 +280,10 @@ export function renderTransitionItem(item, entry, onChange) {
   box.controls = [...buttons.values(), ...defects.values(), skip, remark];
   box.problem = problem;
   box.present = () => {
+    // its folders opened first (the next item can be in the next track's folder)
+    for (let node = box.parentElement; node; node = node.parentElement) {
+      if (node.tagName === "DETAILS" && !node.open) node.open = true;
+    }
     box.scrollIntoView?.({ block: "nearest" });
     player.button.focus();
   };

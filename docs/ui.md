@@ -104,10 +104,18 @@ come first, oldest first, each with what the AI asks in its own words:
   your own text, a remark.
 - **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it (that
   answers the request; the Requests tab takes no decision for it).
-- **Transition** (music): the track's id, the facts, one player with a mark at each splice,
-  **keep** or **refuse**, the defects heard, a remark ([music.md](music.md)). Outside a text
-  field, `k` keeps and `r` refuses the transition whose item holds the focus (in this tab
-  only), then the next one is brought into view.
+- **Transition** (music): one folder per track, its head always shown: the track's name (by
+  the titles rule of [music.md](music.md), then its id in small) and how many of its
+  transitions have an answer. The folders start closed; the first that still waits opens by
+  itself when the page first shows them, and an open folder stays open as the page updates.
+  Above them, when several tracks wait, how many tracks and transitions are left to hear.
+  Each transition is one short block: a head line (its kind, its points, its length; its
+  answer as a green or red mark), one player with a mark at each splice, **keep** or
+  **refuse**; folded under **Details**, the splice times, the other facts, "not now" and a
+  remark. The defects heard are offered only once you refuse, and are optional; a kept
+  transition carries none. Outside a text field, `k` keeps and `r` refuses the transition
+  whose item holds the focus (in this tab only), then the next one is brought into view (its
+  folder opened).
 - A kind this version cannot show (a transition request made by an older version) says so.
 
 Any item can be skipped. Your answers are saved as a draft as you give them (a choice at once,
@@ -116,7 +124,8 @@ request, finds them. **Submit** asks you to confirm on the page, then the reques
 and moves to the folded list of answered and closed requests below.
 
 The players fetch a sound only when you play it, and play one sound at a time on the whole
-page. Shortcuts, listed on the tab, act only when you are not typing in a field: space plays or
+page. The volume slider in the page's header sets the volume of every player in every tab,
+a sound playing included, and is kept for the next time the page opens. Shortcuts, listed on the tab, act only when you are not typing in a field: space plays or
 pauses the last sound, the left and right arrows move 5 seconds back or forward, 1 to 9 play
 variant 1 to 9 of the item you are in.
 

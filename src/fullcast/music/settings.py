@@ -23,6 +23,7 @@ from fullcast.project import Project
 FORMAT = 1
 COPY_MODES = ("auto", "always", "never")
 _TRACK_ID_RE = re.compile(r"t\d+")
+TITLES_ALL = "all"  # [titles] shown = "all": the owner lets every title show
 
 DEFAULT_SETTINGS = """\
 format = 1
@@ -33,7 +34,7 @@ format = 1
 #   copy = "auto"    # auto | always | never: a passing copy when the container cannot mount it
 
 [titles]                      # written by the owner, never by an agent
-shown = []                    # tracks whose title may show despite the reading boundary
+shown = []                    # tracks whose title may show despite the reading boundary; "all"
 
 [levels]
 under_voice_lu = 16.0         # music under the voice, in LU below it
@@ -120,6 +121,7 @@ class Settings:
     listen: Listen
     book: Book
     library: LibraryRules
+    titles_all: bool = False  # [titles] shown = "all": every title shows, whatever the boundary
 
 
 # What each value may be: (kind, lowest, highest). "number" a finite number, "pair" two
@@ -237,10 +239,12 @@ def _titles(value: object, problems: list[str]) -> frozenset[str]:
         return frozenset()
     problems.extend(_unknown(value, ("shown",), "[titles]"))
     shown = value.get("shown", [])
+    if shown == TITLES_ALL:
+        return frozenset()
     if not isinstance(shown, list) or not all(
         isinstance(t, str) and _TRACK_ID_RE.fullmatch(t) for t in shown
     ):
-        problems.append("[titles] shown: expected a list of track ids such as t0012")
+        problems.append('[titles] shown: expected "all" or a list of track ids such as t0012')
         return frozenset()
     return frozenset(shown)
 
@@ -271,7 +275,12 @@ def _parse(data: dict[str, Any], problems: list[str]) -> Settings:
         tracks=_tracks(data.get("tracks", []), problems),
         titles_shown=_titles(data.get("titles", {}), problems),
         **{name: _section(name, data.get(name, {}), problems) for name in _RULES},
+        titles_all=_titles_all(data.get("titles", {})),
     )
+
+
+def _titles_all(value: object) -> bool:
+    return isinstance(value, dict) and value.get("shown") == TITLES_ALL
 
 
 def load_settings(project: Project) -> Settings:
