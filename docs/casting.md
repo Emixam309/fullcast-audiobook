@@ -599,3 +599,121 @@ shown, and approves what that audition let you hear: in the block of `V` when th
 changes the recordings of the voice (or holds its approval), otherwise in the shared part,
 the same place as the command of the audition's listing. `--volume` still chooses the
 place when given.
+
+## 7. Training a LoRA
+
+### `fullcast cast train <voice> [--dataset D]`
+
+Trains a LoRA of the voice on its training set (`fullcast scout dataset`, see
+[media](media.md), "Training set"): `voices/<voice>/lora/dataset/` by default, or the
+`dataset/` folder `--dataset` names, relative to the project (a set made for a volume:
+`voices/<voice>/volNN/lora/dataset/`). A set whose clips are missing or changed since it was
+made is refused before anything starts: make it again. The run is written in `run-NNN/`, next
+to the set's folder (its path is in the summary), and the last line names the comparison to
+run next.
+
+The command first says the estimated time of the steps left (`[lora] seconds_per_step`, about
+13 s a step on the card the old project measured: hours), then trains through the tool's lock
+of the card and its guard, like any GPU work: the synthesis engine is stopped first, and the
+card serves one job at a time. A run's steps come from the size of the set (`[lora] passes`
+over its training part, rounded to `steps_rounding`, between `min_steps` and `max_steps`).
+Progress is noted every `[lora] slice_steps` steps: `run.json` and one `lora_train` event of
+the page's journal. At the end, at a stop as at a failure, it says the step reached, the
+points kept and **the number of resumes**; a state rebuilt from a kept point and a return to
+step 0 each have their own line, made of numbers. Only counts, setting names and paths are
+said: nothing of the set's clips, and the text of a failed step stays in the error's
+details.
+
+**Stopping and resuming.** The training is one launch of the official code that goes to its
+end; it is only interrupted when it must be. A pause, a stop or a game taking the card lets
+the step in progress finish and the state be written (`[lora] stop_seconds`, a minute and a
+half by default, then the trainer is killed); the training resumes from that state, by itself
+after a pause or a game, and when you run `fullcast cast train` again after a stop.
+
+What is lost, exactly: nothing but the step in progress when the stop has time to finish. In
+any other case, Ctrl-C and a closed session among them (the trainer then has only fifteen
+seconds), at worst the work since the last periodic save, at most `save_every` steps. Never a
+kept point.
+
+**When a run is resumed, and when a new one opens.** The command resumes the last unfinished
+run (`running`, `paused` or `failed`) made of the same set (its digest) and the same training
+settings: `rank`, `alpha`, `learning_rate`, `steps`, `batch`, `accumulation`, `save_every`,
+`warmup`. Otherwise it opens a new run and leaves the other one as it is; when an unfinished
+run exists, it says what differs (`dataset changed`, or the setting with its two values).
+Changing `keep`, `stop_seconds` or `workers` opens no new run: they are read again at each
+launch. An engine image rebuilt with another base model cannot resume a run: that run becomes
+`stale`, nothing of it is removed, and the command says so and opens a new run in the same
+launch. A `stale` run is never resumed.
+
+**The bias of a resume.** The order of the batches starts again from the beginning at each
+launch: a run often interrupted is not quite worth a run made in one go. That is why the
+command, and the comparison of the points kept, show the number of resumes: a run you mean to
+keep is best trained while the card is free.
+
+An engine image without the training code makes the command say so (rebuild the image) and
+stop with nothing written.
+
+The `[lora]` settings (see [media](media.md), "Provisional values") were not measured on this
+tool: the first real trainings confirm or replace them; the learning rate in particular has
+no measure behind it.
+
+### Comparing with and without a LoRA
+
+`fullcast cast compare-lora <voice> <vol> [--run P] [--lines N]` reads the same lines of the
+volume without the voice's LoRA (`base`) and with each point kept of a run (`step-NNNNNNN`):
+the last finished run of the voice (the volume's set first, then the shared one), or the
+`run-NNN/` folder `--run` names. The lines are `--lines` lines of the voice (`[lora]
+compare_lines` by default), spread evenly through the volume; each is read with two seeds,
+the first two of the volume's `[engine] seeds`.
+
+**What is compared.** Takes made for the comparison only: one seed each and no fallback seed,
+in a folder of their own, `build/lora-compare/<hash>/`, whose name holds neither the voice nor
+the text. They never enter the book's take cache (`build/takes/`), where a take is the best of
+several seeds: a take of one seed stored there would lie about what it is. A take's file name
+is the hash of what it holds (the seed, the LoRA and the hash of its weights, the text, the
+reference), so a comparison cut short resumes where it was, and after a point's weights
+change only that point's takes are made again. Nothing is adopted and no LoRA, reference or
+run is changed.
+
+**The measures.** For each take: the distance of its voice print to the centre of the voice's
+references (smaller is better), the fidelity of the words heard to the line (`text_score`),
+and the score of the take's check (`verdict_score`). A line where one take failed is left out
+of every variant's means and counted (`failed_lines`); the command then ends in error with
+the count, the failure's text in the details.
+
+**The noise of a measure.** For each measure, the mean gap between the two seeds of one line,
+without the LoRA: what the measure moves by chance alone. A point is a `gain` on a measure
+when its mean gap to the base, in its favour, is beyond the noise; `worse` when the gap
+against it is; `within_noise` otherwise, and the command says in words that such a gap proves
+nothing. The verdict `gain` is a cautious one: the noise is that of a single line, compared
+with a gap averaged over all the lines.
+
+The output gives the means, the noise, each point's verdicts and **the number of resumes of
+the run compared** (with the states rebuilt and the returns to step 0 when there are any): a
+run often resumed is not quite a run made in one go. Everything is written in
+`<run>/compare-<vol>.json` ([formats](formats.md)). For a volume read, a blind `listen`
+request is made (one item per line, one sound per variant, first seed): the measures help,
+but a LoRA is adopted only once it is heard. For a volume past `read_up_to`, no request is
+made and the output holds numbers and paths only.
+
+### Adopting a LoRA
+
+`fullcast cast set-lora <voice> <folder | none> [--volume V]` writes `lora` in the voice's
+entry of `cast.json` (in the block of `--volume` when given), or takes it out with `none`. The
+folder is relative to the project, or absolute; inside the project it is written relative to
+it. The entry's `approved` and `approval` are taken out: the voice is heard again
+(`fullcast audition <vol>`) and approved again (`fullcast cast approve`). Only the pointer
+changes: no LoRA, run or reference folder is moved or removed, and `cast.json` is written
+atomically. A value already in place changes nothing (`unchanged`).
+
+**Refused without a comparison.** A point trained here (a `step-NNNNNNN/` folder in a run
+that has a `run.json`) is adopted only when a `compare-*.json` of its run holds the hash of
+its current weights: never compared, or changed since, it is refused with "compare it first".
+A LoRA from elsewhere (no `run.json` above its folder) is accepted as it is, as is a `lora`
+written by hand in `cast.json`. A voice unknown to `cast.json` for that volume, or a folder
+without `lora_config.json`, is refused.
+
+A LoRA adopted without `--volume` serves every volume of the voice: a person keeps one voice
+from volume to volume. `--volume` is for a voice that changes at that volume. For a volume
+past `read_up_to`, the output names neither the voice nor anything of the story: the LoRA's
+path and the part of `cast.json` only.

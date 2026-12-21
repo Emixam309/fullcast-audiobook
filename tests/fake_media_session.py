@@ -21,7 +21,15 @@ out half as long as their window (the next slice no longer overlaps them);
 asked (and the ``lang_prob`` of every clip); ``measures={<clip id>: {<field>: value}}``, the
 measures of a clip ``media_clips`` gives in place of those drawn from its sound;
 ``vectors={<clip id>: (x, y)}``, the voice print ``media_voices`` takes for a clip in place of
-the ``VECTORS`` of its longest voice.
+the ``VECTORS`` of its longest voice. ``media_train_lora``: ``launches``, the launches to write
+in ``launches.json`` (default: one more each request, ``start`` then ``latest``);
+``base_changed``, the factory's first training request is refused ``base_changed``;
+``loss``, the loss of every mark (None: unknown); ``base_revision``. ``synthesize`` (the
+LoRA comparison): ``take_scores``, ``take_heard`` and ``take_vectors``, keyed by
+``(<variant label>, <seed>)`` or by the variant label alone (``base`` or the LoRA folder's
+name), give a take's verdict score (default 0.9), the words heard (default: its text) and the
+voice print ``embed`` gives for it (default ``reference_vector``, also the print of any other
+file); ``item_errors`` also takes ``("synthesize", "<label>/<seed>")``.
 
 ``speech(seconds, every)``: a sound with a short sentence every ``every`` seconds.
 """
@@ -31,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import wave
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -57,6 +66,7 @@ from fullcast.worker.protocol import (
     MediaProbe,
     MediaTrack,
     Separated,
+    TrainProgress,
     TranscribedSlice,
     VoicesDone,
 )
@@ -129,6 +139,14 @@ class FakeMediaSession(FakeSession):
         measures=None,
         vectors=None,
         owner=None,
+        launches=None,
+        base_changed=False,
+        loss=0.5,
+        base_revision="rev-1",
+        take_scores=None,
+        take_heard=None,
+        take_vectors=None,
+        reference_vector=(1.0, 0.0),
     ):
         super().__init__(project, volume, outside)
         self.project = project
@@ -145,8 +163,19 @@ class FakeMediaSession(FakeSession):
         self.measures = dict(measures or {})
         self.vectors = dict(vectors or {})
         self.owner = owner
+        self.launches = launches
+        self.base_changed = base_changed
+        self.loss = loss
+        self.base_revision = base_revision
+        self.take_scores = dict(take_scores or {})
+        self.take_heard = dict(take_heard or {})
+        self.take_vectors = dict(take_vectors or {})
+        self.reference_vector = tuple(reference_vector)
+        self.made_vectors: dict[str, tuple[float, ...]] = {}  # output -> its voice print
+        self.train_settings: list = []  # the TrainSettings of every training request
         self.items: list[tuple[str, object]] = []  # (op, item) of every item asked
         self.separators: list[str] = []
+        self.synthesized: list = []  # the takes synthesize made (not given back already made)
 
     def cannot_start(self) -> bool:
         """``start_error``, or a path to mount under a folder the container cannot mount."""
@@ -435,6 +464,119 @@ class FakeMediaSession(FakeSession):
             self._write(item.centre, record)
             yield ItemResult(item.id, item, data=VoicesDone(item.output, len(vectors)))
 
+    def media_train_lora(self, items, settings):
+        """Each mark answered at its step; a point ``step-NNNNNNN/`` at each multiple of
+        ``save_every`` and at the end; ``finished`` on the last step of the run."""
+        self._refused("media_train_lora")
+        items = list(items)
+        if not items:
+            return
+        if self.base_changed and self.owner is not None and not self.owner.base_refused:
+            self.owner.base_refused = True
+            raise WorkerRequestError("the worker could not run media_train_lora (base_changed)",
+                                     code="base_changed", details="another base model",
+                                     volume=self.volume, project=self.project)  # fmt: skip
+        self.train_settings.append(settings)
+        run = self._path(items[0].run)
+        record_path = run / "launches.json"
+        if self.launches is not None:
+            record = {"format": 1, "base_revision": self.base_revision,
+                      "launches": list(self.launches)}  # fmt: skip
+        else:
+            try:
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+            except OSError:
+                record = {"format": 1, "base_revision": self.base_revision, "launches": []}
+            source = "latest" if record["launches"] else "start"
+            record["launches"].append({"from": 0, "source": source, "stopped_at": None})
+        self._write(record_path, record)
+        for mark in items:
+            self._given()
+            self.calls.append("media_train_lora")
+            self.items.append(("media_train_lora", mark))
+            if failed := self._failed("media_train_lora", mark.id):
+                yield failed
+                continue
+            end = mark.step == settings.steps
+            validation = None
+            for step in range(1, mark.step + 1):
+                if step % settings.save_every == 0 or (end and step == mark.step):
+                    folder = run / f"step-{step:07d}"
+                    if not folder.exists():
+                        folder.mkdir(parents=True)
+                        validation = step
+            saved = tuple(sorted(int(p.name[5:]) for p in run.glob("step-*")))
+            yield ItemResult(mark.id, mark, data=TrainProgress(
+                mark.step, self.loss, saved, validation, 1.0 if validation else None, end,
+                self.base_revision,
+            ))  # fmt: skip
+
+    def synthesize(self, takes, *, language, voices, loras, references):
+        """Each take written as a short silent WAV with its record (words heard, verdict);
+        a take already there with its record is given back ``already_made``."""
+        from fullcast.languages import get_language
+        from fullcast.quality.transcript import Transcript, read_take_record, write_take_record
+        from fullcast.quality.verdict import Verdict
+        from fullcast.worker.protocol import TakeOutput
+
+        self.calls.append("synthesize")
+        for take in takes:
+            self.items.append(("synthesize", take))
+            label = "base" if take.lora is None else Path(take.lora).name
+            seed = take.seeds[0]
+
+            def given(table, default, label=label, seed=seed):
+                return table.get((label, seed), table.get(label, default))
+
+            audio = self._path(take.output)
+            self.made_vectors[str(take.output)] = tuple(
+                given(self.take_vectors, self.reference_vector)
+            )
+            failed = self._failed("synthesize", take.id) or self._failed(
+                "synthesize", f"{label}/{seed}"
+            )
+            if failed:
+                yield ItemResult(take.id, take, error_code=failed.error_code, error=failed.error)
+                continue
+            record = read_take_record(audio) if audio.is_file() else None
+            if record is not None and record.verdict is not None:
+                yield ItemResult(take.id, take, data=TakeOutput(
+                    take.output, 0.1, 16000, record.verdict, already_made=True))  # fmt: skip
+                continue
+            self.synthesized.append(take)
+            audio.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(audio), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(16000)
+                handle.writeframes(b"\0\0" * 1600)
+            verdict = Verdict(float(given(self.take_scores, 0.9)))
+            heard = str(given(self.take_heard, take.text))
+            code = get_language(language).code
+            write_take_record(audio, Transcript(heard, code), verdict, 1)
+            yield ItemResult(take.id, take, data=TakeOutput(take.output, 0.1, 16000, verdict))
+
+    def embed(self, files):
+        """A take of ``synthesize``: its variant's print; a recording described in JSON: the
+        print of its longest voice (``VECTORS``); anything else: ``reference_vector``. As the
+        real session, each item is the worker's name of the file (project-relative inside it)
+        and its source the value given."""
+        from fullcast.worker.protocol import Embedding
+
+        root = self.root.resolve()
+        for name in files:
+            self.calls.append("embed")
+            path = self._path(name).resolve()
+            item = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(name)
+            vector = self.made_vectors.get(item)
+            if vector is None:
+                try:
+                    data = self._read(path)
+                    vector = VECTORS[max(data["voices"], key=lambda v: v[1] - v[0])[2]]
+                except (OSError, ValueError, KeyError, TypeError):
+                    vector = self.reference_vector
+            yield ItemResult(item, name, data=Embedding(tuple(vector)))
+
 
 def _cosine_distance(a, b) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -451,6 +593,7 @@ class MediaSessions:
         self.options = options
         self.made: list[FakeMediaSession] = []
         self.given = 0
+        self.base_refused = False
 
     @property
     def calls(self) -> list[str]:

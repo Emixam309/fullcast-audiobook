@@ -246,17 +246,34 @@ class LoraSettings:
     min_clips: int = 200
     min_seconds: float = 600.0
     validation_share: float = 0.05
+    min_clip_seconds: float = 1.0
     rank: int = 32
     alpha: int = 32
     learning_rate: float = 1e-4
-    steps: int = 1000
+    # a run's steps: ``passes`` passes over the training part, in steps of batch * accumulation
+    # clips, rounded to ``steps_rounding``, held between ``min_steps`` and ``max_steps``
+    passes: int = 10
+    min_steps: int = 200
+    max_steps: int = 400
+    steps_rounding: int = 100
     batch: int = 1
     accumulation: int = 16
-    save_every: int = 250
+    save_every: int = 100
     keep: int = 4
+    # the steps between two marks: how often the host notes the progress (run.json, an event),
+    # about once a minute; it sets nothing of the training, which is never cut
     slice_steps: int = 4
     seconds_per_step: float = 13.0
     compare_lines: int = 12
+    # how long the trainer is given, on a pause, a stop or a game, to finish its step and save
+    # its state before it is killed; at most STOP_SECONDS_MAX
+    stop_seconds: float = 90.0
+    warmup: int = 30
+    workers: int = 2
+
+
+# under the time the session gives a release of the card (``session.Timings.release_timeout``)
+STOP_SECONDS_MAX = 110.0
 
 
 SETTINGS: tuple[tuple[str, type], ...] = (
@@ -503,6 +520,10 @@ class _Reader:
             names.add(source.name)
             sources.append(source)
         settings = {name: self.settings(raw.get(name, {}), name, cls) for name, cls in SETTINGS}
+        stop = settings["lora"].stop_seconds
+        if not 0 < stop <= STOP_SECONDS_MAX:
+            limit = f"0 < stop_seconds <= {STOP_SECONDS_MAX:g}"
+            self.bad("[lora] stop_seconds", f"expected {limit}, got {_short(stop)}")
         return MediaConfig(sources=tuple(sources), **settings)
 
     def selector(self, table: Mapping[str, Any], where: str) -> Selector:

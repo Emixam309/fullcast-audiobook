@@ -574,5 +574,14 @@ MEDIA_FAKES = {
 }
 
 
+def fake_media_train_lora(ctx, item) -> protocol.TrainProgress:
+    """No trainer here: each mark is reached at once, with a loss that falls with the step."""
+    return protocol.TrainProgress(item.step, round(1.0 / (1 + item.step), 6), (item.step,),
+                                  base_revision="fake")  # fmt: skip
+
+
+MEDIA_FAKES["media_train_lora"] = fake_media_train_lora
+
+
 if __name__ == "__main__":
     main()

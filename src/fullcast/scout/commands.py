@@ -26,6 +26,7 @@ from fullcast.media.boundary import admitted_refs, readable_refs
 from fullcast.media.config import EpisodeRef, MediaConfig, load_config
 from fullcast.project import Project
 from fullcast.scout import candidates, census, clips, proposals, rows, store
+from fullcast.scout import dataset as scout_dataset
 from fullcast.scout import draft as scout_draft
 from fullcast.scout import table as scout_table
 from fullcast.scout.errors import ScoutError
@@ -417,6 +418,30 @@ def _run_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+# -- dataset -----------------------------------------------------------------------------------
+
+
+def _run_dataset(args: argparse.Namespace) -> int:
+    """Counts, seconds and the path only: nothing of the clips (a hidden volume says no more)."""
+    project, config = start(args)
+    volume = _volume(args.volume)
+    done = scout_dataset.build_dataset(project, config, load_table(project), args.voice,
+                                       volume=volume)  # fmt: skip
+    total = done.train + done.validation
+    seconds = done.train_seconds + done.validation_seconds
+    print(f"training set: {total} clips, {seconds:.1f} s (train {done.train}, "
+          f"{done.train_seconds:.1f} s; validation {done.validation}, "
+          f"{done.validation_seconds:.1f} s)")  # fmt: skip
+    print(f"training set: {done.path}")
+    hidden = volume is not None and project.is_restricted(volume)
+    command = f"fullcast cast train {'<voice>' if hidden else args.voice}"
+    if volume is not None:
+        where = done.path.relative_to(project.root).as_posix()
+        command += f' --dataset "{where}"' if " " in where else f" --dataset {where}"
+    print(f"next: {command}")
+    return 0
+
+
 def register(subparsers: Any) -> None:
     """Register ``fullcast scout``."""
     parser = subparsers.add_parser(
@@ -470,6 +495,13 @@ def register(subparsers: Any) -> None:
     )
     drafting.add_argument("--project", help="project folder (default: search upwards from here)")
     drafting.set_defaults(handler=_run_draft)
+    training = steps.add_parser(
+        "dataset", help="write the training set of a voice from its clean clips, with their text"
+    )
+    training.add_argument("voice", help="the voice of cast.json")
+    training.add_argument("--volume", help="the set for this volume (default: the common part)")
+    training.add_argument("--project", help="project folder (default: search upwards from here)")
+    training.set_defaults(handler=_run_dataset)
     table = steps.add_parser("table", help="check a proposal and write the table of its references")
     table.add_argument("proposal", help="the proposal file (media/proposals/ or media-store/)")
     table.add_argument("--out", metavar="T", help="the table to write (default: build/private/)")

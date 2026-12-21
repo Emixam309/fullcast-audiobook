@@ -1384,3 +1384,71 @@ OPS.update(
         )
     }  # fmt: skip
 )
+
+
+# ``base_changed``: a training asked to resume on another base model than the one its run was
+# started on (the state of a run is never resumed on another base).
+ERROR_CODES = (*ERROR_CODES, "base_changed")
+
+
+@dataclass(frozen=True)
+class TrainSettings:
+    """One LoRA training run: ``rank`` and ``alpha`` of the LoRA, ``learning_rate``, ``steps``
+    (the whole run, never lowered to make a slice), ``batch`` and ``accumulation`` (the batch
+    of one step is their product), a kept point every ``save_every`` steps, the last ``keep``
+    points kept, and ``stop_seconds``, how long a stop asked waits for the trainer to save and
+    exit before it is killed; ``warmup``: the steps over which the learning rate ramps up;
+    ``workers``: the trainer's data loader processes. No defaults: the host fills them from
+    its settings."""
+
+    rank: int
+    alpha: int
+    learning_rate: float
+    steps: int
+    batch: int
+    accumulation: int
+    save_every: int
+    keep: int
+    stop_seconds: float
+    warmup: int
+    workers: int
+
+
+@dataclass(frozen=True)
+class TrainMark:
+    """A step at which the host wants a result: not a unit of work. ``run``: the run's folder
+    (inside the project, writable); ``dataset``: the training set's folder (``train.jsonl``,
+    ``val.jsonl``)."""
+
+    id: str
+    run: str
+    dataset: str
+    step: int
+
+
+@dataclass(frozen=True)
+class MediaTrainLoraParams:
+    """Every mark has the same ``run`` and ``dataset``, and their steps grow."""
+
+    items: tuple[TrainMark, ...]
+    settings: TrainSettings
+
+
+@dataclass(frozen=True)
+class TrainProgress:
+    """Where the training stands when a mark is reached: the last ``step`` read in its log and
+    its ``loss`` (``loss/diff``), the steps of the kept points present (``saved``), the last
+    validation read, whether the training went to its end (``finished``), and the revision of
+    the base model (``base_revision``)."""
+
+    step: int
+    loss: float | None = None
+    saved: tuple[int, ...] = ()
+    validation_step: int | None = None
+    validation_loss: float | None = None
+    finished: bool = False
+    base_revision: str = ""
+
+
+_TRAIN_LORA = OpSpec("media_train_lora", MediaTrainLoraParams, TrainProgress, "items", _by_id)
+OPS.update({"media_train_lora": _TRAIN_LORA})
