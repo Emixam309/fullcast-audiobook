@@ -132,7 +132,7 @@ def test_no_file_is_an_empty_config_with_the_default_settings(tmp_path):
         actual = getattr(getattr(loaded, table), name)
         if key == "emotion.keys":
             actual = dict(actual)
-        elif key == "reference.target_seconds":
+        elif key in ("reference.target_seconds", "reference.draft_clip_seconds"):
             actual = list(actual)
         assert actual == value, key
     assert loaded.prepare.keep_mix is False
@@ -403,7 +403,7 @@ def test_provisional_values_name_every_setting_but_keep_mix():
     assert values["reference.target_seconds"] == [8.0, 20.0]
     assert values["emotion.keys"] == {"anger": "ang", "joy": "hap", "sadness": "sad", "calm": "neu"}
     assert values["lora.learning_rate"] == 1e-4
-    assert len(values) == 11 - 1 + 22 + 9 + 10 + 1 + 14
+    assert len(values) == 11 - 1 + 22 + 9 + 12 + 1 + 14
 
 
 # -- queries and changes ----------------------------------------------------------------------

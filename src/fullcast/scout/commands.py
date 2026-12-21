@@ -26,6 +26,7 @@ from fullcast.media.boundary import admitted_refs, readable_refs
 from fullcast.media.config import EpisodeRef, MediaConfig, load_config
 from fullcast.project import Project
 from fullcast.scout import candidates, census, clips, proposals, rows, store
+from fullcast.scout import draft as scout_draft
 from fullcast.scout import table as scout_table
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import (
@@ -44,6 +45,8 @@ from fullcast.spoilers import Label, atomic_write_text
 SETTABLE = tuple(name for name in COLUMNS if name not in ("id", "dub"))
 SPEAKERS_DIR = "speakers"
 _VOLUME = re.compile(r"vol\d{2}")
+# warnings of scout table that cast add-many turns into a refusal of the reference, every time
+ADD_MANY_REFUSES = ("last_part_no_sentence_end",)
 
 
 def start(args: argparse.Namespace) -> tuple[Project, MediaConfig]:
@@ -58,6 +61,12 @@ def _shown(project: Project) -> set[str] | None:
     from fullcast.casting.commands import shown_voices
 
     return shown_voices(project)
+
+
+def _showable(project: Project) -> set[str] | None:
+    from fullcast.casting.commands import showable_voices
+
+    return showable_voices(project)
 
 
 def _volume(value: str | None) -> str | None:
@@ -326,7 +335,9 @@ def _run_table(args: argparse.Namespace) -> int:
     project, config = start(args)
     path = Path(args.proposal).resolve()
     proposal = proposals.load_proposal(path)
-    hidden = proposals.is_hidden_proposal(project, proposal.voice, proposal.volume, _shown(project))
+    hidden = proposals.is_hidden_proposal(
+        project, proposal.voice, proposal.volume, _showable(project)
+    )
     check = scout_table.check_proposal(project, config, load_table(project), proposal, path)
     if check.errors:
         if hidden:
@@ -365,7 +376,44 @@ def _run_table(args: argparse.Namespace) -> int:
         for old, new in check.replaced:
             print(f"replaced: {old} -> {new} (cut again since; found by its window)")
     print(f"{len(check.rows)} part(s) in {len(refs)} reference(s)")
-    print(f"next: {written}")
+    shown = f'"{written}"' if any(c.isspace() for c in str(written)) else str(written)
+    volume_option = f" --volume {proposal.volume}" if proposal.volume else ""
+    command = f"fullcast cast add-many {shown}{volume_option}"
+    refused = sorted({f.code for f in check.warnings if f.code in ADD_MANY_REFUSES})
+    if refused:  # cast add-many would refuse the table as it is: correct it first
+        print(f"next: correct the proposal first ({', '.join(refused)}: cast add-many refuses "
+              f"it), run scout table again, then: {command}")  # fmt: skip
+    else:
+        print(f"next: {command}")
+    return 0
+
+
+# -- draft -------------------------------------------------------------------------------------
+
+
+def _run_draft(args: argparse.Namespace) -> int:
+    project, config = start(args)
+    volume = _volume(args.volume)
+    done = scout_draft.draft(
+        project, config, load_table(project), args.voice, key=args.key, volume=volume,
+        replace=args.replace,
+    )  # fmt: skip
+    gap = config.reference.gap
+    if done.unmeasured:
+        print(f"{done.unmeasured} clip(s) with no distance to the voice's centre: taken after "
+              "the others, in story order")  # fmt: skip
+    for key in done.written:
+        parts = done.proposal.refs[key].parts
+        seconds = sum(p.window[1] - p.window[0] for p in parts) + gap * (len(parts) - 1)
+        name = "1 key" if done.hidden else key
+        print(f"{name}: drafted, {len(parts)} part(s), {seconds:.1f} s")
+    for key in done.kept:
+        name = "1 key" if done.hidden else key
+        print(f"{name}: kept, already proposed (--replace drafts it again)")
+    if not done.written and not done.kept:
+        print("no key drafted: no clean low or mid clip of an admitted episode fits "
+              "(see fullcast scout candidates)")  # fmt: skip
+    print(f"next: fullcast scout table {done.path}")
     return 0
 
 
@@ -409,6 +457,19 @@ def register(subparsers: Any) -> None:
     listing.add_argument("--volume", help="search for this volume (default: the common part)")
     listing.add_argument("--project", help="project folder (default: search upwards from here)")
     listing.set_defaults(handler=_run_candidates)
+    drafting = steps.add_parser(
+        "draft", help="draft the ordinary tone of a voice in its proposal, from its clean clips"
+    )
+    drafting.add_argument("voice", help="the voice of cast.json")
+    drafting.add_argument("--key", default="calm", help="the reference key to draft (calm)")
+    drafting.add_argument(
+        "--volume", help="the proposal for this volume (default: the common part)"
+    )
+    drafting.add_argument(
+        "--replace", action="store_true", help="draft the key again when already proposed"
+    )
+    drafting.add_argument("--project", help="project folder (default: search upwards from here)")
+    drafting.set_defaults(handler=_run_draft)
     table = steps.add_parser("table", help="check a proposal and write the table of its references")
     table.add_argument("proposal", help="the proposal file (media/proposals/ or media-store/)")
     table.add_argument("--out", metavar="T", help="the table to write (default: build/private/)")

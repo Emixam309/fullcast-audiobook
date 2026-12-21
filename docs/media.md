@@ -569,8 +569,10 @@ the episodes you have read only (on the admitted ones with `--volume`, written p
 lists the clips of the lines tied to a voice of `cast.json`, to choose its reference: one line
 per clip with `clip`, `source`, `episode`, `volume` (the volume of its episode), `seconds`,
 `level`, `intensity`, `distance` (to the line's centre), `worst_window`, `agreement`, `flags`,
-the scores of the emotion model when there are some (`emo_<label>`), then `text_source`,
-`text`, `heard` (the words heard) and `subtitle`.
+`start` and `end` (the clip's window in its episode, in seconds: the `window` of a part of a
+proposal), `path` (the clip's file, relative to the project folder, to listen to it), the scores of the
+emotion model when there are some (`emo_<label>`), then `text_source`, `text`, `heard` (the
+words heard) and `subtitle`.
 
 By default only the **clean** clips are listed: none of `other_voice`, `overlap`,
 `text_unsure`, `no_speech`, `clipped`; the last line says how many each flag sets aside, and
@@ -627,12 +629,45 @@ part of `cast.json`, or one volume (`volume`); each part is judged against that 
 ```
 
 `volume` absent: the common part. A part names its clip and the clip's `window` in its episode
-(start and end, in seconds); `from` / `to` cut it (seconds into the clip, to stop before
+(start and end, in seconds: the `start` and `end` columns of the candidates listing); `from` / `to` cut it (seconds into the clip, to stop before
 another voice); `gap` is the silence before the next part (default `[reference] gap`; none on
 the last part). The parts keep their order: **the last part gives the tone**. `why` is one line,
 with no text nor name of a hidden episode. `timbre_only` is `true` once the voice is confirmed
 in timbre only. `made` is written by `fullcast scout table`. Unknown keys are refused. One voice
 has one dub: changing dub group means a new file.
+
+## Drafts
+
+`fullcast scout draft <voice> [--key calm] [--volume V] [--replace]` writes the tool's draft of
+a voice's ordinary tone in its proposal: a starting point for the `voice-scout` agent, which
+edits the same file, and enough for a minor voice. It takes the clean clips (as in
+"Candidates": no flag that sets a clip aside) of a `low` or `mid` register, from the episodes
+admitted for the destination only, lasting `[reference] draft_clip_seconds` and whose text has
+at least `[reference] draft_min_words` words of two letters or more. It chooses them **closest
+to the voice's centre first** (the `distance` of "Candidates"; a tie, or a clip with no
+distance, goes by story order), until the parts and their gaps reach the low end of
+`[reference] target_seconds`, skipping a clip that would pass its high end, then lists the
+chosen parts **in story order** (the sources in their order in `media/media.toml`, then the
+episodes, then the start of the clip). The last part must end a sentence: the draft steps back
+to the last clip that does. Fewer clips than the target: the draft keeps what it found, and
+`fullcast scout table` warns `length_out_of_range`. In timbre only (`timbre_only` in the proposal, else in `cast.json`),
+`text_unsure` sets nothing aside, and neither the word count nor the sentence rule applies.
+
+**Where it writes.** Without `--volume`, the proposal is for the common part of `cast.json`
+(`media/proposals/<voice>.json`, from the episodes of the volumes read): a voice found in one
+volume read is played by every volume, so a person keeps one voice from volume to volume. This
+is the default for a volume the owner has read. `--volume V` is for the two other cases only: a
+volume past `read_up_to` (the proposal is hidden, in `media-store/proposals/prop-NNNN.json`, and
+takes the clips of episodes admitted for V), or a voice that really changes at volume V
+(`media/proposals/<voice>.V.json`). When the owner reads that volume, the next media or scout
+command moves the hidden proposal to `media/proposals/`; its references are then made again for
+the common part.
+
+The draft opens the proposal of the voice and destination, or creates it (even when no key
+could be drafted: the command says so). A key already proposed is kept: `--replace` drafts it
+again; nothing else in the file changes. It refuses with `two_dubs` when the voice's clips are
+of another dub group than the keys already made. For a hidden proposal the screen gives counts
+and the path only. The last line gives `fullcast scout table` with the proposal's path.
 
 ## From a proposal to references
 
@@ -664,7 +699,130 @@ sentence end: choose another), `other_dub_made` (another proposal of the voice, 
 destination, was made on another dub group).
 
 Otherwise the table is written, `made` takes the dub group and the date of each key, and the
-last line gives the table's path. For a hidden proposal the screen gives counts and paths only.
+last line gives the command that reads it: `next: fullcast cast add-many <table>`, with
+`--volume V` when the proposal is for a volume. When a warning that `add-many` always turns
+into a refusal is there (`last_part_no_sentence_end`), the line says to correct the proposal
+and run `scout table` again first, then gives the command. `add-many` cuts each part, joins
+them and writes the reference, and judges the reading boundary again on every part, so a table edited
+by hand (a clip's path, or a copy of a clip put elsewhere) cannot bring in an episode the
+destination does not admit (`episode_past_volume`, see docs/casting.md, "References cut from an
+episode"). For a hidden proposal the screen gives counts and paths only.
+
+## Choosing clips
+
+The rules for choosing the clips of a reference, learnt by listening. The `voice-scout` agent
+follows them; so does anyone who writes a proposal by hand. A reference is one voice and one key
+of `cast.json` (`calm`, an emotion, a nuance, a `register:<name>`): the engine copies its tone,
+its pace and its sound into every line it reads with it.
+
+**The last part gives the tone.** The engine carries on from the end of the reference: put the
+clip that best plays the key last, the others before it, in an order that sounds natural. The
+last part ends on a whole sentence, heard as written, followed by a real silence; a reference
+that ends on a word trailing off or cut short makes the engine start each line with that sound.
+
+**One odd clip spoils the reference.** A strange delivery, a sentence cut in the middle, a word
+swallowed, a laugh inside a line: leave the clip out rather than hope the others cover it. Fewer
+clean parts are better than more parts with one bad one.
+
+**Stop before another voice.** When another speaker starts at the end of a clip (or a breath of
+theirs is heard at its start), cut the part with `from` / `to`, in seconds into the clip, a little
+before that voice. `other_voice` and `overlap` flag the clips where the measures found one; a
+short voice in the background escapes them, so read `worst_window` too.
+
+**Nothing in the background: no echo, no music, no other voice, no laughter.** The separation
+removes most music and noise, not all of it. An echo (a voice-over, a thought, a hall, a
+telephone) is not measured by anything: leave out the scenes where the character speaks in their
+head or far away, and let the audition make it heard. A clip whose `text` is a sound in brackets,
+a song or a shout from a crowd is not speech.
+
+**The calm of a character is their ordinary tone.** `level` (`low`, `mid`, `high`) and
+`intensity` are relative to the speaker's own line: a character who shouts most of the time has
+a `mid` that is loud, and their `calm` reference is that ordinary loud tone, not a rare whisper.
+`--key calm` sorts the quietest first: a start, not a choice.
+
+**One emotion per reference.** Short lines of mixed tones glued together break the voice. Every
+part of a reference plays the same key; no calm part among angry ones, no shout in a calm
+reference. The `mixed_levels` warning of `fullcast scout table` is the visible case.
+
+**The emotion is heard by the owner; the columns only sort.** The agent cannot listen: it
+chooses by the measures and the texts, reading the `text` and the `subtitle` to find the scene.
+**The owner listens to the result before a new reference serves**: `fullcast audition <vol>`
+plays each reference and a real line of the book read with it (anyone choosing by hand may also
+open a clip's `path`, relative to the project folder). `distance`, `intensity` and the scores of the emotion model (`emo_<label>`) put likely clips
+first; they never decide, and no option hides a clip for its tone. An emotion model often gives
+the same score to everything in a dubbed track.
+
+**A moved voice is still the character.** Emotion takes a voice away from its centre, which is
+made mostly of ordinary lines: `far_from_centre` sets nothing aside, and a high `distance` on an
+angry or crying clip is expected. Compare such a clip with the character's own calm reference,
+not with the centre. A clip far from the centre in a calm scene is more likely another speaker:
+check `worst_window`.
+
+**A special register is never blended with the rest.** A spell, a chant, a scream, a whisper,
+a disguised voice: a `register:<name>` key, made of that register only, and never mixed into
+`calm` or an emotion. The calm reference holds ordinary speech only.
+
+**Severity is not anger.** A stern, solemn or cold line is not an angry one: do not offer one for
+the other. When the episodes have no clip for a key (the character never gets angry on screen),
+say so; the owner chooses a neighbouring key and writes the fallback, never the agent alone.
+
+**The base reference is made of several varied clips.** `calm` (or `neutral`) takes several clips
+from different scenes and episodes, never one alone (`single_part` warns of it), so the engine
+learns the voice rather than one sentence. The whole reference falls within
+`[reference] target_seconds` (`length_out_of_range`).
+
+**A minor character's reference that is too short is replaced, not cut again.** Under about
+eight seconds, or cut in the middle of a word: choose other clips, or say that the voice has
+too little material (the owner may then lend it another voice); never shorten or recut it to
+pass.
+
+**One dub per voice.** A voice takes its clips from one dub group, one recording of the actor:
+two dubs of the same actor, years apart or in another studio, do not mix. A character whose
+voice changes with the story (a child who grows up, a disguise) has a line of the speakers table
+per period, and each period its own voice of `cast.json`.
+
+**One person, one voice, from volume to volume.** A character keeps the same voice in every
+volume. A change of period of the voice (a child who grows up) follows the cut the adaptation
+makes, the episode where the actor or the voice changes, not the character's age in the book.
+
+**The text must be exact.** The text of a part is what is heard in it. `agreement` compares two
+transcriptions of the clip, and `text_unsure` flags those that differ; `no_speech` flags words
+written where almost nothing is voiced. Prefer clips whose `text_source` is `dub_text` (checked
+against the dub's own subtitles), and never correct a text by guessing.
+
+**Timbre only.** A character who never speaks the language of the dub (a creature, a foreign
+tongue) cannot have an exact text: their reference is the timbre alone, with no transcription.
+The signal comes from `fullcast scout speakers` (a large share of `text_unsure` or `language`
+clips). It is proposed, never decided by the agent: the owner confirms it for a main voice.
+
+What each flag says when choosing:
+
+| Flag | Choosing |
+|---|---|
+| `other_voice` | a window of the clip is far from the speaker's centre: another voice is likely in it; cut it with `from` / `to`, or leave the clip |
+| `far_from_centre` | the whole clip is far from the centre: an emotion, or another speaker; never a reason alone to leave it |
+| `overlap` | another speaker's subtitle line covers it: two voices at once |
+| `text_unsure` | the two transcriptions disagree: the text cannot be trusted (except in timbre only) |
+| `no_speech` | words were written where nearly nothing is voiced: likely invented |
+| `tight_edge` | little silence at an edge, or an edge too loud: fine inside a reference, not as the last part |
+| `clipped` | the sound is saturated |
+| `short` | under `min_seconds`: a part may be short, but a reference of short parts only sounds chopped |
+| `language` | the language heard is likely not the dub's: a foreign word, a song, or timbre only |
+
+And each column: `level` and `intensity`, the register relative to the speaker's line (to find
+the ordinary tone and the strong ones); `distance`, how far the whole clip is from the centre
+(to find the most typical clips, and the suspicious ones in a calm scene); `worst_window`, the
+distance of its least typical window (another voice for a moment); `agreement`, how well the two
+transcriptions match (the trust in the text).
+
+## With Claude Code
+
+The `find-voices` skill of the plugin leads this page's chain in a Claude Code session, from
+`fullcast media add` to the references made by `fullcast cast add-many`, with the owner's
+stops: where the media come from and the rights, the tracks, the volumes, the voice of each
+main speaker, and listening before a main voice serves. It launches one `voice-scout` agent
+per voice to write the proposals, as "Choosing clips" says, then hands over to the
+`cast-voices` skill.
 
 ## For other parts of fullcast
 
@@ -751,6 +909,8 @@ in the table and under the key its name gives.
 | `reference.part_end_pad` | `0.1` |
 | `reference.part_text_score` | `0.9` |
 | `reference.part_other_voice` | `0.6` |
+| `reference.draft_clip_seconds` | `[1.0, 6.0]` |
+| `reference.draft_min_words` | `2` |
 | `emotion.keys` | `{"anger": "ang", "joy": "hap", "sadness": "sad", "calm": "neu"}` |
 | `lora.min_clips` | `200` |
 | `lora.min_seconds` | `600.0` |

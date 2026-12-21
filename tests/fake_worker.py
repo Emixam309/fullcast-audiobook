@@ -427,6 +427,12 @@ def fake_media_voices(ctx, item) -> protocol.VoicesDone:
     return protocol.VoicesDone(item.output, len(item.clips))
 
 
+def fake_media_join(ctx, item) -> protocol.CutAudio:
+    _fake_output(ctx, item.output)
+    seconds = round(len(item.parts) + sum(part.gap for part in item.parts), 3)
+    return protocol.CutAudio(item.output, seconds, 24000, 1, protocol.LEVEL_FRAME, (-20.0,) * 10)
+
+
 MEDIA_FAKES = {
     "media_probe": fake_media_probe,
     "media_extract": fake_media_extract,
@@ -435,6 +441,7 @@ MEDIA_FAKES = {
     "media_transcribe": fake_media_transcribe,
     "media_clips": fake_media_clips,
     "media_voices": fake_media_voices,
+    "media_join": fake_media_join,
 }
 
 

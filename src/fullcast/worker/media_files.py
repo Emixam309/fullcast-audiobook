@@ -10,6 +10,8 @@
   crossfade where two overlap (``media_math.crossfade_join``), and its levels. Slices the
   crossfade cannot join cleanly (``media_math.join_faults``: end to end, apart, contained in
   the one before, or empty) fail their item, and nothing is written for it.
+- ``media_join``: the parts of a composite reference end to end, with digital silence
+  between them, written and measured as ``cut_audio`` writes and measures a reference.
 
 Each item fails on its own: ``missing_file`` for an input that does not exist,
 ``bad_request`` for an output outside the project or a request that cannot be done,
@@ -323,6 +325,86 @@ def media_assemble(
                 rate=rate,
                 channels=int(joined.shape[1]) if joined.ndim == 2 else 1,
                 frame=SLICE_LEVEL_FRAME,
+                levels=tuple(round(float(v), 2) for v in levels),
+            ),
+        )
+    ctx.progress(total, total)
+
+
+def write_reference(path: Path, array: Any, rate: int) -> None:
+    """A mono float WAV, the format ``cut_audio`` writes a reference in."""
+    from fullcast.engine.wav import wav_bytes
+
+    path.write_bytes(wav_bytes(array, rate))
+
+
+def media_join(
+    ctx: Any, params: Any, *, read: Reader | None = None, write: Writer | None = None
+) -> None:
+    """Parts of a composite reference joined end to end, with their gaps of digital silence
+    (``media_math.join_with_gaps``), each part's channels averaged, written as ``cut_audio``
+    writes a reference; its levels measured as ``cut_audio`` measures them. Parts of unlike
+    rates fail their item, and nothing is written for it."""
+    import numpy as np
+
+    from fullcast.quality.signal import frame_db
+    from fullcast.worker.audio_cut import _evened
+    from fullcast.worker.media_math import join_with_gaps
+    from fullcast.worker.protocol import LEVEL_FRAME, CutAudio
+
+    read = read or read_audio
+    write = write or write_reference
+    total = len(params.items)
+    for done, item in enumerate(params.items):
+        if ctx.cancelled:
+            return
+        ctx.progress(done, total)
+        if not item.parts:
+            ctx.item_error(item.id, "bad_request", "at least one part")
+            continue
+        paths = [ctx.resolve(part.source) for part in item.parts]
+        absent = [p.source for p, path in zip(item.parts, paths, strict=True) if not path.is_file()]
+        if absent:
+            ctx.item_error(item.id, "missing_file", f"missing: {', '.join(absent)}")
+            continue
+        output = ctx.resolve(item.output)
+        if not _inside(ctx, output):
+            ctx.item_error(item.id, "bad_request", f"{item.output} is outside the project")
+            continue
+        temporary = output.with_name(output.name + ".part")
+        try:
+            pieces, rates, channels = [], set(), 1
+            for path in paths:
+                samples, rate = read(path)
+                samples = np.asarray(samples, dtype=np.float32)
+                if samples.ndim == 2:
+                    channels = max(channels, int(samples.shape[1]))
+                    samples = samples.mean(axis=1)
+                pieces.append(samples)
+                rates.add(int(rate))
+            if len(rates) != 1:
+                unlike = f"the parts have different rates: {sorted(rates)}"
+                ctx.item_error(item.id, "failed", unlike)
+                continue
+            (rate,) = rates
+            joined = join_with_gaps(pieces, [part.gap for part in item.parts], rate)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            write(temporary, joined, rate)
+            os.replace(temporary, output)
+            levels = frame_db(np.asarray(_evened(joined, rate), dtype=np.float32), rate,
+                              LEVEL_FRAME)  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 - one unreadable part
+            temporary.unlink(missing_ok=True)
+            ctx.item_error(item.id, "failed", f"cannot join: {type(exc).__name__}: {exc}")
+            continue
+        ctx.result(
+            item.id,
+            CutAudio(
+                output=item.output,
+                seconds=len(joined) / rate,
+                rate=rate,
+                channels=channels,
+                frame=LEVEL_FRAME,
                 levels=tuple(round(float(v), 2) for v in levels),
             ),
         )

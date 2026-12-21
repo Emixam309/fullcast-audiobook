@@ -137,6 +137,10 @@ claude plugin install fullcast@fullcast-audiobook
 The skills check the `fullcast` command, Docker and the engine image as
 [setup](docs/setup.md) says, and ask before installing anything.
 
+The `find-voices` skill leads the way from a folder of dubbed episodes to proposed references,
+and the `voice-scout` agent proposes the references of one voice from the clips of those
+episodes, as [media](docs/media.md#choosing-clips) says.
+
 ## Documentation
 
 | Page | What it holds |

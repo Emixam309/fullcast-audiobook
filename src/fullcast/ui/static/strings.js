@@ -652,7 +652,15 @@ const STRINGS = {
     "music.transition.remark": "Remark (optional)",
     "music.transition.keys": "K or R: keep or refuse the transition whose item you are in (after listening to it), then go to the next one.",
     "music.transition.answer.keep": "Kept.",
-    "music.transition.answer.refuse": "Refused."
+    "music.transition.answer.refuse": "Refused.",
+    "voices.finding.part_too_short": "a part of the reference is too short",
+    "voices.finding.part_nothing_heard": "no word was heard in a part of the reference",
+    "voices.finding.part_tight_edge": "a part has little silence before its first word or after its last: listen to its edges",
+    "voices.finding.part_text_mismatch": "the text given for a part does not match the words heard in it",
+    "voices.finding.part_other_voice": "a part may be another voice than the others: listen to it",
+    "voices.finding.timbre_only_mismatch": "timbre only was asked for a voice that already has references with a transcript",
+    "voices.finding.episode_past_volume": "a part comes from an episode not admitted for this reference\u2019s destination",
+    "voices.finding.reference_past_volume": "made from an episode no longer admitted where it plays: make a new reference"
   },
   "fr": {
     "app.title": "fullcast",
@@ -1301,7 +1309,15 @@ const STRINGS = {
     "music.transition.remark": "Remarque (facultative)",
     "music.transition.keys": "K ou R\u00a0: garder ou refuser la transition dont vous êtes dans l\u2019élément (après l\u2019avoir écoutée), puis passer à la suivante.",
     "music.transition.answer.keep": "Gardée.",
-    "music.transition.answer.refuse": "Refusée."
+    "music.transition.answer.refuse": "Refusée.",
+    "voices.finding.part_too_short": "une part de la référence est trop courte",
+    "voices.finding.part_nothing_heard": "aucun mot n\u2019a été entendu dans une part de la référence",
+    "voices.finding.part_tight_edge": "une part a peu de silence avant son premier mot ou après son dernier\u00a0: écoutez ses bords",
+    "voices.finding.part_text_mismatch": "le texte donné pour une part ne correspond pas aux mots entendus",
+    "voices.finding.part_other_voice": "une part est peut-être une autre voix que les autres\u00a0: écoutez-la",
+    "voices.finding.timbre_only_mismatch": "timbre seul demandé pour une voix qui a déjà des références avec transcription",
+    "voices.finding.episode_past_volume": "une part vient d\u2019un épisode non admis pour la destination de cette référence",
+    "voices.finding.reference_past_volume": "faite sur un épisode qui n\u2019est plus admis là où elle est jouée\u00a0: faites une nouvelle référence"
   }
 };
 /* strings:end */

@@ -416,12 +416,121 @@ Each row is checked and written as a single `cast add` writes it, with the same 
 a refusal of one row (its checks, a missing recording, a text that does not match) is kept
 as its result and the next row goes on. A row whose add could not be undone
 (`not_restored`), a stop asked in `build/control.json`, or a worker that failed ends the
-command there, after a summary of the rows done (`stopped after N row(s) of M: ...`); a
+command there, after a summary of the rows done (`stopped after N row(s) of M: ...`; with a
+reference made of parts in the table, `reference(s)`, each counted once); a
 command killed in the middle leaves every row before it written and the row
-it was on as a single killed `cast add` leaves it. The summary lists each row, written (its
-file, length, where its transcript came from, its warnings) or refused (its line in the
-table and the reason); exit code 1 when a row was refused. Past `read_up_to` (with
+it was on as a single killed `cast add` leaves it. The summary lists each reference, written
+(its file, length, where its transcript came from, its warnings) or refused (its line in the
+table and the reason); exit code 1 when a reference was refused. Past `read_up_to` (with
 `--volume`), the rows go to `build/private/`, the screen keeps the counts.
+
+`timbre_only` (`yes` or `no`) on a row: with `yes`, a voice that has no reference yet (absent
+from `cast.json`, or without `refs`) becomes timbre-only with this reference; a voice that
+already has references with a transcript is refused (`timbre_only_mismatch`: decide first what
+becomes of them). A `timbre_only` row carries no text.
+
+#### References made of parts
+
+Rows that share a `voice` and a `key`, each with a `part` (a whole number from 1), make one
+reference of several clips joined by silences. Per part: `recording`, `from`, `to`, `text` or
+`text_file`, and `gap` (the seconds of silence before the next part; none on the last part;
+0.05 to 1.00 s); per reference: `file` and `timbre_only`, written the same on every row or on
+the first only. Numbers from 1 to N without a gap or a double, values per reference that
+agree, no `as_is` on a part: otherwise the table is refused whole (`table`). A single row with
+`part = 1` is a reference of one part.
+
+```text
+voice	key	recording	from	to	part	gap	text_file
+Ilse	calm	clips/a.flac			1	0.35	clips/a.txt
+Ilse	calm	clips/b.flac	30	34	2	0.12
+Ilse	calm	clips/c.flac			3		clips/c.txt
+```
+
+The parts keep their order: **the last part gives the tone** (the engine continues the end of
+its reference). A part is not a window of `cast add`: no five seconds, no sentence start, no
+full stop asked of its text. Its window (the file, or `from`-`to`) is cut on the words heard in
+it, first to last: at most 0.15 s before the first word with a 15 ms fade, 0.10 s after the
+last (or half way to the next word) with a 40 ms fade. The cut part is transcribed again: its
+words are its text, or the text given is compared with them. Only the last part ends as a
+reference ends: every end check of `cast add` (real silence after its last word, its end
+against the room tone, its last word unchanged when no text is given, a sentence end in a text
+given, before any work). The parts are then joined with their gaps, and the joined file is
+judged on its length. Its transcript is the parts' texts in order: after a gap of at least
+0.20 s a text without a sentence end gets a full stop; under it, the sentence goes on.
+
+| Check | Refused (code) | Warning (code) |
+|---|---|---|
+| a part's words, first to last | under 0.8 s (`part_too_short`); no word heard (`part_nothing_heard`) | |
+| a part's edges | | less than 0.05 s under -35 dB before its first word or after its last (`part_tight_edge`) |
+| a text given for a part | matches the words heard under 0.9 (`part_text_mismatch`) | |
+| the last part | the end checks of `cast add` (`no_end`, `loud_end`, `end_above_room_tone`, `nothing_heard`, `last_word_changed`; `text_no_sentence_end` before any work) | `end_not_silent`, `digital_silence_end`, `room_tone_unknown`, `end_unmarked` |
+| the joined file | under 5 s (`too_short`) | `short`, `long` |
+| each part's speaker embedding against the centre of the others | | distance over 0.60 (`part_other_voice`, with the part's rank) |
+
+A part refused refuses the reference: the summary names the part by its rank and its line in
+the table, nothing of the reference is written, and the next reference goes on. The writing is
+the one of `cast add`: all or nothing, copies kept aside, approvals withdrawn. A timbre-only
+voice has no text: each part is cut on silence alone. `<name>.check.json` keeps, besides the
+checks of the joined file, its `destination` (the `--volume` given, or `null`; a simple
+reference gets it too) and its `parts`: rank, line, the digest of the recording, the window
+in seconds of the recording, the gap, where its text came from (`given`, `heard` or `none`)
+and its digest, and its warnings, which `cast check` repeats with the part's rank. The
+thresholds of this section are the keys of `[reference]` in `media/media.toml`, provisional
+until a real try confirms them ([media](media.md#provisional-values)); a `media/media.toml`
+that cannot be read stops a table with parts before any work, never a table of simple
+references.
+
+#### References cut from an episode
+
+A clip of an episode ([media](media.md)) only goes into a reference whose destination admits
+its episode: with `--volume V`, an episode that is readable or tied to a volume up to V; without
+it (the shared part, played by every volume), a readable episode only. An episode tied to no
+volume, in a source that tells the book, is admitted nowhere; a source declared `story = "other"`
+is admitted everywhere. `cast add` and `cast add-many` know a clip by its path (under
+`build/media/sources/<source>/<code>/`) or, wherever it lies, by its content: a file whose size
+is the `bytes` of a clip of a `clips.tsv` is hashed and compared with its `sha256`; any other
+file is never hashed. `media/media.toml` is read only when a recording is known as a clip: a
+reference made of ordinary recordings never opens it, and when it cannot be read for a clip,
+its error is shown and nothing is written.
+
+What this recognition does not cover, where the owner keeps the rule by hand: a clip encoded
+again (another format, another level) has other bytes and is no longer known. A copy of an
+episode's voice track, mix or rest (`voice.flac`, `mix.flac`, `rest.flac`) is known by its path
+only while it stays under `build/media/sources/<source>/<code>/`; copied out of it, it is an
+ordinary recording. The episode's own video file, given to `cast add` with `--from` and `--to`,
+is never known as an episode.
+
+A clip of an episode the destination does not admit refuses the reference before any work
+(`episode_past_volume`): the message names the part by its rank and its table line, never the
+episode, its volume, a name or a text; nothing is written and nothing is removed. A table edited
+by hand after `fullcast scout table` therefore cannot bring such a clip in. `<name>.check.json`
+keeps the episode of each clip (`"episode": {"source", "code"}`, in each part, or at the top of a
+simple reference).
+
+Without `--volume`, `cast add-many` refuses before any work, in one fixed line that names no
+voice, a table meant for a volume past `read_up_to`. A voice is **showable** when the
+annotations of a volume read name it (the narrator and the voices they borrow included), in
+`cast.json` or not yet; the same rule decides whether a proposal without a volume is hidden. The
+refusal comes for the table of a proposal of the store (`prop-NNNN.tsv`, written by
+`fullcast scout table`) made for a volume past `read_up_to`, or for no volume and a voice that
+is not showable; and for a row whose voice is not showable and is known only by a volume past
+`read_up_to` (its block of `cast.json`, or its annotations). A proposal of the store, or an
+annotation of a volume past `read_up_to`, that cannot be read refuses in doubt, by the same
+line. A proposal made for a volume read stays hidden when its voice is not showable: without
+`--volume` it is refused; with it, the summary of `add-many` is written privately, as for a
+volume not read. Run it again with `--volume <vol>`.
+A character of a volume read who comes back later goes to the shared part, as a person keeps
+one voice; a voice new to every volume is not judged; nothing changes without `read_up_to`, and
+nothing past it is read when no volume past it exists.
+
+Afterwards, `cast check` (and `fullcast check`, the page and the `check` step of
+`fullcast produce`, which read the same findings) judges these episodes again with today's
+boundary and gives the **warning** `reference_past_volume` in two cases only: a part whose
+episode is no longer admitted for the reference's destination (`read_up_to` moved back, or the
+episode was tied to a later volume with `fullcast media assign`), and a reference made for the
+block of a volume not read yet that another volume plays. It says nothing of a shared voice made
+on readable episodes, which plays in every volume. A warning changes no exit code and stops
+nothing; the remedy is a new reference (`cast check` never mends nor removes one).
 
 ### `fullcast audition <vol> [--all] [--voices A,B] [--fallbacks] [--out DIR]`
 

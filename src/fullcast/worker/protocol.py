@@ -1116,3 +1116,32 @@ class VoicesDone:
 
 _VOICES = OpSpec("media_voices", MediaVoicesParams, VoicesDone, "items", _by_id, gpu=False)
 OPS.update({"media_voices": _VOICES})
+
+
+@dataclass(frozen=True)
+class JoinPart:
+    """One part of a composite reference: ``source`` (any format the worker reads) and
+    ``gap``, the seconds of digital silence after it (0.0 for the last part: not a
+    threshold)."""
+
+    source: str
+    gap: float = 0.0
+
+
+@dataclass(frozen=True)
+class JoinItem:
+    """Parts joined in their order, with their gaps, into ``output`` (a mono float WAV, the
+    format of ``cut_audio``, inside the project)."""
+
+    id: str
+    parts: tuple[JoinPart, ...]
+    output: str
+
+
+@dataclass(frozen=True)
+class MediaJoinParams:
+    items: tuple[JoinItem, ...]
+
+
+_JOIN = OpSpec("media_join", MediaJoinParams, CutAudio, "items", _by_id, gpu=False)
+OPS.update({"media_join": _JOIN})

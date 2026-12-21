@@ -1370,6 +1370,27 @@ class WorkerSession:
                                                       far_from_centre, centre_drop)  # fmt: skip
             yield from self._run("media_voices", params, sources)
 
+    def media_join(self, items: Iterable[media_protocol.JoinItem]) -> Iterator[ItemResult]:
+        """The parts of composite references joined with their gaps into files inside the
+        project (results carry ``CutAudio``), without the GPU. Parts may be outside the
+        project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                parts = tuple(
+                    dataclasses.replace(part, source=self._path_for_worker(part.source))
+                    for part in item.parts
+                )
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, parts=parts, output=output))
+        if converted:
+            params = media_protocol.MediaJoinParams(tuple(converted))
+            yield from self._run("media_join", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

@@ -48,6 +48,29 @@ def crossfade_join(pieces: list[np.ndarray], starts: list[float], rate: int) -> 
     return out
 
 
+def join_with_gaps(pieces: list[np.ndarray], gaps: list[float], rate: int) -> np.ndarray:
+    """Pieces put end to end, ``gaps[i]`` seconds of digital silence after piece ``i`` (the
+    old tool's ``int(gap * rate)`` frames; the gap after the last piece is not added). No fade:
+    each piece is joined as it is.
+
+    Raises ``ValueError`` for no pieces, one gap per piece missing, a negative gap, or pieces
+    of unlike channels."""
+    if not pieces or len(pieces) != len(gaps):
+        raise ValueError("one gap per piece, at least one piece")
+    if any(g < 0 for g in gaps):
+        raise ValueError("a gap cannot be negative")
+    arrays = [np.asarray(p) for p in pieces]
+    if any(a.ndim not in (1, 2) or a.shape[1:] != arrays[0].shape[1:] for a in arrays):
+        raise ValueError("every piece must have the same channels")
+    dtype = np.result_type(*arrays, np.float32)
+    joined: list[np.ndarray] = []
+    for rank, (piece, gap) in enumerate(zip(arrays, gaps, strict=True)):
+        joined.append(piece.astype(dtype, copy=False))
+        if rank < len(arrays) - 1:
+            joined.append(np.zeros((int(gap * rate), *piece.shape[1:]), dtype=dtype))
+    return np.concatenate(joined)
+
+
 def frame_levels(samples: np.ndarray, rate: int, frame: float) -> np.ndarray:
     """The RMS level of each ``frame`` seconds in dB, channels averaged first; a last, shorter
     frame counts. Digital silence is ``LEVEL_FLOOR_DB``, and no level is below it."""

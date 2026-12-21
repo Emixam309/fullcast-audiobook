@@ -1,7 +1,7 @@
 {
   "name": "fullcast",
   "version": "0.1.0.dev0",
-  "description": "Lead a full-cast audiobook from an EPUB to an m4b with the fullcast tool: agents that summarize, annotate and review each chapter, and skills to start a work, cast and approve voices, produce a volume and sort listening remarks.",
+  "description": "Lead a full-cast audiobook from an EPUB to an m4b with the fullcast tool: agents that summarize, annotate and review each chapter, an agent that proposes voice references from dubbed episodes, and skills to start a work, find voices in dubbed episodes, cast and approve voices, produce a volume and sort listening remarks.",
   "license": "Apache-2.0",
   "keywords": ["audiobook", "tts", "epub", "m4b", "voice", "full-cast"]
 }

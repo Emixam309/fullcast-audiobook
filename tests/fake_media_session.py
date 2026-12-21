@@ -46,11 +46,13 @@ from fullcast.session import (
 from fullcast.worker.media_files import unjoinable
 from fullcast.worker.media_math import join_faults
 from fullcast.worker.protocol import (
+    LEVEL_FRAME,
     SEPARATOR_RATE,
     SLICE_LEVEL_FRAME,
     Assembled,
     ClipMade,
     ClipsMade,
+    CutAudio,
     Extracted,
     MediaProbe,
     MediaTrack,
@@ -299,6 +301,37 @@ class FakeMediaSession(FakeSession):
             channels = 1 if item.mono or Path(item.output).name.startswith("voice") else 2
             data = Assembled(item.output, joined["seconds"], SEPARATOR_RATE, channels,
                              SLICE_LEVEL_FRAME, _levels(joined))  # fmt: skip
+            yield ItemResult(item.id, item, data=data)
+
+    def media_join(self, items):
+        """The parts' descriptions end to end, each followed by its gap; levels from ``loud``,
+        as the fake ``cut_audio`` gives them."""
+        self._refused("media_join")
+        for item in items:
+            self._given()
+            self.calls.append("media_join")
+            self.items.append(("media_join", item))
+            if failed := self._failed("media_join", item.id):
+                yield failed
+                continue
+            joined = {"seconds": 0.0, "words": [], "loud": [], "voices": []}
+            for rank, part in enumerate(item.parts):
+                sound = self._read(part.source)
+                shift = joined["seconds"]
+                for text, a, b in sound["words"]:
+                    joined["words"].append([text, round(a + shift, 3), round(b + shift, 3)])
+                for key in ("loud", "voices"):
+                    for a, b, *rest in sound.get(key, []):
+                        joined[key].append([round(a + shift, 3), round(b + shift, 3), *rest])
+                gap = part.gap if rank + 1 < len(item.parts) else 0.0
+                joined["seconds"] = round(shift + sound["seconds"] + gap, 3)
+            self._write(item.output, joined)
+            count = max(1, round(joined["seconds"] / LEVEL_FRAME))
+            levels = tuple(
+                LOUD if any(a <= (n + 0.5) * LEVEL_FRAME < b for a, b in joined["loud"]) else QUIET
+                for n in range(count)
+            )
+            data = CutAudio(item.output, joined["seconds"], 16000, 1, LEVEL_FRAME, levels)
             yield ItemResult(item.id, item, data=data)
 
     def media_transcribe(self, items, language, *, detect_language=False):

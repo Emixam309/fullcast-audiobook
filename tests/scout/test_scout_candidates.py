@@ -9,7 +9,8 @@ import pytest
 
 from fullcast import cli
 from fullcast.media.config import load_config
-from fullcast.scout.candidates import candidates, is_clean
+from fullcast.scout.candidates import COLUMNS, candidates, is_clean, render
+from fullcast.scout.clips import clip_path
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import load_table
 from scout_builder import SOURCE, clipped, scout_project, write_cast, write_row_numbers
@@ -95,3 +96,29 @@ def test_a_voice_without_a_line_is_refused(tmp_path, monkeypatch):
     with pytest.raises(ScoutError) as caught:
         candidates(project, config, table, "Brann")
     assert caught.value.code == "voice_without_row"
+
+
+def test_each_clip_gives_the_path_of_its_file_from_the_project_folder(tmp_path, monkeypatch):
+    project, config, table = setup(tmp_path, monkeypatch)
+    listing = candidates(project, config, table, "Ilse")
+    lines = render(listing)
+    column = lines[0].split("\t").index("path")
+    assert column == COLUMNS.index("path")
+    for item, line in zip(listing.items, lines[1:], strict=True):
+        path = line.split("\t")[column]
+        assert path == item.path and not path.startswith("/")
+        assert project.root / path == clip_path(project, item.clip)
+
+
+def test_each_clip_gives_its_window_in_the_episode_for_a_proposal(tmp_path, monkeypatch):
+    from fullcast.scout.proposals import window_of
+
+    project, config, table = setup(tmp_path, monkeypatch)
+    listing = candidates(project, config, table, "Ilse")
+    lines = render(listing)
+    header = lines[0].split("\t")
+    assert header.index("start") + 1 == header.index("end") == header.index("path") - 1
+    for item, line in zip(listing.items, lines[1:], strict=True):
+        cells = line.split("\t")
+        start, end = float(cells[header.index("start")]), float(cells[header.index("end")])
+        assert (start, end) == pytest.approx(window_of(project, item.clip))
