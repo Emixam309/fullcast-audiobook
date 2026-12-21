@@ -121,3 +121,18 @@ def test_the_op_writes_the_cues_file_with_numbers_and_ids_only(tmp_path):
     assert set(cue) == {"start", "end", "track", "track_offset", "votes", "pass", "confirmed"}
     assert cue["track"] == "t0001" and cue["confirmed"] is None
     assert not list(tmp_path.glob("build/music/sources/s1/*.part"))
+
+
+def test_the_tolerant_pass_also_hears_a_track_kept_low_under_another():
+    loud, low = piece("t0001", 0.0, 40.0), piece("t0002", 10.0, 40.0)
+    sound = np.concatenate([noise(6.0, 0.05, seed=1, rate=RATE), loud + 0.1 * low])
+    strict = mr.recognize(sound.astype(np.float32), prints(TRACKS), RATE)
+    tolerant = mr.recognize(sound.astype(np.float32), prints(TRACKS), RATE, tolerant=True)
+    assert {p["track"] for p in strict} == {"t0001"}
+    assert {p["track"] for p in tolerant} == {"t0001", "t0002"}
+    assert all(p["pass"] == "tolerant" for p in tolerant)
+    (under,) = [p for p in tolerant if p["track"] == "t0002"]
+    assert abs(under["start"] - 6.0) < 1.0
+    assert abs(under["track_offset"] - 10.0) < 0.5
+    quiet = noise(30.0, 0.05, seed=3, rate=RATE)
+    assert mr.recognize(quiet, prints(TRACKS), RATE, tolerant=True) == []

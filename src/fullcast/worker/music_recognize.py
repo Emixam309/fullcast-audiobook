@@ -10,6 +10,14 @@ a consistent offset merge into one passage.
 
 A passage's bounds are the first and the last episode frame whose hash hit its track at its
 offset, inside its windows: a window is 8 s long, the music it found may start anywhere in it.
+
+The tolerant pass (``tolerant=True``) looks for what the strict pass loses: a track low under
+the dialogue, or covered by another. In each window it keeps every track with at least
+``TOLERANT_VOTES_MIN`` votes, each at its best offset; a passage opens or goes on when the
+same track comes back at the same offset in a following window, and only a passage that holds
+at least ``TOLERANT_WINDOWS_MIN`` windows is kept (chance does not keep one offset from a
+window to the next). Its bounds are refined as the strict pass's. Its passages are marked
+``tolerant``: they are hints, to be confirmed by ear.
 """
 
 from __future__ import annotations
@@ -31,6 +39,8 @@ WINDOW_S, STEP_S = 8.0, 4.0
 VOTES_MIN = 15  # hits of one (track, offset) in a window to keep it
 OFFSET_FRAMES = 4  # offsets are counted in bins of 4 frames (about 0.1 s)
 SAME_OFFSET_S = 1.0  # two windows of one track within this offset are one passage
+TOLERANT_VOTES_MIN = 6  # tolerant pass: hits of one (track, offset) in a window to keep it
+TOLERANT_WINDOWS_MIN = 2  # tolerant pass: windows a passage must hold to be kept
 CUES_FORMAT = 1
 
 
@@ -68,8 +78,8 @@ def recognize(
     """The passages of ``tracks`` (fingerprints by track id) heard in ``episode`` (mono at
     ``rate``, meant to be 11,025 Hz): each ``{"start", "end", "track", "track_offset",
     "votes", "pass"}``, times in seconds (``start``/``end`` in the episode, ``track_offset``
-    where the track is at ``start``), in the episode's order. Only the strict pass is written
-    yet: ``tolerant`` gives the same passages, marked ``strict``."""
+    where the track is at ``start``), in the episode's order. ``tolerant``: the tolerant pass
+    (module docstring) instead of the strict one."""
     names = list(tracks)
     prints = fingerprint(episode, rate)
     if len(prints) == 0 or not names:
@@ -80,6 +90,8 @@ def recognize(
     frame_s = HOP / rate
     key = track * 1_000_000 + (offset // OFFSET_FRAMES + 500_000)
     window, step = int(WINDOW_S / frame_s), int(STEP_S / frame_s)
+    if tolerant:
+        return _tolerant(names, key, frame, int(len(episode) / HOP), window, step, frame_s)
     found = []
     for w0 in range(0, int(len(episode) / HOP), step):
         inside = (frame >= w0) & (frame < w0 + window)
@@ -126,6 +138,64 @@ def recognize(
                 "track_offset": round(max(0.0, start + m["offset"]), 3),
                 "votes": m["votes"],
                 "pass": "strict",
+            }
+        )
+    return passages
+
+
+def _tolerant(
+    names: list[str],
+    key: np.ndarray,
+    frame: np.ndarray,
+    frames: int,
+    window: int,
+    step: int,
+    frame_s: float,
+) -> list[dict]:
+    """The tolerant pass on the hits of the episode (``key``: track and binned offset)."""
+    opened: dict[int, dict] = {}
+    kept: list[dict] = []
+    for w0 in range(0, frames, step):
+        inside = (frame >= w0) & (frame < w0 + window)
+        seen: dict[int, tuple[float, int, int]] = {}  # track -> (offset s, votes, key)
+        if inside.any():
+            values, counts = np.unique(key[inside], return_counts=True)
+            for k in np.flatnonzero(counts >= TOLERANT_VOTES_MIN):
+                piece = int(values[k] // 1_000_000)
+                offset = (int(values[k] % 1_000_000) - 500_000) * OFFSET_FRAMES * frame_s
+                if piece not in seen or counts[k] > seen[piece][1]:
+                    seen[piece] = (offset, int(counts[k]), int(values[k]))
+        t0 = w0 * frame_s
+        for piece, (offset, votes, value) in seen.items():
+            hit = inside & (key == value)
+            first, last = int(frame[hit].min()), int(frame[hit].max())
+            run = opened.get(piece)
+            if (
+                run is not None
+                and abs(run["offset"] - offset) < SAME_OFFSET_S
+                and t0 - run["w_end"] <= STEP_S + 0.1
+            ):
+                run["w_end"] = t0 + WINDOW_S
+                run["votes"] = max(run["votes"], votes)
+                run["windows"] += 1
+                run["first"], run["last"] = min(run["first"], first), max(run["last"], last)
+            else:
+                if run is not None and run["windows"] >= TOLERANT_WINDOWS_MIN:
+                    kept.append(run)
+                opened[piece] = {"track": piece, "offset": offset, "votes": votes, "windows": 1,
+                                 "w_end": t0 + WINDOW_S, "first": first, "last": last}  # fmt: skip
+    kept += [r for r in opened.values() if r["windows"] >= TOLERANT_WINDOWS_MIN]
+    passages = []
+    for run in sorted(kept, key=lambda r: r["first"]):
+        start = run["first"] * frame_s
+        passages.append(
+            {
+                "start": round(start, 3),
+                "end": round((run["last"] + 1) * frame_s, 3),
+                "track": names[run["track"]],
+                "track_offset": round(max(0.0, start + run["offset"]), 3),
+                "votes": run["votes"],
+                "pass": "tolerant",
             }
         )
     return passages

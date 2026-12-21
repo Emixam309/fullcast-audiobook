@@ -9,6 +9,11 @@ most of its own hashes with the whole track, at the offset where it starts in it
 Everything here is numpy only: the spectrogram and the peak filter reproduce
 ``scipy.signal.stft`` (Hann window, spectrum scaling, padded end) and
 ``scipy.ndimage.maximum_filter`` (reflected edges).
+
+A second, coarser measure finds the same recording in two editions that the fingerprints miss:
+the constant-Q chroma of the first minute (librosa, mono at 22,050 Hz, a column every 2048
+samples), normalized as a whole; two tracks whose chromas give a mean product above
+``CHROMA_MIN`` are reported. The host only proposes such a pair, never links it.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from typing import Any
 import numpy as np
 
 from fullcast.worker import music_io
-from fullcast.worker.protocol import MusicFingerprinted, MusicMatch
+from fullcast.worker.protocol import MusicChromaMatch, MusicFingerprinted, MusicMatch
 
 RATE = 11025
 NFFT, HOP = 1024, 256  # a frame of 23 ms at 11,025 Hz
@@ -33,6 +38,11 @@ PEAK_ABOVE_MEDIAN = 2.0
 # of their fingerprints, so a match is reported from 5 % (the same threshold as the library's
 # proposals; ``music recognize`` does not use it).
 MATCH_SHARE_MIN = 0.05  # a match is reported from this share of common hashes
+# The chroma measure of the earlier tool, ported as it was used on a real library.
+CHROMA_RATE = 22050
+CHROMA_SECONDS = 60.0  # the first minute only
+CHROMA_HOP = 2048
+CHROMA_MIN = 0.9  # a pair is reported above this mean product of normalized chromas
 
 
 def _spectrogram(mono: np.ndarray) -> np.ndarray:
@@ -118,6 +128,32 @@ def match(a: np.ndarray, b: np.ndarray, rate: int) -> tuple[float, float]:
     return share, (best + int(offsets.min())) * HOP / rate
 
 
+def normalized(chroma: np.ndarray) -> np.ndarray:
+    """``chroma`` less its mean, over its standard deviation (the whole matrix at once)."""
+    c = np.asarray(chroma, dtype=np.float64)
+    return (c - c.mean()) / (c.std() + 1e-9)
+
+
+def correlation(a: np.ndarray, b: np.ndarray) -> float:
+    """The mean product of two normalized chromas over the columns they both have."""
+    n = min(a.shape[1], b.shape[1])
+    if n == 0:
+        return 0.0
+    return float(np.mean(a[:, :n] * b[:, :n]))
+
+
+def first_minute_chroma(path: Path) -> np.ndarray:
+    """The chroma of the first ``CHROMA_SECONDS`` of ``path``, not yet normalized."""
+    mono = music_io.read_mono(path, rate=CHROMA_RATE, seconds=CHROMA_SECONDS)
+    return music_io.chroma_cqt(mono, CHROMA_RATE, CHROMA_HOP)
+
+
+def chroma_output(fingerprint_output: str | Path) -> Path:
+    """Where the chroma of a fingerprint's track lies: ``<id>.chroma.npy`` beside its
+    ``<id>.npy``."""
+    return Path(fingerprint_output).with_suffix(".chroma.npy")
+
+
 def _save(path: Path, prints: np.ndarray) -> None:
     """Write ``prints`` to ``path`` (``.npy``) beside it then rename it: no half file is left."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,16 +168,27 @@ def _save(path: Path, prints: np.ndarray) -> None:
 
 
 def music_fingerprint(
-    ctx: Any, params: Any, *, read: Callable[[Path], np.ndarray] = music_io.read_mono
+    ctx: Any,
+    params: Any,
+    *,
+    read: Callable[[Path], np.ndarray] = music_io.read_mono,
+    chroma: Callable[[Path], np.ndarray] = first_minute_chroma,
 ) -> None:
     """Fingerprint each item, write it at its ``output``, and compare it with every ``known``
     fingerprint and every earlier item of the request (matches from ``MATCH_SHARE_MIN``). A
-    known fingerprint whose file is gone is left out of the comparison."""
+    fingerprint already at ``output`` is kept, not made again (a track read again only for
+    its chroma). Then the chroma of its first minute, written beside it (``chroma_output``),
+    compared with the chromas of the known and the earlier items (above ``CHROMA_MIN``). A
+    known fingerprint or chroma whose file is gone is left out of the comparison."""
     others: list[tuple[str, np.ndarray]] = []
+    tones: list[tuple[str, np.ndarray]] = []
     for known in params.known:
         path = ctx.resolve(known.path)
         if path.is_file():
             others.append((known.id, np.load(path)))
+        path = ctx.resolve(str(chroma_output(known.path)))
+        if path.is_file():
+            tones.append((known.id, np.load(path)))
     total = len(params.items)
     for done, item in enumerate(params.items):
         if ctx.cancelled:
@@ -151,9 +198,15 @@ def music_fingerprint(
         if not source.is_file():
             ctx.item_error(item.id, "missing_file", f"{item.source} does not exist")
             continue
+        output = ctx.resolve(item.output)
         try:
-            prints = fingerprint(read(source), RATE)
-            _save(ctx.resolve(item.output), prints)
+            if output.is_file():
+                prints = np.load(output)
+            else:
+                prints = fingerprint(read(source), RATE)
+                _save(output, prints)
+            own = normalized(chroma(source))
+            _save(ctx.resolve(str(chroma_output(item.output))), own)
         except Exception as exc:  # noqa: BLE001 - one file that cannot be read
             ctx.item_error(
                 item.id, "failed", f"cannot fingerprint {item.source}: {type(exc).__name__}: {exc}"
@@ -164,6 +217,14 @@ def music_fingerprint(
             share, offset_s = match(prints, other_prints, RATE)
             if share >= MATCH_SHARE_MIN:
                 matches.append(MusicMatch(other, round(share, 4), round(offset_s, 3)))
+        close = []
+        for other, other_tones in tones:
+            r = correlation(own, other_tones)
+            if r > CHROMA_MIN:
+                close.append(MusicChromaMatch(other, round(r, 4)))
         others.append((item.id, prints))
-        ctx.result(item.id, MusicFingerprinted(item.output, len(prints), tuple(matches)))
+        tones.append((item.id, own))
+        ctx.result(
+            item.id, MusicFingerprinted(item.output, len(prints), tuple(matches), tuple(close))
+        )
     ctx.progress(total, total)

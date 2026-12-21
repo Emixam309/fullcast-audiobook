@@ -224,6 +224,12 @@ class Language:
         return None
 
     @property
+    def stop_words(self) -> frozenset[str]:
+        """Short common words left out when two texts are compared by their words (the scenes
+        of a video source linked to the book); empty: every word counts."""
+        return frozenset()
+
+    @property
     def whisper_code(self) -> str:
         """Language code given to Whisper (the same ISO 639-1 code for all 30 languages)."""
         return self.code

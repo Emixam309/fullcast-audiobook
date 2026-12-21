@@ -43,6 +43,10 @@ Files of one volume (`vol03`, chapter `07`):
 | `music/pins.json` | `fullcast music pin` | your own choices of a track for a scene: the plan must lay that track on that segment: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
+| `build/music/vocals/<track>.json` | `fullcast music analyze --vocals` | a proposal: whether a track is sung, and its passages without singing: see [music](music.md) |
+| `music/usage/<track>.json` | the plugin's `cue-describer` agent (no command) | the uses of a track seen in a video source, each tied to the volume of its episode, with what the agent says of the scene; never shown: see [music](music.md) |
+| `build/private/music/sources/<source>/<episode>.md` | `fullcast music recognize` | the context of each use of an episode, with the subtitle lines around it, for the `cue-describer` agent: see [music](music.md) |
+| `music/scenes.json` | `fullcast music brief` | the uses of a video source linked to segments of the book, with proposed anchors: proposals, never shown: see [music](music.md) |
 | `media/media.toml` | you | the sources of dubbed episodes to find voices in, and the media settings: see [media](media.md) |
 | `build/media/sources/<source>/<code>/probe.json` | `fullcast media add`, `fullcast media tracks` | the tracks of an episode's file: numbers, codecs and language codes; their titles and the language labels that are no code are in `build/private/media/sources/<source>/<code>/track_titles.json` and `track_languages.json`: see [media](media.md) |
 | `build/private/media/sources/<source>/files.json` | `fullcast media add` | which file is each episode of a source: see [media](media.md) |

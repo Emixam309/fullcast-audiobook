@@ -1229,6 +1229,16 @@ class WorkerSession:
             sources = {i.id: i for i in items}
             yield from self._run("music_candidates", MusicCandidatesParams(tuple(items)), sources)
 
+    def music_align(self, items: Iterable[media_protocol.MusicAlignItem]) -> Iterator[ItemResult]:
+        """Edits of a source measured on its episodes (results carry ``MusicAligned``), without
+        the GPU. The worker finds each spec's paths itself, under the project root; nothing is
+        written."""
+        items = list(items)
+        if items:
+            sources = {i.id: i for i in items}
+            params = media_protocol.MusicAlignParams(tuple(items))
+            yield from self._run("music_align", params, sources)
+
     def music_splice(self, items: Iterable[MusicSpliceItem]) -> Iterator[ItemResult]:
         """Listening sounds of transitions, passages of tracks, or checks of kept transitions
         (results carry ``MusicSpliced``), without the GPU. ``output`` ("" for a check) must be
@@ -1250,6 +1260,37 @@ class WorkerSession:
         if items:
             sources = {i.id: i for i in items}
             yield from self._run("music_structure", MusicStructureParams(tuple(items)), sources)
+
+    def music_vocals(self, items: Iterable[media_protocol.MusicVocalsItem]) -> Iterator[ItemResult]:
+        """The share of each track that is sung, from its voice separated (results carry
+        ``MusicVocals``), without the GPU. Every path is in the project."""
+        items = [dataclasses.replace(i, mix=self._path_for_worker(i.mix, writable=True),
+                                     voice=self._path_for_worker(i.voice, writable=True))
+                 for i in items]  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            params = media_protocol.MusicVocalsParams(tuple(items))
+            yield from self._run("music_vocals", params, sources)
+
+    def music_excerpt(
+        self, items: Iterable[media_protocol.MusicExcerptItem]
+    ) -> Iterator[ItemResult]:
+        """Passages of sounds written as FLAC inside the project (results carry
+        ``MusicExcerpt``), without the GPU. Sources may be outside the project (give them at
+        the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                source = self._path_for_worker(item.source)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            output = self._path_for_worker(item.output, writable=True)
+            converted.append(dataclasses.replace(item, source=source, output=output))
+        if converted:
+            params = media_protocol.MusicExcerptParams(tuple(converted))
+            yield from self._run("music_excerpt", params, sources)
 
     # -- media ops (lot V) --
 

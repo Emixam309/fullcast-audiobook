@@ -12,6 +12,12 @@ joins a track's ``files`` (its SHA-256, at import). ``relation`` judges a match:
   ``same_share`` may be the same recording or a related version, which only the owner can tell.
 - **"excerpt"** (a short version, an edit, an excerpt) is only proposed, as ``excerpt_of``.
 
+A second measure, the chroma of the first minute (``music_fingerprint``), finds the same
+recording in two editions the fingerprints miss: a pair the worker reports (``MusicChromaMatch``)
+whose lengths are equal within ``SECONDS_TOLERANCE`` is only ever **proposed** as ``same_as``
+(``measure: "chroma"``), never linked: a computed likeness is a candidate for the owner. The
+track kept is the one a plan already uses, else the older; the other points to it.
+
 Proposals go to ``build/music/similar.json``, never to ``music/``; they have no effect until
 the owner writes them in a sheet, and nothing is deduced from two of them. A pair a sheet names
 in ``distinct_from`` is never linked nor proposed again, and a ``same_as`` link it refuses is
@@ -72,6 +78,24 @@ def _number(track_id: str) -> int:
     return int(track_id[1:])
 
 
+def _in_plans(project: Project) -> set[str]:
+    """The tracks the chapter plans already use (a plan that cannot be read counts for none)."""
+    from fullcast.music.paths import MusicError
+    from fullcast.music.plans import load_plan, planned_chapters
+
+    root = paths.music_dir(project) / "plans"
+    used: set[str] = set()
+    for volume in sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else ():
+        for chapter in planned_chapters(project, volume):
+            try:
+                plan = load_plan(project, volume, chapter)
+            except MusicError:  # fullcast music check names its faults
+                continue
+            if plan is not None:
+                used.update(cue.track for cue in plan.cues)
+    return used
+
+
 def load_similar(project: Project) -> list[dict[str, Any]]:
     """The relations proposed so far; none without a file."""
     path = similar_path(project)
@@ -81,14 +105,20 @@ def load_similar(project: Project) -> list[dict[str, Any]]:
 
 
 def apply(
-    project: Project, results: Mapping[str, Sequence[Any]], *, same_share: float
+    project: Project,
+    results: Mapping[str, Sequence[Any]],
+    *,
+    same_share: float,
+    chroma: Mapping[str, Sequence[Any]] | None = None,
 ) -> dict[str, int]:
     """Act on the matches of fingerprinted tracks (``MusicMatch`` by track id): link the same
     recordings proven (share of at least ``same_share``, the ``[library]`` setting), propose
-    the rest (see the module docstring). Also removes the ``same_as`` links a sheet refuses,
-    and the proposals refused or declared since. Returns the counts: ``linked``,
-    ``unlinked``, ``proposed`` (new), ``pending``."""
+    the rest (see the module docstring); then propose the pairs of ``chroma``
+    (``MusicChromaMatch`` by track id) not yet linked, proposed, declared nor refused. Also
+    removes the ``same_as`` links a sheet refuses, and the proposals refused or declared
+    since. Returns the counts: ``linked``, ``unlinked``, ``proposed`` (new), ``pending``."""
     sheets = load_sheets(project)
+    used = _in_plans(project) if chroma else set()
     counts = {"linked": 0, "unlinked": 0, "proposed": 0, "pending": 0}
     proposals: list[dict[str, Any]] = []
 
@@ -115,12 +145,14 @@ def apply(
                     continue
                 newer, older = sorted((item, other), key=_number, reverse=True)
                 if kind == "same" and match.share >= same_share:
+                    if older in group(Library(tuple(tracks.values()), library.next), newer):
+                        continue  # linked already (a track read again for its chroma)
                     if _link(tracks, library.next, newer, older):
                         counts["linked"] += 1
                         continue
                 if kind == "same":
                     proposals.append({"kind": "same_as", "track": newer, "of": older,
-                                      "share": match.share,
+                                      "measure": "fingerprint", "share": match.share,
                                       "offset_s": match.offset_s})  # fmt: skip
                     continue
                 if a.seconds <= b.seconds:
@@ -128,12 +160,37 @@ def apply(
                 else:
                     short, long, offset = other, item, -match.offset_s
                 proposals.append({"kind": "excerpt_of", "track": short, "of": long,
-                                  "share": match.share, "offset_s": offset})  # fmt: skip
+                                  "measure": "fingerprint", "share": match.share,
+                                  "offset_s": offset})  # fmt: skip
+        for item, close in (chroma or {}).items():
+            for found in close:
+                proposal = _chroma_proposal(tracks, sheets, used, item, found)
+                if proposal is not None:
+                    proposals.append(proposal)
         return Library(tuple(tracks.values()), library.next)
 
     library = update_library(project, change)
     counts.update(_write_similar(project, library, sheets, proposals))
     return counts
+
+
+def _chroma_proposal(
+    tracks: Mapping[str, Track], sheets: Mapping[str, Sheet], used: set[str], item: str, found: Any
+) -> dict[str, Any] | None:
+    """A ``same_as`` proposal for a chroma pair of equal lengths, else None. The track kept
+    (``of``) is the one a plan uses, else the older (the earlier tool's choice)."""
+    other = found.other
+    if item not in tracks or other not in tracks or other == item:
+        return None
+    if _refused(sheets, item, other) or _declared(sheets, item, other):
+        return None
+    a, b = tracks[item].seconds, tracks[other].seconds
+    if a is None or b is None or abs(a - b) > SECONDS_TOLERANCE:
+        return None
+    older, newer = sorted((item, other), key=_number)
+    kept = older if (older in used) >= (newer in used) else newer
+    return {"kind": "same_as", "track": newer if kept == older else older, "of": kept,
+            "measure": "chroma", "correlation": round(found.correlation, 2)}  # fmt: skip
 
 
 def _link(tracks: dict[str, Track], next_number: int, newer: str, older: str) -> bool:

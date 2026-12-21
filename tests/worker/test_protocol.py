@@ -104,6 +104,9 @@ MUSIC_OPS = {
     "music_candidates",
     "music_splice",
     "music_structure",
+    "music_vocals",
+    "music_excerpt",
+    "music_align",
 }
 MUSIC_NO_GPU = {
     "music_probe",
@@ -114,6 +117,9 @@ MUSIC_NO_GPU = {
     "music_analyze",
     "music_candidates",
     "music_splice",
+    "music_vocals",
+    "music_excerpt",
+    "music_align",
 }
 
 

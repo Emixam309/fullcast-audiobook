@@ -80,6 +80,20 @@ Choose on what is written there, never on a name.
 - **Same theme: crosses to propose by hand** lists the pairs the owner said are one family: a
   cross between them can be asked by a `need`, never laid before it is kept.
 - **Tracks without a sheet** are not laid.
+- `seen in the source`, under a track, when the work has a video adaptation: the uses of the
+  track seen there (`vol02 series-s1 e03 3:10-4:02 (track from 12.0 s)`, then what the
+  `cue-describer` agent said of the scene: its kind, mood, intensity, whether a fight, who,
+  a summary, its confidence). `[source] follow` of `music/music.toml` decides which are shown:
+  `never` none, `key_scenes` (the default) the uses of high confidence, `always` all. A use
+  says how the adaptation set the track: weigh it on a matching scene of the book (the same
+  moment, or the same kind of scene). How closely to follow the adaptation on its key scenes
+  is the work's rule, in `decisions.md` and `listening.md`.
+- `scenes of the source in this volume's text`, under a track: the uses the tool linked to a
+  chapter of this volume (`chapter 07, segments 0042-0050: series-s1 e03 3:10-4:02 (track
+  from 12.0 s, likeness 0.82)`), with proposed anchors (`22.0 s ~ segment 0042`: the instant
+  of the track playing when a line close to that segment's paragraph is said). The link and
+  the anchors are found by the likeness of words: a lead, never an order. Check the segments
+  in the chapter's dossier before you follow them; a scene not listed may still match.
 
 ## 3. Choosing the music
 

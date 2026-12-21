@@ -9,8 +9,8 @@ from fullcast.music.check import check_library
 from fullcast.music.duplicates import apply, load_similar, relation
 from fullcast.music.library import group, load_library
 from fullcast.music.sheets import load_sheets, parse_sheet
-from fullcast.worker.protocol import MusicMatch
-from music_builder import write_settings, write_tracks
+from fullcast.worker.protocol import MusicChromaMatch, MusicMatch
+from music_builder import cue, plan_data, write_plan, write_settings, write_tracks
 
 SAME = 0.20  # the default [library] same_share
 
@@ -95,8 +95,8 @@ def test_close_but_different_is_only_proposed_and_has_no_effect(project):
     assert all(t.same_as is None for t in library.tracks)
     assert group(library, "t0002", load_sheets(project)) == {"t0002"}
     (proposed,) = load_similar(project)
-    assert proposed == {"kind": "excerpt_of", "track": "t0002", "of": "t0001", "share": 0.6,
-                        "offset_s": 21.3}  # fmt: skip
+    assert proposed == {"kind": "excerpt_of", "track": "t0002", "of": "t0001",
+                        "measure": "fingerprint", "share": 0.6, "offset_s": 21.3}  # fmt: skip
     assert counts["proposed"] == 1 and counts["pending"] == 1
     assert not list(paths.music_dir(project).rglob("similar.json"))
 
@@ -165,3 +165,42 @@ def test_a_declared_same_as_naming_an_unknown_track_is_reported(project):
     sheet(project, "t0001", same_as=["t0009"])
     found = [f for f in check_library(project) if f.code == "sheet_track_unknown"]
     assert found and "t0009" in found[0].text
+
+
+# -- the chroma measure ---------------------------------------------------------------------
+
+
+def test_a_chroma_pair_of_equal_lengths_is_only_proposed(project):
+    library_of(project, ("t0001", 60.0, None), ("t0002", 61.5, None))
+    close = {"t0002": [MusicChromaMatch("t0001", 0.934)]}
+    counts = apply(project, {}, same_share=SAME, chroma=close)
+    assert all(t.same_as is None for t in load_library(project).tracks)
+    assert load_similar(project) == [{"kind": "same_as", "track": "t0002", "of": "t0001",
+                                      "measure": "chroma", "correlation": 0.93}]  # fmt: skip
+    assert counts == {"linked": 0, "unlinked": 0, "proposed": 1, "pending": 1}
+    assert not list(paths.music_dir(project).rglob("similar.json"))
+    apply(project, {}, same_share=SAME, chroma=close)  # proposed once
+    assert len(load_similar(project)) == 1
+
+
+def test_a_chroma_pair_of_lengths_apart_is_not_proposed(project):
+    library_of(project, ("t0001", 60.0, None), ("t0002", 62.5, None))
+    apply(project, {}, same_share=SAME, chroma={"t0002": [MusicChromaMatch("t0001", 0.99)]})
+    assert load_similar(project) == []
+
+
+def test_a_chroma_pair_refused_or_already_proposed_is_not_proposed(project):
+    library_of(project, ("t0001", 60.0, None), ("t0002", 60.0, None), ("t0003", 60.0, None))
+    sheet(project, "t0003", distinct_from=["t0001"])
+    apply(project, {"t0002": [MusicMatch("t0001", 0.10, 0.0)]}, same_share=SAME,
+          chroma={"t0002": [MusicChromaMatch("t0001", 0.99)],
+                  "t0003": [MusicChromaMatch("t0001", 0.99)]})  # fmt: skip
+    assert [(r["track"], r["measure"]) for r in load_similar(project)] == [("t0002", "fingerprint")]
+
+
+def test_the_track_a_plan_uses_is_kept(project):
+    library_of(project, ("t0001", 60.0, None), ("t0002", 60.0, None))
+    write_plan(project, plan_data(cue(track="t0002")))
+    apply(project, {}, same_share=SAME, chroma={"t0002": [MusicChromaMatch("t0001", 0.95)]})
+    (proposed,) = load_similar(project)
+    assert (proposed["track"], proposed["of"]) == ("t0001", "t0002")

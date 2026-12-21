@@ -348,6 +348,28 @@ def from_silences(samples: np.ndarray, analysis: dict) -> list[MusicCandidate]:
     return found
 
 
+def from_source(kind: str, from_sample: int | None, to_sample: int, analysis: dict,
+                samples: np.ndarray) -> MusicCandidate | None:  # fmt: skip
+    """An edit a source makes with the track (``music_align``, its points already on the
+    beats), written as the other generators write theirs: a loop or a jump spliced with the
+    5 ms cut (0.75 s on a track without bars) and taken up 12 ms before the real attack, the
+    length played kept; an entry with its 30 ms fade-in, 12 ms before its attack. None when a
+    point is outside the track."""
+    mono = music_form._mono(samples)
+    length = len(mono)
+    if not 0 <= to_sample < length:
+        return None
+    if kind == "entry":
+        to = max(_attack(mono, to_sample) - PRE_ROLL, 0)
+        return MusicCandidate("entry", None, to, ENTRY_FADE, LINEAR_SHAPE, "source",
+                              pre_roll=PRE_ROLL)  # fmt: skip
+    if from_sample is None or not 0 < from_sample < length:
+        return None
+    cut = CUT if analysis["downbeats"] else AMBIENT_FADE
+    return _splice(kind, mono, from_sample, to_sample, cut, SPLICE_SHAPE, "source",
+                   bars=_bars(analysis, from_sample, to_sample))  # fmt: skip
+
+
 # -- the common rules --------------------------------------------------------------------------
 
 

@@ -647,12 +647,23 @@ class MusicMatch:
 
 
 @dataclass(frozen=True)
+class MusicChromaMatch:
+    """Another track whose chroma over the first minute correlates by ``correlation`` with
+    this one's (``build/music/fingerprints/<id>.chroma.npy``)."""
+
+    other: str
+    correlation: float
+
+
+@dataclass(frozen=True)
 class MusicFingerprinted:
-    """The fingerprint written, its number of hashes, and the tracks it matches."""
+    """The fingerprint written, its number of hashes, and the tracks it matches; and the
+    tracks whose chroma over the first minute is close to its own."""
 
     output: str
     hashes: int
     matches: tuple[MusicMatch, ...]
+    chroma_matches: tuple[MusicChromaMatch, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -897,6 +908,72 @@ class MusicSpliced:
 
 _SPLICE = OpSpec("music_splice", MusicSpliceParams, MusicSpliced, "items", _by_id, gpu=False)
 OPS.update({"music_splice": _SPLICE})
+
+
+@dataclass(frozen=True)
+class MusicVocalsItem:
+    """A track (``mix``, its decoding) and its voice as ``separate`` wrote it (``voice``),
+    both inside the project; ``id`` is the track."""
+
+    id: str
+    mix: str
+    voice: str
+
+
+@dataclass(frozen=True)
+class MusicVocalsParams:
+    items: tuple[MusicVocalsItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicSpan:
+    """A run of a track, in seconds."""
+
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class MusicVocals:
+    """The seconds measured, the share of them that is sung, and the runs that are not."""
+
+    seconds: float
+    voice_share: float
+    vocal_free: tuple[MusicSpan, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicExcerptItem:
+    """The passage ``start``-``end`` (seconds) of ``source``, written as FLAC at ``output``
+    (inside the project)."""
+
+    id: str
+    source: str
+    output: str
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class MusicExcerptParams:
+    items: tuple[MusicExcerptItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicExcerpt:
+    output: str
+    seconds: float
+
+
+OPS.update(
+    {
+        spec.name: spec
+        for spec in (
+            OpSpec("music_vocals", MusicVocalsParams, MusicVocals, "items", _by_id, gpu=False),
+            OpSpec("music_excerpt", MusicExcerptParams, MusicExcerpt, "items", _by_id, gpu=False),
+        )
+    }
+)
 
 
 # -- media ops (lot V) --
@@ -1262,3 +1339,48 @@ class MediaJoinParams:
 
 _JOIN = OpSpec("media_join", MediaJoinParams, CutAudio, "items", _by_id, gpu=False)
 OPS.update({"media_join": _JOIN})
+
+
+@dataclass(frozen=True)
+class MusicAlignItem:
+    """An edit a source seems to make with a track, to be measured on the episode: ``spec`` is
+    the text of a JSON object ``{track, episode, kind, at_s, until_s, from, to}`` (``track``
+    the object of ``candidates.track_spec``; ``episode`` the episode's track without voices,
+    relative to the project root; times in seconds, ``from`` None for an entry)."""
+
+    id: str
+    spec: str
+
+
+@dataclass(frozen=True)
+class MusicAlignParams:
+    items: tuple[MusicAlignItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicAligned:
+    """The edit measured on the episode: ``confirmed`` when the episode proves it; ``score_a``
+    and ``score_b`` how much more the episode sounds like the measured points than like the
+    track going on, before and after the change; ``quality`` the worse likeness of the two
+    sides; ``ambiguous`` when the sides align but the proof fails (a repeated section taken
+    for a jump); the points in samples of the decoding (``from_sample`` None for an entry);
+    ``candidates`` zero or one candidate for the register."""
+
+    confirmed: bool
+    score_a: float
+    score_b: float
+    from_sample: int | None
+    to_sample: int | None
+    ambiguous: bool = False
+    candidates: tuple[MusicCandidate, ...] = ()
+    quality: float = 0.0
+    at_s: float = 0.0
+
+
+OPS.update(
+    {
+        "music_align": OpSpec(
+            "music_align", MusicAlignParams, MusicAligned, "items", _by_id, gpu=False
+        )
+    }  # fmt: skip
+)

@@ -17,7 +17,8 @@ one line per finding, a total, exit code 1 when there is an error.
 the volume lock of ``produce``: it is refused while a ``produce`` of the volume runs.
 
 ``recognize`` finds the tracks heard in the episodes of a media source
-(``fullcast.music.recognize``): one line of numbers per episode.
+(``fullcast.music.recognize``): one line of numbers per episode; ``--tolerant`` for hints,
+``--confirm`` to have them heard.
 
 ``analyze`` writes the form of tracks to ``music/analysis/`` (``fullcast.music.analysis``);
 ``show`` gives one track: catalogue, sheet and form, its title, files and sheet text written to
@@ -200,14 +201,15 @@ class _Adding:
     def fingerprint(
         self, session: Any, chosen: dict[Path, Path], results: dict[Path, Any]
     ) -> dict[Path, Any]:
-        """Fingerprint the tracks of ``chosen`` that have no fingerprint and were probed,
-        compared with every fingerprint known; then link the same recordings and propose the
-        rest (``duplicates.apply``). A fingerprint the worker could not find takes the
-        file's place in ``results``, so that the batch takes it again by its copy. If the
-        matches cannot be applied (an error, a stop), the batch's fingerprints are removed:
-        the next ``add`` makes and compares them again."""
+        """Fingerprint the tracks of ``chosen`` that have no fingerprint or no chroma and were
+        probed, compared with every fingerprint and chroma known; then link the same
+        recordings and propose the rest (``duplicates.apply``). A fingerprint the worker
+        could not find takes the file's place in ``results``, so that the batch takes it
+        again by its copy. If the matches cannot be applied (an error, a stop), the batch's
+        fingerprints and chromas are removed: the next ``add`` makes and compares them
+        again."""
         from fullcast.music import duplicates
-        from fullcast.music.recognize import fingerprint_path
+        from fullcast.music.recognize import chroma_path, fingerprint_path
         from fullcast.worker.protocol import MusicFingerprintItem, MusicKnown
 
         library = load_library(self.project)
@@ -218,7 +220,8 @@ class _Adding:
             failed = origin in results and not results[origin].ok
             if track is None or failed or track.seconds is None:
                 continue
-            if not fingerprint_path(self.project, track.id).is_file():
+            if not (fingerprint_path(self.project, track.id).is_file()
+                    and chroma_path(self.project, track.id).is_file()):  # fmt: skip
                 targets[track.id] = origin
         if not targets:
             return results
@@ -227,20 +230,24 @@ class _Adding:
                  and fingerprint_path(self.project, t.id).is_file()]  # fmt: skip
         items = [MusicFingerprintItem(tid, str(chosen[o]), str(fingerprint_path(self.project, tid)))
                  for tid, o in targets.items()]  # fmt: skip
-        matches = {}
+        matches, close = {}, {}
         try:
             for result in session.music_fingerprint(items, known):
                 if result.ok:
                     matches[result.item] = result.data.matches
+                    close[result.item] = result.data.chroma_matches
                     self.unprinted.pop(result.item, None)
                 else:
                     self.unprinted[result.item] = result.error_code or "failed"
                     if result.error_code == "missing_file":
                         results[targets[result.item]] = result
-            counts = duplicates.apply(self.project, matches, same_share=self.same_share)
+            counts = duplicates.apply(
+                self.project, matches, same_share=self.same_share, chroma=close
+            )
         except BaseException:  # not applied: made again and compared at the next add
             for track_id in targets:
                 fingerprint_path(self.project, track_id).unlink(missing_ok=True)
+                chroma_path(self.project, track_id).unlink(missing_ok=True)
             raise
         for key, count in counts.items():
             self.same[key] = count if key == "pending" else self.same.get(key, 0) + count
@@ -252,7 +259,7 @@ class _Adding:
 
 def _run_add(args: argparse.Namespace) -> int:
     from fullcast.music import duplicates
-    from fullcast.music.recognize import fingerprint_path
+    from fullcast.music.recognize import chroma_path, fingerprint_path
     from fullcast.music.sheets import load_sheets
 
     project = _project(args)
@@ -272,7 +279,8 @@ def _run_add(args: argparse.Namespace) -> int:
         for file in track.files:
             known[(file.path, file.size)] = file.sha256
     unprobed = {t.files[0].path for t in library.tracks if t.seconds is None
-                or not fingerprint_path(project, t.id).is_file()}  # fmt: skip
+                or not fingerprint_path(project, t.id).is_file()
+                or not chroma_path(project, t.id).is_file()}  # fmt: skip
     adding = _Adding(project, {}, settings.library.same_share)
     unread = 0
     for file in files:
@@ -284,7 +292,7 @@ def _run_add(args: argparse.Namespace) -> int:
         sha = known.get((file.as_posix(), size))
         if sha is None:
             adding.sizes[file] = size
-        elif file.as_posix() in unprobed:  # known, unchanged, never probed or fingerprinted
+        elif file.as_posix() in unprobed:  # known, unchanged, not probed, fingerprinted, chroma
             adding.sizes[file] = size
             adding.trusted[file] = sha
     left = len(files) - unread - len(adding.sizes)
@@ -504,11 +512,16 @@ def _run_render(args: argparse.Namespace) -> int:
 
 
 def _run_recognize(args: argparse.Namespace) -> int:
-    from fullcast.music.recognize import recognize
+    from fullcast.music.recognize import ask_confirmations, recognize, record_confirmations
 
     project = _project(args)
+    if args.confirm:
+        record_confirmations(project, out=print)
+        made = ask_confirmations(project, sessions.default_session(), args.source, out=print)
+        print(f"{len(made)} request(s) made")
+        return 0
     counts = recognize(project, sessions.default_session(), args.source, args.episodes or None,
-                       out=print)  # fmt: skip
+                       tolerant=args.tolerant, full_mix=args.full_mix, out=print)  # fmt: skip
     print(f"{len(counts)} episode(s) searched, {sum(counts.values())} passage(s) found")
     return 0
 
@@ -525,6 +538,13 @@ def _run_analyze(args: argparse.Namespace) -> int:
         return 1
     for track in tracks:
         library.get(track)  # refuses an unknown id before anything runs
+    if args.vocals:
+        from fullcast.music.vocals import propose
+
+        sung = propose(project, sessions.default_session(), tracks, out=print)
+        print(f"{len(sung)} proposal(s) made ({sum(sung.values())} sung), "
+              f"{len(set(tracks)) - len(sung)} up to date or not measured")  # fmt: skip
+        return 0
     modes = analyze_tracks(project, sessions.default_session(), tracks, gpu=not args.no_gpu,
                            out=print)  # fmt: skip
     degraded = sum(mode == "degraded" for mode in modes.values())
@@ -651,6 +671,13 @@ def _run_show(args: argparse.Namespace) -> int:
         where = write_private(project, None, {"music_track": track.id, **detail})
         lines.append(f"detail (title, files, sheet text): {where}")
     lines += _show_form(project, track)
+    from fullcast.music.vocals import load_proposal
+
+    proposal = load_proposal(project, track.id)
+    if proposal is not None:
+        free = ", ".join(f"{a:g}-{b:g} s" for a, b in proposal["vocal_free"]) or "none"
+        lines.append(f"proposed: {'sung' if proposal['sung'] else 'not sung'} (voice "
+                     f"{proposal['voice_share']:.0%}), without singing: {free}")  # fmt: skip
     lines += _show_transitions(project, track.id)
     print("\n".join(lines))
     return 0
@@ -733,11 +760,15 @@ def _run_reopen(args: argparse.Namespace) -> int:
 
 
 def _run_candidates(args: argparse.Namespace) -> int:
-    from fullcast.music.candidates import propose_for
+    from fullcast.music.candidates import propose_for, propose_from_sources
 
     project = _project(args)
     added = propose_for(project, sessions.default_session(), args.tracks, again=args.again,
                         out=print)  # fmt: skip
+    from_sources = propose_from_sources(project, sessions.default_session(), args.tracks,
+                                        out=print)  # fmt: skip
+    for track, count in from_sources.items():
+        added[track] = added.get(track, 0) + count
     for track, count in added.items():
         print(f"{track}: {count} candidate(s) added")
     print(f"{len(added)} track(s) passed, {sum(added.values())} candidate(s) added; they are "
@@ -771,6 +802,12 @@ def register(subparsers: Any) -> None:
     recognize = steps.add_parser("recognize", help="find the tracks heard in a source's episodes")
     recognize.add_argument("source", help="the media source, as named in media/media.toml")
     recognize.add_argument("episodes", nargs="*", help="only these episodes, e.g. e01 e02")
+    recognize.add_argument("--tolerant", action="store_true",
+                           help="the tolerant pass: hints to confirm by ear")  # fmt: skip
+    recognize.add_argument("--full-mix", action="store_true",
+                           help="with --tolerant: on the episodes' whole track")  # fmt: skip
+    recognize.add_argument("--confirm", action="store_true",
+                           help="file the answers, ask to hear tolerant passages")  # fmt: skip
     recognize.set_defaults(handler=_run_recognize)
     clean = steps.add_parser("clean", help="say, then remove with --yes, what can be made again")
     clean.add_argument("volume", nargs="?", help="only the mixes and extracts of this volume")
@@ -784,6 +821,8 @@ def register(subparsers: Any) -> None:
     analyze.add_argument("--all", action="store_true", help="every track of the catalogue")
     analyze.add_argument("--no-gpu", action="store_true",
                          help="without the beats model (degraded bars)")  # fmt: skip
+    analyze.add_argument("--vocals", action="store_true",
+                         help="propose sung or not, from the voice separated (GPU)")  # fmt: skip
     analyze.set_defaults(handler=_run_analyze)
     show = steps.add_parser("show", help="one track: catalogue, sheet and form")
     show.add_argument("track", help="a track id, e.g. t0012")
@@ -861,13 +900,18 @@ def register(subparsers: Any) -> None:
 
 
 def _run_brief(args: argparse.Namespace) -> int:
+    from fullcast.music import media_source
     from fullcast.music.brief import write_brief
+    from fullcast.music.scenes import link
     from fullcast.spoilers import public_path
 
     project = _project(args)
+    linked = link(project, args.volume) if media_source.available(project) else None
     report = write_brief(project, args.volume, args.chapters or None)
     print(f"{public_path(project, report.folder)}: {len(report.chapters)} chapter dossier(s), "
           f"{report.tracks} track(s) in the digest, {len(report.batches)} batch(es)")  # fmt: skip
+    if linked is not None:
+        print(f"{linked} scene(s) of a source linked to {args.volume} (proposals)")
     return 0
 
 
