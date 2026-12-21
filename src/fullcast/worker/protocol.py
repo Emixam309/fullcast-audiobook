@@ -898,3 +898,146 @@ OPS.update(
         )
     }
 )
+
+
+@dataclass(frozen=True)
+class ClipWindow:
+    """A window of a voice track, in seconds; ``id``: the unit it comes from; ``text``: the
+    text of a ``dub_text`` track for it, to check against the words heard ("" when none)."""
+
+    id: str
+    start: float
+    end: float
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class ClipBatch:
+    """Windows of ``audio`` cut into clips written to ``clips_dir`` (``<start in hundredths of
+    a second, 7 digits>.wav``), their voice prints added to ``embeddings`` (``.npz``); clip ids
+    are ``<prefix>_<start in hundredths>`` (``prefix``: ``<source>_<code>``)."""
+
+    id: str
+    audio: str
+    prefix: str
+    windows: tuple[ClipWindow, ...]
+    clips_dir: str
+    embeddings: str
+
+
+@dataclass(frozen=True)
+class MediaClipsParams:
+    """``lead`` and ``tail``: seconds kept before the first word and after the last;
+    ``window_seconds`` and ``window_hop``: the sliding windows of a clip's voice prints; an
+    edge word nearer than ``edge_word`` seconds to the cut, or under ``edge_prob``, is dropped.
+    No defaults: the host fills them from its settings."""
+
+    items: tuple[ClipBatch, ...]
+    language: str
+    lead: float
+    tail: float
+    window_seconds: float
+    window_hop: float
+    edge_word: float
+    edge_prob: float
+
+
+@dataclass(frozen=True)
+class ClipMade:
+    """One clip written: its file, size and SHA-256, where it starts on the track, what it
+    kept before its first word and after its last, its measures, the agreement of its two
+    transcriptions and the probability of the language asked. ``text_source``: ``dub_text``
+    when the window's text matched the words heard, else ``heard``."""
+
+    id: str
+    unit: str
+    file: str
+    bytes: int
+    sha256: str
+    start: float
+    seconds: float
+    lead: float
+    tail: float
+    edge_db: float
+    db: float
+    f0: float
+    f0_high: float
+    voiced: float
+    centroid: float
+    flatness: float
+    clipping: float
+    floor_db: float
+    word_prob_min: float
+    agreement: float
+    lang_prob: float
+    text_source: str
+    text: str
+    heard: str
+
+
+@dataclass(frozen=True)
+class ClipsMade:
+    """The clips of one batch; ``empty``: the units where no word was heard."""
+
+    clips: tuple[ClipMade, ...]
+    empty: tuple[str, ...]
+
+
+OPS.update({"media_clips": OpSpec("media_clips", MediaClipsParams, ClipsMade, "items", _by_id)})
+
+
+@dataclass(frozen=True)
+class VoiceClip:
+    """One clip of a row: its voice prints are ``<id>`` and ``<id>#w`` in ``embeddings``
+    (``.npz``); ``episode`` is ``<source>:<code>``; ``db``, ``f0`` (0: nothing voiced) and
+    ``centroid`` are its measures from ``media_clips``."""
+
+    id: str
+    embeddings: str
+    episode: str
+    db: float
+    f0: float
+    centroid: float
+
+
+@dataclass(frozen=True)
+class VoicesItem:
+    """``mode``: ``row`` (served) or ``groups`` (refused ``bad_request`` for now). In mode
+    ``row``: the clips of one row, measured against their centre; the table is
+    written to ``output`` (``row.tsv``) and the centres to ``centre`` (``centre.json``).
+    ``known``, ``link`` and ``loose`` serve mode ``groups`` only; ``link`` 0.0 means "not
+    used", never a default threshold."""
+
+    id: str
+    mode: str
+    clips: tuple[VoiceClip, ...]
+    output: str
+    centre: str = ""
+    known: str = ""
+    link: float = 0.0
+    loose: tuple[VoiceClip, ...] = ()
+
+
+@dataclass(frozen=True)
+class MediaVoicesParams:
+    """Distances over which a clip is flagged ``other_voice`` (its worst window) or
+    ``far_from_centre`` (the whole clip); ``centre_drop``: the share of the clips left out of
+    the second pass of the centre. No defaults: the host fills them from its settings."""
+
+    items: tuple[VoicesItem, ...]
+    other_voice: float
+    far_from_centre: float
+    centre_drop: float
+
+
+@dataclass(frozen=True)
+class VoicesDone:
+    """What was written and how many clips (and groups, in mode ``groups``) it holds."""
+
+    output: str
+    clips: int
+    groups: int = 0
+
+
+_VOICES = OpSpec("media_voices", MediaVoicesParams, VoicesDone, "items", _by_id, gpu=False)
+OPS.update({"media_voices": _VOICES})

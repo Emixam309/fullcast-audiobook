@@ -1277,6 +1277,71 @@ class WorkerSession:
                                                           detect_language)  # fmt: skip
             yield from self._run("media_transcribe", params, sources)
 
+    def media_clips(
+        self,
+        items: Iterable[media_protocol.ClipBatch],
+        language: str,
+        *,
+        lead: float,
+        tail: float,
+        window_seconds: float,
+        window_hop: float,
+        edge_word: float,
+        edge_prob: float,
+    ) -> Iterator[ItemResult]:
+        """Clips cut from windows of voice tracks, transcribed twice, embedded and measured,
+        written inside the project (results carry ``ClipsMade``), on the GPU. Tracks may be
+        outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            clips_dir = self._path_for_worker(item.clips_dir, writable=True)
+            embeddings = self._path_for_worker(item.embeddings, writable=True)
+            converted.append(dataclasses.replace(item, audio=audio, clips_dir=clips_dir,
+                                                 embeddings=embeddings))  # fmt: skip
+        if converted:
+            params = media_protocol.MediaClipsParams(tuple(converted), language, lead, tail,
+                                                     window_seconds, window_hop, edge_word,
+                                                     edge_prob)  # fmt: skip
+            yield from self._run("media_clips", params, sources)
+
+    def media_voices(
+        self,
+        items: Iterable[media_protocol.VoicesItem],
+        *,
+        other_voice: float,
+        far_from_centre: float,
+        centre_drop: float,
+    ) -> Iterator[ItemResult]:
+        """Each row's clips measured against the centre of its voice, ``row.tsv`` and
+        ``centre.json`` written inside the project (results carry ``VoicesDone``), without the
+        GPU. Every file is inside the project."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            clips = tuple(
+                dataclasses.replace(c, embeddings=self._path_for_worker(c.embeddings,
+                                                                        writable=True))
+                for c in (*item.clips, *item.loose)
+            )  # fmt: skip
+            converted.append(dataclasses.replace(
+                item,
+                clips=clips[: len(item.clips)],
+                loose=clips[len(item.clips) :],
+                output=self._path_for_worker(item.output, writable=True),
+                centre=self._path_for_worker(item.centre, writable=True) if item.centre else "",
+                known=self._path_for_worker(item.known, writable=True) if item.known else "",
+            ))  # fmt: skip
+        if converted:
+            params = media_protocol.MediaVoicesParams(tuple(converted), other_voice,
+                                                      far_from_centre, centre_drop)  # fmt: skip
+            yield from self._run("media_voices", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

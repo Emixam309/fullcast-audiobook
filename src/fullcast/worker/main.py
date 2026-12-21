@@ -763,12 +763,26 @@ def media_transcribe(ctx: RequestContext, params: Any) -> None:
     media_speech.media_transcribe(ctx, params)
 
 
+def media_clips(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_speech
+
+    media_speech.media_clips(ctx, params)
+
+
+def media_voices(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_voices as voices
+
+    voices.media_voices(ctx, params)
+
+
 MEDIA_HANDLERS: dict[str, Handler] = {
     "media_probe": media_probe,
     "media_extract": media_extract,
     "media_assemble": media_assemble,
     "separate": separate,
     "media_transcribe": media_transcribe,
+    "media_clips": media_clips,
+    "media_voices": media_voices,
 }
 
 

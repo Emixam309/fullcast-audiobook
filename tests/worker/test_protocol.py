@@ -127,6 +127,8 @@ def test_every_op_has_items_and_keys():
         "media_assemble",
         "separate",
         "media_transcribe",
+        "media_clips",
+        "media_voices",
     } | MUSIC_OPS  # fmt: skip
 
 
@@ -138,6 +140,7 @@ def test_only_the_audio_cut_and_the_encode_need_no_gpu():
         "media_probe",
         "media_extract",
         "media_assemble",
+        "media_voices",
     } | MUSIC_NO_GPU
 
 

@@ -36,6 +36,7 @@ EVENT_KINDS = frozenset({
     "music_chapter_done",
     "media_episode",
     "music_skipped",
+    "scout_clips",
 })  # fmt: skip
 # the names of the fields those events carry (keyword arguments of ``emit``)
 EVENT_FIELDS = frozenset({
@@ -49,6 +50,7 @@ EVENT_FIELDS = frozenset({
     "cues",
     "warnings",
     "source", "episode", "state",
+    "dub", "clips",
 })  # fmt: skip
 # ``Status.state`` written by produce and the worker session
 STATES = frozenset({*ACTIVE_STATES, "idle", "finished", "stopped", "failed"})

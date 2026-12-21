@@ -637,7 +637,8 @@ const STRINGS = {
     "journal.music_plan_refused": "Music of chapter {chapter} refused: its plan has errors; nothing mixed.",
     "journal.music_chapter_done": "Chapter {chapter} mixed. Cues: {cues}; coverage: {coverage}; warnings: {warnings}.",
     "journal.media_episode": "Episode preparation: step {step}, {state}.",
-    "journal.music_skipped": "Book made without music (--no-music): the music step was left out."
+    "journal.music_skipped": "Book made without music (--no-music): the music step was left out.",
+    "journal.scout_clips": "Clips of a dub group cut and measured."
   },
   "fr": {
     "app.title": "fullcast",
@@ -1271,7 +1272,8 @@ const STRINGS = {
     "journal.music_plan_refused": "Musique du chapitre {chapter} refusée\u00a0: son plan a des erreurs\u00a0; rien n\u2019est mixé.",
     "journal.music_chapter_done": "Chapitre {chapter} mixé. Repères\u00a0: {cues}\u00a0; couverture\u00a0: {coverage}\u00a0; avertissements\u00a0: {warnings}.",
     "journal.media_episode": "Préparation d\u2019un épisode\u00a0: étape {step}, {state}.",
-    "journal.music_skipped": "Livre fait sans musique (--no-music)\u00a0: l\u2019étape musique a été laissée de côté."
+    "journal.music_skipped": "Livre fait sans musique (--no-music)\u00a0: l\u2019étape musique a été laissée de côté.",
+    "journal.scout_clips": "Extraits d\u2019un groupe de doublage coupés et mesurés."
   }
 };
 /* strings:end */

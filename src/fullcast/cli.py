@@ -77,8 +77,9 @@ COMMAND_MODULES += (music,)
 
 # dubbed episodes as a source of voices (lot V)
 from fullcast.media import commands as media_commands  # noqa: E402
+from fullcast.scout import commands as scout_commands  # noqa: E402
 
-COMMAND_MODULES += (media_commands,)
+COMMAND_MODULES += (media_commands, scout_commands)
 
 
 def build_parser() -> argparse.ArgumentParser:
