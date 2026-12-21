@@ -562,6 +562,10 @@ def fake_media_join(ctx, item) -> protocol.CutAudio:
     return protocol.CutAudio(item.output, seconds, 24000, 1, protocol.LEVEL_FRAME, (-20.0,) * 10)
 
 
+def fake_media_emotion(ctx, item) -> protocol.EmotionScores:
+    return protocol.EmotionScores(("neu", "ang", "hap", "sad"), (0.4, 0.3, 0.2, 0.1))
+
+
 MEDIA_FAKES = {
     "media_probe": fake_media_probe,
     "media_extract": fake_media_extract,
@@ -571,6 +575,7 @@ MEDIA_FAKES = {
     "media_clips": fake_media_clips,
     "media_voices": fake_media_voices,
     "media_join": fake_media_join,
+    "media_emotion": fake_media_emotion,
 }
 
 

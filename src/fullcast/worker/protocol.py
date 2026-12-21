@@ -1452,3 +1452,28 @@ class TrainProgress:
 
 _TRAIN_LORA = OpSpec("media_train_lora", MediaTrainLoraParams, TrainProgress, "items", _by_id)
 OPS.update({"media_train_lora": _TRAIN_LORA})
+
+
+@dataclass(frozen=True)
+class EmotionItem:
+    """One clip to score: ``audio`` is read in place."""
+
+    id: str
+    audio: str
+
+
+@dataclass(frozen=True)
+class MediaEmotionParams:
+    items: tuple[EmotionItem, ...]
+
+
+@dataclass(frozen=True)
+class EmotionScores:
+    """The probabilities of the emotion model for one clip, ``scores[i]`` for ``labels[i]``."""
+
+    labels: tuple[str, ...]
+    scores: tuple[float, ...]
+
+
+_EMOTION = OpSpec("media_emotion", MediaEmotionParams, EmotionScores, "items", _by_id)
+OPS.update({"media_emotion": _EMOTION})

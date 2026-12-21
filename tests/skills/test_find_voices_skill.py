@@ -66,8 +66,6 @@ def test_rules_of_the_method():
                      r"only with the owner's agreement", body)  # fmt: skip
     assert re.search(r"[Rr]are minor characters[^.]*share one voice", body)
     assert re.search(r"do not take the card, so several run in parallel", body)
-    # commands of later slices are not named before they exist
-    assert "scout groups" not in body
 
 
 def test_never_falls_back_or_reads_the_hidden_store():

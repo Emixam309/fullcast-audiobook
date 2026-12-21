@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
             "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
             "playback.js", "answers.js", "takes.js", "voices.js", "transition.js",
-            "music.js"}  # fmt: skip
+            "music.js", "media_voices.js"}  # fmt: skip
 TABS = ["followup", "requests", "takes", "voices", "music", "guard"]
 
 
@@ -216,7 +216,7 @@ def test_the_built_wheel_holds_the_page(tmp_path):
 
 def test_no_tab_runs_its_own_timer(static):
     for name in ("follow.js", "guard.js", "journal.js", "sources.js", "requests.js",
-                 "answers.js", "takes.js", "voices.js"):  # fmt: skip
+                 "answers.js", "takes.js", "voices.js", "media_voices.js"):  # fmt: skip
         text = code_of(static[name])
         assert "setTimeout" not in text and "setInterval" not in text, name
     # one timer outside the loop: the end of a region (a take alone), armed from the sound's
@@ -291,6 +291,7 @@ def test_machine_text_is_never_read_as_html(static):
         "player.js",
         "takes.js",
         "voices.js",
+        "media_voices.js",
     ):
         assert "textContent" in static[name] or name == "journal.js"
         assert "innerHTML" not in static[name]
@@ -387,7 +388,7 @@ def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
 
 
 def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
-    for name in ("requests.js", "player.js", "takes.js", "voices.js"):
+    for name in ("requests.js", "player.js", "takes.js", "voices.js", "media_voices.js"):
         code = code_of(static[name])
         assert "href" not in code and "innerHTML" not in code, name
         assert 'createElement("a")' not in code, name

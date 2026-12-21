@@ -515,7 +515,8 @@ hidden line is chosen by its id; an unknown speaker is refused, and the error pr
 speakers of readable lines. The screen gives counts only: clips cut, clips kept, lines where no
 word was heard, errors.
 
-For each line of a speaker in the subtitles (a unit), on `voice.flac`:
+For each line of a speaker in the subtitles (a unit; for a source without speaker names, see
+[Sources without speaker names](#sources-without-speaker-names)), on `voice.flac`:
 
 1. the window is the line widened by `margin` on each side, never running into a line of
    another speaker: a shared line (`Ilse / Brann`), a line laid out on the picture or a line
@@ -563,6 +564,68 @@ the episodes you have read only (on the admitted ones with `--volume`, written p
 - **timbre only?**: the share of the line's clips flagged `text_unsure` or `language` reaches
   `timbre_only_share`.
 
+## Sources without speaker names
+
+What a unit of `scout clips` is depends on the source:
+
+| the source | its unit | whose it is |
+|---|---|---|
+| declares `speaker` (a source of one voice: a reading, an interview) | the sentence heard | the line of that label, which `scout speakers` adds; no grouping, and no neighbour bounds its windows |
+| has lines of the `speakers` role that name someone | the subtitle line | the speaker it names (see [Speakers](#speakers)) |
+| has lines of the `speakers` role that name nobody | the subtitle line | nobody yet: the groups will name it |
+| has no line of the `speakers` role | the sentence heard | nobody yet: the groups will name it |
+
+A **sentence heard** comes from the words of `words.json`: it ends after a word the language
+takes for the end of a sentence, or before a pause of at least `pause_seconds` (`[groups]`); a
+sentence longer than `max_unit_seconds` is cut at its longest pause, again until it fits; one
+shorter than `min_sentence_seconds` is not kept. The sentences of an episode are written once
+in `build/private/media/sources/<source>/<code>/units.json` and read back after: the same
+words always give the same units. Their voices are grouped by
+[Voices without names](#voices-without-names).
+
+## Voices without names
+
+`fullcast scout groups <dub>` groups the voices of the episodes whose units name nobody (the
+last two rows of the table above). Each unit is cut once, as `scout clips` cuts a line, its
+window bounded by the units next to it; the voice prints of the units of at least
+`min_unit_seconds` are grouped by likeness within each episode (under `link`), the groups of
+all episodes brought together by their centres, and each shorter unit attached to the closest
+group. A source declared `speaker` is never grouped: all its sentences are its label's.
+
+Each group gets a line `group-NNNN` in `media/speakers.tsv`, and
+`build/media/dubs/<dub>/groups.json` keeps, per group, its centre, its clips, its count per
+episode, its seconds and up to `representatives` clips close to its centre, from different
+episodes first, **taken from the episodes you have read only**. The screen gives each group of
+an episode you have read with its counts; a group heard only in episodes not read yet shows in a
+count, nothing more.
+
+A group is a candidate you confirm, never a finding. **Run again** (after adding episodes), each
+group found takes the number of the group of the run before that holds most of its clips, else
+of the kept centre closest to it when that one is under `attach` and the next is further by
+`doubt` at least; any other group takes a new number. Your three gestures, by
+`fullcast scout speakers <dub> --set group-NNNN COLUMN=VALUE` (or in the page):
+
+| gesture | columns | what follows |
+|---|---|---|
+| name it | `label`, and `voice` when you chose a voice of the book | the group is a line like any other: `scout clips` and `scout candidates` take it |
+| join it to another | `same_as` on the group absorbed | its units count for the line it names |
+| flag two voices mixed | `split = yes` | at the next run its units alone are grouped again, tighter (`link` × `split_tighten`); the pieces take new numbers; the old line stays, `use = no`, its note naming the groups that replace it |
+
+**To listen to again.** A group that carries a decision and that the next run finds nowhere, or
+finds twice (two groups near its centre), gets `recheck = yes`: its line and its label stay as
+they are, and it gives no clip until you confirm it by emptying `recheck`. A name never moves to
+another voice in silence.
+
+**Kept centres.** The centre of every group whose line carries a decision (a label, a voice, a
+join, a split, `recheck`, `use = no`) is written, numbers only, in `media/groups/<dub>.json` as
+soon as you set it; a group heard only in episodes not read yet keeps its centre in the hidden
+store, `media-store/groups/<dub>.json`, and the centre comes out when one of its episodes
+becomes readable. With `build/` deleted, the grouping made again finds each decided group by
+its centre and gives it its number back.
+
+**Listening without the page.** The representative clips of each group are copied into
+`build/media/dubs/<dub>/groups/<group>/`, one `.wav` per clip, named by the clip's id.
+
 ## Candidates
 
 `fullcast scout candidates <voice> [--key K] [--level low|mid|high] [--all] [--volume V]`
@@ -590,6 +653,30 @@ that volume (for the common part: the readable ones), and its counts are made on
 For a volume read, or the common part, the listing goes to the screen; for a volume not read
 yet, it is written to `build/private/media/candidates/<volume>-<8 hex digits>.tsv` and the
 screen keeps the counts and the path. A voice without a line for what you search is refused.
+
+## Emotion scores
+
+`fullcast scout emotion <dub> [--episodes E]` gives each clip of the prepared episodes of a dub
+the scores of an emotion model: four probabilities, written as the columns `emo_neu`,
+`emo_ang`, `emo_hap` and `emo_sad` of the episode's `clips.tsv`. A clip already scored is not
+scored again. `--episodes` takes ranges qualified by their source, as for `fullcast scout clips`.
+
+The scores are **a sorting key, never a filter nor a decision**. `fullcast scout candidates
+<voice> --key K` puts the highest score of the label `K` maps to in `[emotion.keys]` first (a
+key added there sorts with no change of code), the clips without a score last; with no label,
+or no score, the relative register (`intensity`) sorts, as before. No clip is hidden or set
+aside for its scores, and the owner still hears the emotion: an emotion model is often sure of
+itself on a dubbed voice, and wrong.
+
+An engine image without the model says so in one line, which also says to rebuild the engine
+image to have one ([installing](install.md), section 4) and that the relative register stays
+the sorting key; the command then ends with code 0 and writes nothing. A model file that is not
+the pinned one is an error, with the line of the model registry.
+
+This model runs a Python file that comes with its weights. Both are pinned, by revision and by
+checksum, by the model registry of the engine image, which checks them again each time the
+model is about to start; the tool loads the model from the registry's folders only, never from
+a path given by a request, a setting or a variable.
 
 ## Proposals
 
@@ -638,7 +725,8 @@ has one dub: changing dub group means a new file.
 
 ## Drafts
 
-`fullcast scout draft <voice> [--key calm] [--volume V] [--replace]` writes the tool's draft of
+`fullcast scout draft <voice> [--key calm] [--volume V] [--target-seconds MIN-MAX] [--replace]`
+writes the tool's draft of
 a voice's ordinary tone in its proposal: a starting point for the `voice-scout` agent, which
 edits the same file, and enough for a minor voice. It takes the clean clips (as in
 "Candidates": no flag that sets a clip aside) of a `low` or `mid` register, from the episodes
@@ -668,6 +756,37 @@ could be drafted: the command says so). A key already proposed is kept: `--repla
 again; nothing else in the file changes. It refuses with `two_dubs` when the voice's clips are
 of another dub group than the keys already made. For a hidden proposal the screen gives counts
 and the path only. The last line gives `fullcast scout table` with the proposal's path.
+
+### How long should a reference be
+
+By default a draft aims at `[reference] target_seconds` (8 to 20 s), the range that
+`fullcast scout table` checks (`length_out_of_range`). `--target-seconds MIN-MAX` sets the
+length aimed at for that one draft only (`8-12`, `20-45`: two numbers in seconds, the low one
+above 0 and below the high one; anything else is refused with `bad_target`). The draft stops as
+soon as it reaches `MIN`, so the high end only keeps it from passing `MAX`. Nothing else
+changes: the same clips, the same order, the same key kept unless `--replace`, the same hidden
+store for a volume not read. The setting itself is not touched: a longer draft gets the
+`length_out_of_range` warning from `scout table`, which writes its table all the same.
+
+Whether a longer reference reads better is not known: references made by hand once ran 20 to
+45 s, the automatic ones about 11 s. The trial is made on real episodes, and only the owner's
+ear decides it:
+
+1. Two drafts of the same voice under two keys no line of the book reads with, such as
+   `trial-short` and `trial-long`: `fullcast scout draft <voice> --key trial-short
+   --target-seconds 8-12`, then `fullcast scout draft <voice> --key trial-long
+   --target-seconds 20-45`. Each is its own reference in the same proposal.
+2. `fullcast scout table <proposal.json>`, then the `fullcast cast add-many` command it prints.
+3. `fullcast audition <vol> --voices <voice>`: one reference file and one example per key. Since
+   no line uses either key, both examples read the same line of the voice (the longest that
+   fits in one take, as `listen.txt` says).
+4. A blind `listen` request (`fullcast request new`, see [formats](formats.md), section 13): one
+   item per line heard, its two variants the two examples of that line, the short and the long.
+   The page plays them in a drawn order, without their labels.
+
+The answer settles the voice's base reference: draft `calm` again at the chosen length
+(`--key calm --target-seconds MIN-MAX --replace`). One trial says nothing of the other voices:
+repeat it on a few before changing `[reference] target_seconds`.
 
 ## From a proposal to references
 

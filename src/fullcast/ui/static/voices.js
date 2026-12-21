@@ -15,6 +15,7 @@
 // of the cast is set as text, never as HTML. The tab fetches only while it is shown.
 
 import { api, ApiError } from "./api.js";
+import { mountMediaVoices, renderMediaVoices } from "./media_voices.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
 import { emptyState, leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
@@ -249,6 +250,7 @@ function buildPage(panel) {
 
   panel.replaceChildren(head, page.counts, page.unvoiced, page.list, page.detailBox,
     shortcutHelp());
+  panel.append(mountMediaVoices());
 }
 
 // An audition: the button, then its confirmation with what it costs. `voice` null: every
@@ -835,6 +837,7 @@ function render(panel, state) {
   }
   page.state = state;
   followFocus(state);
+  renderMediaVoices(state);
   if (!data || (chosen.volume && data.volume !== chosen.volume)) {
     if (!loading && asked !== (chosen.volume ?? "")) {
       asked = chosen.volume ?? "";

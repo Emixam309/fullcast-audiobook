@@ -217,23 +217,28 @@ def write_texts(project: Project, ref: EpisodeRef, texts: dict[str, ClipText]) -
 
 
 def units_of(project: Project, config: MediaConfig, ref: EpisodeRef) -> list[Unit]:
-    """The lines of the ``speakers`` role, by start. A line on the picture names nobody; in a
-    source of one voice (``speaker``), every other line is that voice's."""
+    """The units of the episode, by start (docs/media.md, "Sources without speaker names"): the
+    lines of the ``speakers`` role when there are some (a line on the picture names nobody);
+    else the sentences heard (``units.json``), every one that voice's in a source of one voice
+    (``speaker``)."""
+    from fullcast.scout import units as heard  # heard imports Unit from here
+
     source = config.source(ref.source)
     try:
         cues = read_cues(project, ref)
     except ValueError:
         return []
+    mode = heard.source_mode(source, cues)
+    if mode in (heard.SINGLE, heard.HEARD):
+        found = heard.ensure_units(project, config, ref)
+        if mode == heard.SINGLE:
+            found = [dataclasses.replace(u, speakers=(source.speaker,)) for u in found]
+        return found
     units = []
     for cue in cues:
         if cue.role != ROLE:
             continue
-        if cue.overlay:
-            speakers: tuple[str, ...] = ()
-        elif source.speaker:
-            speakers = (source.speaker,)
-        else:
-            speakers = tuple(cue.speakers)
+        speakers: tuple[str, ...] = () if cue.overlay else tuple(cue.speakers)
         units.append(Unit(cue.id, cue.start, cue.end, speakers, cue.text))
     return sorted(units, key=lambda u: (u.start, u.id))
 
@@ -241,8 +246,13 @@ def units_of(project: Project, config: MediaConfig, ref: EpisodeRef) -> list[Uni
 def unit_row(
     project: Project, config: MediaConfig, table: Table, ref: EpisodeRef, unit: Unit
 ) -> Row | None:
-    """The general line, ``use = yes``, of the unit's one speaker that covers ``ref``; None for
-    a shared line or a line of nobody."""
+    """The general line, ``use = yes``, of the unit's one speaker that covers ``ref`` (in a
+    source of one voice: the line of its label); for a unit of nobody (a sentence heard, a line
+    naming nobody), the line of the group of its clip (``groups.json``), followed to the line it
+    is ``same_as``; None for a shared line, a unit in no group, or a group whose line is
+    ``recheck = yes`` or ``use = no``."""
+    if not unit.speakers:
+        return _group_row(project, config, table, ref, unit)
     if len(unit.speakers) != 1:
         return None
     dub = config.source(ref.source).dub
@@ -250,6 +260,21 @@ def unit_row(
         if not row.volume and row.use == "yes" and ref in covered(config, table, row):
             return row
     return None
+
+
+def _group_row(
+    project: Project, config: MediaConfig, table: Table, ref: EpisodeRef, unit: Unit
+) -> Row | None:
+    from fullcast.scout import groups  # groups imports this module
+
+    ident = groups.unit_groups(project, config, ref).get(unit.id)
+    rows = {row.id: row for row in table.rows}
+    row = rows.get(ident or "")
+    if row is not None and row.same_as and row.recheck != "yes" and row.use == "yes":
+        row = rows.get(row.same_as)
+    if row is None or row.recheck == "yes" or row.use != "yes":
+        return None
+    return row
 
 
 def windows(units: list[Unit], wanted: set[str], margin: float) -> list[tuple[Unit, float, float]]:
@@ -267,6 +292,14 @@ def windows(units: list[Unit], wanted: set[str], margin: float) -> list[tuple[Un
         if b > a:
             found.append((unit, round(a, 3), round(b, 3)))
     return found
+
+
+def unit_windows(
+    units: list[Unit], wanted: set[str], margin: float
+) -> list[tuple[Unit, float, float]]:
+    """The window of each unit of ``wanted`` bounded by every other unit (its neighbours
+    included): the windows of the units of nobody, the same before and after a group is named."""
+    return [w for u in units if u.id in wanted for w in windows(units, {u.id}, margin)]
 
 
 def _same_voice(a: Unit, b: Unit) -> bool:
@@ -383,16 +416,31 @@ def _plan(
     selected = {row.id for row in rows}
     units = units_of(project, config, ref)
     by_row: dict[str, set[str]] = {}
+    alone: set[str] = set()  # units of nobody: each bounded by its neighbours
     for unit in units:
         row = unit_row(project, config, table, ref, unit)
         if row is not None and (row.id in selected or row.same_as in selected):
-            by_row.setdefault(row.id, set()).add(unit.id)
+            if unit.speakers:
+                by_row.setdefault(row.id, set()).add(unit.id)
+            else:
+                alone.add(unit.id)
+    found = [w for wanted in by_row.values() for w in windows(units, wanted, config.clips.margin)]
+    found += unit_windows(units, alone, config.clips.margin)
+    return _plan_of(project, ref, digest, units, found)
+
+
+def _plan_of(
+    project: Project,
+    ref: EpisodeRef,
+    digest: str,
+    units: list[Unit],
+    windows_found: list[tuple[Unit, float, float]],
+) -> _Plan:
     found, starts = [], set()
-    for wanted in by_row.values():
-        for unit, a, b in windows(units, wanted, config.clips.margin):
-            if round(a * 100) not in starts:  # one clip id per start
-                starts.add(round(a * 100))
-                found.append((unit, a, b))
+    for unit, a, b in windows_found:
+        if round(a * 100) not in starts:  # one clip id per start
+            starts.add(round(a * 100))
+            found.append((unit, a, b))
     step = read_state(project, ref).step(STEP)
     reset = step.inputs != digest
     done = set() if reset else set(step.slices)
@@ -495,7 +543,6 @@ def make_clips(
 ) -> ClipsOutcome:
     """Cut and measure the windows of the lines of ``rows`` in ``refs`` (default: every episode
     of their dub groups) not cut yet; prepared episodes only."""
-    factory = session or prepare.default_session()
     dubs = {row.dub for row in rows}
     if refs is None:
         refs = [ref for dub in sorted(dubs) for ref in config.refs(dub)]
@@ -506,9 +553,50 @@ def make_clips(
         plan = _plan(project, config, table, rows, ref)
         if plan is not None and plan.todo:
             plans.append(plan)
+    return _cut(project, config, plans, session)
+
+
+def make_unit_clips(
+    project: Project,
+    config: MediaConfig,
+    dub: str,
+    refs: list[EpisodeRef],
+    *,
+    session: Any = None,
+) -> ClipsOutcome:
+    """One clip per unit of the episodes of ``refs`` whose units name nobody (subtitle lines
+    naming nobody, or sentences heard), each window bounded by the neighbouring units; prepared
+    episodes only, units already cut kept."""
+    from fullcast.scout import units as heard
+
+    plans = []
+    for ref in refs:
+        source = config.source(ref.source)
+        if source.dub != dub:
+            continue
+        try:
+            mode = heard.source_mode(source, read_cues(project, ref))
+        except ValueError:
+            continue
+        if mode not in (heard.UNNAMED_CUES, heard.HEARD):
+            continue
+        digest = _track_digest(project, ref)
+        if digest is None:
+            continue
+        units = units_of(project, config, ref)
+        found = unit_windows(units, {u.id for u in units}, config.clips.margin)
+        plan = _plan_of(project, ref, digest, units, found)
+        if plan.todo:
+            plans.append(plan)
+    return _cut(project, config, plans, session)
+
+
+def _cut(project: Project, config: MediaConfig, plans: list[_Plan], session: Any) -> ClipsOutcome:
+    """Each plan's windows cut and measured in one worker session; each episode saved."""
     made = kept = empty = errors = 0
     if not plans:
         return ClipsOutcome(0, 0, 0, 0)
+    factory = session or prepare.default_session()
     settings = config.clips
     try:
         with ExitStack() as stack:

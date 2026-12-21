@@ -25,9 +25,10 @@ from fullcast.media import paths
 from fullcast.media.boundary import admitted_refs, readable_refs
 from fullcast.media.config import EpisodeRef, MediaConfig, load_config
 from fullcast.project import Project
-from fullcast.scout import candidates, census, clips, proposals, rows, store
+from fullcast.scout import candidates, census, clips, groups, proposals, rows, store
 from fullcast.scout import dataset as scout_dataset
 from fullcast.scout import draft as scout_draft
+from fullcast.scout import emotion as scout_emotion
 from fullcast.scout import table as scout_table
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import (
@@ -160,6 +161,8 @@ def _run_speakers(args: argparse.Namespace) -> int:
         table = table.with_row(Row(id=done, dub=dub, speaker=args.add.strip(), volume=volume))
     table = save_table(project, config, table, expect=table.stamp)
     census.write_names(project, table, dub)
+    if args.set:  # a decision on a group: its centre is kept at once, out of build/
+        groups.save_centres(project, config, table, dub, groups.read_groups(project, dub))
     if done:
         print(f"{done}: {_place(project, config, table, done)}")
     elif volume is not None:
@@ -296,6 +299,70 @@ def _run_clips(args: argparse.Namespace) -> int:
     return 1 if outcome.errors else 0
 
 
+# -- groups ------------------------------------------------------------------------------------
+
+
+def _run_groups(args: argparse.Namespace) -> int:
+    project, config = start(args)
+    dub = args.dub
+    if dub not in config.dubs():
+        raise ScoutError(
+            "no source of that dub group in media/media.toml", {"dub": dub}, code="dub"
+        )
+    table = load_table(project)
+    outcome = groups.run_groups(project, config, table, dub, session=prepare.default_session())
+    table = load_table(project)
+    readable = {str(ref) for ref in readable_refs(project, config, dub)}
+    found = [g for g in groups.read_groups(project, dub) if table.row(g.id).use == "yes"]
+    print(
+        f"{dub}: {outcome.groups} group(s): {outcome.new} new, {outcome.kept} kept, "
+        f"{outcome.doubtful} to listen again, {outcome.split} split"
+    )
+    hidden = 0
+    for group in found:
+        if not any(episode in readable for episode in group.episodes):
+            hidden += 1  # counts only: nothing of a group heard in no episode read
+            continue
+        again = ", to listen again" if table.row(group.id).recheck == "yes" else ""
+        read = groups.readable_counts(project, group, readable)
+        print(
+            f"  {group.id}: {read.clips} clip(s), {read.seconds:.1f} s, in "
+            f"{read.episodes} episode(s) read, {len(group.representatives)} to listen{again}"
+        )
+    if hidden:
+        print(f"{hidden} more group(s) in episodes not read yet")
+    print(f"listen: {groups.listen_dir(project, dub)}")
+    print(f"next: name a group: fullcast scout speakers {dub} --set GROUP label=NAME")
+    return 0
+
+
+# -- emotion ---------------------------------------------------------------------------------
+
+NO_EMOTION_MODEL = (
+    "no emotion model in this engine image: the relative register stays the sorting key of "
+    "scout candidates --key; to have one, rebuild the engine image (docs/install.md, section 4)"
+)
+
+
+def _run_emotion(args: argparse.Namespace) -> int:
+    project, config = start(args)
+    dub = args.dub
+    if dub not in config.dubs():
+        raise ScoutError(
+            "no source of that dub group in media/media.toml", {"dub": dub}, code="dub"
+        )
+    refs = _chosen_refs(config, dub, args.episodes)
+    outcome = scout_emotion.score_clips(
+        project, config, dub, refs, session=prepare.default_session()
+    )
+    if not outcome.available:
+        print(NO_EMOTION_MODEL)
+        return 0
+    print(f"{dub}: {outcome.scored} clip(s) scored, {outcome.errors} error(s)")
+    print("next: sort the clips of a voice by a key: fullcast scout candidates VOICE --key KEY")
+    return 1 if outcome.errors else 0
+
+
 # -- candidates --------------------------------------------------------------------------------
 
 
@@ -393,13 +460,15 @@ def _run_table(args: argparse.Namespace) -> int:
 
 
 def _run_draft(args: argparse.Namespace) -> int:
+    target = scout_draft.parse_target(args.target_seconds) if args.target_seconds else None
     project, config = start(args)
     volume = _volume(args.volume)
     done = scout_draft.draft(
         project, config, load_table(project), args.voice, key=args.key, volume=volume,
-        replace=args.replace,
+        replace=args.replace, target=target,
     )  # fmt: skip
     gap = config.reference.gap
+    low, high = target or config.reference.target_seconds
     if done.unmeasured:
         print(f"{done.unmeasured} clip(s) with no distance to the voice's centre: taken after "
               "the others, in story order")  # fmt: skip
@@ -407,7 +476,9 @@ def _run_draft(args: argparse.Namespace) -> int:
         parts = done.proposal.refs[key].parts
         seconds = sum(p.window[1] - p.window[0] for p in parts) + gap * (len(parts) - 1)
         name = "1 key" if done.hidden else key
-        print(f"{name}: drafted, {len(parts)} part(s), {seconds:.1f} s")
+        print(
+            f"{name}: drafted, {len(parts)} part(s), {seconds:.1f} s (aimed at {low:g}-{high:g} s)"
+        )
     for key in done.kept:
         name = "1 key" if done.hidden else key
         print(f"{name}: kept, already proposed (--replace drafts it again)")
@@ -472,6 +543,21 @@ def register(subparsers: Any) -> None:
     cut.add_argument("--episodes", help="only these episodes, as serie-s1:e01-e03, serie-sp:e01")
     cut.add_argument("--project", help="project folder (default: search upwards from here)")
     cut.set_defaults(handler=_run_clips)
+    grouping = steps.add_parser(
+        "groups", help="group the voices nobody is named for, keeping each group's number"
+    )
+    grouping.add_argument("dub", help="the dub group")
+    grouping.add_argument("--project", help="project folder (default: search upwards from here)")
+    grouping.set_defaults(handler=_run_groups)
+    scoring = steps.add_parser(
+        "emotion", help="score the clips with the emotion model: a sorting key, never a filter"
+    )
+    scoring.add_argument("dub", help="the dub group")
+    scoring.add_argument(
+        "--episodes", help="only these episodes, as serie-s1:e01-e03, serie-sp:e01"
+    )
+    scoring.add_argument("--project", help="project folder (default: search upwards from here)")
+    scoring.set_defaults(handler=_run_emotion)
     listing = steps.add_parser(
         "candidates", help="list the candidate clips of a voice for its reference"
     )
@@ -492,6 +578,11 @@ def register(subparsers: Any) -> None:
     )
     drafting.add_argument(
         "--replace", action="store_true", help="draft the key again when already proposed"
+    )
+    drafting.add_argument(
+        "--target-seconds",
+        metavar="MIN-MAX",
+        help="the length aimed at by this draft only (default: [reference] target_seconds)",
     )
     drafting.add_argument("--project", help="project folder (default: search upwards from here)")
     drafting.set_defaults(handler=_run_draft)

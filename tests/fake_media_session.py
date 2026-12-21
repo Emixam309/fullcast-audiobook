@@ -21,7 +21,13 @@ out half as long as their window (the next slice no longer overlaps them);
 asked (and the ``lang_prob`` of every clip); ``measures={<clip id>: {<field>: value}}``, the
 measures of a clip ``media_clips`` gives in place of those drawn from its sound;
 ``vectors={<clip id>: (x, y)}``, the voice print ``media_voices`` takes for a clip in place of
-the ``VECTORS`` of its longest voice. ``media_train_lora``: ``launches``, the launches to write
+the ``VECTORS`` of its longest voice; ``voice_vectors={<voice>: vector}``, the print of a
+voice of the sounds, over ``VECTORS``; ``emotions={<clip id>: (neu, ang, hap, sad)}``, the
+scores ``media_emotion`` gives a clip (``EMOTION_SCORES`` otherwise). In mode ``groups``,
+``media_voices`` puts each clip in the first group whose first print is under ``link`` from
+its own (in request order), attaches each loose clip to the first such group, and lists the
+two known centres closest to each group.
+``media_train_lora``: ``launches``, the launches to write
 in ``launches.json`` (default: one more each request, ``start`` then ``latest``);
 ``base_changed``, the factory's first training request is refused ``base_changed``;
 ``loss``, the loss of every mark (None: unknown); ``base_revision``. ``synthesize`` (the
@@ -62,6 +68,7 @@ from fullcast.worker.protocol import (
     ClipMade,
     ClipsMade,
     CutAudio,
+    EmotionScores,
     Extracted,
     MediaProbe,
     MediaTrack,
@@ -74,6 +81,8 @@ from fullcast.worker.protocol import (
 LOUD, QUIET = -18.0, -70.0
 MIX_DB, VOICE_DB, REST_DB = -20.0, -21.0, -27.0
 SOURCE_RATE = 48000
+EMOTION_LABELS = ("neu", "ang", "hap", "sad")
+EMOTION_SCORES = (0.7, 0.1, 0.1, 0.1)
 
 
 def speech(seconds: float, every: float = 10.0, *, said: str = "we ride at dawn") -> dict:
@@ -138,6 +147,8 @@ class FakeMediaSession(FakeSession):
         language_probability=0.95,
         measures=None,
         vectors=None,
+        voice_vectors=None,
+        emotions=None,
         owner=None,
         launches=None,
         base_changed=False,
@@ -162,6 +173,8 @@ class FakeMediaSession(FakeSession):
         self.language_probability = language_probability
         self.measures = dict(measures or {})
         self.vectors = dict(vectors or {})
+        self.voice_vectors = {**VECTORS, **(voice_vectors or {})}
+        self.emotions = dict(emotions or {})
         self.owner = owner
         self.launches = launches
         self.base_changed = base_changed
@@ -431,7 +444,42 @@ class FakeMediaSession(FakeSession):
         hundredths = clip.id.rsplit("_", 1)[1]
         sound = self._read(Path(clip.embeddings).parent / "clips" / f"{hundredths}.wav")
         longest = max(sound["voices"], key=lambda v: v[1] - v[0])
-        return VECTORS[longest[2]]
+        return self.voice_vectors[longest[2]]
+
+    def _groups(self, item) -> VoicesDone:
+        """Mode ``groups``: first-fit groups under ``link``, in the worker's file format."""
+        members: list[list] = []  # [first print, [(clip, print)...]]
+        for clip in item.clips:
+            vector = self._vector(clip)
+            for group in members:
+                if _cosine_distance(group[0], vector) < item.link:
+                    group[1].append((clip, vector))
+                    break
+            else:
+                members.append([vector, [(clip, vector)]])
+        members.sort(key=lambda g: -len(g[1]))
+        known = json.loads(self._path(item.known).read_text(encoding="utf-8")) if item.known else {}
+        clusters = []
+        for first, found in members:
+            vectors = [v for _, v in found]
+            centre = [sum(v[i] for v in vectors) / len(vectors) for i in range(len(first))]
+            episodes: dict[str, int] = {}
+            for clip, _ in found:
+                episodes[clip.episode] = episodes.get(clip.episode, 0) + 1
+            near = sorted((_cosine_distance(centre, c), k) for k, c in known.items())[:2]
+            clusters.append({
+                "centre": centre, "clips": [c.id for c, _ in found],
+                "distances": [_cosine_distance(v, centre) for v in vectors], "loose": [],
+                "episodes": episodes, "nearest": [[k, d] for d, k in near],
+            })  # fmt: skip
+        for clip in item.loose:
+            vector = self._vector(clip)
+            for (first, _), cluster in zip(members, clusters, strict=True):
+                if _cosine_distance(first, vector) < item.link:
+                    cluster["loose"].append(clip.id)
+                    break
+        self._write(item.output, {"format": 1, "clusters": clusters})
+        return VoicesDone(item.output, len(item.clips), len(clusters))
 
     def media_voices(self, items, *, other_voice, far_from_centre, centre_drop):
         self._refused("media_voices")
@@ -440,6 +488,9 @@ class FakeMediaSession(FakeSession):
             self.items.append(("media_voices", item))
             if failed := self._failed("media_voices", item.id):
                 yield failed
+                continue
+            if item.mode == "groups":
+                yield ItemResult(item.id, item, data=self._groups(item))
                 continue
             vectors = [self._vector(clip) for clip in item.clips]
             centre = [sum(v[i] for v in vectors) / len(vectors) for i in range(len(vectors[0]))]
@@ -576,6 +627,22 @@ class FakeMediaSession(FakeSession):
                 except (OSError, ValueError, KeyError, TypeError):
                     vector = self.reference_vector
             yield ItemResult(item, name, data=Embedding(tuple(vector)))
+
+    def media_emotion(self, items):
+        self._refused("media_emotion")
+        for item in items:
+            self._given()
+            self.calls.append("media_emotion")
+            self.items.append(("media_emotion", item))
+            if failed := self._failed("media_emotion", item.id):
+                yield failed
+                continue
+            if not self._path(item.audio).exists():
+                yield ItemResult(item.id, item, error_code="missing_file",
+                                 error=f"{item.audio} does not exist")  # fmt: skip
+                continue
+            scores = tuple(self.emotions.get(item.id, EMOTION_SCORES))
+            yield ItemResult(item.id, item, data=EmotionScores(EMOTION_LABELS, scores))
 
 
 def _cosine_distance(a, b) -> float:

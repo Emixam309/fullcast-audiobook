@@ -239,6 +239,8 @@ def walk(server, rid, volumes=("vol01", "vol03")):
             "request_id": [rid],
             "chapter": ["01"],
             "voice": [voices_api.voice_id("Ilse"), "0123456789abcdef"],
+            "dub": ["dub-a"],
+            "group": ["group-0001"],
         }
         paths = [pattern]
         for name, values in params.items():

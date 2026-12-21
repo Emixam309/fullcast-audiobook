@@ -89,10 +89,13 @@ def reconcile(project: Project) -> Reconciled:
     save_table(project, config, table, expect=table.stamp)
     after = _stored_ids(project)
     revealed, conflicts = _reveal_proposals(project)
+    from fullcast.scout.groups import reveal_centres
+
     return Reconciled(
         revealed_rows=len(before - after),
         hidden_rows=len(after - before),
         revealed_proposals=revealed,
+        revealed_groups=reveal_centres(project),
         conflicts=(*table.conflicts, *conflicts),
     )
 

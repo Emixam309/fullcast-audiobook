@@ -1,6 +1,6 @@
 ---
 name: find-voices
-description: Use when the owner has videos or long recordings (episodes of a dubbed series, a film, an interview) from which to take the voices of a fullcast volume, and the subtitles name who speaks; or when they ask to analyse an episode to find the voice of a character.
+description: Use when the owner has videos or long recordings (episodes of a dubbed series, a film, an interview) from which to take the voices of a fullcast volume, and the subtitles name who speaks; or when the lines of such recordings name nobody (subtitles without names, none at all, or a recording of a single voice); or when they ask to analyse an episode to find the voice of a character.
 ---
 
 # Find voices in episodes
@@ -124,6 +124,30 @@ never stop the other program, and never change the guard on the owner's behalf.
    `read_up_to`**, the path stops at the measures: `compare-lora` makes no listening request,
    and nothing is adopted until the owner has read that volume.
 
+### When the lines name nobody
+
+A source whose subtitles name no speaker (or that has none) has no speakers to list: steps 4
+and 5 change, the rest stays.
+
+- **Groups.** After step 3, `fullcast scout groups <dub>` groups the voices heard, episode by
+  episode, then across episodes, and adds a line `group-NNNN` per group to
+  `media/speakers.tsv`. A group is the tool's guess, never a finding: say it so to the owner.
+  It does not take the card. A group heard only in episodes past `read_up_to` is a count.
+- **The owner names each group.** In the Voices tab of the page, or, without the page, by
+  listening to the clips of `build/media/dubs/<dub>/groups/<group>/` (one `.wav` per clip, played
+  one by one, never joined). Never name a group yourself from what you guess. Their gestures:
+  name it (free text, or a voice of the book), join it to another group (same voice), flag two
+  voices mixed, discard it. In chat, write each one with
+  `fullcast scout speakers <dub> --set group-NNNN label=<text>` (and `voice=<voice>`), `same_as=<group>`,
+  `split=yes` or `use=no`. A free text stays a label: you then tie it to a voice of `cast.json`
+  (`voice=`), with the owner's agreement for a main voice. A group flagged two voices mixed is
+  grouped again, tighter, at the next `fullcast scout groups <dub>`.
+- **To listen to again.** A named group whose tie the next run doubts is marked `recheck`: its
+  name stays. The owner listens again and confirms (`recheck=` emptied); never confirm it for
+  them, and never move a name to another voice in silence.
+- **Clips.** Then `fullcast scout clips <dub> --voice <voice>` (step 5) takes a named group as it
+  takes any line, and the steps go on from step 6.
+
 ## No silent fallback
 
 A key with no fitting clip, a voice with too little material, a character the adaptation never
@@ -148,6 +172,8 @@ options. Never put another voice or another emotion in its place on your own.
 - The owner decides which volume each episode covers, written with `fullcast media assign`.
 - The owner confirms the voice of each main speaker in `media/speakers.tsv` (main characters
   of `characters.json`).
+- The owner names each group nobody named (`fullcast scout groups`), in the Voices tab or by
+  listening to its folder, joins, flags or discards it, and confirms a group to listen to again.
 - The owner decides timbre only for a main voice (for a minor voice, the skill confirms it).
 - Every reference of a main voice: the owner listens and approves, through the `cast-voices`
   skill and its stops.

@@ -207,6 +207,7 @@ STOPS = {
         "timbre only for a main voice": r"timbre only.*main",
         "every reference of a main voice": r"`cast-voices` skill and its stops",
         "adopting a LoRA": r"`fullcast cast set-lora`.*only after",
+        "the name of each group": r"names each group.*Voices tab",
     },
     "keep-vault": {
         "the yes before a catch-up": r"catch-up.*yes",
