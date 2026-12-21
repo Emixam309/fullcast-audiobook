@@ -106,3 +106,57 @@ def test_past_the_boundary_only_numbers_ids_and_paths_come_out(project, tmp_path
         assert word not in said
     logged = [json.loads(x) for x in project.events_path.read_text("utf-8").splitlines()]
     assert [e["chapter"] for e in logged if e["kind"] == "music_chapter_done"] == [7]
+
+
+def test_an_overlap_is_refused_at_the_first_rendering_once_the_tracks_are_decoded(
+    project, tmp_path
+):
+    """Before decoding, the overlap is only an estimated warning; decoded, it is an error."""
+    import hashlib
+
+    mixable(project)
+    track = tmp_path / "album" / "mill.flac"
+    track.parent.mkdir()
+    track.write_bytes(b"m" * 300)
+    entry = {"id": "t0001", "name": "mill.flac", "folder": "album", "seconds": 10.0,
+             "files": [{"path": track.as_posix(), "size": 300,
+                        "sha256": hashlib.sha256(track.read_bytes()).hexdigest()}]}  # fmt: skip
+    paths.library_path(project).write_text(
+        json.dumps({"format": 1, "next": 2, "tracks": [entry]}), encoding="utf-8"
+    )
+    paths.decoded_path(project, "t0001").unlink()
+    write_plan(project, plan_data(cue(), cue("second", segment="0002")))
+    fake, events = FakeSessions(tmp_path), Events()
+    with pytest.raises(MusicError, match="error"):
+        _, lines = render(project, fake, events=events)
+    assert fake.requests("music_decode") and not fake.requests("music_render")
+    assert events.seen == [("music_plan_refused", {"chapter": 7, "errors": 1})]
+    assert not paths.mix_path(project, "vol01", "07").exists()
+
+
+def test_too_little_room_refuses_before_any_rendering_with_both_numbers(project, tmp_path):
+    mixable(project)
+    fake = FakeSessions(tmp_path)
+    lines: list[str] = []
+    with pytest.raises(MusicError) as refused:
+        render_volume(project, "vol01", None, open_session=fake, out=lines.append,
+                      events=Events(), free=lambda p: 1000)  # fmt: skip
+    text = refused.value.render()
+    assert "1000 free" in text and "bytes needed" in text
+    assert not fake.requests("music_render")
+    report = render_volume(project, "vol01", None, open_session=fake, out=lines.append,
+                           events=Events(), free=lambda p: 10**12)  # fmt: skip
+    assert report.rendered == ("07",)
+    assert any("1 chapter(s) to mix, about" in line and "free" in line for line in lines)
+
+
+def test_a_sheet_refused_stops_before_any_decoding_or_rendering(project, tmp_path):
+    mixable(project, chapters=("07", "08"))
+    sheet = paths.sheet_path(project, "t0001")
+    sheet.parent.mkdir(parents=True)
+    sheet.write_text('{"format": 1, "vocals": "humming"}', encoding="utf-8")
+    fake = FakeSessions(tmp_path)
+    with pytest.raises(MusicError):
+        render(project, fake)
+    assert fake.opened == 0 and fake.requests() == []
+    assert not paths.mix_path(project, "vol01", "07").exists()

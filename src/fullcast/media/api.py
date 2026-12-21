@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fullcast.media import boundary, paths
+from fullcast.media import boundary, files, paths
 from fullcast.media.config import EpisodeRef, Source, load_config
 from fullcast.media.errors import MediaError
 from fullcast.media.state import FINISHED, STEPS, inputs_digest, is_current, read_state
@@ -94,6 +94,29 @@ def episodes(project: Project, source: str | None = None) -> list[EpisodeInfo]:
                 )
             )
     return found
+
+
+def episode_list(source: Source, text: str | None) -> list[str]:
+    """The codes ``text`` names in ``source`` (``e01-e03, e05``), in the source's order; every
+    code when ``text`` is None."""
+    ordered = sorted((e.code for e in source.episodes), key=files.natural_order)
+    if text is None:
+        return ordered
+    chosen: set[str] = set()
+    for item in text.split(","):
+        first, _, last = item.strip().partition("-")
+        last = last or first
+        if first not in ordered or last not in ordered:
+            raise MediaError(
+                "no episode of that code in the source", {"episodes": text}, code="unknown_episode"
+            )
+        start, end = ordered.index(first), ordered.index(last)
+        if start > end:
+            raise MediaError(
+                "a range of episodes goes from the first to the last", {"episodes": text}
+            )
+        chosen.update(ordered[start : end + 1])
+    return [code for code in ordered if code in chosen]
 
 
 def audio(project: Project, ref: EpisodeRef, kind: str) -> AudioFile | None:

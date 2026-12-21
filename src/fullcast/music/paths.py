@@ -123,6 +123,17 @@ def private_dir(project: Project, volume: str) -> Path:
     return project.root / "build" / "private" / "music" / volume
 
 
+def build_analysis_path(project: Project, track: str) -> Path:
+    """Where the worker writes a track's analysis, before the host reads it and copies it to
+    ``music/analysis/``."""
+    return project.root / BUILD_DIR / "analysis" / f"{track}.json"
+
+
+def beats_path(project: Project, track: str) -> Path:
+    """The beats and downbeats the beats model gave for a track (``music_beats``)."""
+    return project.root / BUILD_DIR / "beats" / f"{track}.json"
+
+
 def relative(project: Project, path: Path) -> str:
     """``path`` relative to the project root, POSIX style (``music/music.toml``)."""
     return Path(path).relative_to(project.root).as_posix()

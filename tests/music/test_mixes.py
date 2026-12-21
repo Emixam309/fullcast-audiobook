@@ -75,3 +75,29 @@ def test_the_print_follows_the_voice_and_the_geometry_not_another_chapter(projec
     assert chapter_print(project, "vol01", "07") == first
     monkeypatch.setattr(mixes.placing, "GEOMETRY", 99)
     assert chapter_print(project, "vol01", "07") != first
+
+
+def test_the_print_follows_vocals_of_the_sheet_not_its_text(project):
+    mixable(project)
+    sheet = paths.sheet_path(project, "t0001")
+    sheet.parent.mkdir(parents=True)
+    sheet.write_text('{"format": 1, "vocals": "none", "description": "a"}', encoding="utf-8")
+    first = chapter_print(project, "vol01", "07")
+    sheet.write_text('{"format": 1, "vocals": "none", "description": "b"}', encoding="utf-8")
+    assert chapter_print(project, "vol01", "07") == first
+    sheet.write_text('{"format": 1, "vocals": "sung", "description": "b"}', encoding="utf-8")
+    assert chapter_print(project, "vol01", "07") != first
+
+
+def test_a_sheet_changes_the_print_only_when_it_says_sung(project):
+    # a book mixed before the sheets existed stays fresh: no sheet, or one whose vocals the
+    # job does not read, leaves the print as it was
+    mixable(project)
+    before = chapter_print(project, "vol01", "07")
+    sheet = paths.sheet_path(project, "t0001")
+    sheet.parent.mkdir(parents=True)
+    for vocals in ("none", "choir", "unknown"):
+        sheet.write_text(f'{{"format": 1, "vocals": "{vocals}"}}', encoding="utf-8")
+        assert chapter_print(project, "vol01", "07") == before
+    sheet.write_text('{"format": 1, "vocals": "sung"}', encoding="utf-8")
+    assert chapter_print(project, "vol01", "07") != before

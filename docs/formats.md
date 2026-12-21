@@ -35,7 +35,10 @@ Files of one volume (`vol03`, chapter `07`):
 | `vault/` | the vault's reading view (never by hand) | the view the owner opens in Obsidian, up to `read_up_to`: see [vault](vault.md) |
 | `music/music.toml` | `fullcast music init`, then you | where your tracks are, which titles may show, the levels and placing of the music: see [music](music.md) |
 | `music/library.json` | `fullcast music add` | the catalogue of your tracks, known by their content: see [music](music.md) |
+| `music/sheets/<track>.json` | you, or the plugin's agent on your word (no command), checked by `fullcast music check` | what a track is and what it is for: mood, energy, vocals, whose theme, what it is kept for: see [music](music.md) |
 | `music/plans/vol03/07.json` | the plugin's agent (no command), checked by `fullcast music check` | the music of a chapter: which track starts where, how it ends, and why: see [music](music.md) |
+| `music/analysis/<track>.json` | `fullcast music analyze` | the form of a track: beats, sections, silences, articulations, repeats, key moment, and where its bars came from: see [music](music.md) |
+| `music/transitions.json` | `fullcast music propose` and the other music commands (never by hand) | every transition proposed, kept or refused, with its points in samples, its fade and the proof of the sound heard: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
 | `media/media.toml` | you | the sources of dubbed episodes to find voices in, and the media settings: see [media](media.md) |
@@ -590,13 +593,13 @@ and nothing is made of a refused request.
 
 | Field | Required | What it holds |
 |---|---|---|
-| `kind` | yes | `listen` (sounds to hear), `choice` (facts and options), `voice` (a voice to approve or refuse in the Voices tab), `transition` (music: stored, not displayable in this version) |
+| `kind` | yes | `listen` (sounds to hear), `choice` (facts and options), `voice` (a voice to approve or refuse in the Voices tab), `transition` (music: a transition to keep or refuse, see [music.md](music.md)) |
 | `title` | yes | a short text, at most 500 characters (shown as one line) |
 | `volume` | no; yes for `voice` | `vol03`... the volume the request is about (a `voice` request is answered in the Voices tab of its volume) |
 | `anonymous` | no, `false` | `true`: holds nothing of the story (no name, no text of the plot, sounds chosen to reveal nothing), so it may be shown past `read_up_to` |
-| `blind` | no, `false` | `listen` only: the page hears the variants of each item in an order drawn at creation, without their labels |
+| `blind` | no, `false` | `listen` only (refused for any other kind): the page hears the variants of each item in an order drawn at creation, without their labels |
 | `voice` | `voice` only | the voice of `cast.json` the request is about, at most 200 characters |
-| `items` | yes | the list of things to answer: at least one for `listen` and `choice`, none for `voice` (an empty list: the Voices tab plays the voice's own references, never sounds of a request); for `transition`, stored as given |
+| `items` | yes | the list of things to answer: at least one for `listen`, `choice` and `transition`, none for `voice` (an empty list: the Voices tab plays the voice's own references, never sounds of a request) |
 
 An item:
 
@@ -606,10 +609,12 @@ An item:
 | `question` | all | the question shown above the item, at most 10,000 characters |
 | `select` | all | `one` (the default), `several`, or `none` (nothing to choose: defects and a remark only; not for `choice`) |
 | `facts` | all, optional | rows shown as a small table: `[{"label": ..., "value": ...}]`, each text at most 10,000 characters |
-| `variants` | `listen` | at least one sound: `[{"label": ..., "audio": ...}]`, labels unique in the item, at most 200 characters |
-| `defects` | `listen`, optional | labels the owner may tick on each variant, such as `"noise"`, each at most 200 characters |
+| `variants` | `listen`, `transition` | at least one sound (exactly one for `transition`): `[{"label": ..., "audio": ...}]`, labels unique in the item, at most 200 characters |
+| `defects` | `listen`, `transition`, optional | labels the owner may tick on each variant, such as `"noise"`, each at most 200 characters |
 | `options` | `choice` | at least one: `[{"id": ..., "text": ...}]`, ids written like item ids, texts at most 10,000 characters |
 | `other` | `choice`, optional | `true` (the default): the owner may answer with a text of their own instead |
+| `transition` | `transition` | the registry entry asked about, `x` and five digits ([music.md](music.md)) |
+| `splices` | `transition` | where each splice falls in the sound, in seconds, increasing, at least one |
 
 Every item always takes a remark. **Sounds**: WAV, FLAC, MP3 or M4A, told by the extension
 and checked by the first bytes of the file; a missing, unreadable or other file refuses the
@@ -676,9 +681,10 @@ A `voice` request (answered by the approval or refusal made in the Voices tab):
 {"kind": "voice", "title": "Approve the ferryman's voice", "volume": "vol03", "voice": "Ferryman", "items": []}
 ```
 
-A `transition` request is checked for its `title` (and `volume`, `anonymous` when given) and
-`items` (a list), and stored as given; the page says it cannot show it yet and it cannot be
-answered.
+A `transition` request has items with variants, each with exactly one sound, `select` `one`,
+no `options` nor `other`, plus `transition` and `splices`; it is answered by keeping or
+refusing (see [music.md](music.md)). One stored as given by an older version is read without
+its items: the page says it cannot show it, and it cannot be answered.
 
 **Spoilers.** A request on a volume past `read_up_to`, or on no volume while `read_up_to` is
 set, is hidden from the page (which counts it only) unless it is `anonymous`; since the page
@@ -724,7 +730,8 @@ new request for a second round). `answer.json` is written once, whole:
 Per item: `skipped`; `chosen`, the opaque names of the variants or the ids of the options
 chosen (`one`: exactly one, or `other` alone; `several`: at least one; `none`: nothing);
 `other`, the owner's own text (a `choice` item that allows it), at most 10,000 characters;
-`defects`, the labels ticked per variant; `remark` (may be empty), at most 10,000 characters. For an item with variants, `chosen_labels` and
+`defects`, the labels ticked per variant; `remark` (may be empty), at most 10,000 characters. A `transition` item's
+`chosen` is `["keep"]` or `["refuse"]`, and so is its `chosen_labels`. For an item with variants, `chosen_labels` and
 `defects_by_label` give the same by label, and `key` maps each opaque name to its label, its
 source (relative to the work's folder when inside it) and its place in the order the page
 gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"refused"`.

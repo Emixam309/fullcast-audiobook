@@ -107,6 +107,26 @@ def write_tracks(project: Project, *tracks: tuple[str, float | None, int | None]
     path.write_text(json.dumps({"format": 1, "next": top, "tracks": entries}), encoding="utf-8")
 
 
+def sound_library(project: Project) -> None:
+    """Make the catalogue pass the library check: each track's file made outside the project
+    (the catalogue pointed at it), its decoding on the disk when it has one, a sheet saying
+    nothing."""
+    path = paths.library_path(project)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    outside = project.root.parent / "outside-tracks"
+    outside.mkdir(parents=True, exist_ok=True)
+    for entry in data["tracks"]:
+        audio = outside / f"{entry['id']}.flac"
+        audio.write_bytes(b"x" * 10)
+        entry["files"][0].update(path=audio.as_posix(), size=10)
+        if "decoded" in entry:
+            write_decoded(project, entry["id"])
+        sheet = paths.sheet_path(project, entry["id"])
+        sheet.parent.mkdir(parents=True, exist_ok=True)
+        sheet.write_text('{"format": 1}', encoding="utf-8")
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 def write_sections(project: Project, volume: str, *sections: tuple[str, str, bool]) -> None:
     """``text/<vol>/chapters.toml`` with ``(number, title, kept)`` sections."""
     lines = ['source = "book.epub"']

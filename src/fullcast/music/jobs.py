@@ -18,6 +18,7 @@ from fullcast.music.paths import MusicError
 from fullcast.music.placing import RATE, voice_of, voice_to_job
 from fullcast.music.plans import Cue, load_plan
 from fullcast.music.settings import load_settings
+from fullcast.music.sheets import load_sheet
 from fullcast.project import Project
 
 FORMAT = 1
@@ -87,6 +88,9 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
                          **error.params) from None  # fmt: skip
     voice = voice_of(timeline)
     library = load_library(project)
+    tracks = tracks_of(project, library, (c.track for c in plan.cues))
+    for track_id, entry in tracks.items():  # a sung track gets song_gain_db in the mix
+        entry["sung"] = load_sheet(project, track_id).vocals == "sung"
     levels = asdict(settings.levels)
     levels["levelling_db"] = list(levels["levelling_db"])
     placing = asdict(settings.placing)
@@ -100,7 +104,7 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
         "relisten": paths.relative(project, paths.relisten_dir(project, volume, chapter)),
         "levels": levels,
         "placing": {key: placing[key] for key in PLACING_KEYS},
-        "tracks": tracks_of(project, library, (c.track for c in plan.cues)),
+        "tracks": tracks,
         "transitions": {}, "proofs": {},
         "chains": [chain_of(cue) for cue in plan.cues],
     }  # fmt: skip

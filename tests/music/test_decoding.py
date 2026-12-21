@@ -185,7 +185,7 @@ def test_music_add_decodes_nothing(project, album, tmp_path, monkeypatch, capsys
     monkeypatch.setattr(sessions, "default_session", lambda: fake)
     assert cli.main(["music", "add", "--project", str(project.root)]) == 0
     capsys.readouterr()
-    assert [r["op"] for r in fake.requests()] == ["music_probe"]
+    assert [r["op"] for r in fake.requests()] == ["music_probe", "music_fingerprint"]
     assert all(t.decoded is None for t in load_library(project).tracks)
     assert not paths.decoded_path(project, "t0001").parent.exists()
 

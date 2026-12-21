@@ -21,6 +21,7 @@ from fullcast.music.paths import MusicError
 from music_builder import (
     cue,
     plan_data,
+    sound_library,
     write_annotation,
     write_plan,
     write_sections,
@@ -362,6 +363,7 @@ def test_has_errors_ignores_warnings():
 def test_check_library_reads_the_catalogue(project):
     write_settings(project)
     write_tracks(project, ("t0001", 1.0, S))
+    sound_library(project)  # its file, decoding and sheet there: nothing to say
     assert check_library(project) == []
 
 

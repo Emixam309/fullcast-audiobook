@@ -90,11 +90,8 @@ def recognize(
     paths.require_music(project)
     found = media_source.episodes(project, source)
     if episodes:
-        codes = {e.code for e in found}
-        unknown = [c for c in episodes if c not in codes]
-        if unknown:
-            raise MusicError(f"no episode {', '.join(unknown)} in source {source}")
-        found = [e for e in found if e.code in set(episodes)]
+        chosen = set(media_source.episode_codes(project, source, episodes))
+        found = [e for e in found if e.code in chosen]
     prints = _fingerprint_missing(project, open_session, out)
     if not prints:
         raise MusicError("no track to look for: add tracks first (fullcast music add)")

@@ -82,3 +82,14 @@ def test_the_command_prints_numbers_and_ids_only(tmp_path, monkeypatch, capsys):
         assert PLANTED not in text
     assert "e02: 1 passage(s)" in shown.out
     assert "2 episode(s) searched, 2 passage(s) found" in shown.out
+
+
+def test_episodes_are_named_as_the_media_commands_name_them(tmp_path):
+    project = project_with_episodes(tmp_path)
+    factory = FakeSessions(tmp_path)
+    recognize(project, factory, "serie-s1", ["e01-e02"], out=lambda line: None)
+    asked = factory.requests("music_recognize")[-1]["params"]
+    assert [i["id"] for i in asked["items"]] == ["e01", "e02"]
+    recognize(project, factory, "serie-s1", ["e02", "e01"], out=lambda line: None)
+    asked = factory.requests("music_recognize")[-1]["params"]
+    assert [i["id"] for i in asked["items"]] == ["e01", "e02"]

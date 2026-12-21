@@ -17,7 +17,7 @@ from fullcast.ui.server import static_files
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
             "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
-            "playback.js", "answers.js", "takes.js", "voices.js"}  # fmt: skip
+            "playback.js", "answers.js", "takes.js", "voices.js", "transition.js"}  # fmt: skip
 TABS = ["followup", "requests", "takes", "voices", "guard"]
 
 

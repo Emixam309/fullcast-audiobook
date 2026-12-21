@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any
@@ -166,14 +166,26 @@ def replace_track(library: Library, track: Track) -> Library:
     return replace(library, tracks=tracks)
 
 
-def group(library: Library, track_id: str) -> frozenset[str]:
-    """``track_id`` and every track linked to it by ``same_as``, either way, step by step."""
+def group(
+    library: Library, track_id: str, sheets: Mapping[str, Any] | None = None
+) -> frozenset[str]:
+    """``track_id`` and every track linked to it by ``same_as``, either way, step by step.
+    With the sheets (``sheets.load_sheets``), the links the owner declared in a sheet's
+    ``same_as`` count too, and a link a sheet refuses (``distinct_from``, either side) does
+    not."""
     library.get(track_id)
+    sheets = sheets or {}
+    known = {t.id for t in library.tracks}
+    pairs = [(t.id, t.same_as) for t in library.tracks if t.same_as is not None]
+    pairs += [(stem, other) for stem, sheet in sheets.items() if stem in known
+              for other in sheet.same_as if other in known and other != stem]  # fmt: skip
     links: dict[str, set[str]] = {}
-    for track in library.tracks:
-        if track.same_as is not None:
-            links.setdefault(track.id, set()).add(track.same_as)
-            links.setdefault(track.same_as, set()).add(track.id)
+    for one, other in pairs:
+        refused = (one in getattr(sheets.get(other), "distinct_from", ())
+                   or other in getattr(sheets.get(one), "distinct_from", ()))  # fmt: skip
+        if not refused:
+            links.setdefault(one, set()).add(other)
+            links.setdefault(other, set()).add(one)
     found, todo = {track_id}, [track_id]
     while todo:
         for other in links.get(todo.pop(), ()):

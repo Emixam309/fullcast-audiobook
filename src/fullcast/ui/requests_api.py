@@ -40,6 +40,8 @@ from fullcast.review.requests import (
     AUDIO_FORMATS,
     DECISIONS,
     SELECTS,
+    TRANSITION_CHOICES,
+    TRANSITION_ID,
     VARIANT_KINDS,
     Request,
     RequestStore,
@@ -53,15 +55,12 @@ from fullcast.ui.routing import Request as HttpRequest
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_request", "not_answerable", "already_answered", "request_closed",
                "bad_draft", "bad_answer", "incomplete_answer")  # fmt: skip
-SHOWN_KINDS = ("listen", "choice", "voice")
+SHOWN_KINDS = ("listen", "choice", "voice", "transition")
 ID_PATTERN = r"[0-9]{8}-[0-9]{6}-[0-9]{6}-[0-9a-f]{4}"
 _ID = re.compile(ID_PATTERN)
 _MEDIA = re.compile(r"[0-9a-f]{12}")
 _VOLUME = re.compile(r"vol[0-9]+")
 _BASE_KEYS = ("id", "kind", "title", "volume", "anonymous", "state", "created_at")
-# what the store says when an answer lacks a choice (the rest is a malformed answer)
-_INCOMPLETE = ("no answer for", "give exactly one choice", "give at least one choice",
-               "a voice request is answered by")  # fmt: skip
 
 
 # -- reading a request back -----------------------------------------------------------------
@@ -92,14 +91,29 @@ def _item_fits(kind: str, item: object) -> bool:
             if not dot or f".{ext}" not in AUDIO_FORMATS:
                 return False
         defects = item.get("defects", [])
-        return isinstance(defects, list) and all(isinstance(d, str) for d in defects)
+        if not (isinstance(defects, list) and all(isinstance(d, str) for d in defects)):
+            return False
+        if kind == "transition":
+            return _transition_fits(item)
+        return True
     return _texts(item.get("options", []), ("id", "text")) and isinstance(
         item.get("other", False), bool
     )
 
 
-def _fits(raw: object, request_id: str) -> bool:
-    """Whether every value of ``request.json`` the page uses has its type."""
+def _transition_fits(item: dict[str, Any]) -> bool:
+    transition, splices = item.get("transition"), item.get("splices")
+    if not (isinstance(transition, str) and TRANSITION_ID.fullmatch(transition)):
+        return False
+    return isinstance(splices, list) and all(
+        isinstance(s, int | float) and not isinstance(s, bool) for s in splices
+    )
+
+
+def _fits(raw: object, request_id: str, legacy: bool = False) -> bool:
+    """Whether every value of ``request.json`` the page uses has its type. A ``legacy``
+    request (a transition request stored as given by an older version) is not judged on its
+    items: it is shown as not displayable."""
     if not isinstance(raw, dict) or raw.get("id") != request_id:
         return False
     kind = raw.get("kind")
@@ -114,7 +128,7 @@ def _fits(raw: object, request_id: str) -> bool:
         return False
     if raw.get("closed_at") is not None and not isinstance(raw.get("closed_at"), str):
         return False
-    if kind not in SHOWN_KINDS:
+    if kind not in SHOWN_KINDS or legacy:
         return True
     if kind == "voice" and not isinstance(raw.get("voice"), str):
         return False
@@ -128,7 +142,7 @@ def _read(store: RequestStore, request_id: str) -> Request | None:
         request = store.load(request_id)
     except (ReviewError, OSError):
         return None
-    return request if _fits(request.raw, request_id) else None
+    return request if _fits(request.raw, request_id, request.legacy) else None
 
 
 def _unreadable_hidden(store: RequestStore, request_id: str) -> bool:
@@ -200,9 +214,13 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
         entry = data["items"].get(item.id)
         if not isinstance(entry, dict):
             continue
-        allowed = (
-            [v.media for v in item.variants] if item.has_variants else [o.id for o in item.options]
-        )
+        if request.kind == "transition":  # keep or refuse, its label as it stands
+            allowed = list(TRANSITION_CHOICES)
+        elif item.has_variants:
+            allowed = [v.media for v in item.variants]
+        else:
+            allowed = [o.id for o in item.options]
+        sounds = [v.media for v in item.variants]
         chosen = entry.get("chosen")
         shown: dict[str, Any] = {
             "skipped": entry.get("skipped") is True,
@@ -218,7 +236,7 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
             shown["defects"] = {
                 media: [d for d in labels if isinstance(d, str) and d in item.defects]
                 for media, labels in (defects.items() if isinstance(defects, dict) else ())
-                if media in allowed and isinstance(labels, list)
+                if media in sounds and isinstance(labels, list)
             }
         remark = entry.get("remark")
         shown["remark"] = remark if isinstance(remark, str) else ""
@@ -231,7 +249,7 @@ def _view(http: HttpRequest, store: RequestStore, request: Request) -> dict[str,
     view = store.view_of(request)  # the store's rule: None when hidden; one read
     if view is None:
         return None
-    displayable = request.kind in SHOWN_KINDS
+    displayable = request.kind in SHOWN_KINDS and not request.legacy
     if not displayable:
         out = {key: view[key] for key in _BASE_KEYS}
         return {**out, "displayable": False, "answerable": False}
@@ -268,7 +286,7 @@ def _summary(store: RequestStore, request: Request) -> dict[str, Any]:
         "volume": request.volume,
         "state": "answered" if _answered(store, request) else store.state(request),
         "created_at": request.created_at,
-        "displayable": request.kind in SHOWN_KINDS,
+        "displayable": request.kind in SHOWN_KINDS and not request.legacy,
         "answerable": False,
     }
 
@@ -302,12 +320,12 @@ def _find(http: HttpRequest) -> tuple[RequestStore, str, Request | None]:
 # kinds this tab answers itself: a voice request is answered by the Voices tab's approval or
 # refusal (voices_api.answer_requests), never by a decision sent here, which would approve
 # nothing in cast.json
-ANSWERED_HERE = ("listen", "choice")
+ANSWERED_HERE = ("listen", "choice", "transition")
 
 
 def _answerable(http: HttpRequest) -> tuple[RequestStore, Request]:
     store, _, request = _find(http)
-    if request is None or request.kind not in ANSWERED_HERE:
+    if request is None or request.kind not in ANSWERED_HERE or request.legacy:
         raise ApiError(409, "not_answerable")
     _refuse_unless_open(store, request)
     return store, request
@@ -380,8 +398,7 @@ def post_submit(http: HttpRequest) -> dict[str, Any]:
         store.submit(request.id, http.body)
     except ReviewError as error:
         _refuse_unless_open(store, request)  # answered or closed meanwhile
-        problems = error.problems
-        if problems and all(any(p in problem for p in _INCOMPLETE) for problem in problems):
+        if error.incomplete:  # only a choice or a decision is missing
             raise ApiError(400, "incomplete_answer") from None
         raise ApiError(400, "bad_answer") from None
     except (TypeError, ValueError, AttributeError, RecursionError):

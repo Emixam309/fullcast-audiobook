@@ -193,10 +193,17 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     container that cannot mount it);
     ``item-error=ID`` (item ID fails, its message holding its source path);
     ``music-same=A+B`` (``music_fingerprint``: item A matches B, share 0.9 at offset 0; it
-    writes a few bytes at ``output``). ``music_recognize`` writes a cues file of one fixed
-    passage (track ``t0001``) at each item's ``output``. ``music_render``
+    writes a few bytes at ``output``; ``music-offset=S``, ``music-share=F`` change the match).
+    ``music_recognize`` writes a cues file of one fixed passage (track ``t0001``) at each
+    item's ``output``. ``music_render``
     places the job's chains with the real placing, writes a few bytes at ``output`` and gives
-    one cue per leg."""
+    one cue per leg. ``music_beats`` writes a grid at 120 per minute over ``music-seconds``;
+    ``no-beats``: the whole request fails as ``not_implemented`` (the image has no beats
+    model); ``beats-error=TEXT``: it fails as ``failed`` with TEXT. ``music_analyze`` writes a
+    minimal valid analysis whose mode follows the item (``manual`` with a grid, ``full`` with
+    a beats file holding beats, else ``degraded``); ``no-pulse``: the beats model finds no
+    beat; ``analysis-bad=ID``: item ID's analysis
+    is not well formed."""
     import hashlib
 
     from fullcast.worker.protocol import (
@@ -217,14 +224,24 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             path.write_bytes(b"fLaC")
             digest = hashlib.sha256(item.source.encode("utf-8")).hexdigest()
             return MusicDecoded(item.output, 48000, 2, 16, int(seconds * 48000), digest)
+        if op == "music_render" and "music-refuse" in scenario:
+            # ``music-refuse=ID``: transition ID differs from its sound; nothing is written
+            from fullcast.worker.protocol import MusicRendered
+
+            refused = (scenario["music-refuse"],)
+            return MusicRendered(item.output, 0, 0, 0, (), 0.0, (), (), refused)
         if op == "music_render":
             return fake_render(ctx, item)
+        if op in ("music_beats", "music_analyze"):
+            return fake_beats_or_analysis(ctx, op, item, seconds, scenario)
         if op == "music_fingerprint":
             path = ctx.resolve(item.output)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"\x93NUMPY")
             same = scenario.get("music-same", "").split("+")
-            matches = (MusicMatch(same[1], 0.9, 0.0),) if same[0] == item.id else ()
+            offset = float(scenario.get("music-offset", "0"))
+            share = float(scenario.get("music-share", "0.9"))
+            matches = (MusicMatch(same[1], share, offset),) if same[0] == item.id else ()
             return MusicFingerprinted(item.output, 100, matches)
         if op == "music_recognize":
             path = ctx.resolve(item.output)
@@ -244,6 +261,12 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             record(
                 state / "requests.jsonl", {"launch": launch, "op": op, "params": to_dict(params)}
             )
+            if op == "music_beats" and "no-beats" in scenario:
+                from fullcast.worker.music_beats import REBUILD
+
+                raise worker_main.OpError("not_implemented", REBUILD)
+            if op == "music_beats" and "beats-error" in scenario:
+                raise worker_main.OpError("failed", scenario["beats-error"])
             root = Path(ctx.worker.root).resolve()
             ctx.progress(0, len(items))
             for done, item in enumerate(items):
@@ -266,6 +289,50 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
         return handler
 
     return {op: handler_for(op) for op in OPS if op.startswith("music_")}
+
+
+def fake_beats_or_analysis(ctx, op, item, seconds, scenario):
+    """What the fake worker answers for ``music_beats`` and ``music_analyze``."""
+    from fullcast.music.analysis import ANALYZER, grid_beats, read_beats_file, to_samples
+    from fullcast.worker.protocol import MusicAnalyzed, MusicBeats
+
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if op == "music_beats":
+        pulse = "no-pulse" not in scenario
+        beats = [round(k * 0.5, 3) for k in range(int(seconds * 2))] if pulse else []
+        bpm = 120.0 if pulse else 0.0
+        document = {"format": 1, "pcm_sha256": item.pcm_sha256, "beats": beats,
+                    "downbeats": beats[::4], "bpm": bpm}  # fmt: skip
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return MusicBeats(item.output, len(beats), len(beats[::4]), bpm)
+    measured = (read_beats_file(ctx.resolve(item.beats), item.pcm_sha256)
+                if item.beats else None)  # fmt: skip
+    if item.grid:
+        mode, (beats, downbeats, bpm) = "manual", grid_beats(item.grid)
+    elif measured is not None and measured.usable:
+        mode, beats, downbeats, bpm = ("full", to_samples(measured.beats),
+                                       to_samples(measured.downbeats), measured.bpm)  # fmt: skip
+    else:
+        mode, beats, downbeats, bpm = "degraded", [0, 24000], [], 120.0
+    section = {"start": 0, "end": int(seconds * 48000), "kind": "loud", "level_db": 0.0,
+               "slope_db_10s": 0.0, "brightness": 0.0}  # fmt: skip
+    document = {
+        "format": 1, "track": item.id, "pcm_sha256": item.pcm_sha256,
+        "analyzer": {"name": ANALYZER[0], "version": ANALYZER[1], "mode": mode},
+        "bpm": bpm, "beats": beats, "downbeats": downbeats, "sections": [section],
+        "silences": [], "articulations": [
+            {"at": 0, "kind": "section", "confirmed": False, "novelty": 0.0},
+            {"at": 96000, "kind": "phrase", "confirmed": True, "novelty": 0.412}],
+        "repeats": [{"a": 0, "b": 384000, "bars": 8, "score": 0.91, "gap_db": 1.2}],
+        "key_moment": {"at": 96000, "reason": "end of the last rise"}, "uniform": False,
+    }  # fmt: skip
+    if mode == "degraded":
+        document["degraded"] = "no_beats" if measured is not None else "no_model"
+    if scenario.get("analysis-bad") == item.id:
+        document["sections"] = [{"start": "soon"}]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return MusicAnalyzed(item.output, mode, bpm, 1, 0, 1, False)
 
 
 def fake_render(ctx, item):

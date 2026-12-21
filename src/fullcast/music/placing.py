@@ -6,7 +6,7 @@ instant in samples at 48 kHz (``RATE``). Voice time counts from the first sample
 chapter's voice; mix time from the first sample of the mix, which starts ``voice_offset``
 samples earlier when the music starts alone before the first sentence (a lead-in).
 
-A chain is one cue, or several joined by crossings (a later task); each is placed whole:
+A chain is one cue, or several joined by crossings; each is placed whole:
 
 - its wanted start is the instant of ``at``, minus the place of its anchor in the route (or
   minus its lead-in);
@@ -140,14 +140,49 @@ class Span:
     stop: int
 
 
+END_HOWS = ("track_end", "fade", "stop", "cross")
+
+
 def _leg_route(leg: Leg) -> tuple[Span, ...]:
-    if leg.enter is not None or leg.path or leg.end_how not in ("track_end", "fade"):
-        raise NotImplementedError("entries, paths, stops and crossings are not placed yet")
-    return (Span(leg.track, 0, leg.length),)
+    """A leg starts at its entry's ``to_sample`` (0 without one; a crossing's ``to_sample`` when
+    it enters by the previous leg's crossing), plays up to each splice of its path's
+    ``from_sample`` (excluded) and goes on at its ``to_sample`` (included), and ends before its
+    stop's or crossing's ``from_sample``, or at the end of its track. A fade is centred on its
+    splice: the length of a route does not depend on it."""
+    if leg.end_how not in END_HOWS:
+        raise ValueError(f"{leg.cue}: unknown end {leg.end_how!r}")
+    at = leg.enter.to_sample if leg.enter is not None else 0
+    spans = []
+    for splice in leg.path:
+        if splice.from_sample <= at:
+            raise ValueError(
+                f"{leg.cue}: {splice.id} leaves from sample {splice.from_sample}, "
+                f"not after the position reached ({at})"
+            )
+        spans.append(Span(leg.track, at, splice.from_sample))
+        at = splice.to_sample
+    if leg.end_how in ("stop", "cross"):
+        if leg.end is None:
+            raise ValueError(f"{leg.cue}: an end {leg.end_how!r} needs its transition")
+        stop = leg.end.from_sample
+    else:
+        stop = leg.length
+    if stop <= at:
+        raise ValueError(f"{leg.cue}: ends at sample {stop}, not after its position ({at})")
+    spans.append(Span(leg.track, at, stop))
+    return tuple(spans)
 
 
 def route(chain: Chain) -> tuple[Span, ...]:
-    """What the chain plays, in order."""
+    """What the chain plays, in order. A leg ending by a ``cross`` hands over to the next leg,
+    which enters by that same crossing; other legs simply follow each other. ``ValueError``
+    for a route that cannot be played."""
+    for before, after in zip(chain.legs, chain.legs[1:], strict=False):
+        crossed = before.end_how == "cross" or (after.enter and after.enter.kind == "cross")
+        if crossed and (before.end_how != "cross" or after.enter != before.end):
+            raise ValueError(f"{after.cue}: does not enter by the crossing of {before.cue}")
+    if chain.legs and chain.legs[-1].end_how == "cross":
+        raise ValueError(f"{chain.legs[-1].cue}: a crossing to no leg")
     return tuple(span for leg in chain.legs for span in _leg_route(leg))
 
 
@@ -158,6 +193,7 @@ def route_length(chain: Chain) -> int:
 def offset_of(chain: Chain, leg: int, track_sample: int, pass_: int = 1) -> int:
     """Where, in the chain's route, leg ``leg`` plays ``track_sample`` for the ``pass_``-th
     time. ``ValueError`` when the route does not pass there that often."""
+    route(chain)  # the chain must be playable
     offset, seen = 0, 0
     for index, each in enumerate(chain.legs):
         for span in _leg_route(each):
@@ -193,21 +229,38 @@ def limits(placing: Mapping) -> Limits:
     )
 
 
+def splice_from_job(ident: str, data: Mapping) -> Splice:
+    """The splice of a job's transition ``ident`` (``kind``, ``track``, ``to_track``, ``from``,
+    ``to``, ``fade``); a point an entry or a stop does not have counts as 0."""
+    fade = data["fade"]
+    return Splice(ident, data["kind"], data["track"], data.get("to_track"),
+                  int(data.get("from") or 0), int(data.get("to") or 0), int(fade["samples"]),
+                  fade["shape"])  # fmt: skip
+
+
 def chains(job: Mapping, voice: Voice) -> tuple[Chain, ...]:
-    """The chains of a job (its ``chains`` and ``tracks``) on ``voice``. ``KeyError`` for a
-    segment no take holds, ``ValueError`` for an anchor the route does not reach,
-    ``NotImplementedError`` for what is not placed yet."""
+    """The chains of a job (its ``chains``, ``tracks`` and ``transitions``) on ``voice``: the
+    cues joined by a crossing are the legs of one chain, placed once. ``KeyError`` for a
+    segment no take holds or a transition the job does not carry, ``ValueError`` for an anchor
+    the route does not reach."""
+    transitions = job.get("transitions") or {}
+
+    def splice(ident: str | None) -> Splice | None:
+        if ident is None or ident == "start":
+            return None
+        return splice_from_job(ident, transitions[ident])
+
     found = []
     for data in job["chains"]:
         legs = []
         for leg in data["legs"]:
-            if leg.get("enter") is not None or leg.get("path"):
-                raise NotImplementedError("entries and paths are not placed yet")
             end, length = leg["end"], int(job["tracks"][leg["track"]]["samples"])
             fade_s = end.get("fade_s")
             legs.append(Leg(
-                cue=leg["cue"], track=leg["track"], length=length, enter=None, path=(),
-                end_how=end["how"], end=None, fade_samples=_samples(fade_s) if fade_s else 0,
+                cue=leg["cue"], track=leg["track"], length=length, enter=splice(leg.get("enter")),
+                path=tuple(splice(ident) for ident in leg.get("path") or ()),
+                end_how=end["how"], end=splice(end.get("transition")),
+                fade_samples=_samples(fade_s) if fade_s else 0,
             ))  # fmt: skip
         at, exact = instant(voice, data["at"]["segment"], data["at"]["edge"])
         chain = Chain(tuple(legs), at, None, _samples(data.get("lead_in_s") or 0.0),

@@ -96,6 +96,10 @@ from fullcast.worker.protocol import (
     EncodeItem,
     EncodeParams,
     EngineConfig,
+    MusicAnalyzeItem,
+    MusicAnalyzeParams,
+    MusicBeatsItem,
+    MusicBeatsParams,
     MusicDecodeItem,
     MusicDecodeParams,
     MusicFingerprintItem,
@@ -1183,6 +1187,30 @@ class WorkerSession:
         if converted:
             params = MusicRecognizeParams(tuple(converted), prints, tolerant)
             yield from self._run("music_recognize", params, sources)
+
+    def music_beats(self, items: Iterable[MusicBeatsItem]) -> Iterator[ItemResult]:
+        """Beats and downbeats of track decodings by the beats model, written inside the
+        project (results carry ``MusicBeats``), with the GPU. Every path is in the project."""
+        items = [dataclasses.replace(i, source=self._path_for_worker(i.source, writable=True),
+                                     output=self._path_for_worker(i.output, writable=True))
+                 for i in items]  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            yield from self._run("music_beats", MusicBeatsParams(tuple(items)), sources)
+
+    def music_analyze(self, items: Iterable[MusicAnalyzeItem]) -> Iterator[ItemResult]:
+        """The form of track decodings, written under ``build/music/analysis/`` (results carry
+        ``MusicAnalyzed``), without the GPU. Every path is in the project."""
+        converted = []
+        for i in items:
+            beats = self._path_for_worker(i.beats, writable=True) if i.beats else ""
+            converted.append(dataclasses.replace(
+                i, source=self._path_for_worker(i.source, writable=True),
+                output=self._path_for_worker(i.output, writable=True), beats=beats,
+            ))  # fmt: skip
+        if converted:
+            sources = {i.id: i for i in converted}
+            yield from self._run("music_analyze", MusicAnalyzeParams(tuple(converted)), sources)
 
     # -- media ops (lot V) --
 

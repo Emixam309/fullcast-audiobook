@@ -421,9 +421,14 @@ def test_a_voice_request_is_answered_in_the_voices_tab_only(server, project):
 
 
 def test_a_transition_and_an_unknown_kind_are_not_displayable(server, project):
-    rid = make(project, {"kind": "transition", "title": "From one theme to the next",
-                         "volume": "vol01", "items": [{"from": "a", "to": "b"}]})  # fmt: skip
+    rid = make(project, choice_spec())  # an old transition request, as it was stored
+    path = project.root / "review" / "requests" / rid / "request.json"
+    data = json.loads(path.read_text("utf-8"))
+    data.update(kind="transition", title="From one theme to the next",
+                items=[{"from": "a", "to": "b"}])  # fmt: skip
+    path.write_text(json.dumps(data), "utf-8")
     view = one(server, rid)
+    assert view["state"] == "open"  # not "unreadable"
     assert view["displayable"] is False and view["answerable"] is False
     assert "items" not in view
     answer = put_json(server, f"/api/requests/{rid}/draft", {"items": {}})

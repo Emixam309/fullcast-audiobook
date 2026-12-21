@@ -8,6 +8,14 @@ under the voice (``music_mix.mix_chapter``), then writes the mix at ``output`` (
 name the host renames) and the excerpts to listen to again in the job's ``relisten`` folder.
 It opens no file of ``music/`` and no timeline.
 
+A job may take kept transitions (``transitions``, ``proofs``): what is validated is what is
+rendered. Each splice laid is compared (``music_listen.compare_window``) to the sound the owner
+listened to (``proofs``), on the window the route really plays around it, bounded by the
+neighbouring splices and by the edges of both; a ``failed`` verdict names the transition in
+``MusicRendered.refused`` and then nothing is written. Without the kept file the whole listening
+sound is made again and its digest compared to the proof's (``same`` only). The sounds listened
+to are read, never written. An excerpt is written for each transition taken (``NN-splice``).
+
 Every path of the job, read or written, must lie under the project root
 (``music_files.confined``). An item fails alone, and leaves nothing at ``output``:
 
@@ -15,7 +23,8 @@ Every path of the job, read or written, must lie under the project root
   root, a written path outside its own folder (``output`` under ``build/chapters/``,
   ``relisten`` inside ``build/music/relisten/``, neither one on or around a path read), or
   one the rendering does not do (a track never decoded, a segment no take holds, an anchor
-  the route does not reach, what is not rendered yet, music past ``outro_max``: the rendering
+  the route does not reach, what is not rendered (``not_supported``: a transition the job
+  does not carry with its proof), music past ``outro_max``: the rendering
   never fades by itself, a refusal of the mix maths);
 - ``missing_file``: the voice or a decoding is not there;
 - ``stale_input``: a decoding whose digest is no longer the job's, a voice whose size or
@@ -31,7 +40,7 @@ and paths of the job.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
+import itertools
 import json
 import re
 from collections.abc import Mapping
@@ -45,12 +54,19 @@ from fullcast.music import paths, placing
 from fullcast.music.jobs import FORMAT, PLACING_KEYS
 from fullcast.worker import music_io
 from fullcast.worker.music_files import OutsideRoot, confined, pcm_sha256
-from fullcast.worker.music_geometry import RenderInputError, music_track
+from fullcast.worker.music_geometry import (
+    RenderInputError,
+    music_track,
+    placed_splices,
+    splice_positions,
+)
+from fullcast.worker.music_listen import FORMS, compare_window, listen_sound
 from fullcast.worker.music_mix import ChainAudio, CueGain, MixOut, mix_chapter
 from fullcast.worker.protocol import MusicRendered, RenderedCue
 
 RATE = placing.RATE
 ENTRY = (5 * RATE, 15 * RATE)  # an entry's excerpt: before and after the cue's start
+SPLICE = (5 * RATE, 15 * RATE)  # a transition's excerpt: before and after the splice
 END = (15 * RATE, 5 * RATE)  # an end's excerpt: before and after the cue's end
 EXCERPT = re.compile(r"\d+-[a-z_]+\.flac")  # the name of an excerpt this op writes
 LEVEL_KEYS = ("under_voice_lu", "pause_lift_db", "pause_min_s", "song_gain_db")  # numbers
@@ -154,6 +170,56 @@ def _read_job(text: str) -> dict:
     return job
 
 
+_KINDS = ("loop", "jump", "entry", "stop", "cross")
+
+
+def _point(value: Any) -> bool:
+    return value is None or _integer(value)
+
+
+def _transition_shaped(data: Any) -> bool:
+    return (isinstance(data, dict) and data.get("kind") in _KINDS
+            and isinstance(data.get("track"), str)
+            and (data.get("to_track") is None or isinstance(data["to_track"], str))
+            and _point(data.get("from")) and _point(data.get("to"))
+            and isinstance(data.get("fade"), dict) and _integer(data["fade"].get("samples"))
+            and isinstance(data["fade"].get("shape"), str))  # fmt: skip
+
+
+def _proof_shaped(data: Any) -> bool:
+    return (isinstance(data, dict) and isinstance(data.get("media"), str)
+            and isinstance(data.get("pcm_sha256"), str) and data.get("form") in FORMS
+            and isinstance(data.get("splices"), list) and data["splices"]
+            and all(_integer(at) and at >= 0 for at in data["splices"])
+            and _number(data.get("before_s")) and _number(data.get("after_s"))
+            and isinstance(data.get("decode_changed"), bool))  # fmt: skip
+
+
+def _cited(job: Mapping) -> list[str]:
+    """The transitions the legs take, each once: carried by the job with its proof, both of
+    the shape the rendering reads."""
+    transitions, proofs = job.get("transitions", {}), job.get("proofs", {})
+    if not isinstance(transitions, dict) or not isinstance(proofs, dict):
+        raise _Refused("bad_request", "job_unreadable")
+    found: list[str] = []
+    for data in job["chains"]:
+        for leg in data["legs"]:
+            enter, end = leg.get("enter"), leg["end"].get("transition")
+            path = leg.get("path") or []
+            named = [x for x in (enter, end) if x is not None]
+            if not isinstance(path, list) or not all(isinstance(i, str) for i in (*path, *named)):
+                raise _Refused("bad_request", "job_unreadable")
+            for ident in (enter, *path, end):
+                if ident is None or ident == "start" or ident in found:
+                    continue
+                if ident not in transitions or ident not in proofs:
+                    raise _Refused("bad_request", "not_supported")
+                if not (_transition_shaped(transitions[ident]) and _proof_shaped(proofs[ident])):
+                    raise _Refused("bad_request", "job_unreadable")
+                found.append(ident)
+    return found
+
+
 def _confined(ctx: Any, path: str) -> Path:
     try:
         return confined(ctx, path)
@@ -179,20 +245,26 @@ def _writable(ctx: Any, output: Path, relisten: Path, reads: tuple[Path, ...]) -
 
 def _chains(job: Mapping, voice: placing.Voice) -> tuple[placing.Chain, ...]:
     """The job's chains on ``voice``. The job's shape is checked and a segment no take holds
-    is found here first, so what ``placing.chains`` still raises is what its docstring names:
-    ``ValueError`` for an anchor the route does not reach, ``NotImplementedError`` for what is
-    not placed yet. Anything else gets a neutral word."""
+    is found here first (and the transitions, ``_cited``), so what ``placing.chains`` still
+    raises is ``ValueError`` for an anchor the route does not reach; a route that cannot be
+    played is ``route``. Anything else gets a neutral word."""
     held = {segment for take in voice.takes for segment in take.segments}
     if any(data["at"]["segment"] not in held for data in job["chains"]):
         raise _Refused("bad_request", "segment_unknown")
     try:
-        return placing.chains(job, voice)
+        found = placing.chains(job, voice)
     except NotImplementedError:
         raise _Refused("bad_request", "not_supported") from None
     except ValueError:
         raise _Refused("bad_request", "anchor_unreachable") from None
     except Exception:  # noqa: BLE001 - not expected after the checks above
         raise _Refused("bad_request", "placing_refused") from None
+    try:
+        for chain in found:
+            placing.route(chain)
+    except ValueError:
+        raise _Refused("bad_request", "route") from None
+    return found
 
 
 def _stop_if_cancelled(ctx: Any) -> None:
@@ -235,19 +307,120 @@ def _decoding(track: str, entry: Mapping, path: Path, io: Any) -> np.ndarray:
     return samples
 
 
+def _leg_spans(chain: placing.Chain) -> list[tuple[placing.Span, ...]]:
+    """What each leg plays: a leg's route is its path's spans plus one."""
+    spans = iter(placing.route(chain))
+    return [tuple(itertools.islice(spans, len(leg.path) + 1)) for leg in chain.legs]
+
+
 def _leg_lengths(chain: placing.Chain) -> list[int]:
+    return [sum(s.stop - s.start for s in spans) for spans in _leg_spans(chain)]
+
+
+def _cue_gains(job: Mapping, index: int, chain: placing.Chain) -> tuple[CueGain, ...]:
+    """Each leg's part of the chain's track and its gain; at a crossing the gain goes from one
+    cue's to the other's over the length of the fade."""
+    cues, at = [], 0
+    legs = job["chains"][index]["legs"]
+    for leg, data, length in zip(chain.legs, legs, _leg_lengths(chain), strict=True):
+        sung = bool(job["tracks"][leg.track].get("sung"))
+        crossed = at > 0 and leg.enter is not None and leg.enter.kind == "cross"
+        ramp = leg.enter.fade_samples if crossed else None
+        cues.append(CueGain(at, at + length, float(data.get("gain_db") or 0.0), sung, ramp))
+        at += length
+    return tuple(cues)
+
+
+# -- each splice against the sound listened to ----------------------------------------------
+
+
+def _zones(chain: placing.Chain, placed: list) -> list[tuple[int, int]]:
+    """The samples of the track each splice changes (its fade), in the order of ``placed``,
+    then each leg's own fade-out."""
+    zones = []
+    for splice, at in placed:
+        count = splice.fade_samples
+        if splice.kind == "entry":
+            zones.append((at, at + count))
+        elif splice.kind == "stop":
+            zones.append((at - count, at))
+        else:
+            zones.append((at - count // 2, at + count - count // 2))
+    end = 0
+    for leg, length in zip(chain.legs, _leg_lengths(chain), strict=True):
+        end += length
+        if leg.end_how == "fade" and leg.fade_samples > 0:
+            zones.append((end - leg.fade_samples, end))
+    return zones
+
+
+def _heard_again(proof: Mapping, splice: placing.Splice,
+                 decodings: Mapping[str, np.ndarray]) -> tuple | None:  # fmt: skip
+    """The listening sound of ``splice`` made again as its proof says, and the places of its
+    splices; ``None`` when it cannot be made."""
     try:
-        return [placing.route_length(dataclasses.replace(chain, legs=(leg,)))
-                for leg in chain.legs]  # fmt: skip
-    except NotImplementedError:
-        raise _Refused("bad_request", "not_supported") from None
+        return listen_sound(decodings, splice, proof["form"], proof["before_s"], proof["after_s"])
+    except (ValueError, KeyError):
+        return None
+
+
+def _refused_splices(chain: placing.Chain, track: np.ndarray, job: Mapping,
+                     decodings: Mapping[str, np.ndarray], heard: dict,
+                     proof_paths: Mapping[str, Path], io: Any) -> list[str]:  # fmt: skip
+    """The transitions of ``chain`` whose splice, as ``track`` plays it, is not the sound the
+    owner listened to. ``heard`` keeps each sound read (or ``None`` without the kept file)."""
+    placed = placed_splices(chain.legs)
+    zones = _zones(chain, placed)
+    refused: list[str] = []
+    for index, (splice, at) in enumerate(placed):
+        if splice.id in refused:
+            continue
+        proof = job["proofs"][splice.id]
+        if splice.id not in heard:
+            path = proof_paths[splice.id]
+            heard[splice.id] = io.read_pcm16(path) if path.is_file() else None
+        sound = heard[splice.id]
+        if sound is None:  # without the kept file: the whole sound, by its digest
+            again = _heard_again(proof, splice, decodings)
+            if again is None or pcm_sha256(again[0]) != proof["pcm_sha256"]:
+                refused.append(splice.id)
+            continue
+        others = [zone for number, zone in enumerate(zones) if number != index]
+        low = max([0, *(e for s, e in others if s < at and e <= at)])
+        high = min([len(track), *(s for s, e in others if s >= at and e > at)])
+        if splice.kind == "entry":
+            low = at
+        elif splice.kind == "stop":
+            high = at
+        places = proof["splices"]
+        middle = len(places) // 2
+        heard_at = places[middle]
+        half, rest = splice.fade_samples // 2, splice.fade_samples - splice.fade_samples // 2
+        heard_low = places[middle - 1] + rest if middle > 0 else 0
+        heard_high = places[middle + 1] - half if middle + 1 < len(places) else len(sound)
+        before = max(0, min(at - low, heard_at - heard_low))
+        after = max(0, min(high - at, heard_high - heard_at))
+        verdict = compare_window(sound, heard_at, track[at - before : at + after], before,
+                                 before=before, after=after,
+                                 decode_changed=proof["decode_changed"])  # fmt: skip
+        if verdict.how == "tolerance":  # only when the splice is at the same sample
+            again = _heard_again(proof, splice, decodings)
+            if again is None or tuple(again[1]) != tuple(places) or len(again[0]) != len(sound):
+                refused.append(splice.id)
+        elif verdict.how == "failed":
+            refused.append(splice.id)
+    return refused
 
 
 def _chain_audio(ctx: Any, job: Mapping, chains: tuple[placing.Chain, ...],
-                 decoded: Mapping[str, Path], io: Any) -> list[ChainAudio]:  # fmt: skip
-    """Each chain's music track, before any gain, and its cues; the decodings of one chain
-    are read, checked and let go before the next."""
-    out = []
+                 decoded: Mapping[str, Path], proof_paths: Mapping[str, Path],
+                 io: Any) -> tuple[list[ChainAudio], list[str]]:  # fmt: skip
+    """Each chain's music track, before any gain, and its cues, and the transitions refused
+    (each splice against its sound); the decodings of one chain are read, checked and let go
+    before the next."""
+    out: list[ChainAudio] = []
+    refused: list[str] = []
+    heard: dict = {}
     for index, chain in enumerate(chains):
         tracks: dict[str, np.ndarray] = {}
         for leg in chain.legs:
@@ -261,22 +434,17 @@ def _chain_audio(ctx: Any, job: Mapping, chains: tuple[placing.Chain, ...],
             raise _Refused("bad_request", "not_supported") from None
         except RenderInputError as error:
             raise _Refused("bad_request", error.code) from None
+        for ident in _refused_splices(chain, track, job, tracks, heard, proof_paths, io):
+            if ident not in refused:
+                refused.append(ident)
         del tracks
-        cues, at = [], 0
-        legs = job["chains"][index]["legs"]
-        for leg, data, length in zip(chain.legs, legs, _leg_lengths(chain), strict=True):
-            sung = bool(job["tracks"][leg.track].get("sung"))
-            cues.append(CueGain(at, at + length, float(data.get("gain_db") or 0.0), sung))
-            at += length
-        out.append(ChainAudio(track, tuple(cues)))
-    return out
+        out.append(ChainAudio(track, _cue_gains(job, index, chain)))
+    return out, refused
 
 
-def _mix(ctx: Any, job: Mapping, voice_path: Path, decoded: Mapping[str, Path],
-         chains: tuple[placing.Chain, ...], placement: placing.Placement,
-         io: Any) -> MixOut:  # fmt: skip
-    """Read, build and mix; the voice and the chains' tracks are let go on return."""
-    audio = _chain_audio(ctx, job, chains, decoded, io)
+def _mix(ctx: Any, job: Mapping, voice_path: Path, audio: list[ChainAudio],
+         placement: placing.Placement, io: Any) -> MixOut:  # fmt: skip
+    """Read the voice and mix; the voice and the chains' tracks are let go on return."""
     speech = _voice(job["voice"], voice_path, io)
     _stop_if_cancelled(ctx)
     try:
@@ -288,18 +456,22 @@ def _mix(ctx: Any, job: Mapping, voice_path: Path, decoded: Mapping[str, Path],
 # -- writing --------------------------------------------------------------------------------
 
 
-def _windows(placement: placing.Placement) -> list[tuple[str, int, int]]:
-    """Each chain's entry and end: ``(kind, start, stop)`` in the mix, within it."""
+def _windows(placement: placing.Placement,
+             splices: list[tuple[int, ...]]) -> list[tuple[str, int, int]]:  # fmt: skip
+    """Each chain's entry, each transition it takes and its end: ``(kind, start, stop)`` in
+    the mix, within it."""
     found = []
-    for placed in placement.chains:
-        for kind, at, (before, after) in (("entry", placed.start, ENTRY),
-                                          ("end", placed.end, END)):  # fmt: skip
+    for placed, positions in zip(placement.chains, splices, strict=True):
+        places = [("entry", placed.start, ENTRY)]
+        places += [("splice", placed.start + at, SPLICE) for at in positions]
+        places.append(("end", placed.end, END))
+        for kind, at, (before, after) in places:
             found.append((kind, max(0, at - before), min(placement.length, at + after)))
     return found
 
 
 def _write(output: Path, relisten: Path, samples: np.ndarray, placement: placing.Placement,
-           io: Any) -> list[str]:  # fmt: skip
+           splices: list[tuple[int, ...]], io: Any) -> list[str]:  # fmt: skip
     """Write the mix then its excerpts (slices of it); their names. On any failure nothing
     is left at ``output`` nor of the excerpts."""
     relisten.mkdir(parents=True, exist_ok=True)
@@ -310,7 +482,7 @@ def _write(output: Path, relisten: Path, samples: np.ndarray, placement: placing
     attempted, names = [output], []
     try:
         io.write_flac16(output, samples, RATE)
-        for number, (kind, start, stop) in enumerate(_windows(placement), 1):
+        for number, (kind, start, stop) in enumerate(_windows(placement, splices), 1):
             name = f"{number:02d}-{kind}.flac"
             attempted.append(relisten / name)
             io.write_flac16(relisten / name, samples[start:stop], RATE)
@@ -332,7 +504,8 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
     voice_path = _confined(ctx, job["voice"]["audio"])
     relisten = _confined(ctx, job["relisten"])
     decoded = {track: _confined(ctx, entry["decoded"]) for track, entry in job["tracks"].items()}
-    _writable(ctx, output, relisten, (voice_path, *decoded.values()))
+    proof_paths = {ident: _confined(ctx, job["proofs"][ident]["media"]) for ident in _cited(job)}
+    _writable(ctx, output, relisten, (voice_path, *decoded.values(), *proof_paths.values()))
     try:
         voice = placing.voice_from_job(job["voice"])
     except (TypeError, ValueError):  # takes that are not [start, end, [segments]]
@@ -346,9 +519,18 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
             entry = job["tracks"][leg.track]
             if not isinstance(entry.get("pcm_sha256"), str) or entry.get("estimated"):
                 raise _Refused("bad_request", f"not_decoded:{leg.track}")
-    mixed = _mix(ctx, job, voice_path, decoded, chains, placement, io)
+    audio, refused = _chain_audio(ctx, job, chains, decoded, proof_paths, io)
+    if refused:  # a splice not proved: the chapter is not written
+        return MusicRendered(
+            output=item.output, samples=placement.length, voice_offset=placement.voice_offset,
+            tail=placement.tail, cues=(), coverage=placing.coverage(voice, placement),
+            warnings=(), relisten=(), refused=tuple(refused),
+        )  # fmt: skip
+    mixed = _mix(ctx, job, voice_path, audio, placement, io)
+    del audio
     _stop_if_cancelled(ctx)
-    names = _write(output, relisten, mixed.samples, placement, io)
+    splices = [splice_positions(chain.legs) for chain in chains]
+    names = _write(output, relisten, mixed.samples, placement, splices, io)
     return MusicRendered(
         output=item.output,
         samples=placement.length,
@@ -370,9 +552,9 @@ def _cues(job: Mapping, chains: tuple[placing.Chain, ...], placement: placing.Pl
     for index, (chain, placed) in enumerate(zip(chains, placement.chains, strict=True)):
         at = placed.start
         legs = job["chains"][index]["legs"]
-        for leg, data, length in zip(chain.legs, legs, _leg_lengths(chain), strict=True):
+        for leg, data, spans in zip(chain.legs, legs, _leg_spans(chain), strict=True):
+            length = sum(s.stop - s.start for s in spans)
             entry = job["tracks"][leg.track]
-            spans = placing.route(dataclasses.replace(chain, legs=(leg,)))
             gain = mixed.music_gain_db[index] + float(data.get("gain_db") or 0.0)
             out.append(RenderedCue(
                 id=leg.cue, kind="cue", chain=index, track=leg.track,

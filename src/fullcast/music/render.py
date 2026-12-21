@@ -18,9 +18,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from fullcast.music import mixes, paths
+from fullcast.music import budget, mixes, paths
 from fullcast.music.paths import MusicError
 from fullcast.music.sessions import SessionFactory
+from fullcast.music.sheets import load_sheet
+from fullcast.project import Project
 
 PAUSE_POLL = 1.0  # seconds between two reads of build/control.json while paused
 
@@ -62,6 +64,62 @@ def _targets(project: Any, volume: str, chapters: Sequence[str] | None) -> list[
     return [c for c in book if c in set(chapters)]
 
 
+def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[[str], None],
+                   events: Any) -> None:  # fmt: skip
+    """Check the plans of ``targets``; an error stops everything, its lines printed."""
+    from fullcast.music.check import check_volume, has_errors
+
+    findings = check_volume(project, volume, targets)
+    if not has_errors(findings):
+        return
+    errors: dict[str, int] = {}
+    for finding in findings:
+        if finding.level == "error":
+            where = f"{volume}/{finding.chapter}"
+            if finding.cue:
+                where += f" cue {finding.cue}"
+            out(f"error {finding.code} {where}: {finding.text}")
+            errors[finding.chapter or ""] = errors.get(finding.chapter or "", 0) + 1
+    for chapter, count in errors.items():
+        events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=count)
+    raise MusicError(f"{volume}: {{count}} error(s) in the plans; nothing mixed. Correct "
+                     f"them, then: {_resume(volume)}; or make the book without music: "
+                     f"fullcast produce {volume} --no-music", project=project, volume=volume,
+                     count=sum(errors.values()))  # fmt: skip
+
+
+def mixes_estimate(project: Any, volume: str, chapters: Sequence[str]) -> int:
+    """The room the mixes of ``chapters`` would take: each chapter's voice, plus the lead-in
+    and the tail the settings allow. A chapter not assembled counts for nothing."""
+    from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter
+    from fullcast.music.settings import load_settings
+
+    rules = load_settings(project).placing
+    seconds = 0.0
+    for chapter in chapters:
+        try:
+            timeline = read_chapter(chapter_path(project.root, volume, chapter), project)
+        except AssemblyError:
+            continue
+        seconds += timeline.samples / timeline.rate + rules.intro_max_s + rules.outro_max_s
+    return budget.estimate_mix_bytes(seconds)
+
+
+def _check_room(project: Any, volume: str, todo: list[str], out: Callable[[str], None],
+                free: Callable[[Project], int]) -> None:  # fmt: skip
+    """Say the room the mixes to make need; refuse when the disk has less free."""
+    if not todo:
+        return
+    needed, left = mixes_estimate(project, volume, todo), free(project)
+    out(f"{volume}: {len(todo)} chapter(s) to mix, about {budget.size_text(needed)} needed, "
+        f"{budget.size_text(left)} free")  # fmt: skip
+    if left < needed:
+        raise MusicError(f"{volume}: not enough room for the mixes: about {{needed}} bytes "
+                         f"needed, {{free}} free; make room (fullcast music clean), then: "
+                         f"fullcast music render {volume}", project=project, volume=volume,
+                         needed=needed, free=left)  # fmt: skip
+
+
 def render_volume(
     project: Any,
     volume: str,
@@ -71,11 +129,11 @@ def render_volume(
     out: Callable[[str], None],
     events: Any = None,
     sleep: Callable[[float], None] = time.sleep,
+    free: Callable[[Project], int] = budget.free_bytes,
 ) -> RenderReport:
     """Mix the chapters of ``volume`` that have a source (module docstring)."""
     from fullcast.assembly.chapter import chapter_path, timeline_path
     from fullcast.events import EventLog
-    from fullcast.music.check import check_volume, has_errors
     from fullcast.music.decoding import ensure_decoded
     from fullcast.music.jobs import chapter_job
     from fullcast.music.plans import load_plan
@@ -84,22 +142,7 @@ def render_volume(
     paths.require_music(project)
     events = events if events is not None else EventLog(project)
     targets = _targets(project, volume, chapters)
-    findings = check_volume(project, volume, targets)
-    if has_errors(findings):
-        errors: dict[str, int] = {}
-        for finding in findings:
-            if finding.level == "error":
-                where = f"{volume}/{finding.chapter}"
-                if finding.cue:
-                    where += f" cue {finding.cue}"
-                out(f"error {finding.code} {where}: {finding.text}")
-                errors[finding.chapter or ""] = errors.get(finding.chapter or "", 0) + 1
-        for chapter, count in errors.items():
-            events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=count)
-        raise MusicError(f"{volume}: {{count}} error(s) in the plans; nothing mixed. Correct "
-                         f"them, then: {_resume(volume)}; or make the book without music: "
-                         f"fullcast produce {volume} --no-music", project=project, volume=volume,
-                         count=sum(errors.values()))  # fmt: skip
+    _refuse_errors(project, volume, targets, out, events)
     sources = mixes.volume_sources(project, volume, targets)
     if not sources:
         out(f"{volume}: no chapter has a plan with cues: nothing to mix")
@@ -111,13 +154,18 @@ def render_volume(
                              f"then: fullcast music render {volume}", project=project,
                              volume=volume, path=audio)  # fmt: skip
     tracks = [cue.track for c in sources for cue in load_plan(project, volume, c).cues]
+    for track in dict.fromkeys(tracks):  # a sheet refused stops here, before anything is made
+        load_sheet(project, track)
     decoded = ensure_decoded(project, open_session, tracks, out=out)
     missing = [t for t in dict.fromkeys(tracks) if t not in decoded]
     if missing:
         raise MusicError(f"{volume}: {{count}} track(s) not decoded: {' '.join(missing)}",
                          project=project, volume=volume, count=len(missing))  # fmt: skip
+    # decoded and assembled now: the timed rules are judged on the real instants
+    _refuse_errors(project, volume, targets, out, events)
     kept = [c for c in sources if mixes.is_fresh(project, volume, c)]
     todo = [c for c in sources if c not in kept]
+    _check_room(project, volume, todo, out, free)
     for chapter in kept:
         out(f"{volume}/{chapter}: mix unchanged")
     rendered: list[str] = []

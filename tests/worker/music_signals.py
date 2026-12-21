@@ -53,3 +53,49 @@ def silence(seconds: float, channels: int = 0, rate: int = RATE) -> np.ndarray:
 def pcm(track: np.ndarray) -> np.ndarray:
     """A float stereo signal as a decoding: 16-bit integers."""
     return np.clip(np.rint(track.astype(np.float64) * 32768.0), -32768, 32767).astype(np.int16)
+
+
+def level_noise(seconds: float, start_db: float, end_db: float | None = None, seed: int = 1,
+                rate: int = RATE) -> np.ndarray:  # fmt: skip
+    """Mono white noise whose root mean square goes from ``start_db`` to ``end_db`` (dB of full
+    scale, linear in dB; constant when ``end_db`` is None)."""
+    count = round(seconds * rate)
+    values = np.random.default_rng(seed).standard_normal(count)
+    values /= np.sqrt(np.mean(values**2))
+    end = start_db if end_db is None else end_db
+    return (values * 10 ** (np.linspace(start_db, end, count) / 20.0)).astype(np.float32)
+
+
+def form_track(rate: int = RATE) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
+    """A track of known form, and its parts ``(start_s, end_s, kind)``: calm, a rise by steps
+    and a slope, a loud part, a fall, a quiet end."""
+    parts = [
+        (20.0, -30.0, None, "ambient"),
+        (30.0, -24.0, -12.0, "rise"),
+        (16.0, -6.0, None, "loud"),
+        (30.0, -12.0, -24.0, "fall"),
+        (10.0, -32.0, None, "end"),
+    ]
+    pieces, spans, at = [], [], 0.0
+    for seed, (seconds, start, end, kind) in enumerate(parts, start=1):
+        pieces.append(level_noise(seconds, start, end, seed=seed, rate=rate))
+        spans.append((at, at + seconds, kind))
+        at += seconds
+    return np.concatenate(pieces), spans
+
+
+def bar_tones(freqs: list[float], bar_s: float, amplitude: float = 0.3,
+              rate: int = RATE) -> np.ndarray:  # fmt: skip
+    """One bar per frequency: a chord (the note, its fifth and octave) with a click on each of
+    its four beats. A repeated frequency gives a bar identical to the sample."""
+    count = round(bar_s * rate)
+    t = np.arange(count) / rate
+    bars = []
+    for freq in freqs:
+        bar = sum(np.sin(2 * np.pi * freq * ratio * t) for ratio in (1.0, 1.5, 2.0)) / 3.0
+        bar = amplitude * bar
+        for beat in range(4):
+            start = round(beat * count / 4)
+            bar[start : start + 96] += 0.5 * np.sin(2 * np.pi * 2000.0 * t[:96])
+        bars.append(bar)
+    return np.concatenate(bars).astype(np.float32)

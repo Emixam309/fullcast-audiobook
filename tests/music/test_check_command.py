@@ -10,6 +10,7 @@ from fullcast.music import paths
 from music_builder import (
     cue,
     plan_data,
+    sound_library,
     write_annotation,
     write_plan,
     write_sections,
@@ -26,6 +27,7 @@ IDS = [f"{i + 1:04d}" for i in range(20)]
 def chapter(project, *cues, volume="vol01", chapter="07", plan=None, **said) -> None:
     write_settings(project)
     write_tracks(project, ("t0001", 30.0, 30 * S), ("t0002", 10.0, 10 * S))
+    sound_library(project)  # the library check finds nothing
     write_annotation(project, IDS, volume, chapter, **said)
     write_voice(project, EVEN, rate=S, volume=volume, chapter=chapter)
     write_plan(project, plan or plan_data(*cues, volume=volume, chapter=chapter), volume, chapter)

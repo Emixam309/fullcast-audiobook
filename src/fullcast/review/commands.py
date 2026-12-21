@@ -126,6 +126,9 @@ def show_data(store: RequestStore, request: Request) -> dict[str, Any]:
         else:
             out["options"] = [{"id": o.id, "text": o.text} for o in item.options]
             out["other"] = item.other
+        if request.kind == "transition":
+            out["transition"] = item.transition
+            out["splices"] = list(item.splices)
         items.append(out)
     data: dict[str, Any] = {
         "id": request.id,
@@ -140,7 +143,9 @@ def show_data(store: RequestStore, request: Request) -> dict[str, Any]:
     }
     if request.voice is not None:
         data["voice"] = request.voice
-    data["items"] = items if request.kind != "transition" else request.raw.get("items", [])
+    data["items"] = items if not request.legacy else request.raw.get("items", [])
+    if request.legacy:
+        data["legacy"] = True
     data["answer"] = answer
     return data
 
@@ -156,11 +161,14 @@ def format_show(data: dict[str, Any]) -> str:
         lines.append(f"Voice: {data['voice']}")
     answer = data["answer"] or {}
     answered = answer.get("items", {})
-    if data["kind"] == "transition":
-        lines.append("Transition request: not displayable in this version")
+    if data.get("legacy"):
+        lines.append("Transition request made by an older version: not displayable")
     else:
         for item in data["items"]:
             lines.append(f"Item {item['id']} ({item['select']}): {item['question']}")
+            if "transition" in item:
+                splices = ", ".join(f"{s:g}" for s in item["splices"])
+                lines.append(f"  transition: {item['transition']}; splices (s): {splices}")
             for fact in item["facts"]:
                 lines.append(f"  {fact['label']}: {fact['value']}")
             if "variants" in item:

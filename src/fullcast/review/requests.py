@@ -23,8 +23,8 @@ import secrets
 import shutil
 import threading
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -38,7 +38,7 @@ REQUESTS_DIR = REVIEW_DIR / "requests"
 FORMAT = 1
 
 KINDS = ("listen", "choice", "voice", "transition")
-VARIANT_KINDS = ("listen", "voice")
+VARIANT_KINDS = ("listen", "voice", "transition")
 SELECTS = ("one", "several", "none")
 DECISIONS = ("approved", "refused")
 # Extension -> what the first bytes of the file must show.
@@ -51,16 +51,42 @@ _ID_TIME = "%Y%m%d-%H%M%S-%f"
 _NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _VOLUME_RE = re.compile(r"vol\d+")
 _MEDIA_RE = re.compile(r"[0-9a-f]{12}")
+# A transition request: the registry entry each item asks about, and the owner's two answers.
+TRANSITION_ID = re.compile(r"x[0-9]{5}")
+TRANSITION_CHOICES = ("keep", "refuse")
 
 _SPEC_KEYS = ("kind", "title", "volume", "anonymous", "blind", "voice", "items")
-_ITEM_KEYS = ("id", "question", "select", "facts", "variants", "defects", "options", "other")
+_ITEM_KEYS = ("id", "question", "select", "facts", "variants", "defects", "options", "other",
+              "transition", "splices")  # fmt: skip
 _ANSWER_KEYS = ("items", "decision")
 _ENTRY_KEYS = ("skipped", "chosen", "other", "defects", "remark")
+
+# ``incomplete``: the answer lacks a choice or a decision (the page says "answer every
+# point"); ``invalid``: anything else, a malformed request or answer.
+PROBLEM_CODES = ("invalid", "incomplete")
+
+
+class Problem(str):
+    """One problem: its text, unchanged (it compares, joins and dumps to JSON as that text),
+    with its ``code``, one of ``PROBLEM_CODES``."""
+
+    code: str
+
+    def __new__(cls, text: str, code: str = "invalid") -> Problem:
+        if code not in PROBLEM_CODES:
+            raise ValueError(f"unknown problem code {code!r}")
+        self = super().__new__(cls, text)
+        self.code = code
+        return self
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Problem, (str(self), self.code))
 
 
 class ReviewError(FullcastError):
     """A refused request, answer or remark. ``problems`` names each one; they are details:
-    shown for a volume the owner has read, written to ``build/private/`` otherwise."""
+    shown for a volume the owner has read, written to ``build/private/`` otherwise. Each
+    problem is a ``Problem`` (a plain text counts as ``invalid``)."""
 
     def __init__(
         self,
@@ -75,6 +101,18 @@ class ReviewError(FullcastError):
         self.problems = list(problems)
         details = {f"problem {i}": p for i, p in enumerate(self.problems, 1)} or None
         super().__init__(message, details, volume=volume, project=project, **params)
+
+    @property
+    def codes(self) -> tuple[str, ...]:
+        """The code of each problem, in order."""
+        return tuple(getattr(p, "code", "invalid") for p in self.problems)
+
+    @property
+    def incomplete(self) -> bool:
+        """Whether the only fault is a missing choice or decision: every problem is
+        ``incomplete`` (and there is at least one)."""
+        codes = self.codes
+        return bool(codes) and all(code == "incomplete" for code in codes)
 
 
 # -- ids and files ----------------------------------------------------------------------------
@@ -138,6 +176,8 @@ class Item:
     defects: tuple[str, ...] = ()
     options: tuple[Option, ...] = ()
     other: bool = False
+    transition: str | None = None  # kind transition: the registry entry asked about
+    splices: tuple[float, ...] = ()  # kind transition: where each splice falls in the sound (s)
 
     @property
     def has_variants(self) -> bool:
@@ -157,24 +197,20 @@ class Request:
     created_at: str
     closed_at: str | None
     raw: Mapping[str, Any]
+    # a transition request stored as given before such requests were checked: read without
+    # its items; open, but neither displayable nor answerable
+    legacy: bool = False
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Request:
-        items: list[Item] = []
-        if data["kind"] != "transition":
-            for item in data["items"]:
-                items.append(
-                    Item(
-                        id=item["id"],
-                        question=item["question"],
-                        select=item["select"],
-                        facts=tuple((f["label"], f["value"]) for f in item.get("facts", [])),
-                        variants=tuple(Variant(**v) for v in item.get("variants", [])),
-                        defects=tuple(item.get("defects", [])),
-                        options=tuple(Option(**o) for o in item.get("options", [])),
-                        other=bool(item.get("other", False)),
-                    )
-                )
+        legacy = False
+        if data["kind"] == "transition":
+            try:
+                items = [_transition_item(item) for item in data["items"]]
+            except (KeyError, TypeError, ValueError, AttributeError):
+                items, legacy = [], True
+        else:
+            items = [_item(item) for item in data["items"]]
         return cls(
             id=data["id"],
             kind=data["kind"],
@@ -187,10 +223,42 @@ class Request:
             created_at=data["created_at"],
             closed_at=data.get("closed_at"),
             raw=data,
+            legacy=legacy,
         )
 
     def item(self, item_id: str) -> Item | None:
         return next((i for i in self.items if i.id == item_id), None)
+
+
+def _item(item: Mapping[str, Any]) -> Item:
+    return Item(
+        id=item["id"],
+        question=item["question"],
+        select=item["select"],
+        facts=tuple((f["label"], f["value"]) for f in item.get("facts", [])),
+        variants=tuple(Variant(**v) for v in item.get("variants", [])),
+        defects=tuple(item.get("defects", [])),
+        options=tuple(Option(**o) for o in item.get("options", [])),
+        other=bool(item.get("other", False)),
+    )
+
+
+def _transition_item(item: Mapping[str, Any]) -> Item:
+    """An item of a transition request as ``request new`` stores it; ``ValueError`` (or a
+    ``KeyError``, ``TypeError``) for one stored as given by an older version."""
+    transition, splices = item["transition"], item["splices"]
+    if not isinstance(transition, str) or not TRANSITION_ID.fullmatch(transition):
+        raise ValueError("not a transition id")
+    if not isinstance(splices, list) or not splices or not all(_is_number(s) for s in splices):
+        raise ValueError("no splices")
+    out = _item(item)
+    if len(out.variants) != 1:
+        raise ValueError("a transition item has one sound")
+    return replace(out, transition=transition, splices=tuple(float(s) for s in splices))
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 # -- validation of a request file -------------------------------------------------------------
@@ -234,8 +302,8 @@ class _Checker:
         self.project = project
         self.problems: list[str] = []
 
-    def add(self, where: str, text: str) -> None:
-        self.problems.append(f"{where}: {text}")
+    def add(self, where: str, text: str, code: str = "invalid") -> None:
+        self.problems.append(Problem(f"{where}: {text}", code))
 
     def keys(self, table: Mapping[str, Any], allowed: tuple[str, ...], where: str) -> None:
         for key in table:
@@ -336,76 +404,153 @@ def _check_item(
     select = item.get("select", "one")
     if select not in SELECTS:
         check.add(f"{where}.select", f"expected one of {', '.join(SELECTS)}, got {_short(select)}")
-    elif kind == "choice" and select == "none":
-        check.add(f"{where}.select", "a choice item takes one or several options, not none")
     facts = check.rows(item.get("facts", []), ("label", "value"), f"{where}.facts")
     out: dict[str, Any] = {"id": item_id, "question": question, "select": select, "facts": facts}
     sources: list[Path | None] = []
-    if kind in VARIANT_KINDS:
-        for key in ("options", "other"):
-            if key in item:
-                check.add(f"{where}.{key}", "only for kind choice")
-        variants = item.get("variants")
-        if not isinstance(variants, list) or not variants:
-            check.add(f"{where}.variants", "expected a non-empty list of sounds")
-            variants = []
-        labels: set[str] = set()
-        kept = []
-        for m, variant in enumerate(variants):
-            spot = f"{where}.variants[{m}]"
-            if not isinstance(variant, dict):
-                check.add(spot, f"expected an object, got {_short(variant)}")
-                continue
-            check.keys(variant, ("label", "audio"), spot)
-            label = check.text(variant, "label", spot, limit=200)
-            if label is not None:
-                if label in labels:
-                    check.add(f"{spot}.label", f"{label!r} is used by another variant")
-                labels.add(label)
-            sources.append(check.audio(variant.get("audio"), f"{spot}.audio"))
-            kept.append({"label": label})
-        out["variants"] = kept
-        formats = {s.suffix.lower() for s in sources if s is not None}
-        if blind and len(formats) > 1:
-            check.add(
-                f"{where}.variants",
-                f"a blind item needs one sound format, got {', '.join(sorted(formats))}: "
-                "the page would hear which is which",
-            )
-        defects = item.get("defects", [])
-        if not isinstance(defects, list) or not all(
-            isinstance(d, str) and d.strip() and len(d) <= 200 for d in defects
-        ):
-            check.add(f"{where}.defects", f"expected a list of labels, got {_short(defects)}")
-            defects = []
-        elif len(set(defects)) != len(defects):
-            check.add(f"{where}.defects", "a label is given twice")
-        out["defects"] = defects
-    elif kind == "choice":
-        for key in ("variants", "defects"):
-            if key in item:
-                check.add(f"{where}.{key}", "only for kinds listen and voice")
-        options = item.get("options")
-        if not isinstance(options, list) or not options:
-            check.add(f"{where}.options", "expected a non-empty list of options")
-            options = []
-        ids: set[str] = set()
-        kept_options = []
-        for m, option in enumerate(options):
-            spot = f"{where}.options[{m}]"
-            if not isinstance(option, dict):
-                check.add(spot, f"expected an object, got {_short(option)}")
-                continue
-            check.keys(option, ("id", "text"), spot)
-            option_id = check.name(option.get("id"), f"{spot}.id")
-            if option_id is not None:
-                if option_id in ids:
-                    check.add(f"{spot}.id", f"{option_id!r} is used by another option")
-                ids.add(option_id)
-            kept_options.append({"id": option_id, "text": check.text(option, "text", spot)})
-        out["options"] = kept_options
-        out["other"] = check.flag(item, "other", where, True)
+    by_kind = _ITEM_CHECKS.get(kind) if kind is not None else None
+    if by_kind is not None:  # an unknown kind is said once, by check_spec
+        by_kind(check, item, where, out, sources, blind)
     return out, sources
+
+
+# The rules of one kind of request for an item of a request file: each adds what it keeps to
+# ``out`` and the sound of each variant to ``sources``.
+_ItemCheck = Callable[
+    [_Checker, dict[str, Any], str, dict[str, Any], list[Path | None], bool], None
+]
+
+
+def _item_with_variants(
+    check: _Checker,
+    item: dict[str, Any],
+    where: str,
+    out: dict[str, Any],
+    sources: list[Path | None],
+    blind: bool,
+) -> None:
+    """Kinds listen and voice: sounds to hear, and the defects the owner may tick."""
+    for key in ("options", "other"):
+        if key in item:
+            check.add(f"{where}.{key}", "only for kind choice")
+    variants = item.get("variants")
+    if not isinstance(variants, list) or not variants:
+        check.add(f"{where}.variants", "expected a non-empty list of sounds")
+        variants = []
+    labels: set[str] = set()
+    kept = []
+    first = len(sources)
+    for m, variant in enumerate(variants):
+        spot = f"{where}.variants[{m}]"
+        if not isinstance(variant, dict):
+            check.add(spot, f"expected an object, got {_short(variant)}")
+            continue
+        check.keys(variant, ("label", "audio"), spot)
+        label = check.text(variant, "label", spot, limit=200)
+        if label is not None:
+            if label in labels:
+                check.add(f"{spot}.label", f"{label!r} is used by another variant")
+            labels.add(label)
+        sources.append(check.audio(variant.get("audio"), f"{spot}.audio"))
+        kept.append({"label": label})
+    out["variants"] = kept
+    formats = {s.suffix.lower() for s in sources[first:] if s is not None}
+    if blind and len(formats) > 1:
+        check.add(
+            f"{where}.variants",
+            f"a blind item needs one sound format, got {', '.join(sorted(formats))}: "
+            "the page would hear which is which",
+        )
+    defects = item.get("defects", [])
+    if not isinstance(defects, list) or not all(
+        isinstance(d, str) and d.strip() and len(d) <= 200 for d in defects
+    ):
+        check.add(f"{where}.defects", f"expected a list of labels, got {_short(defects)}")
+        defects = []
+    elif len(set(defects)) != len(defects):
+        check.add(f"{where}.defects", "a label is given twice")
+    out["defects"] = defects
+
+
+def _item_choice(
+    check: _Checker,
+    item: dict[str, Any],
+    where: str,
+    out: dict[str, Any],
+    sources: list[Path | None],
+    blind: bool,
+) -> None:
+    """Kind choice: options to pick, and maybe a text of the owner's own."""
+    if out["select"] == "none":
+        check.add(f"{where}.select", "a choice item takes one or several options, not none")
+    for key in ("variants", "defects"):
+        if key in item:
+            check.add(f"{where}.{key}", "only for kinds listen and voice")
+    options = item.get("options")
+    if not isinstance(options, list) or not options:
+        check.add(f"{where}.options", "expected a non-empty list of options")
+        options = []
+    ids: set[str] = set()
+    kept_options = []
+    for m, option in enumerate(options):
+        spot = f"{where}.options[{m}]"
+        if not isinstance(option, dict):
+            check.add(spot, f"expected an object, got {_short(option)}")
+            continue
+        check.keys(option, ("id", "text"), spot)
+        option_id = check.name(option.get("id"), f"{spot}.id")
+        if option_id is not None:
+            if option_id in ids:
+                check.add(f"{spot}.id", f"{option_id!r} is used by another option")
+            ids.add(option_id)
+        kept_options.append({"id": option_id, "text": check.text(option, "text", spot)})
+    out["options"] = kept_options
+    out["other"] = check.flag(item, "other", where, True)
+
+
+def _item_transition(
+    check: _Checker,
+    item: dict[str, Any],
+    where: str,
+    out: dict[str, Any],
+    sources: list[Path | None],
+    blind: bool,
+) -> None:
+    """Kind transition: the one listening sound of a registry entry, where its splices fall,
+    and the defects the owner may tick; answered by keeping or refusing it."""
+    _item_with_variants(check, item, where, out, sources, blind)
+    if out["select"] != "one":
+        check.add(f"{where}.select", "a transition item takes select one only")
+    if len(out["variants"]) > 1:
+        check.add(f"{where}.variants", "a transition item has exactly one sound")
+    transition = item.get("transition")
+    if not isinstance(transition, str) or not TRANSITION_ID.fullmatch(transition):
+        check.add(
+            f"{where}.transition",
+            f"expected a registry entry like 'x00041', got {_short(transition)}",
+        )
+    out["transition"] = transition
+    splices = item.get("splices")
+    if (
+        not isinstance(splices, list)
+        or not splices
+        or not all(_is_number(s) and s >= 0 for s in splices)
+    ):
+        check.add(
+            f"{where}.splices",
+            f"expected a non-empty list of seconds in the sound, got {_short(splices)}",
+        )
+        splices = []
+    elif any(b <= a for a, b in zip(splices, splices[1:], strict=False)):
+        check.add(f"{where}.splices", "expected increasing seconds")
+    out["splices"] = [float(s) for s in splices]
+
+
+_ITEM_CHECKS: dict[str, _ItemCheck] = {
+    "listen": _item_with_variants,
+    "voice": _item_with_variants,
+    "choice": _item_choice,
+    "transition": _item_transition,
+}
 
 
 # Said in the clear even for a volume past the boundary: fixed words, nothing of the request.
@@ -470,10 +615,7 @@ def check_spec(
     if not isinstance(items, list):
         check.add("items", f"expected a list, got {_short(items)}")
         items = []
-    if kind == "transition":
-        request["items"] = items  # stored as given: not displayable yet
-        return request, sources, check.problems
-    if kind in ("listen", "choice") and not items:
+    if kind in ("listen", "choice", "transition") and not items:
         check.add("items", "at least one item is needed")
     if kind == "voice" and items:
         # the Voices tab plays the voice's own references; sounds of a request are never heard
@@ -493,16 +635,107 @@ def check_spec(
 # -- validation of an answer ------------------------------------------------------------------
 
 
+_Fail = Callable[..., None]  # fail(text, key=None, code="invalid")
+
+
+def _chosen_among(entry: dict[str, Any], allowed: list[str], what: str, fail: _Fail) -> list[str]:
+    chosen = entry.get("chosen", [])
+    if not isinstance(chosen, list) or not all(isinstance(c, str) for c in chosen):
+        fail(f"expected a list of names, got {_short(chosen)}", "chosen")
+        chosen = []
+    for name in chosen:
+        if name not in allowed:
+            fail(f"{name!r} is not a {what} of this item", "chosen")
+    if len(set(chosen)) != len(chosen):
+        fail("a name is given twice", "chosen")
+    return list(chosen)
+
+
+def _other_text(item: Item, entry: dict[str, Any], out: dict[str, Any], fail: _Fail) -> None:
+    other = entry.get("other")
+    if other is not None:
+        if not item.other:
+            fail("this item takes no other text", "other")
+        elif not isinstance(other, str) or not other.strip() or len(other) > MAX_TEXT:
+            fail(f"expected a non-empty text, got {_short(other)}", "other")
+        else:
+            out["other"] = other
+
+
+def _entry_with_variants(
+    item: Item, entry: dict[str, Any], out: dict[str, Any], fail: _Fail
+) -> None:
+    """Kinds listen and voice: variants chosen by their opaque names, defects per variant."""
+    allowed = [v.media for v in item.variants]
+    out["chosen"] = _chosen_among(entry, allowed, "variant", fail)
+    _other_text(item, entry, out, fail)
+    _variant_defects(item, entry, out, fail)
+
+
+def _variant_defects(item: Item, entry: dict[str, Any], out: dict[str, Any], fail: _Fail) -> None:
+    """The defects ticked in each sound of the item, by its opaque name."""
+    allowed = [v.media for v in item.variants]
+    defects = entry.get("defects", {})
+    if not isinstance(defects, dict):
+        fail(f"expected an object, got {_short(defects)}", "defects")
+        return
+    for media, labels in defects.items():
+        if media not in allowed:
+            fail(f"{media!r} is not a variant of this item", "defects")
+        elif not isinstance(labels, list) or not all(d in item.defects for d in labels):
+            fail(f"expected labels among the item's defects, got {_short(labels)}", "defects")
+        elif len(set(labels)) != len(labels):
+            fail("a defect is given twice", "defects")
+    out["defects"] = {k: list(v) for k, v in defects.items() if isinstance(v, list)}
+
+
+def _entry_choice(item: Item, entry: dict[str, Any], out: dict[str, Any], fail: _Fail) -> None:
+    """Kind choice: options chosen by their ids, or a text of the owner's own; no defect."""
+    out["chosen"] = _chosen_among(entry, [o.id for o in item.options], "option", fail)
+    _other_text(item, entry, out, fail)
+    defects = entry.get("defects", {})
+    if defects:
+        fail("only for items with variants", "defects")
+    elif not isinstance(defects, dict):
+        fail(f"expected an object, got {_short(defects)}", "defects")
+    else:
+        out["defects"] = {}
+
+
+def _entry_transition(item: Item, entry: dict[str, Any], out: dict[str, Any], fail: _Fail) -> None:
+    """Kind transition: keep or refuse (neither a sound nor an option), defects in its sound."""
+    out["chosen"] = _chosen_among(entry, list(TRANSITION_CHOICES), "choice", fail)
+    if len(out["chosen"]) > 1:
+        fail(f"give one of {' or '.join(TRANSITION_CHOICES)}, not both", "chosen")
+    _other_text(item, entry, out, fail)
+    _variant_defects(item, entry, out, fail)
+
+
+# The rules of one kind of request for the answer to one of its items: each puts ``chosen``
+# (and ``other``, ``defects`` when given) in ``out``.
+_EntryCheck = Callable[[Item, dict[str, Any], dict[str, Any], _Fail], None]
+_ENTRY_CHECKS: dict[str, _EntryCheck] = {
+    "listen": _entry_with_variants,
+    "voice": _entry_with_variants,
+    "choice": _entry_choice,
+    "transition": _entry_transition,
+}
+
+
 def _check_entry(
-    item: Item, entry: object, complete: bool, problems: list[str]
+    kind: str, item: Item, entry: object, complete: bool, problems: list[str]
 ) -> dict[str, Any] | None:
     where = f"items.{item.id}"
 
-    def fail(text: str, key: str | None = None) -> None:
-        problems.append(f"{where}{'.' + key if key else ''}: {text}")
+    def fail(text: str, key: str | None = None, code: str = "invalid") -> None:
+        problems.append(Problem(f"{where}{'.' + key if key else ''}: {text}", code))
 
     if not isinstance(entry, dict):
         fail(f"expected an object, got {_short(entry)}")
+        return None
+    by_kind = _ENTRY_CHECKS.get(kind)
+    if by_kind is None:
+        fail(f"a request of kind {_short(kind)} takes no answer here")
         return None
     for key in entry:
         if key not in _ENTRY_KEYS:
@@ -513,55 +746,26 @@ def _check_entry(
         fail(f"expected true or false, got {_short(skipped)}", "skipped")
         skipped = False
     out["skipped"] = skipped
-    allowed = (
-        [v.media for v in item.variants] if item.has_variants else [o.id for o in item.options]
-    )
-    chosen = entry.get("chosen", [])
-    if not isinstance(chosen, list) or not all(isinstance(c, str) for c in chosen):
-        fail(f"expected a list of names, got {_short(chosen)}", "chosen")
-        chosen = []
-    for name in chosen:
-        if name not in allowed:
-            what = "variant" if item.has_variants else "option"
-            fail(f"{name!r} is not a {what} of this item", "chosen")
-    if len(set(chosen)) != len(chosen):
-        fail("a name is given twice", "chosen")
-    out["chosen"] = list(chosen)
-    other = entry.get("other")
-    if other is not None:
-        if not item.other:
-            fail("this item takes no other text", "other")
-        elif not isinstance(other, str) or not other.strip() or len(other) > MAX_TEXT:
-            fail(f"expected a non-empty text, got {_short(other)}", "other")
-        else:
-            out["other"] = other
-    defects = entry.get("defects", {})
-    if defects and not item.has_variants:
-        fail("only for items with variants", "defects")
-    elif not isinstance(defects, dict):
-        fail(f"expected an object, got {_short(defects)}", "defects")
-    else:
-        for media, labels in defects.items():
-            if media not in allowed:
-                fail(f"{media!r} is not a variant of this item", "defects")
-            elif not isinstance(labels, list) or not all(d in item.defects for d in labels):
-                fail(f"expected labels among the item's defects, got {_short(labels)}", "defects")
-            elif len(set(labels)) != len(labels):
-                fail("a defect is given twice", "defects")
-        out["defects"] = {k: list(v) for k, v in defects.items() if isinstance(v, list)}
+    by_kind(item, entry, out, fail)
     remark = entry.get("remark", "")
     if not isinstance(remark, str) or len(remark) > MAX_TEXT:
         fail(f"expected a text of at most {MAX_TEXT} characters", "remark")
         remark = ""
     out["remark"] = remark
-    given = len(chosen) + (1 if "other" in out else 0)
+    given = len(out["chosen"]) + (1 if "other" in out else 0)
     if skipped and (given or out.get("defects")):
         fail("a skipped item takes no choice and no defect", "skipped")
     elif complete and not skipped:
         if item.select == "one" and given != 1:
-            fail(f"select one: give exactly one choice (chosen or other), got {given}")
+            fail(
+                f"select one: give exactly one choice (chosen or other), got {given}",
+                code="incomplete",
+            )
         elif item.select == "several" and given < 1:
-            fail("select several: give at least one choice (chosen or other), or skip the item")
+            fail(
+                "select several: give at least one choice (chosen or other), or skip the item",
+                code="incomplete",
+            )
         elif item.select == "none" and given:
             fail("select none: this item takes no choice, only defects and a remark")
     return out
@@ -571,42 +775,50 @@ def check_answer(
     request: Request, answer: object, complete: bool
 ) -> tuple[dict[str, Any], list[str]]:
     """Check an answer (a draft when not ``complete``). Returns it normalised, and the
-    problems."""
+    problems (each a ``Problem``)."""
     problems: list[str] = []
     if not isinstance(answer, dict):
-        return {}, [f"answer: expected an object, got {_short(answer)}"]
+        return {}, [Problem(f"answer: expected an object, got {_short(answer)}")]
     for key in answer:
         if key not in _ANSWER_KEYS:
-            problems.append(f"answer: unknown key {key!r}; allowed: {', '.join(_ANSWER_KEYS)}")
+            problems.append(
+                Problem(f"answer: unknown key {key!r}; allowed: {', '.join(_ANSWER_KEYS)}")
+            )
     items = answer.get("items", {})
     out: dict[str, Any] = {"items": {}}
     if not isinstance(items, dict):
-        problems.append(f"items: expected an object, got {_short(items)}")
+        problems.append(Problem(f"items: expected an object, got {_short(items)}"))
         items = {}
     for item_id, entry in items.items():
         item = request.item(item_id)
         if item is None:
-            problems.append(f"items: {_short(item_id)} is not an item of this request")
+            problems.append(Problem(f"items: {_short(item_id)} is not an item of this request"))
             continue
-        normal = _check_entry(item, entry, complete, problems)
+        normal = _check_entry(request.kind, item, entry, complete, problems)
         if normal is not None:
             out["items"][item_id] = normal
     if complete:
         for item in request.items:
             if item.id not in items:
-                problems.append(f"items: no answer for {item.id!r} (answer it or skip it)")
+                text = f"items: no answer for {item.id!r} (answer it or skip it)"
+                problems.append(Problem(text, "incomplete"))
     decision = answer.get("decision")
     if request.kind == "voice":
         if decision is not None and decision not in DECISIONS:
             problems.append(
-                f"decision: expected one of {', '.join(DECISIONS)}, got {_short(decision)}"
+                Problem(f"decision: expected one of {', '.join(DECISIONS)}, got {_short(decision)}")
             )
         elif decision is None and complete:
-            problems.append(f"decision: a voice request is answered by {' or '.join(DECISIONS)}")
+            problems.append(
+                Problem(
+                    f"decision: a voice request is answered by {' or '.join(DECISIONS)}",
+                    "incomplete",
+                )
+            )
         elif decision is not None:
             out["decision"] = decision
     elif decision is not None:
-        problems.append("decision: only for kind voice")
+        problems.append(Problem("decision: only for kind voice"))
     return out, problems
 
 
@@ -720,9 +932,9 @@ class RequestStore:
             "anonymous": request.anonymous,
             "state": state,
             "created_at": request.created_at,
-            "displayable": request.kind != "transition",
+            "displayable": not request.legacy,
         }
-        if request.kind == "transition":
+        if request.legacy:
             return view
         view["blind"] = request.blind
         if request.voice is not None:
@@ -753,6 +965,9 @@ class RequestStore:
         else:
             out["options"] = [{"id": o.id, "text": o.text} for o in item.options]
             out["other"] = item.other
+        if request.kind == "transition":
+            out["transition"] = item.transition
+            out["splices"] = list(item.splices)
         return out
 
     def media_path(self, request_id: str, media: str) -> Path:
@@ -805,8 +1020,6 @@ class RequestStore:
 
     def _copy_media(self, request: dict[str, Any], sources: list[Path | None], media: Path) -> None:
         """Copy each sound under a fresh opaque name; draw the order of a blind request."""
-        if request["kind"] == "transition":
-            return
         drawn = secrets.SystemRandom()
         used: set[str] = set()
         queue = iter(sources)
@@ -848,8 +1061,8 @@ class RequestStore:
     def _answerable(self, request: Request) -> None:
         if self.is_hidden(request):
             raise ReviewError("this request is past read_up_to: it cannot be answered here")
-        if request.kind == "transition":
-            raise ReviewError("transition requests cannot be answered in this version")
+        if request.legacy:
+            raise ReviewError("this transition request was made by an older version: ask again")
         state = self.state(request)
         if state != "open":
             raise ReviewError(f"this request is {state}: it takes no more answers")
@@ -893,7 +1106,10 @@ class RequestStore:
                 for n, v in enumerate(item.variants, 1)
             }
             entry = normal["items"][item.id]
-            entry["chosen_labels"] = [labels[m] for m in entry["chosen"]]
+            if request.kind == "transition":  # keep or refuse: no sound's name
+                entry["chosen_labels"] = list(entry["chosen"])
+            else:
+                entry["chosen_labels"] = [labels[m] for m in entry["chosen"]]
             entry["defects_by_label"] = {labels[m]: d for m, d in entry.get("defects", {}).items()}
         folder = self.base / request.id
         record = {

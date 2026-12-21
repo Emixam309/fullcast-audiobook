@@ -99,6 +99,8 @@ MUSIC_OPS = {
     "music_render",
     "music_fingerprint",
     "music_recognize",
+    "music_beats",
+    "music_analyze",
 }
 MUSIC_NO_GPU = {
     "music_probe",
@@ -106,6 +108,7 @@ MUSIC_NO_GPU = {
     "music_render",
     "music_fingerprint",
     "music_recognize",
+    "music_analyze",
 }
 
 
