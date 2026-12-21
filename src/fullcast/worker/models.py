@@ -22,11 +22,13 @@ keeps its revisions); otherwise it is downloaded once.
 from __future__ import annotations
 
 import multiprocessing
+import ssl
 import sys
 import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,6 +84,21 @@ _REQUIRED = {
         "mean_var_norm_emb.ckpt",
         "label_encoder.txt",
     ),
+    "separator": ("htdemucs.yaml", "955717e8.safetensors"),
+    "emotion": (
+        "hyperparams.yaml",
+        "custom_interface.py",
+        "label_encoder.txt",
+        "model.ckpt",
+        "wav2vec2.ckpt",
+    ),
+    "emotion_encoder": ("config.json", "preprocessor_config.json", "pytorch_model.bin"),
+    "beats": ("final0.ckpt",),
+    "separator_roformer": (
+        "download_checks.json",
+        "model_bs_roformer_ep_317_sdr_12.9755.yaml",
+        "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    ),
 }
 
 
@@ -106,27 +123,111 @@ def _pins() -> Any:
 
 
 def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
-    """Local folder of pinned model ``name`` (``voxcpm2``, ``whisper``, ``ecapa``)."""
+    """Local folder of pinned entry ``name`` (``voxcpm2``, ``whisper``, ``ecapa``,
+    ``separator``, ``emotion``, ``emotion_encoder``, ``beats``, ``separator_roformer``), each of
+    its files pinned by a checksum checked against it before the folder is returned, at each call
+    (a small file is read again, a large one when its witness no longer matches).
+
+    It loads no model and imports neither torch nor any library of the card: call it in the
+    worker's own process, before any child process starts, and give the child the folder.
+
+    A name absent from the registry raises ``KeyError``: the registry lives in the engine image
+    (``/opt/fullcast/pinned_models.py``), so a new name is there only once the image is rebuilt;
+    so does a name of the registry that this code does not know. A model that needs an optional
+    layer the image was built without raises ``OptionalLayerMissing``, which names the build
+    argument, before anything is read, checked or downloaded. Every other failure is a one-line
+    ``ModelError`` that says what to do and holds no address (it may name the file of the model
+    cache that is not the pinned one): a file that is not the pinned one gives the registry's own
+    advice; a wrong registry entry asks to rebuild the image; a model cache that cannot be read or
+    written asks to check its permissions and free space; only a network failure asks to connect
+    to the network.
+    """
     pins = _pins()
     model = pins.MODELS[name]
     required = _REQUIRED[name]
-    found = find_snapshot(cache, model.repo_id, model.revision, required)
-    if found:
-        return str(found)
-    try:
-        folder = Path(pins.resolve(name, cache))
-        if all((folder / file).is_file() for file in required):
-            return str(folder)
-    except Exception as error:  # noqa: BLE001 - hub errors may include a multi-line response
-        # the type only, on one line: the diagnosis of a disk full or a denied write
-        say(f"model cache: {name}: completing the download failed: {type(error).__name__}")
-    # one plain line: a first download was cut (a stop, the network) and could not be finished
-    if find_snapshot(cache, model.repo_id, model.revision) is not None:
-        raise ModelError(
-            f"the {name} model in the model cache is incomplete (its first download was "
-            "interrupted) and could not be completed now: connect to the network and run again"
+    layer = getattr(pins, "LAYERS", {}).get(name)
+    if layer is not None and not Path(layer.path).is_dir():
+        raise OptionalLayerMissing(
+            f"the {name} model needs an optional part of the engine image that this image was "
+            f"built without: rebuild the image with --build-arg {layer.build_arg} "
+            "(docs/install.md, section 4)"
         )
-    raise ModelError(
+    try:
+        # a pinned file or a pinned bundle: always through the registry, never by size
+        if hasattr(model, "url") or hasattr(model, "files"):
+            return str(pins.resolve(name, cache))
+        return _checked_snapshot(pins, name, model, cache, required)
+    except Exception as error:  # noqa: BLE001 - each failure becomes one line
+        raise _model_error(name, error) from None
+
+
+def _checked_snapshot(
+    pins: Any, name: str, model: Any, cache: Path, required: tuple[str, ...]
+) -> str:
+    """The snapshot of pinned model ``name``, found or completed, then checked."""
+    folder = find_snapshot(cache, model.repo_id, model.revision, required)
+    failure: Exception | None = None
+    verify = getattr(pins, "verify_model", None)  # absent from a registry before this one
+    if folder is None:
+        try:
+            downloaded = Path(pins.resolve(name, cache))
+            if all((downloaded / file).is_file() for file in required):
+                folder = downloaded
+        except Exception as error:  # noqa: BLE001 - hub errors may include a multi-line response
+            failure = error
+            # the type only, on one line: the diagnosis of a disk full or a denied write
+            say(f"model cache: {name}: completing the download failed: {type(error).__name__}")
+            if verify is not None:
+                # a whole snapshot now: the download ended and its check failed; the check is
+                # made again below, so that its failure is said as on the cache path
+                folder = find_snapshot(cache, model.repo_id, model.revision, required)
+    if folder is None:
+        # one plain line: a first download was cut (a stop, the network) and could not be
+        # finished; the failure stays its cause, a file that is not the pinned one included
+        if find_snapshot(cache, model.repo_id, model.revision) is not None:
+            raise ModelError(
+                f"the {name} model in the model cache is incomplete (its first download was "
+                "interrupted) and could not be completed now: connect to the network and run "
+                "again"
+            ) from failure
+        raise ModelError(
+            f"the {name} model is not in the model cache and could not be downloaded: connect "
+            "to the network and run again"
+        ) from failure
+    if verify is not None:
+        verify(name, folder, cache)
+    return str(folder)
+
+
+def _model_error(name: str, error: Exception) -> ModelError:
+    """The one-line ``ModelError`` that ``model_dir`` raises for ``error``."""
+    cause = error.__cause__ if isinstance(error, ModelError) else error
+    # the registry's own error, known by its name wherever its module was loaded from
+    if any(kind.__name__ == "PinMismatch" for kind in type(cause).__mro__):
+        return ModelError(f"the {name} model: {' '.join(str(cause).split())}")
+    if isinstance(error, ModelError):
+        return error
+    if isinstance(error, (ValueError, TypeError)):
+        return ModelError(
+            f"the {name} model has a wrong entry in the registry of the engine image (an "
+            "address that is not https, or an unsupported checksum): rebuild the image from "
+            "a corrected registry (docs/install.md, section 4)"
+        )
+    # the type, and the HTTP status or error number: never a message, which may hold an address
+    detail = type(error).__name__
+    if isinstance(error, urllib.error.HTTPError):
+        detail += f" (HTTP {error.code})"
+    elif isinstance(error, OSError) and error.errno is not None:
+        detail += f" (errno {error.errno})"
+    say(f"model cache: {name}: {detail}")
+    if isinstance(error, OSError) and not isinstance(
+        error, (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError)
+    ):
+        return ModelError(
+            f"the {name} model in the model cache could not be read or written: check the "
+            "permissions and the free space of the model cache (docs/install.md, section 5)"
+        )
+    return ModelError(
         f"the {name} model is not in the model cache and could not be downloaded: connect to "
         "the network and run again"
     )
@@ -323,6 +424,10 @@ def _serve(conn: Any, factory: Callable[[], Any]) -> None:
 
 class ModelError(RuntimeError):
     """A call to the models failed, or their process stopped."""
+
+
+class OptionalLayerMissing(ModelError):
+    """The model needs an optional layer of the engine image that this image does not have."""
 
 
 @dataclass(frozen=True)

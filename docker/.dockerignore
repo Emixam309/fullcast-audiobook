@@ -4,3 +4,6 @@
 !patches/
 !pinned_models.py
 !smoke_test.py
+!fetch_trainer.py
+!voxcpm-trainer.sha256
+!requirements-roformer.lock

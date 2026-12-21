@@ -213,7 +213,7 @@ def test_no_page_promises_a_japanese_passage_or_module():
 
 # The options of other tools a page may quote in code (docker, uv); every other `--option`
 # written in code must be an option of some `fullcast` command.
-FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin"}
+FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin", "--build-arg"}
 
 
 def parser_options(parser) -> set[str]:

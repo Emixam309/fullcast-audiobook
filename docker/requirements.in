@@ -14,3 +14,14 @@ transformers==5.17.0
 huggingface-hub==1.33.0
 # Declared by nano-vllm-voxcpm but unused on the VoxCPM2 path; 0.7 is the release built for torch 2.8.
 torchcodec==0.7.0
+# Voice and music separation; MIT.
+demucs==4.1.0
+# Beats and downbeats of a music track; MIT.
+beat-this==1.1.0
+# What the official VoxCPM training code imports beyond the packages above; the code itself is
+# fetched at a pinned commit, see voxcpm-trainer.sha256.
+argbind==0.3.9
+# The training code needs datasets<4.
+datasets==3.6.0
+tensorboardx==2.6.5
+matplotlib==3.11.2

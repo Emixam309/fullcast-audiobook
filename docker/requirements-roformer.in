@@ -1,0 +1,14 @@
+# The optional BS-Roformer layer: installed in a folder of its own, only when the engine image
+# is built with the argument SEPARATOR_ROFORMER=1.
+# This list is complete on purpose: nothing is resolved from it (the lock tool runs with
+# --no-deps). audio-separator declares more dependencies (diffq, onnx-weekly, onnx2torch-py313,
+# resampy, samplerate) that its BS-Roformer path does not import with its default settings:
+# they are not installed. Everything else that path imports is already in the image.
+# rotary-embedding-torch is here at 0.6.5 because audio-separator needs a version below 0.7,
+# while the image has 0.9.2 for beat_this.
+audio-separator==0.47.0
+beartype==0.18.5
+ml-collections==1.1.0
+absl-py==2.5.0
+pydub==0.25.1
+rotary-embedding-torch==0.6.5
