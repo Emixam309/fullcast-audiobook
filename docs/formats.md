@@ -39,6 +39,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `music/plans/vol03/07.json` | the plugin's agent (no command), checked by `fullcast music check` | the music of a chapter: which track starts where, how it ends, and why: see [music](music.md) |
 | `music/analysis/<track>.json` | `fullcast music analyze` | the form of a track: beats, sections, silences, articulations, repeats, key moment, and where its bars came from: see [music](music.md) |
 | `music/transitions.json` | `fullcast music propose` and the other music commands (never by hand) | every transition proposed, kept or refused, with its points in samples, its fade and the proof of the sound heard: see [music](music.md) |
+| `music/pins.json` | `fullcast music pin` | your own choices of a track for a scene: the plan must lay that track on that segment: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
 | `media/media.toml` | you | the sources of dubbed episodes to find voices in, and the media settings: see [media](media.md) |

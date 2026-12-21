@@ -836,6 +836,43 @@ def register(subparsers: Any) -> None:
     record.add_argument("request", nargs="?", help="only this request (default: every answered)")
     record.add_argument("--project", help="project folder (default: search upwards from here)")
     record.set_defaults(handler=_run_record)
+    brief = steps.add_parser("brief", help="the chapter dossiers and the digest of the sheets")
+    brief.add_argument("volume", help="the volume, e.g. vol03")
+    brief.add_argument("chapters", nargs="*", help="only these chapters, e.g. 07 08")
+    brief.add_argument("--project", help="project folder (default: search upwards from here)")
+    brief.set_defaults(handler=_run_brief)
+    pin = steps.add_parser("pin", help="pin the owner's choice of a track for a segment")
+    pin.add_argument("--volume", required=True, help="the volume, e.g. vol03")
+    pin.add_argument("--chapter", required=True, help="the chapter, e.g. 07")
+    pin.add_argument("--segment", required=True, help="the segment id, e.g. 0042")
+    pin.add_argument("--track", required=True, help="the track id, e.g. t0012")
+    pin.add_argument("--note", default="", help="why, in your words (never printed)")
+    pin.add_argument("--project", help="project folder (default: search upwards from here)")
+    pin.set_defaults(handler=_run_pin)
+
+
+# -- the planner's brief, and the owner's pins -------------------------------------------------
+
+
+def _run_brief(args: argparse.Namespace) -> int:
+    from fullcast.music.brief import write_brief
+    from fullcast.spoilers import public_path
+
+    project = _project(args)
+    report = write_brief(project, args.volume, args.chapters or None)
+    print(f"{public_path(project, report.folder)}: {len(report.chapters)} chapter dossier(s), "
+          f"{report.tracks} track(s) in the digest, {len(report.batches)} batch(es)")  # fmt: skip
+    return 0
+
+
+def _run_pin(args: argparse.Namespace) -> int:
+    from fullcast.music.pins import add_pin
+
+    project = _project(args)
+    pin = add_pin(project, args.volume, args.chapter, args.segment, args.track, args.note)
+    print(f"{pin.id}: {pin.track} pinned on segment {pin.segment} of {pin.volume} "
+          f"{pin.chapter} (music/pins.json)")  # fmt: skip
+    return 0
 
 
 # -- the sounds: extract, and the check by sound ------------------------------------------------

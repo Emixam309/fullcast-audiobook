@@ -110,7 +110,7 @@ def write_tracks(project: Project, *tracks: tuple[str, float | None, int | None]
 def sound_library(project: Project) -> None:
     """Make the catalogue pass the library check: each track's file made outside the project
     (the catalogue pointed at it), its decoding on the disk when it has one, a sheet saying
-    nothing."""
+    only that it is not sung (``vocals: unknown`` is a warning of the plans' check)."""
     path = paths.library_path(project)
     data = json.loads(path.read_text(encoding="utf-8"))
     outside = project.root.parent / "outside-tracks"
@@ -123,7 +123,7 @@ def sound_library(project: Project) -> None:
             write_decoded(project, entry["id"])
         sheet = paths.sheet_path(project, entry["id"])
         sheet.parent.mkdir(parents=True, exist_ok=True)
-        sheet.write_text('{"format": 1}', encoding="utf-8")
+        sheet.write_text('{"format": 1, "vocals": "none"}', encoding="utf-8")
     path.write_text(json.dumps(data), encoding="utf-8")
 
 

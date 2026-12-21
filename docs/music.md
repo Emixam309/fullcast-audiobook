@@ -7,12 +7,31 @@ fullcast music status [--project FOLDER]
 fullcast music check [--volume VOLUME] [--project FOLDER]
 fullcast music render VOLUME [CHAPTER ...] [--project FOLDER]
 fullcast music recognize SOURCE [EPISODE ...] [--project FOLDER]
+fullcast music brief VOLUME [CHAPTER ...] [--project FOLDER]
+fullcast music pin --volume VOLUME --chapter CHAPTER --segment SEGMENT --track TRACK [--note TEXT] [--project FOLDER]
 ```
 
 A work can have music under its narration: tracks you own, laid under the chapters at a level
 the voice stays clear over. Everything about the music of a work lives in its `music/` folder,
 apart from `project.toml`: a volume without music is made exactly as before. Every example on
 this page is invented.
+
+## Your path, with the plugin
+
+Two skills of the plugin lead the music, for two moments.
+
+- **`prepare-music`**, once per work, then at each new batch of tracks: you say where your
+  tracks are, the tool takes them in and measures their form; you hear a passage of each
+  track and say what it is, and the skill writes its sheet on your word; then, for the tracks
+  a plan needs only, the tool proposes transitions and you keep or refuse each one in the
+  page. No listening is asked for the whole library.
+- **`score-volume`**, once per volume: `fullcast music brief` writes what the agent reads,
+  the `music-planner` agent writes the plans of the chapters, batch after batch, from the
+  sheets and the transitions you kept (its rules: [music guide](music-guide.md)), and
+  `fullcast music check --volume` checks them before `fullcast produce` mixes them; what a
+  plan still misses goes back to `prepare-music`, for those tracks only. The agent names in
+  its final message every fade it used as an end and every reserved track it laid: you
+  decide.
 
 ## The `music/` folder
 
@@ -24,6 +43,7 @@ music/
                   what a track is and what it is for, in your words (see Track sheets)
   plans/vol03/07.json
                   the music of a chapter (see Plans of the chapters)
+  pins.json       your own choices of a track for a scene (written by `fullcast music pin`)
   analysis/t0012.json
                   the form of a track (see The form of a track), written by
                   fullcast music analyze
@@ -327,6 +347,50 @@ alone and the voice comes in after it; it ends with the voice, or with the music
 on (at most `outro_max_s`). Nothing fades by itself: a cue that runs on too long is a fault of
 the plan.
 
+### `fullcast music brief`
+
+```
+fullcast music brief VOLUME [CHAPTER ...] [--project FOLDER]
+```
+
+Writes what the planner agent reads for a volume, in `build/private/music/<volume>/`
+(`build/private/music/vol03/`). It holds the text of the book and your words about the
+tracks, so it lives in `build/private/`, which is never shown past the reading boundary; the
+command prints only the folder and its numbers: chapters, tracks, batches. Each run removes
+what the folder held and writes it again.
+
+- `07.md`, the dossier of a chapter: every segment with its id, its voice, its text, its
+  start and length (those of its take, as assembled; for a chapter not assembled yet,
+  estimated from the length of its text, and marked so), the pauses of the voice of at least
+  0.4 s between two takes (where music may start), the segments that do not open their take,
+  your pinned choices for the chapter and the plan already written.
+- `tracks.md`, the digest of the sheets: one entry per track id, never a title nor a file
+  name. Its sheet, its length, its form (sections and their instants, the structure model's
+  segments when there are some, key moment, `uniform`, mode of the analysis), its kept
+  transitions (id, kind, instants, bars, grid) and those to hear again, where its group (the
+  track and the tracks of the same recording) is already laid in this volume and the volumes
+  before it, the `same_theme_as` pairs to propose as crosses by hand, and the tracks without
+  a sheet.
+- `batches.json`, `{"format": 1, "batches": [["01", "02"], ["03"]]}`: the chapters in batches
+  of about an hour of voice, in order. The agent writes the plans one batch after the other,
+  each seeing what the batches before it laid.
+
+### `fullcast music pin`
+
+```
+fullcast music pin --volume VOLUME --chapter CHAPTER --segment SEGMENT --track TRACK [--note TEXT] [--project FOLDER]
+```
+
+Pins your own choice of a track for a scene: `track` laid on `segment`. A plan that does not
+lay that track on that segment is refused. The chapter, the segment and the track must exist;
+the pin is written to `music/pins.json` under the lock and the command prints its id and ids
+only, never the note:
+
+```json
+{"format": 1, "pins": [{"id": "p001", "volume": "vol03", "chapter": "07", "segment": "0042",
+  "track": "t0012", "note": "the storm, as I hear it", "date": "2026-12-21"}]}
+```
+
 ## `fullcast music check`
 
 `fullcast music check` reads the settings, checks the library (catalogue, files, sheets),
@@ -366,6 +430,18 @@ Static rules, always:
 | `grid_degraded` | warning | a transition found on a degraded grid: its bars are unreliable |
 | `answer_pending` | warning | an answer of the page on a transition the plan cites, or on one that hears it again, not filed yet in the register |
 
+Rules of the sheets and of the pins, always (they do not keep a cue from being placed):
+
+| Code | Level | What it refuses or says |
+|---|---|---|
+| `sung_not_whole` | error | a sung track (`vocals: sung`) laid otherwise than from its start, in one piece and ending by itself: `enter` other than `start`, a `path`, or an end by `stop` or `cross` (a fade only with its reason) |
+| `reserved_unexplained` | error | a track reserved by its sheet (`reserved_for`) laid without `reserved_use` |
+| `forbidden_arrival` | error | an entry or a transition of the `path` that arrives inside a range of the sheet's `forbidden_arrivals` |
+| `backward_on_forward_only` | error | a transition of the `path` that goes back on a track whose sheet says `forward_only` |
+| `pin_missing` | error | a choice the owner pinned (`fullcast music pin`) that the plan does not carry: no cue of the pinned track (its `same_as` group included) laid at the pinned segment, or whose `at` to `cover_to` holds it (a cue entering by a crossing counts from its chain's `at`) |
+| `anchor_on_uniform` | warning | an anchor on a track its analysis says is `uniform`: nothing heard marks the instant |
+| `vocals_unknown` | warning | a track laid whose sheet does not say whether it is sung (`vocals: unknown`); a track without a sheet is `sheet_missing` |
+
 Timed rules: the chains that pass (a cue, or cues joined by crossings) are placed as the mix
 will place them, on the chapter's voice.
 
@@ -377,7 +453,17 @@ will place them, on the chapter's voice.
 | `relaunch_soon` | warning | the same track started again less than `relaunch_pause_s` after it ended |
 | `moved` | warning | a start moved more than `anchor_tolerance_s` from the one wanted (with the distance) |
 | `intro_clamped` | warning | an anchor missed because the lead-in is bounded by `intro_max_s` |
+| `sung_outside_voice` | error | a sung track more than half of whose length played falls outside the voice (before its first sentence or after its last): a song is never an interlude |
 | `coverage_low` | warning | music under less than `coverage_warn_below` of the voice (the target is recalled); judged when every cue of the plan could be placed |
+| `cover_to_short` | warning | the music of a cue's chain ends before its `cover_to` (with the seconds missing) |
+
+The volume pass, after the chapters (`fullcast music render` asks it only of the chapters it
+mixes):
+
+| Code | Level | What it says |
+|---|---|---|
+| `repeated_in_volume` | warning | the same track, its `same_as` group included, laid in several chapters of the volume (the track ids and the chapters listed) |
+| `mix_orphan` | warning | a mix in `build/chapters/<vol>/` without a source: neither a plan with cues nor a part of the bookends plan |
 
 Rules of the library, checked first, before the plans (a finding names a track by its id;
 its file's path and its sheet's text show as a title does, see Titles and the reading

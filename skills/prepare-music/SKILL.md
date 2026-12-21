@@ -1,0 +1,108 @@
+---
+name: prepare-music
+description: Use when the owner brings music for a work (a folder of tracks to lay under the narration), adds tracks to it, says what a track is, or when the plans of a volume need loops, entries, stops or crossings of a track that the owner has not heard yet.
+---
+
+# Prepare the music
+
+The music of a work is a library of tracks the owner owns, described in their words, and a
+register of the transitions (loops, jumps, entries, stops, crossings) they heard and kept.
+`fullcast` takes the tracks in, measures their form, proposes transitions and makes the sounds
+to hear; the owner says what each track is and keeps or refuses each transition. No command
+chooses a track: the plans of a volume come later, with their own skill. Details:
+`${CLAUDE_PLUGIN_ROOT}/docs/music.md`.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `analyze`, `candidates`,
+`extract` and `ask` need Docker and the engine image (`analyze` also the GPU).
+
+Once per work, then at each new batch of tracks.
+
+## Steps
+
+1. `fullcast music init`: makes `music/` and `music/music.toml`. Ask the owner where their
+   tracks are, and remind them to use only music they have the rights to; write each folder
+   or file as a `[[tracks]]` table (`path`, outside the project) of `music/music.toml`.
+2. `fullcast music add`: takes the tracks in, known by their content, each with an id
+   (`t0012`). Pass its counts on to the owner (files found, read, new tracks).
+3. `fullcast music analyze --all` (or the tracks the owner keeps, by id): the form of each
+   track (beats, sections, repeats). Loops and entries are proposed from segments of
+   structure only when the engine image has its optional structure layer; without it the
+   candidates are much poorer: say so once in one sentence, and send the owner to
+   `${CLAUDE_PLUGIN_ROOT}/docs/install.md`, section 4. Never install or build it yourself.
+4. **What each track is.** The owner describes their tracks after hearing them; ask for them
+   in batches (about ten tracks), one `listen` request per batch, one track per item. For
+   each track, `fullcast music extract <track> --from <s> --to <s>` makes a passage of about
+   30 s (pick it from `fullcast music show <track>`: its key moment, or its first loud
+   section) and prints its path: the item's one variant, labelled with the track id, with
+   `"select": "none"` and a question such as "What is this track, and what is it for?". The
+   owner's remark is the description. The owner may also hear the whole track in the page.
+5. **The sheets, on the owner's word.** Write `music/sheets/<track>.json` (`format` `1`) from
+   what the owner said: `description` in their words, and only the fields they gave or
+   plainly meant (mood, energy, vocals, the theme of whom, reserved for what, use for, avoid
+   for, same theme as). Ask in chat when a field is unclear. Never fill a sheet from an
+   automatic label: not from a file's tags, title or folder, not from the analysis, not from
+   a guess of yours. A track the owner set aside keeps no sheet. `fullcast music check` then
+   reads every sheet; fix what it reports with the owner.
+6. **Transitions, only for the tracks a plan needs.** A plan of a volume lays a track and
+   says what is missing (a longer return to hold a scene, an entry, a stop): candidates and a
+   listening are made for those tracks only, and for the tracks the owner names. Never ask
+   for candidates of the whole library: twenty transitions for each of many tracks cannot be
+   heard. For those tracks:
+   - `fullcast music candidates <track> <track>...` proposes the transitions their form
+     gives (state `proposed`); a track poor in candidates is completed with
+     `fullcast music propose` from the points `fullcast music show <track>` lists.
+   - `fullcast music ask <track> <track>...` makes the sounds and one `transition` request
+     per track, transitions in the order of the track. Tell the owner the request ids and
+     how many transitions each holds.
+   - The owner hears them in the page and, for each, can keep or refuse it; the reason for a
+     refusal is optional. Never ask the owner to describe defects.
+   - `fullcast music record` files the answers in `music/transitions.json`; a refusal is
+     never proposed again, a skipped transition comes back at the next `ask`.
+7. `fullcast music check --sounds`: the kept transitions are verified against the sounds the
+   owner heard. A transition to hear again goes back to the owner with `fullcast music ask`.
+   The owner may hear a decided one again with `fullcast music reopen <transition>`.
+8. Done when `fullcast music check` reports no error and every transition asked is answered.
+
+## Where the user decides
+
+- Where the tracks are: the owner says which folders the `[[tracks]]` tables name, and uses
+  only music they have the rights to.
+- What each track is (its description, the theme of whom, reserved for what, sung or not):
+  the owner says it; a sheet holds only their word.
+- Which tracks get candidates and a listening: only those a plan needs, or those the owner
+  names; the owner decides any other.
+- Each transition: the owner keeps or refuses it in the page; nothing else decides, not the
+  facts of the request (bars, articulation), not a check passing.
+- Which titles may show: `[titles] shown` of `music/music.toml` is written by the owner alone.
+
+## Local page
+
+The descriptions go through `listen` requests (step 4); the transitions through the
+`transition` requests that `fullcast music ask` makes, answered in the Requests tab (the
+Music tab once the page has it). With the page, follow the request procedure in
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>` for a `listen`
+request, then `fullcast request wait <id> --timeout 60` or the owner's word that they
+submitted, and `fullcast request show <id> --json` before writing any sheet. Exit 4 from
+`request wait`: the page hides that request (made before `read_up_to` moved): ask in chat,
+then close it. Never answer a request for the owner. Route pending `fullcast remarks list`
+entries through `listening-feedback`. Without the page, keep the same stops: give the
+extracts' paths in chat and ask for the description of each track there; a transition is
+heard only in the page, so its requests wait for the owner.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. A track belongs to no
+volume, but its title, file name, folder, path and the text of its sheet count as story: while
+`read_up_to` is set, what the owner sees of a track not listed in `[titles] shown` is numbers
+and paths only, its id first (`t0012`). `fullcast` already does so (`fullcast music show`
+writes the rest under `build/private/` and gives the path); never repeat a title, a file name
+or a sheet's text of such a track in chat, in a request or a file outside `build/private/`.
+The `listen` requests of step 4 carry no volume: with `read_up_to` set they must be
+`anonymous`, with track ids as labels. When the owner finds an id hard to follow, tell them
+they can list it in `[titles] shown` themselves.
+
+Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
+and no track already laid in a volume read gives that permission.
+
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.

@@ -31,6 +31,8 @@ NAMES = [
     "listening-feedback",
     "find-voices",
     "keep-vault",
+    "prepare-music",
+    "score-volume",
 ]
 # SKILL.md front-matter keys Claude Code reads (an unknown key is silently ignored).
 ALLOWED_KEYS = {
@@ -211,6 +213,22 @@ STOPS = {
         "answers to the vault findings": r"`Vault findings`",
         "a text fix in a volume already made": r"`listening-feedback`",
         "two entities that may be one": r"same entity",
+    },
+    "prepare-music": {
+        "where the tracks are and the rights": r"`\[\[tracks\]\]`.*rights",
+        "what each track is": r"[Ww]hat each track is",
+        "the tracks a plan needs": r"[Ww]hich tracks.*candidates",
+        "each transition": r"[Ee]ach transition.*keep.*refuse",
+        "which titles may show": r"`\[titles\] shown`.*owner",
+    },
+    "score-volume": {
+        "what each track is and each transition": r"[Ww]hat each track is.*keeps or refuses",
+        "a fade used as an end": r"fade used as an end",
+        "a reserved track laid": r"reserved track laid",
+        "a pinned choice": r"`fullcast music pin`",
+        "what a plan misses": r"`needs`.*`prepare-music`",
+        "the listening of the volume": r"listens to the volume",
+        "which titles may show": r"`\[titles\] shown`.*owner",
     },
 }
 DECIDES = re.compile(r"\b(owner|asked|ask|yes|approv\w*|agree\w*|decid\w*|says?)\b", re.I)

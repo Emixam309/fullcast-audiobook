@@ -1,0 +1,121 @@
+---
+name: score-volume
+description: Use when a volume should get its music (its chapters laid with tracks of the work's music library), when the music plans of a volume must be written or written again, or when a volume is to be produced with its music.
+---
+
+# Score a volume
+
+The music of a volume is a plan per chapter, `music/plans/<vol>/<CC>.json`, written by the
+`fullcast:music-planner` agent from the text and the owner's sheets; `fullcast` checks the
+plans, places the cues on the voice and mixes them. No command chooses a track, and you never
+write a plan yourself. The music must be prepared first (`prepare-music` skill: the tracks
+taken in, analysed and described by the owner). Details: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`;
+the agent's rules: `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`.
+
+**Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: the mixes need Docker and the
+engine image.
+
+Once per volume. The plans name segments of the text, not instants: they can be written while
+the voices of the volume are generated, once its annotations are reviewed (`produce-volume`
+skill, up to its generation). With the voices assembled, the dossiers carry the true instants.
+
+## Steps
+
+1. `fullcast music brief <vol>`: writes, under `build/private/music/<vol>/`, the dossier of
+   each chapter (`<CC>.md`), the digest of the sheets (`tracks.md`) and the batches of about
+   an hour of voice (`batches.json`). It prints the folder and its numbers only: pass them on
+   (chapters, tracks, batches). Tracks without a sheet are never laid: if many lack one, ask
+   the owner whether to describe them first (`prepare-music`).
+2. **The plans, batch after batch.** The plans already in `music/plans/<vol>/` are the
+   owner's: if there are any, ask the owner which chapters to plan again. Only those chapters
+   and the chapters with no plan are planned; every other plan is kept as it is. For the first
+   batch of `batches.json`, launch the agent `fullcast:music-planner` with the volume and the
+   batch's chapters still to plan (`vol03 01 02 03`), naming the chapters whose plan the
+   owner asked to write again, and wait for its final message; then the next batch, and so
+   on. The batches run one after the other, never in parallel: each batch sees what the
+   batches before it laid, else the same "new" tracks come back in every batch. Never write or
+   change a plan yourself.
+3. From each agent's final message, pass on to the owner every fade used as an end and every
+   reserved track laid (both are the owner's to accept), and gather the `needs`.
+4. `fullcast music check --volume <vol>`, **before** any production: it finds early what
+   would stop the chain of `produce`. Its errors go back to the agent, for the chapters
+   concerned only; run the check again until it reports no error. An error on a plan kept
+   from before (step 2) is put to the owner first: it goes to the agent on their word only.
+   Report its warnings in numbers. Before the voices are assembled its timed findings are estimated, and marked so:
+   an estimated `overlap` or `past_outro` becomes an error once the chapter is assembled, so
+   send it back to the agent too. An estimate stays a few seconds off: step 6 checks the
+   plans again on the true instants before the mixes.
+5. **What is missing.** The `needs` of the plans (a longer return to hold a scene, an entry, a
+   stop, a jump to a track's true ending, a cross) go to the `prepare-music` skill, step 6,
+   for those tracks only: candidates and a listening are made for the tracks a plan needs,
+   never for the whole library. Once the owner kept or refused them, write the dossiers of the
+   chapters concerned again (`fullcast music brief <vol> <CC> <CC>...`), launch the agent on
+   those chapters, and run `fullcast music check --volume <vol>` again. A plan holds without
+   them meanwhile: the mix can go on.
+6. **The mixes.** When the voices of the volume are not assembled yet, the chain stops before
+   its `music` step, so that a plan right on the estimate but wrong on the true instants never
+   stops it after the long generation:
+   - `fullcast produce <vol> --until relisten`: the voices generated and assembled, with the
+     stops of the `produce-volume` skill (the estimate before the long run);
+   - `fullcast music check --volume <vol>` again, now on the true instants: its errors go
+     back to the agent, for the chapters concerned only, until it reports no error;
+   - `fullcast produce <vol>`: its `music` step mixes the chapters that have a plan with
+     cues, and the book is made in stereo.
+
+   A volume already assembled goes straight to the plain `produce`, or is mixed alone with
+   `fullcast music render <vol>` before `produce` makes the book again. The way out, while a
+   plan is wrong or a transition is to hear again: `fullcast produce <vol> --no-music` makes
+   the book of the voice alone; the next plain `produce` mixes again.
+7. **Listening.** The owner listens to the volume. Their remarks go through the
+   `listening-feedback` skill; a remark on the music of a chapter goes back to the agent for
+   that chapter (the owner's words, when they make a rule of the work, in `listening.md`),
+   then step 4 and step 6 again.
+
+## Pinned choices
+
+When the owner wants one track on one scene, pin it before the brief:
+`fullcast music pin --volume <vol> --chapter <CC> --segment <id> --track <track>`. A plan
+that does not carry it is refused by the check; the agent never moves it.
+
+## Where the user decides
+
+- What each track is and each transition: the owner says it and keeps or refuses each one in
+  the `prepare-music` skill; a plan never takes what the owner has not kept.
+- Every fade used as an end: the agent names it, and the owner accepts it or asks for another
+  end (a kept stop, a jump to the true ending, through `prepare-music`).
+- Every reserved track laid: the agent names it with its use, and the owner agrees or not.
+- A choice of a track for a scene: the owner pins it with `fullcast music pin`; no plan moves
+  it.
+- What a plan misses (its `needs`) goes back to `prepare-music` for those tracks only; the
+  owner keeps or refuses the transitions it proposes.
+- The music of the volume as heard: the owner listens to the volume and says what to change.
+- Which titles may show: `[titles] shown` of `music/music.toml` is written by the owner alone.
+
+## Local page
+
+The transitions a plan needs are heard in the page, through the `transition` requests of the
+`prepare-music` skill. A question of this skill (a fade used as an end, a reserved track)
+can go through a `choice` request: follow the request procedure in
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>`, then
+`fullcast request wait <id> --timeout 60` or the owner's word that they submitted, and
+`fullcast request show <id> --json` before acting on the answer. Exit 4 from `request wait`:
+the page hides that request (made before `read_up_to` moved): ask in chat, then close it.
+Never answer a request for the owner. Past `read_up_to`, or with no volume while it is set, a
+request must be `anonymous`. Route pending `fullcast remarks list` entries through
+`listening-feedback`. Without the page, keep the same stops and ask in chat.
+
+## Spoiler boundary
+
+`read_up_to` in `project.toml` is the last volume the owner has read. The dossiers hold the
+text of the book and the owner's words on the tracks: they live in `build/private/`, never
+shown. For a volume past it, what the owner sees (your messages, the agents' final messages
+you pass on, a request) is numbers and paths only: chapter numbers, cue places (`cue #2`),
+track ids, counts; never a scene, a line, a cue's label nor a plan's `why`. While `read_up_to`
+is set, a track is shown by its id, whatever the volume, unless it is listed in
+`[titles] shown`; never repeat a title, a file name or a sheet's text.
+
+Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
+and no track already laid in a volume read gives that permission.
+
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.

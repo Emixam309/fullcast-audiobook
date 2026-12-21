@@ -144,6 +144,11 @@ The `find-voices` skill leads the way from a folder of dubbed episodes to propos
 and the `voice-scout` agent proposes the references of one voice from the clips of those
 episodes, as [media](docs/media.md#choosing-clips) says.
 
+The `prepare-music` skill prepares the music laid under the narration: the owner describes
+each track and hears the transitions of the tracks a plan needs, as [music](docs/music.md)
+says. The `score-volume` skill then gives a volume its music: the `music-planner` agent writes
+the plans of its chapters, batch after batch, as the [music guide](docs/music-guide.md) says.
+
 ## Documentation
 
 | Page | What it holds |
@@ -160,6 +165,7 @@ episodes, as [media](docs/media.md#choosing-clips) says.
 | [performance](docs/performance.md) | what was measured, where the time goes, what each speed change saves |
 | [vault](docs/vault.md) | the vault of a work: what each chapter establishes, dated, its folders, its settings, and the view to open in Obsidian |
 | [music](docs/music.md) | the music under the narration: its `music/` folder, its settings, `fullcast music init` |
+| [music guide](docs/music-guide.md) | how the `music-planner` agent chooses, places and ends the music of a chapter, and writes its plan |
 | [media](docs/media.md) | dubbed episodes as a source of voices: the settings file, the reading boundary, the values not measured yet |
 
 ## License
