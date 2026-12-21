@@ -433,7 +433,7 @@ language = {language}
 # suspects = 20
 # fullcast cast check --similar warns of two voices whose timbres are more similar than this
 # (1: the same voice); raise it if it names voices you tell apart by ear.
-# similar_voices = 0.4
+# similar_voices = 0.7
 
 # Exceptions for one volume; any [engine] key may be repeated here.
 #   [engine.volumes."vol02"]

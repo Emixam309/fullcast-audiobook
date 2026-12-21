@@ -1,26 +1,28 @@
 """The voices of the cast too close to each other (``fullcast cast check --similar``).
 
-A listener may take one voice for another when their timbres are close. Each voice's centre is
-the one the take check compares with (``quality.judge.voice_profile``): the mean of the
-normalised ECAPA embeddings of its references. The pairs of centres whose cosine similarity
-goes over ``[engine] similar_voices`` are listed, closest first, with the similarity of each of
-their references to both centres: a reference nearer the other voice's centre is the first to
-replace. The embeddings come from the worker (``embed``); the rest is standard library only.
+A listener may take one voice for another when their timbres are close. Only the voices that
+read a line of the volume are compared, and voices with the same recordings are one. Each
+voice's centre is the one the take check compares with (``quality.judge.voice_profile``): the
+mean of the normalised ECAPA embeddings of its references. The pairs of centres whose cosine
+similarity goes over ``[engine] similar_voices`` are listed, closest first, with the similarity
+of each of their references to both centres: a reference nearer the other voice's centre is the
+first to replace. The embeddings come from the worker (``embed``); the rest is standard library
+only.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-# Default of ``[engine] similar_voices``: 1 - the distance over which a take is refused as far
-# from its voice's centre (``voice_drift``, 0.6; numpy-free here). Two centres nearer than that
-# are within what the take check accepts as one voice.
-SIMILAR = 0.4
+# Default of ``[engine] similar_voices``. Provisional: set from one real cast, where the pairs
+# of different recordings were 644 over 0.4, 33 over 0.7 and 10 over 0.8. The list is one of
+# candidates to listen to, closest first.
+SIMILAR = 0.7
 
 Vector = Sequence[float]
 
@@ -51,7 +53,11 @@ class ClosePair:
 class Similar:
     pairs: tuple[ClosePair, ...]  # closest first
     compared: int  # voices with a centre
-    left_out: tuple[tuple[str, Path], ...]  # (voice, reference) without an embedding
+    shared: int  # of those, voices whose recordings are another's too
+    speaking: int  # voices of the cast that read a line of the volume
+    # name in ``ClosePair`` (or in ``left_out``) -> the voices it stands for
+    members: Mapping[str, tuple[str, ...]]
+    left_out: tuple[tuple[str, Path], ...]  # (name, reference) without an embedding
 
 
 def _unit(vector: Vector) -> list[float]:
@@ -87,14 +93,21 @@ def close_pairs(voices: Mapping[str, Mapping[Path, Vector]], limit: float) -> li
     return sorted(out, key=lambda p: (-p.similarity, p.first, p.second))
 
 
-def similar_voices(project: Any, volume: str, cast: Any, *, session: Any) -> Similar:
-    """Compare every voice of ``cast`` (one that borrows another's recordings is that voice),
-    all their references embedded in one worker request."""
-    files = {
-        name: sorted({cast.ref_path(r) for r in voice.refs.values()})
-        for name, voice in sorted(cast.voices.items())
-        if voice.same_as is None
-    }
+def similar_voices(
+    project: Any, volume: str, cast: Any, annotations: Iterable[Any], *, session: Any
+) -> Similar:
+    """Compare the voices of ``cast`` that read the lines of ``annotations`` (those of
+    ``volume``), voices with the same set of references under one name, all the references
+    embedded in one worker request."""
+    from fullcast.casting.needs import speaking_voices  # needs imports project, which imports us
+
+    speaking = speaking_voices(annotations, cast)
+    same: dict[frozenset[Path], list[str]] = {}
+    for name in sorted(speaking):
+        paths = frozenset(cast.ref_path(r) for r in cast.voices[name].refs.values())
+        same.setdefault(paths, []).append(name)
+    members = {", ".join(names): tuple(names) for names in same.values()}
+    files = {", ".join(names): sorted(paths) for paths, names in same.items()}
     every = sorted({f for paths in files.values() for f in paths if f.is_file()})
     vectors: dict[Path, Vector] = {}
     if every:
@@ -105,8 +118,12 @@ def similar_voices(project: Any, volume: str, cast: Any, *, session: Any) -> Sim
                 if result.ok:
                     vectors[Path(result.source)] = result.data.vector
     voices = {n: {f: vectors[f] for f in paths if f in vectors} for n, paths in files.items()}
+    heard = [len(members[name]) for name, refs in voices.items() if refs]
     return Similar(
         pairs=tuple(close_pairs(voices, project.volume_settings(volume).similar_voices)),
-        compared=sum(1 for refs in voices.values() if refs),
+        compared=sum(heard),
+        shared=sum(n for n in heard if n > 1),
+        speaking=len(speaking),
+        members=members,
         left_out=tuple((n, f) for n, paths in files.items() for f in paths if f not in vectors),
     )

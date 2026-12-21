@@ -270,6 +270,20 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
     return sorted(needs, key=lambda n: (KINDS.index(n.kind), -n.count, str(n.voice), str(n.key)))
 
 
+def speaking_voices(annotations: Iterable[Annotation], cast: Cast) -> set[str]:
+    """The cast.json voices the lines of ``annotations`` are read with (a borrowed voice gives
+    its lender), a line still missing a reference included."""
+    annotations = list(annotations)
+    reads = readable(cast, annotations)
+    found = (
+        cast.entry(cast.voice_name(segment.voice) or "")
+        for annotation in annotations
+        for segment in annotation.segments
+        if segment.voice and reads(segment)
+    )
+    return {entry[0] for entry in found if entry}
+
+
 def fallback_lines(annotations: Iterable[Annotation], cast: Cast) -> Counter[str]:
     """Lines that use a fallback written in cast.json, by the voice that carries them."""
     counts: Counter[str] = Counter()

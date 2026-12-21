@@ -228,18 +228,20 @@ not end on a sentence end (of the project's language) is an error, since the mod
 the end of its reference at the start of every take. Errors make the exit code 1.
 
 `fullcast cast check <vol> --similar` also warns of the voices a listener may take for one
-another. It compares every voice of `cast.json` (with the volume's exceptions; a voice that is
-`same_as` another is that voice), not only those of the volume: the centre of a voice is the
-mean of the speaker embeddings of its references, as in the check of the takes, and two voices
-whose centres have a cosine similarity over `[engine] similar_voices` are listed, closest
-first. The default, 0.4, is the bound of `voice_drift` ([checks](checks.md)) seen from the
-other side: closer than that, a take of one voice could pass for the other's. It is a
-starting point, not measured on pairs judged by ear: raise it if it names voices you tell apart.
-Under each pair, every reference of both voices has its similarity to the two centres; one
-`nearer` the other voice is the first to replace. These are warnings: the exit code does not
-change. The option needs the engine image and waits for the GPU; without it `cast check` never
-starts the worker. A pair with a voice that `cast show` would hide is only counted, its names
-written to `build/private/`.
+another. It compares the voices that read the lines of the volume's annotations (with the
+volume's exceptions; a voice that is `same_as` another is that voice), not the rest of
+`cast.json`. Voices with exactly the same reference files, such as extras read from one
+recording, are one voice here: compared once, under all their names, never with each other, and
+the summary line counts them. The centre of a voice is the mean of the speaker embeddings of its
+references, as in the check of the takes, and two voices whose centres have a cosine similarity
+over `[engine] similar_voices` are listed, closest first. The default, 0.7, is provisional: it
+was set from one real cast, where the pairs of different recordings were 644 over 0.4, 33 over
+0.7 and 10 over 0.8. The list is one of candidates to listen to, closest first: raise the limit
+if it names voices you tell apart, lower it to hear more. Under each pair, every reference of
+both sides has its similarity to the two centres; one `nearer` the other voice is the first to
+replace. These are warnings: the exit code does not change. The option needs the engine image
+and waits for the GPU; without it `cast check` never starts the worker. A pair with a voice
+that `cast show` would hide is only counted, its names written to `build/private/`.
 
 ## 6. Making references and hearing the voices
 
