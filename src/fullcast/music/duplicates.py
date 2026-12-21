@@ -8,8 +8,8 @@ joins a track's ``files`` (its SHA-256, at import). ``relation`` judges a match:
 - **"same"**: a share of at least ``SHARE_MIN``, an offset under ``OFFSET_MAX_S``, and lengths
   equal within ``SECONDS_TOLERANCE``. At or above ``[library] same_share`` the same sound is
   taken as proven: the two tracks compared get a ``same_as`` link, from the more recent to the
-  older; each keeps its id. Below it, a ``same_as`` relation is only proposed (an instrumental
-  version may share that much).
+  older; each keeps its id. Below it, a ``same_as`` relation is only proposed: a pair under
+  ``same_share`` may be the same recording or a related version, which only the owner can tell.
 - **"excerpt"** (a short version, an edit, an excerpt) is only proposed, as ``excerpt_of``.
 
 Proposals go to ``build/music/similar.json``, never to ``music/``; they have no effect until
@@ -32,7 +32,10 @@ from fullcast.music.sheets import Sheet, load_sheets
 from fullcast.project import Project
 from fullcast.spoilers import atomic_write_text
 
-SHARE_MIN = 0.20  # share of common fingerprints at a constant offset
+# Both thresholds were measured on a real library of about 300 tracks: unrelated recordings never
+# share more than 0.3 % of their fingerprints, while the same recording from two editions shares
+# most often between 20 and 100 %. So a pair is proposed from 5 % and linked alone from 20 %.
+SHARE_MIN = 0.05  # share of common fingerprints at a constant offset
 OFFSET_MAX_S = 0.5  # the same recording starts at the same place
 SECONDS_TOLERANCE = 2.0  # and lasts as long, within this
 SIMILAR_FORMAT = 1

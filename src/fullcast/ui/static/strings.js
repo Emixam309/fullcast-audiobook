@@ -660,7 +660,14 @@ const STRINGS = {
     "voices.finding.part_other_voice": "a part may be another voice than the others: listen to it",
     "voices.finding.timbre_only_mismatch": "timbre only was asked for a voice that already has references with a transcript",
     "voices.finding.episode_past_volume": "a part comes from an episode not admitted for this reference\u2019s destination",
-    "voices.finding.reference_past_volume": "made from an episode no longer admitted where it plays: make a new reference"
+    "voices.finding.reference_past_volume": "made from an episode no longer admitted where it plays: make a new reference",
+    "journal.music_answers_recorded": "Answers to transition requests filed: {kept_text}, {refused_text}, {skipped_text}.",
+    "music.count.kept.one": "{count} transition kept",
+    "music.count.kept.other": "{count} transitions kept",
+    "music.count.refused.one": "{count} refused",
+    "music.count.refused.other": "{count} refused",
+    "music.count.skipped.one": "{count} skipped (asked again)",
+    "music.count.skipped.other": "{count} skipped (asked again)"
   },
   "fr": {
     "app.title": "fullcast",
@@ -1317,7 +1324,14 @@ const STRINGS = {
     "voices.finding.part_other_voice": "une part est peut-être une autre voix que les autres\u00a0: écoutez-la",
     "voices.finding.timbre_only_mismatch": "timbre seul demandé pour une voix qui a déjà des références avec transcription",
     "voices.finding.episode_past_volume": "une part vient d\u2019un épisode non admis pour la destination de cette référence",
-    "voices.finding.reference_past_volume": "faite sur un épisode qui n\u2019est plus admis là où elle est jouée\u00a0: faites une nouvelle référence"
+    "voices.finding.reference_past_volume": "faite sur un épisode qui n\u2019est plus admis là où elle est jouée\u00a0: faites une nouvelle référence",
+    "journal.music_answers_recorded": "Réponses aux demandes de transitions rangées\u00a0: {kept_text}, {refused_text}, {skipped_text}.",
+    "music.count.kept.one": "{count} transition gardée",
+    "music.count.kept.other": "{count} transitions gardées",
+    "music.count.refused.one": "{count} refusée",
+    "music.count.refused.other": "{count} refusées",
+    "music.count.skipped.one": "{count} passée (redemandée)",
+    "music.count.skipped.other": "{count} passées (redemandées)"
   }
 };
 /* strings:end */

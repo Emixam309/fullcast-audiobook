@@ -309,7 +309,7 @@ def test_a_new_file_of_the_same_sound_keeps_its_own_id_and_is_linked(
 
 def test_a_probable_same_sound_is_only_proposed(project, album, tmp_path, monkeypatch, capsys):
     write_settings(project, with_tracks((album.as_posix(), "auto")))
-    use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001,music-share=0.3"))
+    use(monkeypatch, Fake(tmp_path, "music-same=t0002+t0001,music-share=0.1"))
     code, out = music(project, "add", capsys=capsys)
     assert code == 0
     assert all(t.same_as is None for t in load_library(project).tracks)

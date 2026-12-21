@@ -201,9 +201,14 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     ``no-beats``: the whole request fails as ``not_implemented`` (the image has no beats
     model); ``beats-error=TEXT``: it fails as ``failed`` with TEXT. ``music_analyze`` writes a
     minimal valid analysis whose mode follows the item (``manual`` with a grid, ``full`` with
-    a beats file holding beats, else ``degraded``); ``no-pulse``: the beats model finds no
+    a beats file holding beats, else ``degraded``); ``music_structure`` fails as
+    ``not_implemented`` (an image without the structure layer) unless the scenario has
+    ``structure``: then it writes a structure file at 100 per minute, a downbeat every 4 beats,
+    two segments (``intro`` to 9.5 s, then ``verse``); ``no-pulse``: the beats model finds no
     beat; ``analysis-bad=ID``: item ID's analysis
-    is not well formed."""
+    is not well formed. ``music_candidates`` gives a fixed loop (from 20 s back to 10 s,
+    origin ``sections``; its fade ``candidates-fade=N``, 240 by default); ``candidates-mixed``:
+    also a stop at 30 s, origin ``silence``."""
     import hashlib
 
     from fullcast.worker.protocol import (
@@ -232,7 +237,7 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             return MusicRendered(item.output, 0, 0, 0, (), 0.0, (), (), refused)
         if op == "music_render":
             return fake_render(ctx, item)
-        if op in ("music_beats", "music_analyze"):
+        if op in ("music_beats", "music_analyze", "music_structure"):
             return fake_beats_or_analysis(ctx, op, item, seconds, scenario)
         if op == "music_fingerprint":
             path = ctx.resolve(item.output)
@@ -252,6 +257,18 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
                         "episode": item.id, "cues": [cue]}  # fmt: skip
             path.write_text(json.dumps(document), encoding="utf-8")
             return MusicRecognized(item.output, 1)
+        if op == "music_candidates":
+            from fullcast.worker.protocol import MusicCandidate, MusicCandidates
+
+            fade = int(scenario.get("candidates-fade", "240"))
+            found = [MusicCandidate("loop", 20 * 48000, 10 * 48000, fade, "sqrt", "sections",
+                                    bars=5, on_articulation=True, grid="full")]  # fmt: skip
+            if "candidates-mixed" in scenario:
+                found.append(MusicCandidate("stop", 30 * 48000, None, 0, "linear", "silence",
+                                            silence_after_s=1.5))  # fmt: skip
+            return MusicCandidates(tuple(found))
+        if op == "music_splice":
+            return fake_splice(ctx, item, scenario)
         raise worker_main.OpError("not_implemented", f"no fake for {op}")
 
     def handler_for(op: str):
@@ -267,6 +284,8 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
                 raise worker_main.OpError("not_implemented", REBUILD)
             if op == "music_beats" and "beats-error" in scenario:
                 raise worker_main.OpError("failed", scenario["beats-error"])
+            if op == "music_structure" and "structure" not in scenario:
+                raise worker_main.OpError("not_implemented", STRUCTURE_LAYER_LINE)
             root = Path(ctx.worker.root).resolve()
             ctx.progress(0, len(items))
             for done, item in enumerate(items):
@@ -291,10 +310,24 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     return {op: handler_for(op) for op in OPS if op.startswith("music_")}
 
 
+# what the worker says for an image built without the structure layer (the registry's line)
+STRUCTURE_LAYER_LINE = (
+    "the structure model needs an optional part of the engine image that this image was built "
+    "without: rebuild the image with --build-arg STRUCTURE_MODEL=1 (docs/install.md, section 4)"
+)
+
+
 def fake_beats_or_analysis(ctx, op, item, seconds, scenario):
     """What the fake worker answers for ``music_beats`` and ``music_analyze``."""
-    from fullcast.music.analysis import ANALYZER, grid_beats, read_beats_file, to_samples
-    from fullcast.worker.protocol import MusicAnalyzed, MusicBeats
+    from fullcast.music.analysis import (
+        ANALYZER,
+        grid_beats,
+        read_beats_file,
+        read_structure_file,
+        snap_segments,
+        to_samples,
+    )
+    from fullcast.worker.protocol import MusicAnalyzed, MusicBeats, MusicStructured
 
     path = ctx.resolve(item.output)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -306,10 +339,25 @@ def fake_beats_or_analysis(ctx, op, item, seconds, scenario):
                     "downbeats": beats[::4], "bpm": bpm}  # fmt: skip
         path.write_text(json.dumps(document), encoding="utf-8")
         return MusicBeats(item.output, len(beats), len(beats[::4]), bpm)
+    if op == "music_structure":
+        end = int(seconds * 48000)
+        beats = list(range(0, end, 28800))  # 0.6 s
+        document = {"format": 1, "track": item.id, "pcm_sha256": item.pcm_sha256,
+                    "model": {"name": "harmonix-all", "revision": "0" * 40}, "bpm": 100.0,
+                    "beats": beats, "downbeats": beats[::4],
+                    "segments": [{"start": 0, "end": 456000, "label": "intro"},
+                                 {"start": 456000, "end": end, "label": "verse"}]}  # fmt: skip
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return MusicStructured(item.output, 100.0, len(beats), len(beats[::4]), 2)
     measured = (read_beats_file(ctx.resolve(item.beats), item.pcm_sha256)
                 if item.beats else None)  # fmt: skip
+    structure = (read_structure_file(ctx.resolve(item.structure), item.pcm_sha256)
+                 if item.structure else None)  # fmt: skip
     if item.grid:
         mode, (beats, downbeats, bpm) = "manual", grid_beats(item.grid)
+    elif structure is not None and structure.usable:
+        mode, beats, downbeats, bpm = ("full", list(structure.beats), list(structure.downbeats),
+                                       structure.bpm)  # fmt: skip
     elif measured is not None and measured.usable:
         mode, beats, downbeats, bpm = ("full", to_samples(measured.beats),
                                        to_samples(measured.downbeats), measured.bpm)  # fmt: skip
@@ -329,6 +377,8 @@ def fake_beats_or_analysis(ctx, op, item, seconds, scenario):
     }  # fmt: skip
     if mode == "degraded":
         document["degraded"] = "no_beats" if measured is not None else "no_model"
+    if structure is not None:
+        document["segments"] = snap_segments(structure.segments, downbeats)
     if scenario.get("analysis-bad") == item.id:
         document["sections"] = [{"start": "soon"}]
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -353,12 +403,38 @@ def fake_render(ctx, item):
         at = placed.start
         for leg in chain.legs:
             entry = job["tracks"][leg.track]
+            spans = placing._leg_route(leg)  # the route the leg plays, loops included
+            played = sum(span.stop - span.start for span in spans)
             cues.append(RenderedCue(leg.cue, "cue", index, leg.track, entry["pcm_sha256"] or "",
-                                    at, at + leg.length, leg.length, placed.shift / 48000, (),
-                                    0.0))  # fmt: skip
-            at += leg.length
+                                    at, at + played, spans[-1].stop, placed.shift / 48000,
+                                    tuple(s.id for s in leg.path), 0.0))  # fmt: skip
+            at += played
     return MusicRendered(item.output, placement.length, placement.voice_offset, placement.tail,
                          tuple(cues), placing.coverage(voice, placement), (), ())  # fmt: skip
+
+
+def fake_splice(ctx, item, scenario):
+    """``music_splice``: in mode ``listen`` or ``extract``, a few bytes at ``output``, the
+    SHA-256 of the spec as the sound's digest and a splice at 10 s (``listen``); in mode
+    ``verify``, nothing written and ``how`` = the scenario ``music-verify=HOW`` (``same`` by
+    default; ``tolerance`` gives a residual, ``failed`` a difference)."""
+    import hashlib
+
+    from fullcast.worker.protocol import MusicSpliced
+
+    spec = json.loads(item.spec)
+    digest = hashlib.sha256(item.spec.encode("utf-8")).hexdigest()
+    if spec["mode"] == "verify":
+        how = scenario.get("music-verify", "same")
+        gaps = {"same": 0, "rounding": 1, "tolerance": 3, "failed": 900}
+        residual = -72.5 if how == "tolerance" else None
+        return MusicSpliced("", 960000, digest, (480000,), how, gaps[how], residual)
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fLaC")
+    if spec["mode"] == "extract":
+        return MusicSpliced(item.output, spec["to"] - spec["from"], digest)
+    return MusicSpliced(item.output, 960000, digest, (480000,))
 
 
 # -- media ops (lot V) --

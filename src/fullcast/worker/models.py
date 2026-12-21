@@ -94,6 +94,16 @@ _REQUIRED = {
     ),
     "emotion_encoder": ("config.json", "preprocessor_config.json", "pytorch_model.bin"),
     "beats": ("final0.ckpt",),
+    "structure": (
+        "harmonix-fold0-0vra4ys2.pth",
+        "harmonix-fold1-3ozjhtsj.pth",
+        "harmonix-fold2-gmgo0nsy.pth",
+        "harmonix-fold3-i92b7m8p.pth",
+        "harmonix-fold4-1bql5qo0.pth",
+        "harmonix-fold5-x4z5zeef.pth",
+        "harmonix-fold6-x7t226rq.pth",
+        "harmonix-fold7-qwwskhg6.pth",
+    ),
     "separator_roformer": (
         "download_checks.json",
         "model_bs_roformer_ep_317_sdr_12.9755.yaml",
@@ -124,7 +134,8 @@ def _pins() -> Any:
 
 def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
     """Local folder of pinned entry ``name`` (``voxcpm2``, ``whisper``, ``ecapa``,
-    ``separator``, ``emotion``, ``emotion_encoder``, ``beats``, ``separator_roformer``), each of
+    ``separator``, ``emotion``, ``emotion_encoder``, ``beats``, ``separator_roformer``,
+    ``structure``), each of
     its files pinned by a checksum checked against it before the folder is returned, at each call
     (a small file is read again, a large one when its witness no longer matches).
 

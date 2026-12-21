@@ -38,3 +38,11 @@ absl-py (Apache License 2.0). With it, the BS-Roformer weights
 (model_bs_roformer_ep_317_sdr_12.9755.ckpt) and their two configuration files are downloaded
 at run time from TRvlvr/model_repo and TRvlvr/application_data; no licence is stated for them.
 None of this is distributed with this project.
+
+The image can be built with a second optional layer (docker/requirements-structure.lock):
+all-in-one-infer, demucs-infer and hydra-core (MIT License), madmom-infer (BSD 2-Clause),
+omegaconf and antlr4-python3-runtime (BSD License). With it, the eight harmonix-all weights of
+All-In-One are downloaded at run time from taejunkim/allinone on Hugging Face, where they are
+marked MIT, while the checkpoint manifest (src/allin1_infer/config/checkpoints.toml) and the
+README on the main branch of the all-in-one-infer repository mark them CC-BY-NC-SA-4.0 (the
+3.1.0 package installed carries neither); this is not settled. None of this is distributed with this project.

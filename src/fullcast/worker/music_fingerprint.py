@@ -29,7 +29,10 @@ NFFT, HOP = 1024, 256  # a frame of 23 ms at 11,025 Hz
 FAN, DT_MAX, DF_MAX = 5, 48, 80
 PEAK_SIZE = (21, 13)  # bins, frames
 PEAK_ABOVE_MEDIAN = 2.0
-MATCH_SHARE_MIN = 0.20  # a match is reported from this share of common hashes
+# Measured on a real library of about 300 tracks: unrelated recordings never share more than 0.3 %
+# of their fingerprints, so a match is reported from 5 % (the same threshold as the library's
+# proposals; ``music recognize`` does not use it).
+MATCH_SHARE_MIN = 0.05  # a match is reported from this share of common hashes
 
 
 def _spectrogram(mono: np.ndarray) -> np.ndarray:

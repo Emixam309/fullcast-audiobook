@@ -8,7 +8,7 @@ Every path is POSIX and relative to the project root, never outside it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
@@ -17,6 +17,7 @@ from fullcast.music.library import Library, load_library
 from fullcast.music.paths import MusicError
 from fullcast.music.placing import RATE, voice_of, voice_to_job
 from fullcast.music.plans import Cue, load_plan
+from fullcast.music.registry import Registry, Transition, current, load_registry
 from fullcast.music.settings import load_settings
 from fullcast.music.sheets import load_sheet
 from fullcast.project import Project
@@ -26,22 +27,94 @@ PLACING_KEYS = ("anchor_tolerance_s", "min_gap_s", "relaunch_pause_s", "intro_ma
                 "outro_max_s")  # fmt: skip
 
 
-def chain_of(cue: Cue) -> dict[str, Any]:
-    """One cue as a chain of one leg (crossings join several: a later task)."""
+def _leg(cue: Cue, ids: Mapping[str, str]) -> dict[str, Any]:
+    """One cue as a leg; ``ids`` gives the entry each transition id cited is played as."""
     end = cue.end
+
+    def played(ident: str | None) -> str | None:
+        return None if ident is None or ident == "start" else ids.get(ident, ident)
+
     return {
-        "at": None if cue.at is None else {"segment": cue.at.segment, "edge": cue.at.edge},
-        "anchor": None if cue.anchor is None else {"track_s": cue.anchor.track_s,
-                                                    "pass": cue.anchor.pass_},  # fmt: skip
-        "lead_in_s": cue.lead_in_s or 0.0,
-        "relay": cue.relay,
-        "legs": [{
-            "cue": cue.id, "track": cue.track,
-            "enter": None if cue.enter == "start" else cue.enter, "path": list(cue.path),
-            "gain_db": cue.gain_db,
-            "end": {"how": end.how, "transition": end.transition, "fade_s": end.fade_s},
-        }],
+        "cue": cue.id, "track": cue.track, "enter": played(cue.enter),
+        "path": [played(p) for p in cue.path], "gain_db": cue.gain_db,
+        "end": {"how": end.how, "transition": played(end.transition), "fade_s": end.fade_s,
+                "shape": end.shape},
     }  # fmt: skip
+
+
+def chain_of(cues: Sequence[Cue], ids: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Cues joined by crossings as one chain: placed by its first cue (``at``, ``anchor``,
+    ``lead_in_s``, ``relay``), each cue a leg. ``ids`` maps a transition id cited to the
+    entry it is played as (``registry.current``)."""
+    first = cues[0]
+    return {
+        "at": None if first.at is None else {"segment": first.at.segment, "edge": first.at.edge},
+        "anchor": None if first.anchor is None else {"track_s": first.anchor.track_s,
+                                                      "pass": first.anchor.pass_},  # fmt: skip
+        "lead_in_s": first.lead_in_s or 0.0,
+        "relay": first.relay,
+        "legs": [_leg(cue, ids or {}) for cue in cues],
+    }  # fmt: skip
+
+
+def grouped(cues: Sequence[Cue]) -> list[list[int]]:
+    """The indexes of the cues of each chain, in order: a cue that follows one ending by a
+    ``cross`` is a leg of its chain (whether it enters by that crossing is the check's)."""
+    found: list[list[int]] = []
+    for index in range(len(cues)):
+        if found and cues[index - 1].end.how == "cross":
+            found[-1].append(index)
+        else:
+            found.append([index])
+    return found
+
+
+def cited(cue: Cue) -> list[str]:
+    """The transition ids a cue cites, in its order: its entry, its path, its end."""
+    found = [] if cue.enter == "start" else [cue.enter]
+    found += list(cue.path)
+    if cue.end.how in ("stop", "cross") and cue.end.transition:
+        found.append(cue.end.transition)
+    return found
+
+
+def transition_of(entry: Transition) -> dict[str, Any]:
+    """An entry of the register as a job carries it."""
+    return {"kind": entry.kind, "track": entry.track, "to_track": entry.to_track,
+            "from": entry.from_, "to": entry.to,
+            "fade": {"samples": entry.fade.samples, "shape": entry.fade.shape}}  # fmt: skip
+
+
+def proof_of(entry: Transition, library: Library) -> dict[str, Any] | None:
+    """The sound heard of a kept entry, as the rendering compares a splice with it;
+    ``decode_changed`` when a decoding in place is not one the sound was made from. None
+    without a sound heard."""
+    heard = entry.listen
+    if heard is None:
+        return None
+    pcm = heard.get("pcm") or {}
+    tracks = [entry.track] + ([entry.to_track] if entry.to_track else [])
+    changed = False
+    for track_id in tracks:
+        decoded = library.get(track_id).decoded
+        changed = changed or decoded is None or pcm.get(track_id) != decoded.pcm_sha256
+    proof = {key: heard[key] for key in ("media", "pcm_sha256", "form", "splices", "before_s",
+                                         "after_s")}  # fmt: skip
+    return {**proof, "decode_changed": changed}
+
+
+def played_as(registry: Registry, cues: Sequence[Cue]) -> dict[str, str]:
+    """Each transition id the cues cite, and the entry it is played as (``current``: its
+    hearing again kept at the same points, else itself). Ids not in the register are left
+    out (the check names them)."""
+    found = {}
+    for cue in cues:
+        for ident in cited(cue):
+            try:
+                found[ident] = current(registry, ident).id
+            except MusicError:
+                continue
+    return found
 
 
 def tracks_of(project: Project, library: Library, track_ids: Iterable[str]) -> dict[str, Any]:
@@ -88,6 +161,15 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
                          **error.params) from None  # fmt: skip
     voice = voice_of(timeline)
     library = load_library(project)
+    registry = load_registry(project)
+    ids = played_as(registry, plan.cues)
+    transitions, proofs = {}, {}
+    for ident in dict.fromkeys(ids.values()):
+        entry = registry.get(ident)
+        transitions[ident] = transition_of(entry)
+        proof = proof_of(entry, library)
+        if proof is not None:  # without one, the worker refuses the chapter (not_supported)
+            proofs[ident] = proof
     tracks = tracks_of(project, library, (c.track for c in plan.cues))
     for track_id, entry in tracks.items():  # a sung track gets song_gain_db in the mix
         entry["sung"] = load_sheet(project, track_id).vocals == "sung"
@@ -105,6 +187,6 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
         "levels": levels,
         "placing": {key: placing[key] for key in PLACING_KEYS},
         "tracks": tracks,
-        "transitions": {}, "proofs": {},
-        "chains": [chain_of(cue) for cue in plan.cues],
+        "transitions": transitions, "proofs": proofs,
+        "chains": [chain_of([plan.cues[i] for i in chain], ids) for chain in grouped(plan.cues)],
     }  # fmt: skip

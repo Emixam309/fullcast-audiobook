@@ -100,6 +100,8 @@ from fullcast.worker.protocol import (
     MusicAnalyzeParams,
     MusicBeatsItem,
     MusicBeatsParams,
+    MusicCandidatesItem,
+    MusicCandidatesParams,
     MusicDecodeItem,
     MusicDecodeParams,
     MusicFingerprintItem,
@@ -111,6 +113,10 @@ from fullcast.worker.protocol import (
     MusicRecognizeParams,
     MusicRenderItem,
     MusicRenderParams,
+    MusicSpliceItem,
+    MusicSpliceParams,
+    MusicStructureItem,
+    MusicStructureParams,
     OpSpec,
     ProbeOutput,
     ProbeParams,
@@ -1204,13 +1210,46 @@ class WorkerSession:
         converted = []
         for i in items:
             beats = self._path_for_worker(i.beats, writable=True) if i.beats else ""
+            structure = self._path_for_worker(i.structure, writable=True) if i.structure else ""
             converted.append(dataclasses.replace(
                 i, source=self._path_for_worker(i.source, writable=True),
                 output=self._path_for_worker(i.output, writable=True), beats=beats,
+                structure=structure,
             ))  # fmt: skip
         if converted:
             sources = {i.id: i for i in converted}
             yield from self._run("music_analyze", MusicAnalyzeParams(tuple(converted)), sources)
+
+    def music_candidates(self, items: Iterable[MusicCandidatesItem]) -> Iterator[ItemResult]:
+        """Transition candidates from the form of track decodings (results carry
+        ``MusicCandidates``), without the GPU. The worker finds each spec's ``decoded`` itself,
+        under the project root; nothing is written."""
+        items = list(items)
+        if items:
+            sources = {i.id: i for i in items}
+            yield from self._run("music_candidates", MusicCandidatesParams(tuple(items)), sources)
+
+    def music_splice(self, items: Iterable[MusicSpliceItem]) -> Iterator[ItemResult]:
+        """Listening sounds of transitions, passages of tracks, or checks of kept transitions
+        (results carry ``MusicSpliced``), without the GPU. ``output`` ("" for a check) must be
+        inside the project; the worker finds the spec's own paths itself, each under the
+        project root."""
+        converted = [dataclasses.replace(i, output=self._path_for_worker(i.output, writable=True))
+                     if i.output else i for i in items]  # fmt: skip
+        if converted:
+            sources = {i.id: i for i in converted}
+            yield from self._run("music_splice", MusicSpliceParams(tuple(converted)), sources)
+
+    def music_structure(self, items: Iterable[MusicStructureItem]) -> Iterator[ItemResult]:
+        """Beats, downbeats and labelled segments of track decodings by the structure model,
+        written inside the project (results carry ``MusicStructured``), with the GPU. Every
+        path is in the project."""
+        items = [dataclasses.replace(i, source=self._path_for_worker(i.source, writable=True),
+                                     output=self._path_for_worker(i.output, writable=True))
+                 for i in items]  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            yield from self._run("music_structure", MusicStructureParams(tuple(items)), sources)
 
     # -- media ops (lot V) --
 

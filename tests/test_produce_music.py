@@ -174,3 +174,26 @@ def test_past_read_up_to_the_music_step_says_numbers_ids_and_paths(tmp_path):
     assert any(line.startswith("music: ") for line in lines)
     for word in PLANTED:
         assert word not in said
+
+
+def test_a_submitted_answer_not_yet_recorded_reruns_the_music_step(work, engine):  # noqa: F811
+    from fullcast.music.registry import load_registry
+    from music_builder import kept, submitted, write_registry
+
+    with_music(work)
+    loop = {"from": 4 * 48000, "to": 3 * 48000}
+    write_registry(work, kept("x00001", **loop))
+    write_plan(work, plan_data(cue(path=["x00001"]), chapter="01"), chapter="01")
+    run(work, engine)
+    assert ran(run(work, engine)) == []
+    # heard again in the page and kept there; the answer is not filed yet
+    again = kept("x00002", state="proposed", supersedes="x00001", decided_at=None,
+                 verified=None, **loop)  # fmt: skip
+    write_registry(work, kept("x00001", **loop), again)
+    submitted(work, "x00002")
+    lines = []
+    outcome = run(work, engine, lines)
+    assert ran(outcome)[:2] == ["music", "m4b"]
+    assert load_registry(work).get("x00002").state == "kept"
+    assert mixes.read_mix(work, "vol01", "01").cues[0]["path"] == ["x00002"]
+    assert ran(run(work, engine)) == []

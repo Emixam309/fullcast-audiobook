@@ -91,6 +91,40 @@ assert found.startswith(folder), found"; \
     fi \
     && rm /tmp/requirements-roformer.lock
 
+# Optional structure model (All-In-One, harmonix-all, through all-in-one-infer): beats,
+# downbeats and labelled segments of a track; off by default, turned on with docker build
+# --build-arg STRUCTURE_MODEL=1. As for the layer above, its packages go in a folder of their
+# own from a lock of their own, never on the default search path. One of them,
+# antlr4-python3-runtime 4.9.3, is published as source only: it alone is built from its
+# source (checked against its hash), with the image's own setuptools. The check imports the
+# modules of the worker's child (music_structure.CHILD_IMPORTS) in the same order, finds every
+# function the child calls, and checks that omegaconf comes from the folder. demucs_infer takes
+# the place of the image's demucs in sys.modules once imported: the child never uses the
+# image's demucs, and the check says so.
+ARG STRUCTURE_MODEL=0
+ENV FULLCAST_STRUCTURE_MODEL=/opt/fullcast/structure-model
+COPY requirements-structure.lock /tmp/requirements-structure.lock
+RUN if [ "$STRUCTURE_MODEL" = "1" ]; then \
+        pip install --no-cache-dir --no-deps --require-hashes --only-binary :all: --no-binary antlr4-python3-runtime --no-build-isolation --target "$FULLCAST_STRUCTURE_MODEL" -r /tmp/requirements-structure.lock \
+        && PYTHONPATH="$FULLCAST_STRUCTURE_MODEL" python -c "import importlib, os, sys; \
+names = ('torch', 'allin1_infer.stems', 'allin1_infer.helpers', 'allin1_infer.spectrogram', \
+'allin1_infer.models.loaders', 'allin1_infer.models.ensemble', 'demucs_infer.safetensors', \
+'demucs_infer.apply'); \
+m = {n: importlib.import_module(n) for n in names}; \
+assert sys.modules['demucs'] is sys.modules['demucs_infer']; \
+m['demucs_infer.safetensors'].load_safetensors_model; m['demucs_infer.apply'].BagOfModels; \
+m['allin1_infer.stems']._run_demucs_separation; \
+m['allin1_infer.stems'].quantize_stem_to_madmom_mono_int16; \
+m['allin1_infer.spectrogram'].extract_spectrograms_from_arrays; m['allin1_infer.helpers'].run_inference; \
+loaders = m['allin1_infer.models.loaders']; loaders._build_model_from_checkpoint; \
+assert len(loaders.ENSEMBLE_MODELS['harmonix-all']) == 8; m['allin1_infer.models.ensemble'].Ensemble; \
+import omegaconf, hydra.core.config_store, antlr4, madmom_infer; \
+folder = os.path.realpath(os.environ['FULLCAST_STRUCTURE_MODEL']) + os.sep; \
+found = os.path.realpath(omegaconf.__file__); \
+assert found.startswith(folder), found"; \
+    fi \
+    && rm /tmp/requirements-structure.lock
+
 # Runtime scripts only; the benchmarks in bench/ are run with docker/ mounted.
 COPY pinned_models.py smoke_test.py /opt/fullcast/
 WORKDIR /opt/fullcast

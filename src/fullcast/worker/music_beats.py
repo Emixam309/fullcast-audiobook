@@ -101,23 +101,26 @@ def serve_beats(conn: Any, checkpoint: str, device: str) -> None:
             return
 
 
-class BeatsEngine:
-    """The beats model in a child process (the pattern of ``models.ModelEngine``)."""
+class ChildEngine:
+    """A model in a child process started with ``spawn`` (the pattern of
+    ``models.ModelEngine``): ``serve(conn, *args)`` answers ``("ready", None)`` or
+    ``("error", text)``, then one ``("ok", value)`` or ``("error", text)`` per message; ``what``
+    names the model in its errors."""
 
     def __init__(
         self,
-        checkpoint: Path,
+        serve: Callable[..., None],
+        args: tuple,
         *,
-        device: str = DEVICE,
-        serve: Callable[..., None] = serve_beats,
+        name: str,
+        what: str,
         start_timeout: float = 300.0,
         cancel: threading.Event | None = None,
     ) -> None:
+        self._what = what
         context = multiprocessing.get_context("spawn")
         self._conn, child = context.Pipe()
-        self._process = context.Process(
-            target=serve, args=(child, str(checkpoint), device), name=ENGINE_NAME, daemon=True
-        )
+        self._process = context.Process(target=serve, args=(child, *args), name=name, daemon=True)
         self._process.start()
         child.close()
         self._lock = threading.Lock()
@@ -126,34 +129,34 @@ class BeatsEngine:
         while not self._conn.poll(START_POLL):
             if cancel is not None and cancel.is_set():
                 self._kill()
-                raise ModelError("the beats model was stopped while it started")
+                raise ModelError(f"the {what} was stopped while it started")
             if time.monotonic() - begun > start_timeout:
                 self._kill()
-                raise ModelError("the beats model did not start")
+                raise ModelError(f"the {what} did not start")
         try:
             kind, detail = self._conn.recv()
         except (EOFError, OSError):
             self._kill()
-            raise ModelError("the beats model exited while starting") from None
+            raise ModelError(f"the {what} exited while starting") from None
         if kind != "ready":
             self.stop()
-            raise ModelError(f"the beats model failed to start: {detail}")
+            raise ModelError(f"the {what} failed to start: {detail}")
 
     @property
     def alive(self) -> bool:
         return not self._dead and self._process.is_alive()
 
-    def track(self, path: Path) -> tuple[list[float], list[float]]:
-        """Beats and downbeats of the decoding at ``path``, in seconds."""
+    def call(self, message: Any) -> Any:
+        """Send ``message`` to the child; its answer, or ``ModelError``."""
         with self._lock:
             if self._dead:
-                raise ModelError("the beats model stopped")
+                raise ModelError(f"the {self._what} stopped")
             try:
-                self._conn.send(str(path))
+                self._conn.send(message)
                 kind, value = self._conn.recv()
             except (EOFError, OSError):
                 self._dead = True
-                raise ModelError("the beats model stopped") from None
+                raise ModelError(f"the {self._what} stopped") from None
         if kind != "ok":
             raise ModelError(value)
         return value
@@ -177,6 +180,26 @@ class BeatsEngine:
         self._process.join(KILL_JOIN)
         self._dead = True
         self._conn.close()
+
+
+class BeatsEngine(ChildEngine):
+    """The beats model in a child process."""
+
+    def __init__(
+        self,
+        checkpoint: Path,
+        *,
+        device: str = DEVICE,
+        serve: Callable[..., None] = serve_beats,
+        start_timeout: float = 300.0,
+        cancel: threading.Event | None = None,
+    ) -> None:
+        super().__init__(serve, (str(checkpoint), device), name=ENGINE_NAME, what="beats model",
+                         start_timeout=start_timeout, cancel=cancel)  # fmt: skip
+
+    def track(self, path: Path) -> tuple[list[float], list[float]]:
+        """Beats and downbeats of the decoding at ``path``, in seconds."""
+        return self.call(str(path))
 
 
 def tempo(beats: list[float]) -> float:

@@ -38,7 +38,7 @@ TASK_4_CODES = {
     "plan_invalid": "error", "track_unknown": "error", "segment_unknown": "error",
     "why_empty": "error", "fade_incomplete": "error", "lead_in_misplaced": "error",
     "cue_without_at": "error", "anchor_pass_missing": "error", "overlap": "error",
-    "past_outro": "error", "not_supported_yet": "error", "gap_short": "warning",
+    "past_outro": "error", "gap_short": "warning",
     "relaunch_soon": "warning", "moved": "warning", "intro_clamped": "warning",
     "coverage_low": "warning", "track_length_unknown": "error",
     "plan_without_chapter": "warning",
@@ -195,17 +195,6 @@ def test_rule_past_outro(project):
                   "past_outro")  # fmt: skip
     assert (found.level, found.estimated) == ("error", False)
     assert "19.0 s" in found.text  # ends at 68 s; the voice at 39 s, outro_max 10 s
-
-
-def test_rule_not_supported_yet(project):
-    found = chapter(project, cue(enter="x00001", path=["x00002"],
-                                 end={"how": "stop", "transition": "x00003"}),
-                    cue("crossing", segment="0010", end={"how": "cross",
-                                                         "transition": "x00004"}))  # fmt: skip
-    texts = [f.text for f in of(found, "not_supported_yet")]
-    assert len(texts) == 4
-    assert any("enter" in t for t in texts) and any("path" in t for t in texts)
-    assert any("stop" in t for t in texts) and any("cross" in t for t in texts)
 
 
 def test_rule_gap_short(project):

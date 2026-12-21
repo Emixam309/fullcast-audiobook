@@ -43,14 +43,14 @@ def test_two_editions_of_one_recording_match_at_no_offset():
     other = resampled(tune(30.0, rate=16000), 16000, RATE) * 10 ** (-3 / 20)
     share, offset_s = mf.match(first, mf.fingerprint(other, RATE), RATE)
     assert first.shape[1] == 2 and len(first) > 100
-    assert share >= 0.20 and abs(offset_s) < 0.5
+    assert share >= mf.MATCH_SHARE_MIN and abs(offset_s) < 0.5
 
 
 def test_two_different_tunes_stay_under_the_threshold():
     share, _ = mf.match(
         mf.fingerprint(tune(30.0, seed=3), RATE), mf.fingerprint(tune(30.0, seed=4), RATE), RATE
     )
-    assert share < 0.20
+    assert share < mf.MATCH_SHARE_MIN
 
 
 def test_an_excerpt_is_found_in_its_track_where_it_starts():

@@ -62,7 +62,7 @@ after_s = 10.0
 bitrate_k = 128               # stereo m4b
 
 [library]
-same_share = 0.5              # fingerprints in common for a same_as link made without you
+same_share = 0.20             # fingerprints in common for a same_as link made without you
 """
 
 

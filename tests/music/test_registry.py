@@ -241,6 +241,46 @@ def test_an_unreadable_register_is_left_as_it_is(work):
     assert path.read_bytes() == b'{"format": 1, "next": 1, "entries": ['
 
 
+@pytest.mark.parametrize("bad", [{"surprise": 1}, {"format": 2}])
+def test_an_unknown_key_or_format_refuses_a_proposal_byte_for_byte(work, bad):
+    path = paths.registry_path(work)
+    data = {"format": 1, "next": 1, "entries": [], **bad}
+    path.write_text(json.dumps(data), "utf-8")
+    before = path.read_bytes()
+    with pytest.raises(MusicError):
+        add_proposed(work, [loop()], origin="sections")
+    assert path.read_bytes() == before
+
+
+def _analysis(project, track: str, mode: str) -> None:
+    document = {
+        "format": 1, "track": track, "pcm_sha256": SHA,
+        "analyzer": {"name": "fullcast-form", "version": 1, "mode": mode},
+        "bpm": 120.0, "beats": list(range(0, 10 * S, S // 2)),
+        "downbeats": [] if mode == "degraded" else list(range(0, 10 * S, S)),
+        "sections": [], "silences": [],
+        "articulations": [{"at": S, "kind": "section", "confirmed": True, "novelty": 0.5}],
+        "repeats": [], "key_moment": None, "uniform": False,
+    }  # fmt: skip
+    if mode == "degraded":
+        document["degraded"] = "no_beats"
+    path = paths.analysis_path(project, track)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), "utf-8")
+
+
+def test_the_facts_of_a_cross_with_a_degraded_side(work):
+    _analysis(work, "t0001", "full")
+    _analysis(work, "t0002", "degraded")
+    cross = Candidate("cross", "t0001", "t0002", 8 * S, S, Fade(48000, "sqrt"))
+    found = registry.facts(work, load_library(work), cross)
+    assert (found.grid, found.bars) == ("degraded", None)
+    loop_ = registry.facts(work, load_library(work), loop(to_s=1.0, track="t0002"))
+    assert (loop_.grid, loop_.bars, loop_.on_articulation) == ("degraded", None, False)
+    whole = registry.facts(work, load_library(work), loop(to_s=1.0))
+    assert (whole.grid, whole.bars) == ("full", 7)
+
+
 # -- the library check: the register against the catalogue ------------------------------------
 
 

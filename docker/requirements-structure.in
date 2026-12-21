@@ -1,0 +1,16 @@
+# The optional structure-model layer (All-In-One, harmonix-all): installed in a folder of its
+# own, only when the engine image is built with the argument STRUCTURE_MODEL=1.
+# This list is complete on purpose: nothing is resolved from it (the lock tool runs with
+# --no-deps). all-in-one-infer also declares numpy, librosa, torch, huggingface_hub,
+# matplotlib, scipy and soundfile, already in the image; demucs-infer declares einops, julius,
+# pyyaml, soundfile, torch and tqdm, already there; madmom-infer declares numpy and scipy. The
+# image also has torchaudio, which all-in-one-infer imports. NATTEN is left out: without it the
+# package uses its own neighborhood attention in plain PyTorch.
+# hydra-core needs omegaconf below 2.4 and antlr4-python3-runtime 4.9, published as source
+# only: the image builds that one package from its source, checked against its hash.
+all-in-one-infer==3.1.0
+demucs-infer==4.4.0
+madmom-infer==0.2.0
+hydra-core==1.3.8
+omegaconf==2.3.0
+antlr4-python3-runtime==4.9.3

@@ -40,6 +40,7 @@ and paths of the job.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import itertools
 import json
 import re
@@ -334,9 +335,10 @@ def _cue_gains(job: Mapping, index: int, chain: placing.Chain) -> tuple[CueGain,
 # -- each splice against the sound listened to ----------------------------------------------
 
 
-def _zones(chain: placing.Chain, placed: list) -> list[tuple[int, int]]:
-    """The samples of the track each splice changes (its fade), in the order of ``placed``,
-    then each leg's own fade-out."""
+def _zones(placed: list) -> list[tuple[int, int]]:
+    """The samples of the track each splice changes (its fade), in the order of ``placed``. A
+    leg's own fade-out is not one: the splices are compared on the track before it
+    (``_unfaded``)."""
     zones = []
     for splice, at in placed:
         count = splice.fade_samples
@@ -346,12 +348,18 @@ def _zones(chain: placing.Chain, placed: list) -> list[tuple[int, int]]:
             zones.append((at - count, at))
         else:
             zones.append((at - count // 2, at + count - count // 2))
-    end = 0
-    for leg, length in zip(chain.legs, _leg_lengths(chain), strict=True):
-        end += length
-        if leg.end_how == "fade" and leg.fade_samples > 0:
-            zones.append((end - leg.fade_samples, end))
     return zones
+
+
+def _unfaded(tracks: Mapping[str, np.ndarray], chain: placing.Chain,
+             track: np.ndarray) -> np.ndarray:  # fmt: skip
+    """The chain's music track without the legs' own fade-outs (``end.how = "fade"``), on which
+    the splices are compared: a fade-out of the plan over a splice is not a change of it."""
+    if not any(leg.end_how == "fade" and leg.fade_samples > 0 for leg in chain.legs):
+        return track
+    legs = [dataclasses.replace(leg, fade_samples=0) if leg.end_how == "fade" else leg
+            for leg in chain.legs]  # fmt: skip
+    return music_track(tracks, legs)
 
 
 def _heard_again(proof: Mapping, splice: placing.Splice,
@@ -370,7 +378,7 @@ def _refused_splices(chain: placing.Chain, track: np.ndarray, job: Mapping,
     """The transitions of ``chain`` whose splice, as ``track`` plays it, is not the sound the
     owner listened to. ``heard`` keeps each sound read (or ``None`` without the kept file)."""
     placed = placed_splices(chain.legs)
-    zones = _zones(chain, placed)
+    zones = _zones(placed)
     refused: list[str] = []
     for index, (splice, at) in enumerate(placed):
         if splice.id in refused:
@@ -434,7 +442,8 @@ def _chain_audio(ctx: Any, job: Mapping, chains: tuple[placing.Chain, ...],
             raise _Refused("bad_request", "not_supported") from None
         except RenderInputError as error:
             raise _Refused("bad_request", error.code) from None
-        for ident in _refused_splices(chain, track, job, tracks, heard, proof_paths, io):
+        compared = _unfaded(tracks, chain, track)
+        for ident in _refused_splices(chain, compared, job, tracks, heard, proof_paths, io):
             if ident not in refused:
                 refused.append(ident)
         del tracks

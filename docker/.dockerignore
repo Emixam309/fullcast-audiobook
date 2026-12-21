@@ -7,3 +7,4 @@
 !fetch_trainer.py
 !voxcpm-trainer.sha256
 !requirements-roformer.lock
+!requirements-structure.lock

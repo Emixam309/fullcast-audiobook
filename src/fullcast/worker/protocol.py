@@ -728,7 +728,10 @@ class MusicAnalyzeItem:
     """A track's decoding to analyse (``source``, whose samples must have ``pcm_sha256``);
     ``output`` the analysis to write under ``build/music/analysis/``. The beats come from
     ``grid`` when it is given (mode ``manual``), else from the beats file ``beats`` when it
-    holds beats (``full``), else from a fallback without downbeats (``degraded``)."""
+    holds beats (``full``), else from a fallback without downbeats (``degraded``).
+    ``structure``: the structure file of the structure model (``music_structure``); when it
+    holds beats and downbeats they are the analysis's (``full``, unless ``grid`` is given), and
+    its segments are written in the analysis, their bounds put on the analysis's downbeats."""
 
     id: str
     source: str
@@ -736,6 +739,7 @@ class MusicAnalyzeItem:
     output: str
     beats: str = ""
     grid: tuple[MusicGridSpan, ...] = ()
+    structure: str = ""
 
 
 @dataclass(frozen=True)
@@ -755,6 +759,35 @@ class MusicAnalyzed:
     silences: int
     repeats: int
     uniform: bool
+
+
+@dataclass(frozen=True)
+class MusicStructureItem:
+    """A track's decoding (``source``, in the project) whose beats, downbeats and labelled
+    segments the structure model measures; ``output`` the structure file to write
+    (``build/music/structure/<id>.json``), which carries ``pcm_sha256``."""
+
+    id: str
+    source: str
+    output: str
+    pcm_sha256: str
+
+
+@dataclass(frozen=True)
+class MusicStructureParams:
+    items: tuple[MusicStructureItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicStructured:
+    """The structure file written, its tempo, and its numbers of beats, downbeats and
+    segments."""
+
+    output: str
+    bpm: float
+    beats: int
+    downbeats: int
+    segments: int
 
 
 OPS.update(
@@ -777,9 +810,93 @@ OPS.update(
             ),
             OpSpec("music_beats", MusicBeatsParams, MusicBeats, "items", _by_id),
             OpSpec("music_analyze", MusicAnalyzeParams, MusicAnalyzed, "items", _by_id, gpu=False),
+            OpSpec("music_structure", MusicStructureParams, MusicStructured, "items", _by_id),
         )
     }
 )
+
+
+@dataclass(frozen=True)
+class MusicCandidatesItem:
+    """A track to propose transitions for: ``spec`` is the text of a JSON object ``{track,
+    decoded, pcm_sha256, analysis, forbidden_arrivals, forward_only, taken, kept_loops}``
+    (``decoded`` relative to the project root; ``analysis`` the content of its analysis file)."""
+
+    id: str
+    spec: str
+
+
+@dataclass(frozen=True)
+class MusicCandidatesParams:
+    items: tuple[MusicCandidatesItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicCandidate:
+    """A transition the structure of a track suggests, in samples of its decoding: what it
+    is, its fade, the generator it comes from and the facts shown at listening."""
+
+    kind: str
+    from_sample: int | None
+    to_sample: int | None
+    fade_samples: int
+    shape: str
+    origin: str
+    to_ending: bool = False
+    pre_roll: int = 576
+    bars: int | None = None
+    on_articulation: bool = False
+    grid: str = "none"
+    silence_after_s: float | None = None
+
+
+@dataclass(frozen=True)
+class MusicCandidates:
+    candidates: tuple[MusicCandidate, ...]
+
+
+OPS.update(
+    {
+        "music_candidates": OpSpec(
+            "music_candidates", MusicCandidatesParams, MusicCandidates, "items", _by_id, gpu=False
+        )
+    }
+)
+
+
+@dataclass(frozen=True)
+class MusicSpliceItem:
+    """A transition's listening sound, a passage of a track, or the check of a kept transition:
+    ``spec`` is the JSON text of the work (``fullcast.music.proofs``), every path in it relative
+    to the project root; ``output`` the sound to write ("" for a check)."""
+
+    id: str
+    spec: str
+    output: str = ""
+
+
+@dataclass(frozen=True)
+class MusicSpliceParams:
+    items: tuple[MusicSpliceItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicSpliced:
+    """The sound written or made again: its samples per channel, the SHA-256 of its samples, the
+    place of each splice in it; for a check, ``how`` (``same``, ``rounding``, ``tolerance`` or
+    ``failed``), the largest difference in 16-bit units and the residual in dB when measured."""
+
+    output: str
+    samples: int
+    pcm_sha256: str
+    splices: tuple[int, ...] = ()
+    how: str = ""
+    max_diff: int = 0
+    residual_db: float | None = None
+
+
+_SPLICE = OpSpec("music_splice", MusicSpliceParams, MusicSpliced, "items", _by_id, gpu=False)
+OPS.update({"music_splice": _SPLICE})
 
 
 # -- media ops (lot V) --

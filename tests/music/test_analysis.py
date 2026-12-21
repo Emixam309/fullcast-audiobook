@@ -102,3 +102,26 @@ def test_rule_analysis_degraded(project):
     assert finding.code == "analysis_degraded" and finding.level == "warning"
     library_with_analysis(project, mode="full")
     assert check_library(project) == []
+
+
+def test_segments_are_read_and_an_analysis_written_before_them_still_is():
+    problems: list[str] = []
+    old = parse_analysis(document(), problems)
+    assert problems == [] and old.segments is None
+    segments = [{"start": 0, "end": 96000, "label": "intro"},
+                {"start": 96000, "end": 480000, "label": "chorus"}]  # fmt: skip
+    found = parse_analysis({**document(), "segments": segments}, problems)
+    assert problems == [] and found.segments == tuple(segments)
+    parse_analysis({**document(), "segments": [{"start": 0, "end": 9, "label": "drop"}]}, problems)
+    assert problems and "segments[0]" in problems[0]
+
+
+def test_segment_bounds_go_on_the_nearest_downbeat_within_the_tolerance():
+    downbeats = [0, 96000, 192000, 288000]
+    found = analysis.snap_segments(
+        [(96000 + 20000, 400000, "verse"), (0, 96000 + 20000, "intro")], downbeats
+    )
+    assert found == [{"start": 0, "end": 96000, "label": "intro"},
+                     {"start": 96000, "end": 400000, "label": "verse"}]  # fmt: skip
+    far = analysis.snap_segments([(0, 140000, "intro"), (140000, 400000, "verse")], downbeats)
+    assert far[0]["end"] == 140000  # 0.92 s from the nearest downbeat: left where it is

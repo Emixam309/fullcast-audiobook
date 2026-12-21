@@ -62,6 +62,8 @@ const PHRASES = {
   generate_end: [["made", "count.takes_made", "made_text"], ["errors", "count.errors", "errors_text"]],
   take_kept: [["attempts", "count.tries", "tries_text"]],
   worker_hang: [["left", "count.takes_left", "left_text"]],
+  music_answers_recorded: [["kept", "music.count.kept", "kept_text"],
+    ["refused", "music.count.refused", "refused_text"], ["skipped", "music.count.skipped", "skipped_text"]],
 };
 // Codes in words, by field (a cancel's reason has words of its own; a blind reason is the
 // Guard tab's sentence for it).
