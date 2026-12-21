@@ -43,6 +43,22 @@ if TYPE_CHECKING:
 DRAFT_LEVELS = ("low", "mid")
 WHY = "tool draft: the clean low or mid clips closest to the voice's centre, in story order"
 WORD = re.compile(r"\w{2,}")  # a real word, as the clip's text counts them
+_TARGET = re.compile(r"\s*(\d+(?:\.\d*)?)\s*-\s*(\d+(?:\.\d*)?)\s*")
+
+
+def parse_target(text: str) -> tuple[float, float]:
+    """``MIN-MAX`` in seconds (``8-12``, ``7.5-10``): the length aimed at by one draft. Refused
+    with ``bad_target`` when it is not two numbers, or when the range is empty, inverted or not
+    positive; no other bound."""
+    found = _TARGET.fullmatch(text)
+    low, high = (float(found[1]), float(found[2])) if found else (0.0, 0.0)
+    if not found or low <= 0 or high <= low:
+        raise ScoutError(
+            "--target-seconds takes MIN-MAX in seconds, MIN above 0 and below MAX, such as 8-12",
+            {"target": text},
+            code="bad_target",
+        )
+    return low, high
 
 
 @dataclass(frozen=True)

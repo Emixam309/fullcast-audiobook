@@ -1488,6 +1488,22 @@ class WorkerSession:
             params = media_protocol.MediaTrainLoraParams(tuple(converted), settings)
             yield from self._run("media_train_lora", params, sources)
 
+    def media_emotion(self, items: Iterable[media_protocol.EmotionItem]) -> Iterator[ItemResult]:
+        """The scores of the emotion model for clips (results carry ``EmotionScores``), on the
+        GPU. Clips may be outside the project (give them at the start)."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, audio=audio))
+        if converted:
+            params = media_protocol.MediaEmotionParams(tuple(converted))
+            yield from self._run("media_emotion", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

@@ -843,6 +843,12 @@ def media_join(ctx: RequestContext, params: Any) -> None:
     media_files.media_join(ctx, params)
 
 
+def media_emotion(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_emotion as emotion
+
+    emotion.media_emotion(ctx, params)
+
+
 MEDIA_HANDLERS: dict[str, Handler] = {
     "media_probe": media_probe,
     "media_extract": media_extract,
@@ -852,6 +858,7 @@ MEDIA_HANDLERS: dict[str, Handler] = {
     "media_clips": media_clips,
     "media_voices": media_voices,
     "media_join": media_join,
+    "media_emotion": media_emotion,
 }
 
 

@@ -273,6 +273,35 @@ what `cast check` says of it like any other, its parts' findings included: a par
 with nothing heard, a part's text that does not match, a part with tight edges, a part that may
 be another voice, and timbre only asked for a voice that has references with a transcript.
 
+The voices found in media ([media](media.md)) are served by their own routes, not tied to a
+volume: by dub group, the episodes prepared out of all, the lines of `media/speakers.tsv`
+matched to a voice or not, the alerts, and the groups nobody named (`fullcast scout groups`),
+each with its label, its voice and its marks, and a player for each of its representative clips
+(one sound per clip, never joined). The boundary is judged episode by episode: a group's clips,
+seconds and episodes count its readable episodes only, and only a clip of a readable episode is
+ever given an address. A group heard only in episodes past `read_up_to`, and a hidden line, are
+only counted, with no player and no gesture. The voices offered for a name are those
+`fullcast cast show` names. What waits in the hidden store is never shown: while a line that
+became readable still waits there, the page shows the line by its id, writes nothing, and asks
+to run `fullcast scout speakers`, which reveals it. A gesture is written in
+`media/speakers.tsv` only if the table has not changed since the page read it.
+
+Below the voices, the section *Voices found in media* shows them: a folder per dub group, its
+head giving how many groups carry a decision and how many are to listen to again, then its
+counts (episodes prepared, lines matched or not, alerts, and a count of what is past
+`read_up_to`), and a folder per group. A group's head gives its label (or its voice; an unnamed
+group says so) with its id in small, and where it stands. A group is the tool's guess, which
+the section says. Opened, it has a player per representative clip, a field to name it (free
+text, or a voice from the list of those `fullcast cast show` names), **Join them** (same voice
+as another group of the dub), **Two voices mixed**, **Discard**, and **Still the same voice:
+confirm** for a group to listen to again. Each gesture writes its column of the group's line in
+`media/speakers.tsv`: `label` and `voice`, `same_as`, `split = yes`, `use = no`, or `recheck`
+emptied; a free text stays a label until the AI ties it to a voice of `cast.json`. A name being
+typed is kept while the page refreshes. A refusal is said under the group (the table changed
+meanwhile: the page reads it again; look, then redo the gesture), and while a line waits to be
+revealed no gesture is offered until `fullcast scout speakers` has run. With no `media/`
+folder, the section does not appear.
+
 For a volume past `read_up_to`, the tab counts its voices by state: no name, no transcript, no
 sound; approving, refusing and auditioning are refused there.
 

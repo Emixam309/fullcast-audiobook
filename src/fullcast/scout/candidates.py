@@ -126,15 +126,25 @@ def _last_if_nan(value: float, sign: float = 1.0) -> tuple[bool, float]:
     return (math.isnan(value), 0.0 if math.isnan(value) else sign * value)
 
 
-def _order(items: list[Candidate], key: str | None) -> list[Candidate]:
-    """Without a key: closest to the voice's centre first. ``calm`` and ``neutral``: the
-    quietest first; any other key: the most intense first."""
+def _order(items: list[Candidate], key: str | None, label: str | None = None) -> list[Candidate]:
+    """Without a key: closest to the voice's centre first. With a key whose ``label`` of the
+    emotion model (``[emotion.keys]``) has scores: the highest score first, clips without one
+    last. Otherwise ``calm`` and ``neutral``: the quietest first; any other key: the most
+    intense first. A sort only: every clip stays."""
     if key is None:
         return sorted(items, key=lambda c: (_last_if_nan(c.distance), c.clip))
     sign = 1.0 if key in QUIET_KEYS else -1.0
+    scored = label is not None and any(label in c.emotion for c in items)
+
+    def score(c: Candidate) -> tuple[bool, float]:
+        return _last_if_nan(c.emotion.get(label, math.nan), -1.0) if scored else (False, 0.0)
+
     return sorted(
-        items, key=lambda c: (_last_if_nan(c.intensity, sign), _last_if_nan(c.distance), c.clip)
-    )
+        items,
+        key=lambda c: (
+            score(c), _last_if_nan(c.intensity, sign), _last_if_nan(c.distance), c.clip
+        ),
+    )  # fmt: skip
 
 
 def candidates(
@@ -177,7 +187,8 @@ def candidates(
         text = texts[found.ref].get(found.clip.id, ClipText("", "", ""))
         items.append(_candidate(project, config, found, text))
     ordered = {flag: hidden[flag] for flag in BLOCKING if flag in hidden}
-    return Listing(tuple(_order(items, key)), ordered, len(admitted))
+    label = config.emotion.label(key) if key is not None else None
+    return Listing(tuple(_order(items, key, label)), ordered, len(admitted))
 
 
 def _cell(value: object) -> str:

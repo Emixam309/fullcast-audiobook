@@ -193,15 +193,19 @@ def hidden_totals(project: Project, config: MediaConfig, dub: str) -> tuple[int,
 
 
 def sync_rows(project: Project, config: MediaConfig, table: Table, dub: str) -> Table:
-    """``table`` with one new line for each speaker of the dub that has none; the lines
-    already there are left as they are. The new line's place (file or store) is decided by
-    ``save_table``."""
+    """``table`` with one new line for each speaker of the dub that has none (the label of a
+    source of one voice included); the lines already there are left as they are. The new
+    line's place (file or store) is decided by ``save_table``."""
     tallies = _tallies(project, table, dub, config.refs(dub))
     for key, tally in tallies.items():
         if key.startswith("spk-") or table.find(dub, tally.names[0]):
             continue
         ident = f"spk-{store.next_number(project, 'spk'):04d}"
         table = table.with_row(Row(id=ident, dub=dub, speaker=tally.names[0]))
+    for label in dict.fromkeys(s.speaker for s in config.sources if s.dub == dub and s.speaker):
+        if not table.find(dub, label):  # a source of one voice: the line of its label
+            ident = f"spk-{store.next_number(project, 'spk'):04d}"
+            table = table.with_row(Row(id=ident, dub=dub, speaker=label))
     return table
 
 

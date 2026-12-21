@@ -302,3 +302,77 @@ def centres_by(vectors: np.ndarray, labels: list[str]) -> dict[str, np.ndarray]:
     units = unit_rows(vectors)
     names = np.asarray(labels)
     return {name: _unit(units[names == name].mean(axis=0)) for name in dict.fromkeys(labels)}
+
+
+# -- groups: voices without names, clustered by likeness --
+
+
+def _pairwise(vectors: np.ndarray) -> np.ndarray:
+    units = unit_rows(vectors)
+    return 1.0 - units @ units.T
+
+
+def agglomerate(vectors: np.ndarray, link: float) -> np.ndarray:
+    """Labels of an average-linkage hierarchical clustering on the cosine distance: the two
+    closest groups merge while their mean distance is under ``link``. Labels are numbered from
+    0 in the order of each group's first row, so the partition, not the input order, decides
+    them. One row: one label; no row: no label."""
+    count = len(vectors)
+    if count == 0:
+        return np.zeros(0, dtype=int)
+    between = _pairwise(vectors)
+    np.fill_diagonal(between, np.inf)
+    members: list[list[int]] = [[k] for k in range(count)]
+    alive = np.ones(count, dtype=bool)
+    while alive.sum() > 1:
+        masked = np.where(alive[:, None] & alive[None, :], between, np.inf)
+        first, second = np.unravel_index(int(np.argmin(masked)), masked.shape)
+        if not masked[first, second] < link:
+            break
+        a, b = min(first, second), max(first, second)
+        na, nb = len(members[a]), len(members[b])
+        merged = (na * between[a] + nb * between[b]) / (na + nb)  # Lance-Williams, average
+        between[a], between[:, a] = merged, merged
+        between[a, a] = np.inf
+        between[b], between[:, b] = np.inf, np.inf
+        members[a] += members[b]
+        members[b] = []
+        alive[b] = False
+    labels = np.empty(count, dtype=int)
+    groups = sorted((min(m), m) for m in members if m)
+    for label, (_, rows) in enumerate(groups):
+        labels[rows] = label
+    return labels
+
+
+def merge_across(centres: np.ndarray, link: float) -> np.ndarray:
+    """The rule of ``agglomerate`` on the centres of the groups of each episode: groups of
+    different episodes with the same label are taken for one voice."""
+    return agglomerate(centres, link)
+
+
+def nearest(
+    centre: np.ndarray, known: dict[str, np.ndarray], count: int
+) -> list[tuple[str, float]]:
+    """The ``count`` known centres closest to ``centre`` (cosine distance), closest first; equal
+    distances by name."""
+    if not known:
+        return []
+    names = sorted(known)
+    distances = cosine_distances(
+        np.stack([np.asarray(known[n], np.float64) for n in names]), centre
+    )
+    ranked = sorted(zip(distances.tolist(), names, strict=True))
+    return [(name, float(distance)) for distance, name in ranked[:count]]
+
+
+def attach_loose(vectors: np.ndarray, centres: np.ndarray, link: float) -> np.ndarray:
+    """For each row, the index of the closest centre, or -1 when even that one is over
+    ``link`` (or there is no centre)."""
+    vectors = np.asarray(vectors, dtype=np.float64)
+    if len(vectors) == 0 or len(centres) == 0:
+        return np.full(len(vectors), -1, dtype=int)
+    distances = 1.0 - unit_rows(vectors) @ unit_rows(centres).T
+    closest = np.argmin(distances, axis=1)
+    over = distances[np.arange(len(vectors)), closest] > link
+    return np.where(over, -1, closest).astype(int)

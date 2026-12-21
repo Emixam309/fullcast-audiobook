@@ -444,12 +444,14 @@ ENGINES: dict[str, type[_ChildSeparator]] = {
 
 def stop_other_engines(worker: Any, keep: str) -> None:
     """Stop every engine of the worker's model ops but ``keep``: the separators, the check
-    models (transcription, embeddings) and the synthesis engine. One model on the card at a
-    time; the probe of ``main.probe`` has no name and stays until ``release``."""
+    models (transcription, embeddings), the synthesis engine and the emotion model. One model
+    on the card at a time; the probe of ``main.probe`` has no name and stays until
+    ``release``."""
     from fullcast.worker.checks import ENGINE_NAME as CHECKS
+    from fullcast.worker.media_emotion import ENGINE_NAME as EMOTION
     from fullcast.worker.synthesis import ENGINE_NAME as SYNTHESIS
 
-    for name in (*SEPARATOR_ENGINES, CHECKS, SYNTHESIS):
+    for name in (*SEPARATOR_ENGINES, CHECKS, SYNTHESIS, EMOTION):
         if name != keep:
             worker.stop_engine(name)
 

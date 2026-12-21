@@ -110,3 +110,33 @@ def write_row_numbers(project: Project, row: Row, numbers: dict[str, tuple]) -> 
     for clip, (intensity, level, flags) in numbers.items():
         lines.append(f"{clip}\t{intensity / 10:.3f}\t0.1\t{intensity}\t{level}\t{','.join(flags)}")
     (row_dir(project, row) / "row.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def heard_episode(
+    project: Project, code: str, voices: list[str], *, said: str = "we ride at dawn."
+):
+    """A prepared episode of ``SOURCE`` with no subtitle line: one sentence of ``said`` every
+    four seconds, spoken by each voice of ``voices`` in turn (a voice of the fake sessions),
+    and its ``words.json``."""
+    import json
+
+    from fullcast.media import paths
+
+    words, spans, t = [], [], 2.0
+    for voice in voices:
+        start = t
+        for token in said.split():
+            words.append([" " + token, round(t, 3), round(t + 0.3, 3)])
+            t += 0.35
+        spans.append([round(start - 0.5, 3), round(t + 0.5, 3), voice])
+        t = start + 4.0
+    ref = prepared(project, code, words, seconds=t + 2.0)
+    path = paths.voice_path(project, ref)
+    sound = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**sound, "voices": spans}), encoding="utf-8")
+    body = {"words": [{"text": w.strip(), "start": a, "end": b, "probability": 0.9}
+                      for w, a, b in words]}  # fmt: skip
+    target = paths.words_path(project, ref)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(body), encoding="utf-8")
+    return ref
