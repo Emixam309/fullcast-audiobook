@@ -37,6 +37,8 @@ never here.
 | `annotations/<vol>/CC_review_notes.md` | what a review row cannot carry: cutting fixes, questions, terms |
 | `annotations/<vol>/volume_review.md` | the volume reviewer's report and the questions for the owner |
 | `source/<vol>/<CC>_<lang>.txt` | the original text or another translation of a chapter, if the owner provides one (optional, below) |
+| `vault-store/<vol>/<CC>.md` | the chapter extract of the vault, when the work has one (`vault-store/vault.toml` exists): what this chapter establishes about the characters, places, terms and events |
+| `build/private/vault/context/<vol>-<CC>.md` | the context pack of a chapter: what the vault knew just before it (`fullcast vault context`) |
 
 **Comparison texts.** `source/` also holds the book that was imported (the EPUB file named by
 `source` in `text/<vol>/chapters.toml`): that is the text under review, never a comparison, and
@@ -45,6 +47,11 @@ language, `source/<vol>/<CC>_<lang>.txt`, where `<lang>` is a language code (`ja
 Its chapters may be numbered or cut differently: `<CC>` is the chapter of this project it
 matches when the owner knows it; otherwise find the matching passage by its content. A text not
 cut by chapter, `source/<vol>/<lang>.txt` for a whole volume, is searched the same way.
+
+**The vault.** A work may have a vault: one extract per chapter, merged volume by volume, that
+the agents read before a chapter through its context pack. Its format, its commands and how an
+extract is written are in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md` ([vault](vault.md)). Without
+`vault-store/vault.toml` there is no vault, and every step works as it does without one.
 
 **Large files.** A chapter's `CC.json`, draft or text can be longer than one read returns: read
 it in parts, with the offset and limit of the file-reading tool, until the end. No `fullcast`
@@ -103,6 +110,7 @@ The owner may follow an agent's transcript. For a restricted volume:
 - Nothing about the volume goes into `decisions.md`, `listening.md` or any other file the owner
   reads; the files of `annotations/<vol>/` and the voices added to `characters.json` are
   allowed, since the tool needs them.
+- To learn about the story, the vault is read only through `fullcast vault context` and `fullcast vault show`, never by opening `vault-store/`; an agent that writes an extract opens only that extract, its own. A name never comes from `characters.json`.
 - `fullcast` already hides details past the boundary (it names a `build/private/` file
   instead); read that file when you need the details, never repeat them.
 
@@ -303,6 +311,7 @@ one with `ref=` for each run whose tone they fit.
    aloud, a translator's note left in, a missing word, a word repeated by accident.
 6. Consistency with the earlier chapters (their summaries and annotations): the same person
    under one name, forms of address that do not change without a reason, facts that agree.
+   The context pack of the vault comes on top of them: it does not replace them.
 
 **With a source.** When a comparison text of the chapter exists (section 1, "Comparison
 texts"), compare: it settles who speaks, the gender, the level of language, a meaning the
@@ -338,6 +347,13 @@ away from the files, so each question stands alone: the scene in one sentence (w
 whom, what happens), both versions in full (current and proposed), and what the choice changes.
 Never a bare segment id. An answer that holds for the rest of the work goes into
 `decisions.md`, with the date.
+
+**The chapter extract.** When the work has a vault (`vault-store/vault.toml` exists), the
+chapter reviewer also writes the extract of its chapter, `vault-store/<vol>/<CC>.md`, checks it
+with `fullcast vault check <vol> <CC>`, and lists under `Vault` in `CC_review_notes.md` the
+gaps between the chapter and the context pack, each with its recommendation. What to record
+and how: `${CLAUDE_PLUGIN_ROOT}/docs/vault.md` ([vault](vault.md#writing-an-extract)). Only the
+vault keeper merges.
 
 ## 9. Language rules
 

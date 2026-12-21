@@ -20,8 +20,15 @@ Read first, whole:
 - Context: `annotations/<vol>/<CC>_summary.md` (this chapter: speakers, points of view, traps),
   the summaries of the earlier chapters of the volume, the `volume_summary.md` of the previous
   volume. A missing summary does not stop you: go on, and say so in your final message.
+- The vault, after the summary and before cutting (the Vault paragraph below).
 - A comparison text of the chapter, if one exists (`source/<vol>/<CC>_<lang>.txt`, guide
   section 1): it helps to find speech and to tell speech from thought.
+
+**Vault.** After reading the summary and before cutting (step 2), run
+`fullcast vault context <vol> <CC>`: it writes the pack under `build/private/vault/context/`
+and prints a `context: <path>` line and counts; read the file when a path is printed. Take from
+it the clues of section 3 of the guide: how each character speaks, the form of address of each
+pair as of this chapter (and since when), and each character's age at this point. To learn about the story, read the vault only through its commands, starting with `fullcast vault context` with your volume and chapter: never open `vault-store/` for that. For one entity, `fullcast vault show <handle> --as-of <vol> <CC>`, by its handle. The pack informs, it does not decide: `decisions.md` and `listening.md` come first, the text of the chapter wins, and a gap is reported, not fixed in the text. If the command fails, go on without the pack and say so in the final message. With `no vault in this project`, work as before.
 
 Read large files (the draft of a long chapter) in parts, with the offset and limit of the
 file-reading tool, until the end.

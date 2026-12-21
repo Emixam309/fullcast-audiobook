@@ -24,7 +24,14 @@ from plugin_text import (
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 SETUP = ROOT / "docs" / "setup.md"
-NAMES = ["new-audiobook", "cast-voices", "produce-volume", "listening-feedback", "find-voices"]
+NAMES = [
+    "new-audiobook",
+    "cast-voices",
+    "produce-volume",
+    "listening-feedback",
+    "find-voices",
+    "keep-vault",
+]
 # SKILL.md front-matter keys Claude Code reads (an unknown key is silently ignored).
 ALLOWED_KEYS = {
     "name",
@@ -197,6 +204,13 @@ STOPS = {
         "the voice of each main speaker": r"`media/speakers\.tsv`.*main",
         "timbre only for a main voice": r"timbre only.*main",
         "every reference of a main voice": r"`cast-voices` skill and its stops",
+    },
+    "keep-vault": {
+        "the yes before a catch-up": r"catch-up.*yes",
+        "the boundary is the owner's": r"`read_up_to`.*owner",
+        "answers to the vault findings": r"`Vault findings`",
+        "a text fix in a volume already made": r"`listening-feedback`",
+        "two entities that may be one": r"same entity",
     },
 }
 DECIDES = re.compile(r"\b(owner|asked|ask|yes|approv\w*|agree\w*|decid\w*|says?)\b", re.I)

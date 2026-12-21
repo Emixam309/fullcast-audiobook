@@ -36,6 +36,7 @@ resumes at step 3.)
 | a kept chapter without `<CC>.json`, or whose `fullcast annotate validate <vol> <CC>` shows an error other than `unknown_voice` | step 2 for those chapters (a `<CC>_decisions.tsv` left behind: try `fullcast annotate apply <vol> <CC>` first; if it refuses, the annotator finishes it) |
 | no `volume_review.md`, or chapters without `<CC>_review_notes.md` | step 3 (the volume reviewer skips chapters already reviewed) |
 | questions in `volume_review.md` not answered: the review rows they name are still `proposed` in `<CC>_review.tsv` | step 3, the owner's answers |
+| the review of the volume is complete, `vault-store/vault.toml` exists, and either `vault-store/<vol>/merged.json` is missing (look only whether it exists) or `fullcast vault status` lists `<vol>` under `not merged yet`, `to merge again`, `pending extracts` or `chapters without extract` | the Vault block of step 3, then the next line of this table |
 | anything else | `fullcast produce <vol> --dry-run`: it says from which step a run starts and how many takes are left |
 
 3. A `build/produce/<vol>.lock` left by a run that was killed is cleared by `produce` itself,
@@ -51,6 +52,8 @@ resumes at step 3.)
 Launch every agent with the prompt it states (`<vol> <CC>` or `<vol>`) plus the work folder,
 and tell it the full path of `fullcast` if it is not on the PATH (setup). Agents of one step
 run in parallel: launch them all in one message.
+
+**Vault upkeep.** If `vault-store/vault.toml` exists and `<vol>` is past `read_up_to`, run `fullcast vault status` before step 1; when its last line is `past the boundary: upkeep needed`, launch one `fullcast:vault-keeper` with the single word `upkeep`, with no volume, and never tell the owner which volumes.
 
 1. **Summaries.** One `fullcast:summarizer` per kept chapter without a summary, in parallel;
    then one more with `<vol>` alone, for the volume summary (it adds new speakers to
@@ -69,6 +72,8 @@ run in parallel: launch them all in one message.
    tied to no `proposed` row (a term, a reading of the text) answered "keep as it is" needs
    no command: note the answer in `volume_review.md` under its question, and in
    `decisions.md` if it is meant to last.
+
+   **Vault.** Only if `vault-store/vault.toml` exists: once the answers are applied, launch one `fullcast:vault-keeper` with `<vol>`. If it says the merge was refused because an earlier volume is not merged, go on with step 4 all the same: the vault never stops a production; tell the owner at the end and offer the `keep-vault` skill.
 4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
    come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
    are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see

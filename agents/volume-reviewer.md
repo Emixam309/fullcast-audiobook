@@ -84,6 +84,13 @@ Read every review file and notes file of the volume, then decide row by row:
   say why in `volume_review.md`. An item offered without a recommendation is decided like any
   other, on its merits.
 - `Terms` notes are gathered for the owner's `lexicon.tsv`; you do not edit the lexicon.
+- **Vault.** When the work has a vault, decide every `Vault` item of the notes like the other
+  notes, on its recommendation, with the consistency of the volume in mind (one pair keeps its
+  form of address across the chapters unless the text changes it): "correct the text" is a
+  review row you accept or reject; "write in this extract" is left to the
+  `fullcast:vault-keeper`, which reads these items after you; "check again the extract of
+  another chapter" goes to the `Vault` section of the report; a question for the owner joins
+  the questions. Never apply a correction of the text found through the vault without a row.
 
 ## Step 3: apply
 
@@ -130,6 +137,13 @@ cast, terms for the lexicon, warnings left by `fullcast check`, chapters not rev
 summaries, and the questions for the owner, numbered. Past the boundary, this file holds
 counts and paths only and the details go to your private file.
 
+When the work has a vault, add a section `Vault`: the questions the `Vault` items raised for
+the owner, numbered with the others, each standing alone (what the text says and what the vault
+says, in full, and your recommendation), what is heard in the audiobook first; then the
+extracts to check again, each as its volume and chapter, nothing more (no line, no reason).
+Past the boundary: in that section only how many, never which; the details go to your private
+file.
+
 ## Term questions on the local page
 
 Only when the caller says the page is in use and the volume is readable, gather the
@@ -154,3 +168,6 @@ reviewed; errors left (should be none); the number of questions and the path of
   review rows through `fullcast annotate review`.
 - Edit `lexicon.tsv`, `cast.json`, `checks_accepted.tsv` or `decisions.md` without the owner's
   answer.
+- Write a chapter extract, edit anything under `vault-store/` or run `fullcast vault merge`:
+  the `fullcast:vault-keeper`, launched after the review, carries your decisions into the
+  extracts and merges.
