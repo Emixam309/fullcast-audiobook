@@ -767,6 +767,31 @@ def music_splice(ctx: RequestContext, params: Any) -> None:
 MUSIC_HANDLERS["music_splice"] = music_splice
 
 
+def music_vocals(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_vocals as vocals
+
+    vocals.music_vocals(ctx, params)
+
+
+def music_excerpt(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_excerpt as excerpt
+
+    excerpt.music_excerpt(ctx, params)
+
+
+MUSIC_HANDLERS["music_vocals"] = music_vocals
+MUSIC_HANDLERS["music_excerpt"] = music_excerpt
+
+
+def music_align(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_align as align
+
+    align.music_align(ctx, params)
+
+
+MUSIC_HANDLERS["music_align"] = music_align
+
+
 # -- media ops (lot V) --
 
 

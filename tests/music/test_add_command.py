@@ -413,3 +413,32 @@ def test_a_match_at_another_offset_is_proposed_in_build_only(
     assert [(r["track"], r["of"]) for r in similar["relations"]] == [("t0002", "t0001")]
     assert "1 relation(s) proposed" in out
     assert not list(paths.music_dir(project).rglob("similar.json"))
+
+
+def test_a_close_chroma_is_only_proposed_and_marked_by_its_measure(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path, "music-chroma=t0002+t0001"))
+    code, out = music(project, "add", capsys=capsys)
+    assert code == 0
+    assert all(t.same_as is None for t in load_library(project).tracks)
+    similar = json.loads((project.root / "build" / "music" / "similar.json").read_text("utf-8"))
+    assert similar["relations"] == [{"kind": "same_as", "track": "t0002", "of": "t0001",
+                                     "measure": "chroma", "correlation": 0.95}]  # fmt: skip
+    assert "1 relation(s) proposed" in out
+
+
+def test_a_track_without_its_chroma_is_read_again_once(
+    project, album, tmp_path, monkeypatch, capsys
+):
+    write_settings(project, with_tracks((album.as_posix(), "auto")))
+    use(monkeypatch, Fake(tmp_path))
+    assert music(project, "add", capsys=capsys)[0] == 0
+    (project.root / "build" / "music" / "fingerprints" / "t0001.chroma.npy").unlink()
+    fake = use(monkeypatch, Fake(tmp_path / "again"))
+    assert music(project, "add", capsys=capsys)[0] == 0
+    (request,) = [r for r in fake.requests() if r["op"] == "music_fingerprint"]
+    assert [i["id"] for i in request["params"]["items"]] == ["t0001"]
+    assert music(project, "add", capsys=capsys)[0] == 0
+    assert len([r for r in fake.requests() if r["op"] == "music_fingerprint"]) == 1

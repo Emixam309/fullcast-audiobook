@@ -105,6 +105,7 @@ RULES: dict[str, str] = {
     "repeated_in_volume": "warning",
     "anchor_on_uniform": "warning",
     "vocals_unknown": "warning",
+    "vocals_proposal_unread": "warning",
     "cover_to_short": "warning",
     "mix_orphan": "warning",
 }
@@ -247,6 +248,13 @@ def check_library(project: Project) -> list[Finding]:
     for track in library.tracks:
         if track.id not in sheets:
             listed["sheet_missing"].append(track.id)
+    from fullcast.music.vocals import proposal_path
+
+    for track in library.tracks:
+        sheet, proposal = read.get(track.id), proposal_path(project, track.id)
+        if (sheet is None or sheet.vocals == "unknown") and proposal.is_file():
+            add("vocals_proposal_unread", track.id, f"{track.id}: vocals unknown in its sheet, "
+                f"a proposal waits: {paths.relative(project, proposal)}")  # fmt: skip
     found += _registry_findings(project, library)
     for code, ids in listed.items():
         path = project.root / paths.BUILD_DIR / "check" / f"{code}.txt"

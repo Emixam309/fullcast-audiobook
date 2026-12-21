@@ -193,7 +193,9 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     container that cannot mount it);
     ``item-error=ID`` (item ID fails, its message holding its source path);
     ``music-same=A+B`` (``music_fingerprint``: item A matches B, share 0.9 at offset 0; it
-    writes a few bytes at ``output``; ``music-offset=S``, ``music-share=F`` change the match).
+    writes a few bytes at ``output`` and at its ``.chroma.npy``; ``music-offset=S``,
+    ``music-share=F`` change the match; ``music-chroma=A+B``: item A's chroma is close to B's,
+    by ``music-correlation=F``, 0.95 by default).
     ``music_recognize`` writes a cues file of one fixed passage (track ``t0001``) at each
     item's ``output``. ``music_render``
     places the job's chains with the real placing, writes a few bytes at ``output`` and gives
@@ -208,10 +210,15 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     beat; ``analysis-bad=ID``: item ID's analysis
     is not well formed. ``music_candidates`` gives a fixed loop (from 20 s back to 10 s,
     origin ``sections``; its fade ``candidates-fade=N``, 240 by default); ``candidates-mixed``:
-    also a stop at 30 s, origin ``silence``."""
+    also a stop at 30 s, origin ``silence``. With ``tolerant``, ``music_recognize``'s passage
+    is marked ``tolerant``. ``music_vocals`` gives the share ``music-voice-share=F`` (0 by
+    default), and the track's first 8 s as vocal free when it is sung; ``music_excerpt``
+    writes a few bytes at ``output``."""
+    current: dict = {}  # the params of the request being answered
     import hashlib
 
     from fullcast.worker.protocol import (
+        MusicChromaMatch,
         MusicDecoded,
         MusicFingerprinted,
         MusicMatch,
@@ -247,12 +254,18 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             offset = float(scenario.get("music-offset", "0"))
             share = float(scenario.get("music-share", "0.9"))
             matches = (MusicMatch(same[1], share, offset),) if same[0] == item.id else ()
-            return MusicFingerprinted(item.output, 100, matches)
+            path.with_suffix(".chroma.npy").write_bytes(b"\x93NUMPY")
+            tones = scenario.get("music-chroma", "").split("+")
+            correlation = float(scenario.get("music-correlation", "0.95"))
+            close = (MusicChromaMatch(tones[1], correlation),) if tones[0] == item.id else ()
+            return MusicFingerprinted(item.output, 100, matches, close)
         if op == "music_recognize":
             path = ctx.resolve(item.output)
             path.parent.mkdir(parents=True, exist_ok=True)
             cue = {"start": 12.0, "end": 40.0, "track": "t0001", "track_offset": 5.0, "votes": 30,
                    "pass": "strict", "confirmed": None}  # fmt: skip
+            if getattr(current.get("params"), "tolerant", False):
+                cue["pass"] = "tolerant"
             document = {"format": 1, "source": Path(item.output).parent.name,
                         "episode": item.id, "cues": [cue]}  # fmt: skip
             path.write_text(json.dumps(document), encoding="utf-8")
@@ -267,8 +280,23 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
                 found.append(MusicCandidate("stop", 30 * 48000, None, 0, "linear", "silence",
                                             silence_after_s=1.5))  # fmt: skip
             return MusicCandidates(tuple(found))
+        if op == "music_align":
+            return fake_align(item, scenario)
         if op == "music_splice":
             return fake_splice(ctx, item, scenario)
+        if op == "music_vocals":
+            from fullcast.worker.protocol import MusicSpan, MusicVocals
+
+            share = float(scenario.get("music-voice-share", "0"))
+            free = (MusicSpan(0.0, 8.0),) if share else (MusicSpan(0.0, seconds),)
+            return MusicVocals(seconds, share, free)
+        if op == "music_excerpt":
+            from fullcast.worker.protocol import MusicExcerpt
+
+            path = ctx.resolve(item.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fLaC")
+            return MusicExcerpt(item.output, round(item.end - item.start, 3))
         raise worker_main.OpError("not_implemented", f"no fake for {op}")
 
     def handler_for(op: str):
@@ -278,6 +306,7 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             record(
                 state / "requests.jsonl", {"launch": launch, "op": op, "params": to_dict(params)}
             )
+            current["params"] = params
             if op == "music_beats" and "no-beats" in scenario:
                 from fullcast.worker.music_beats import REBUILD
 
@@ -308,6 +337,28 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
         return handler
 
     return {op: handler_for(op) for op in OPS if op.startswith("music_")}
+
+
+def fake_align(item, scenario: dict):
+    """``music_align`` follows ``music-align=yes|no|ambiguous`` (``yes`` by default); with
+    ``yes`` it gives one candidate, origin ``source``, at the points it received."""
+    from fullcast.worker.protocol import MusicAligned, MusicCandidate
+
+    spec = json.loads(item.spec)
+    how = scenario.get("music-align", "yes")
+    from_ = None if spec.get("from") is None else round(float(spec["from"]) * 48000)
+    to = round(float(spec["to"]) * 48000)
+    if how != "yes":
+        return MusicAligned(False, 0.0, 0.0, from_, to, ambiguous=how == "ambiguous",
+                            quality=0.7 if how == "ambiguous" else 0.1)  # fmt: skip
+    if spec["kind"] == "entry":
+        found = MusicCandidate("entry", None, to, 1440, "ramp", "source", grid="full",
+                               on_articulation=True)  # fmt: skip
+    else:
+        found = MusicCandidate(spec["kind"], from_, to, 240, "sqrt", "source", grid="full",
+                               on_articulation=True)  # fmt: skip
+    return MusicAligned(True, 0.2, 0.2, from_, to, candidates=(found,), quality=0.8,
+                        at_s=float(spec["at_s"]))  # fmt: skip
 
 
 # what the worker says for an image built without the structure layer (the registry's line)

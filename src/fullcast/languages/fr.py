@@ -321,8 +321,20 @@ FRENCH_AUDIT = AuditWords(
 )
 
 
+# From the tool replaced (its matching of subtitles with the book's paragraphs).
+FRENCH_STOP_WORDS = frozenset(
+    "le la les un une des de du d l et à a au aux en que qui ne pas je tu il elle on nous vous "
+    "ils me te se ce ça c est sur pour par dans mais ou si y mon ma mes ton ta tes son sa ses "
+    "plus moi toi lui".split()
+)
+
+
 @dataclass(frozen=True)
 class French(Language):
+    @property
+    def stop_words(self) -> frozenset[str]:
+        return FRENCH_STOP_WORDS
+
     def quote_tags(self, inner: str) -> list[tuple[int, int]] | None:
         return quote_tags(inner)
 

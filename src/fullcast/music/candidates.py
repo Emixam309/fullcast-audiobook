@@ -75,6 +75,85 @@ def _spec(project: Project, track: str, decoded: Any, analysis_text: str, regist
     return json.dumps(spec)
 
 
+def track_spec(project: Project, track: str) -> dict:
+    """What the worker reads of ``track`` to propose or keep a candidate (the ``spec`` of
+    ``music_candidates`` as an object): its decoding, the analysis of it, the rules of its sheet
+    and the register's entries of its group. ``MusicError`` when it has no decoding or no
+    analysis of its decoding in place."""
+    from fullcast.music.analysis import is_current, load_analysis
+    from fullcast.music.library import load_library
+    from fullcast.music.registry import load_registry
+    from fullcast.music.sheets import load_sheets
+
+    library = load_library(project)
+    decoded = library.get(track).decoded
+    if decoded is None or not paths.decoded_path(project, track).is_file():
+        raise MusicError("{count} track without its decoding", project=project, count=1)
+    try:
+        analysis = load_analysis(project, track)
+    except MusicError:
+        analysis = None
+    if analysis is None or not is_current(analysis, library.get(track)):
+        raise MusicError("{count} track without an analysis of its decoding", project=project,
+                         count=1)  # fmt: skip
+    text = paths.analysis_path(project, track).read_text(encoding="utf-8")
+    spec = _spec(project, track, decoded, text, load_registry(project), library,
+                 load_sheets(project))  # fmt: skip
+    return json.loads(spec)
+
+
+def to_registry(candidate: Any, track: str) -> Any:
+    """A worker's ``MusicCandidate`` of ``track`` as a ``registry.Candidate``."""
+    from fullcast.music.registry import Candidate, Fade
+
+    c = candidate
+    return Candidate(
+        kind=c.kind, track=track, to_track=None, from_=c.from_sample, to=c.to_sample,
+        fade=Fade(c.fade_samples, c.shape), to_ending=c.to_ending, pre_roll=c.pre_roll,
+        silence_after_s=c.silence_after_s, bars=c.bars, on_articulation=c.on_articulation,
+        grid=c.grid,
+    )  # fmt: skip
+
+
+def propose_from_sources(
+    project: Project,
+    open_session: SessionFactory,
+    tracks: Sequence[str],
+    *,
+    out: Callable[[str], Any],
+) -> dict[str, int]:
+    """The edits the video sources of the project make with ``tracks``, confirmed on their
+    episodes, added to the register as ``proposed``, origin ``source``; the number added by
+    track. One edit is one candidate across sources (points within ``SAME_EDIT_S``), and an
+    edit within ``SAME_EDIT_S`` of an entry of the register for the track's group, whatever
+    its state, is left out: another measure of a refused edit never comes back. Without an
+    episode ready (``media_source.available``), nothing changes."""
+    from fullcast.music import media_source
+    from fullcast.music.library import group, load_library
+    from fullcast.music.recognize import confirmed_edits, same_edit
+    from fullcast.music.registry import add_proposed, load_registry
+    from fullcast.music.sheets import load_sheets
+
+    if not media_source.available(project):
+        return {}
+    found: dict[str, list[Any]] = {}
+    for source in dict.fromkeys(e.source for e in media_source.episodes(project)):
+        with open_session(project, NO_VOLUME) as session:
+            measured = confirmed_edits(project, session, source, tracks, out=out)
+        for track, candidates in measured.items():
+            mine = found.setdefault(track, [])
+            mine += [c for c in candidates if not any(same_edit(c, m) for m in mine)]
+    library, sheets = load_library(project), load_sheets(project)
+    entries = load_registry(project).entries
+    added: dict[str, int] = {}
+    for track, candidates in found.items():
+        same = group(library, track, sheets=sheets)
+        held = [e for e in entries if e.track in same and e.to_track is None]
+        fresh = [c for c in candidates if not any(same_edit(c, e) for e in held)]
+        added[track] = len(add_proposed(project, fresh, origin="source")) if fresh else 0
+    return added
+
+
 def propose_for(
     project: Project,
     open_session: SessionFactory,
@@ -91,7 +170,7 @@ def propose_for(
     from fullcast.music.decoding import ensure_decoded
     from fullcast.music.labels import detail_open
     from fullcast.music.library import load_library
-    from fullcast.music.registry import Candidate, Fade, add_proposed, load_registry
+    from fullcast.music.registry import Candidate, add_proposed, load_registry
     from fullcast.music.settings import load_settings
     from fullcast.music.sheets import load_sheets
     from fullcast.worker.protocol import MusicCandidatesItem
@@ -145,12 +224,7 @@ def propose_for(
             continue
         by_origin: dict[str, list[Candidate]] = {}
         for c in result.data.candidates:
-            by_origin.setdefault(c.origin, []).append(Candidate(
-                kind=c.kind, track=result.item, to_track=None, from_=c.from_sample,
-                to=c.to_sample, fade=Fade(c.fade_samples, c.shape), to_ending=c.to_ending,
-                pre_roll=c.pre_roll, silence_after_s=c.silence_after_s, bars=c.bars,
-                on_articulation=c.on_articulation, grid=c.grid,
-            ))  # fmt: skip
+            by_origin.setdefault(c.origin, []).append(to_registry(c, result.item))
         count = 0
         for origin, found in by_origin.items():
             count += len(add_proposed(project, found, origin=origin))

@@ -168,3 +168,30 @@ def test_the_music_guide_carries_the_owners_rules():
         r"`pin_missing`",
     ):
         assert re.search(rule, text), rule
+
+
+# --- uses seen in a video source: the cue-describer agent -------------------------------------
+
+DESCRIBER = ROOT / "agents" / "cue-describer.md"
+
+
+def test_score_volume_launches_the_cue_describer_per_episode_after_recognize():
+    commands = commands_in(score_steps())
+    steps = [tuple(w[:2]) for w in commands]
+    assert steps.index(("music", "recognize")) < steps.index(("music", "brief"))
+    text = flat(score_steps())
+    assert re.search(r"`fullcast:cue-describer` once per episode", text)
+
+
+def test_the_cue_describer_reads_the_context_writes_the_usage_and_never_the_titles():
+    meta, body = front_matter(DESCRIBER)
+    assert meta["model"] == "sonnet"
+    text = flat(body)
+    assert "build/private/music/sources/<source>/<episode>.md" in text
+    assert "`music/usage/<track>.json`" in text
+    assert re.search(r"read first, whole", text)  # an existing file is merged, never lost
+    match = re.search(r"^## Spoiler boundary\n(.*?)(?=^## |\Z)", body, re.S | re.M)
+    assert match and "numbers and paths only" in flat(match.group(1))
+    assert "Never edit the [titles] part of music/music.toml." in flat(
+        match.group(1).replace("`", "")
+    )

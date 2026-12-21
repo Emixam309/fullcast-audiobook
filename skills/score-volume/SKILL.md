@@ -22,7 +22,14 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
 
 ## Steps
 
-1. `fullcast music brief <vol>`: writes, under `build/private/music/<vol>/`, the dossier of
+1. **Uses seen in a video source**, when the project has a media source (`media/media.toml`)
+   and `[source] follow` of `music/music.toml` is not `never`:
+   `fullcast music recognize <source>` finds the tracks heard in its episodes and writes the
+   context of each episode under `build/private/music/sources/<source>/`. Then launch the agent
+   `fullcast:cue-describer` once per episode, with the source and the episode
+   (`series-s1 e03`), for the episodes of the volumes up to `<vol>` whose uses are not
+   described yet, one after the other; pass on its numbers only. Then
+   `fullcast music brief <vol>`: writes, under `build/private/music/<vol>/`, the dossier of
    each chapter (`<CC>.md`), the digest of the sheets (`tracks.md`) and the batches of about
    an hour of voice (`batches.json`). It prints the folder and its numbers only: pass them on
    (chapters, tracks, batches). Tracks without a sheet are never laid: if many lack one, ask

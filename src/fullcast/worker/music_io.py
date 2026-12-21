@@ -88,12 +88,13 @@ def onset_beats(path: Path) -> list[float]:
     return [float(t) for t in np.atleast_1d(beats)]
 
 
-def read_mono(path: Path, rate: int = 11025) -> np.ndarray:
+def read_mono(path: Path, rate: int = 11025, seconds: float | None = None) -> np.ndarray:
     """The first audio stream of ``path`` (any file ffmpeg reads, a video too) as mono float32
-    at ``rate``, without going through the canonical decoding. Raises ``RuntimeError`` when
-    ffmpeg fails."""
+    at ``rate``, without going through the canonical decoding; only its first ``seconds`` when
+    given. Raises ``RuntimeError`` when ffmpeg fails."""
+    limit = [] if seconds is None else ["-t", f"{seconds:g}"]
     args = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
-            "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"]  # fmt: skip
+            "-ac", "1", "-ar", str(rate), *limit, "-f", "f32le", "-"]  # fmt: skip
     done = subprocess.run(
         args, stdin=subprocess.DEVNULL, capture_output=True, timeout=DECODE_TIMEOUT_S, check=False
     )
@@ -101,3 +102,10 @@ def read_mono(path: Path, rate: int = 11025) -> np.ndarray:
         said = done.stderr.decode("utf-8", "replace").strip()[-400:]
         raise RuntimeError(f"ffmpeg ended with code {done.returncode}: {said}")
     return np.frombuffer(done.stdout, dtype="<f4").astype(np.float32)
+
+
+def chroma_cqt(mono: np.ndarray, rate: int, hop: int) -> np.ndarray:
+    """librosa's constant-Q chroma of ``mono``: 12 rows, one column every ``hop`` samples."""
+    import librosa
+
+    return np.asarray(librosa.feature.chroma_cqt(y=mono, sr=rate, hop_length=hop))

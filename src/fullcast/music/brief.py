@@ -9,7 +9,11 @@ owner's words: never shown past the reading boundary):
   already written;
 - ``tracks.md``, the digest of the sheets: one track per id, never by title nor file name;
   its sheet, length, form, kept transitions and those to hear again, where its group is
-  already laid, the ``same_theme_as`` pairs and the tracks without a sheet;
+  already laid, the ``same_theme_as`` pairs and the tracks without a sheet; and, as
+  ``[source] follow`` says (``never``: none, ``key_scenes``: those of high confidence,
+  ``always``: all), its uses seen in a video source (``usage.uses_for``: never of a later
+  volume), and the scenes of the source linked to this volume's text with their proposed
+  anchors (``scenes.load_scenes``; ``key_scenes``: from ``scenes.KEY_MIN`` of likeness);
 - ``batches.json``, the chapters in batches of about an hour of text, in order.
 """
 
@@ -182,6 +186,63 @@ def _transition(entry: Any) -> str:
     return f"{entry.id} {entry.kind}{other} {points}{bars}, grid {entry.grid}"
 
 
+def _uses(project: Project, volume: str) -> dict[str, list[Any]]:
+    """The uses of a video source the digest shows, by track, as ``[source] follow`` says."""
+    from fullcast.music.settings import load_settings
+    from fullcast.music.usage import uses_for
+
+    follow = load_settings(project).source.follow
+    if follow == "never":
+        return {}
+    found = uses_for(project, volume)
+    if follow == "key_scenes":
+        found = {t: [u for u in us if u.confidence == "high"] for t, us in found.items()}
+    return {t: us for t, us in found.items() if us}
+
+
+def _use_line(use: Any) -> str:
+    return (f"  - {use.volume} {use.source} {use.episode} {_clock(use.start)}-{_clock(use.end)}"
+            f" (track from {use.track_from:.1f} s): {use.scene_kind}; mood {use.mood}; "
+            f"intensity {use.intensity}; fight {'yes' if use.fight else 'no'}; "
+            f"who {', '.join(use.who) or 'nobody named'}; {use.summary} "
+            f"(confidence {use.confidence})")  # fmt: skip
+
+
+def _scenes(project: Project, volume: str) -> dict[str, list[dict]]:
+    """The scenes of the source linked to this volume's text, by track, as ``[source] follow``
+    says (``key_scenes``: from ``scenes.KEY_MIN`` of likeness); never another volume's."""
+    from fullcast.music.scenes import KEY_MIN, load_scenes
+    from fullcast.music.settings import load_settings
+
+    follow = load_settings(project).source.follow
+    found: dict[str, list[dict]] = {}
+    if follow == "never":
+        return found
+    for scene in load_scenes(project):
+        if scene.get("volume") != volume:
+            continue
+        if any(key not in scene for key in _SCENE_KEYS):
+            continue  # kept for a field of the owner's, without the tool's own keys
+        if follow == "key_scenes" and float(scene.get("confidence") or 0) < KEY_MIN:
+            continue
+        found.setdefault(str(scene.get("track")), []).append(scene)
+    return found
+
+
+_SCENE_KEYS = ("chapter", "from_segment", "to_segment", "source", "episode", "start", "end",
+               "track_from", "confidence")  # fmt: skip
+
+
+def _scene_line(scene: dict) -> str:
+    anchors = "; ".join(f"{float(a['track_s']):.1f} s ~ segment {a['segment']}"
+                        for a in scene.get("anchors") or ())  # fmt: skip
+    return (f"  - chapter {scene['chapter']}, segments {scene['from_segment']}-"
+            f"{scene['to_segment']}: {scene['source']} {scene['episode']} "
+            f"{_clock(float(scene['start']))}-{_clock(float(scene['end']))} (track from "
+            f"{float(scene['track_from']):.1f} s, likeness {float(scene['confidence']):.2f}); "
+            f"proposed anchors: {anchors or 'none'}")  # fmt: skip
+
+
 def _digest(project: Project, volume: str) -> tuple[str, int]:
     from fullcast.music.analysis import load_analysis
     from fullcast.music.library import group, load_library
@@ -192,6 +253,8 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
     sheets = load_sheets(project)
     registry = load_registry(project)
     laid = _laid(project, volume)
+    uses = _uses(project, volume)
+    scenes = _scenes(project, volume)
     lines = [f"# Tracks for {volume}", "",
              "Tracks by id only: choose on the sheet and the energy, never on a name.",
              ""]  # fmt: skip
@@ -234,6 +297,13 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
         if here or before:
             lines.append(f"- already laid: in this volume {', '.join(here) or 'nowhere'}; "
                          f"before it {', '.join(before) or 'nowhere'}")  # fmt: skip
+        if uses.get(track.id):
+            lines.append("- seen in the source:")
+            lines += [_use_line(u) for u in uses[track.id]]
+        if scenes.get(track.id):
+            lines.append("- scenes of the source in this volume's text (proposed: a lead, "
+                         "never an order; an anchor reads track instant ~ segment):")  # fmt: skip
+            lines += [_scene_line(s) for s in scenes[track.id]]
         lines.append("")
     pairs = sorted({tuple(sorted((stem, other))) for stem, sheet in sheets.items()
                     for other in sheet.same_theme_as if other != stem})  # fmt: skip

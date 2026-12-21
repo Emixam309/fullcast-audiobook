@@ -1,4 +1,5 @@
-"""``music/music.toml``: where the tracks are, which titles may show, levels, placing, listening.
+"""``music/music.toml``: where the tracks are, which titles may show, levels, placing, listening,
+and how far the plans follow a video source.
 
 Written once by ``fullcast music init`` (``DEFAULT_SETTINGS``), then by the owner. A key left
 out takes its default; an unknown key, a wrong value or a format other than 1 is refused, every
@@ -22,6 +23,7 @@ from fullcast.project import Project
 
 FORMAT = 1
 COPY_MODES = ("auto", "always", "never")
+FOLLOW_MODES = ("never", "key_scenes", "always")  # [source] follow
 _TRACK_ID_RE = re.compile(r"t\d+")
 TITLES_ALL = "all"  # [titles] shown = "all": the owner lets every title show
 
@@ -64,6 +66,9 @@ bitrate_k = 128               # stereo m4b
 
 [library]
 same_share = 0.20             # fingerprints in common for a same_as link made without you
+
+[source]
+follow = "key_scenes"         # never | key_scenes | always: uses of a video source shown
 """
 
 
@@ -113,6 +118,11 @@ class LibraryRules:
 
 
 @dataclass(frozen=True)
+class SourceUse:
+    follow: str
+
+
+@dataclass(frozen=True)
 class Settings:
     tracks: tuple[TrackSource, ...]
     titles_shown: frozenset[str]
@@ -121,12 +131,14 @@ class Settings:
     listen: Listen
     book: Book
     library: LibraryRules
+    source: SourceUse
     titles_all: bool = False  # [titles] shown = "all": every title shows, whatever the boundary
 
 
 # What each value may be: (kind, lowest, highest). "number" a finite number, "pair" two
-# numbers in order, "count" an integer; None leaves that side open.
-_Rule = tuple[str, float | None, float | None]
+# numbers in order, "count" an integer; None leaves that side open. "choice": one of the
+# strings given in place of the lowest.
+_Rule = tuple[str, Any, float | None]
 _RULES: dict[str, dict[str, _Rule]] = {
     "levels": {
         "under_voice_lu": ("number", 0.0, None),
@@ -157,9 +169,12 @@ _RULES: dict[str, dict[str, _Rule]] = {
     "library": {
         "same_share": ("number", 0.0, 1.0),
     },
+    "source": {
+        "follow": ("choice", FOLLOW_MODES, None),
+    },
 }
 _CLASSES = {"levels": Levels, "placing": Placing, "listen": Listen, "book": Book,
-            "library": LibraryRules}  # fmt: skip
+            "library": LibraryRules, "source": SourceUse}  # fmt: skip
 _TOP_KEYS = ("format", "tracks", "titles", *_RULES)
 
 
@@ -184,6 +199,10 @@ def _value(rule: _Rule, value: object) -> tuple[Any, str | None]:
     def inside(number: float) -> bool:
         return (low is None or number >= low) and (high is None or number <= high)
 
+    if kind == "choice":
+        if value not in low:
+            return None, f"expected one of {', '.join(low)}"
+        return value, None
     if kind == "count":
         if isinstance(value, bool) or not isinstance(value, int) or not inside(value):
             return None, f"expected an integer{_bounds(low, high)}"
