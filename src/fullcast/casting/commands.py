@@ -160,6 +160,16 @@ def _visible_voices(project: Project, volume: str | None, cast: Cast) -> set[str
     return seen | {v for v in lenders if v}
 
 
+def shown_voices(project: Project) -> set[str] | None:
+    """The voices ``fullcast cast show`` without a volume would name; None without a reading
+    boundary (every voice may be named); empty when ``cast.json`` is missing."""
+    if project.read_up_to is None:
+        return None
+    cast = Cast.load(project, None)
+    visible = _visible_voices(project, None, cast)
+    return {name for name in cast.voices if visible is None or name in visible}
+
+
 def _voice_lines(name: str, voice: Voice) -> list[str]:
     marks = [
         word

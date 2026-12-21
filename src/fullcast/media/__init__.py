@@ -18,10 +18,18 @@ from fullcast.media.api import (
     sources,
     words,
 )
+from fullcast.media.config import EpisodeRef
+from fullcast.media.errors import MediaError
+from fullcast.media.subtitles import Cue
+from fullcast.quality.transcript import Word
 
 __all__ = [
     "AudioFile",
+    "Cue",
     "EpisodeInfo",
+    "EpisodeRef",
+    "MediaError",
+    "Word",
     "api",
     "audio",
     "container_can_read",

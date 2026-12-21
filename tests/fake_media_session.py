@@ -18,18 +18,23 @@ whole request is refused (``WorkerRequestError`` of that code, the text in ``det
 slices given back as gone over full scale; ``short_slices``, ids of separated slices that come
 out half as long as their window (the next slice no longer overlaps them);
 ``language_probability``, the probability of the language each transcribed slice gives when
-asked.
+asked (and the ``lang_prob`` of every clip); ``measures={<clip id>: {<field>: value}}``, the
+measures of a clip ``media_clips`` gives in place of those drawn from its sound;
+``vectors={<clip id>: (x, y)}``, the voice print ``media_voices`` takes for a clip in place of
+the ``VECTORS`` of its longest voice.
 
 ``speech(seconds, every)``: a sound with a short sentence every ``every`` seconds.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 from contextlib import contextmanager
 from pathlib import Path
 
-from fake_cast_session import FakeSession
+from fake_cast_session import VECTORS, FakeSession
 from fullcast.casting import prepare
 from fullcast.session import (
     ItemResult,
@@ -44,11 +49,14 @@ from fullcast.worker.protocol import (
     SEPARATOR_RATE,
     SLICE_LEVEL_FRAME,
     Assembled,
+    ClipMade,
+    ClipsMade,
     Extracted,
     MediaProbe,
     MediaTrack,
     Separated,
     TranscribedSlice,
+    VoicesDone,
 )
 
 LOUD, QUIET = -18.0, -70.0
@@ -116,6 +124,8 @@ class FakeMediaSession(FakeSession):
         limited=(),
         short_slices=(),
         language_probability=0.95,
+        measures=None,
+        vectors=None,
         owner=None,
     ):
         super().__init__(project, volume, outside)
@@ -130,6 +140,8 @@ class FakeMediaSession(FakeSession):
         self.limited = set(limited)
         self.short_slices = set(short_slices)
         self.language_probability = language_probability
+        self.measures = dict(measures or {})
+        self.vectors = dict(vectors or {})
         self.owner = owner
         self.items: list[tuple[str, object]] = []  # (op, item) of every item asked
         self.separators: list[str] = []
@@ -309,6 +321,92 @@ class FakeMediaSession(FakeSession):
             probability = self.language_probability if detect_language else None
             yield ItemResult(item.id, item, data=TranscribedSlice(item.output, len(words),
                                                                   probability))  # fmt: skip
+
+    def media_clips(self, items, language, *, lead, tail, window_seconds, window_hop,
+                    edge_word, edge_prob):  # fmt: skip
+        self._refused("media_clips")
+        for item in items:
+            self._given()
+            self.calls.append("media_clips")
+            self.items.append(("media_clips", item))
+            if failed := self._failed("media_clips", item.id):
+                yield failed
+                continue
+            sound = self._read(item.audio)
+            made, empty = [], []
+            for window in item.windows:
+                words = [w for w in sound["words"] if w[1] >= window.start and w[2] <= window.end]
+                if not words:
+                    empty.append(window.id)
+                    continue
+                start = max(window.start, words[0][1] - lead)
+                end = min(window.end, words[-1][2] + tail)
+                hundredths = round(start * 100)
+                path = self._write(f"{item.clips_dir}/{hundredths:07d}.wav",
+                                   _window(sound, start, end))  # fmt: skip
+                data = path.read_bytes()
+                heard = "".join(w[0] for w in words).strip()
+                values = {
+                    "id": f"{item.prefix}_{hundredths:07d}", "unit": window.id,
+                    "file": str(path), "bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(), "start": round(start, 3),
+                    "seconds": round(end - start, 3), "lead": round(words[0][1] - start, 3),
+                    "tail": round(end - words[-1][2], 3), "edge_db": -50.0, "db": -20.0,
+                    "f0": 150.0, "f0_high": 200.0, "voiced": 0.6, "centroid": 1500.0,
+                    "flatness": 0.1, "clipping": 0.0, "floor_db": -60.0, "word_prob_min": 0.9,
+                    "agreement": 1.0, "lang_prob": self.language_probability,
+                    "text_source": "dub_text" if window.text else "heard",
+                    "text": window.text or heard, "heard": heard,
+                }  # fmt: skip
+                values.update(self.measures.get(values["id"], {}))
+                made.append(ClipMade(**values))
+            self._write(item.embeddings, {"clips": [m.id for m in made]})
+            yield ItemResult(item.id, item, data=ClipsMade(tuple(made), tuple(empty)))
+
+    def _vector(self, clip) -> tuple[float, ...]:
+        if clip.id in self.vectors:
+            return tuple(self.vectors[clip.id])
+        hundredths = clip.id.rsplit("_", 1)[1]
+        sound = self._read(Path(clip.embeddings).parent / "clips" / f"{hundredths}.wav")
+        longest = max(sound["voices"], key=lambda v: v[1] - v[0])
+        return VECTORS[longest[2]]
+
+    def media_voices(self, items, *, other_voice, far_from_centre, centre_drop):
+        self._refused("media_voices")
+        for item in items:
+            self.calls.append("media_voices")
+            self.items.append(("media_voices", item))
+            if failed := self._failed("media_voices", item.id):
+                yield failed
+                continue
+            vectors = [self._vector(clip) for clip in item.clips]
+            centre = [sum(v[i] for v in vectors) / len(vectors) for i in range(len(vectors[0]))]
+            lines = ["clip\tdistance\tworst_window\tintensity\tlevel\tflags"]
+            for clip, vector in zip(item.clips, vectors, strict=True):
+                distance = _cosine_distance(vector, centre)
+                flags = [name for name, limit in (("other_voice", other_voice),
+                                                  ("far_from_centre", far_from_centre))
+                         if distance > limit]  # fmt: skip
+                lines.append(f"{clip.id}\t{distance:.3f}\t{distance:.3f}\t0.00\tmid\t"
+                             f"{','.join(flags)}")  # fmt: skip
+            episodes: dict[str, list] = {}
+            for clip, vector in zip(item.clips, vectors, strict=True):
+                episodes.setdefault(clip.episode, []).append(vector)
+            record = {
+                "format": 1, "centre": centre,
+                "episodes": {k: [sum(c) / len(v) for c in zip(*v, strict=True)]
+                             for k, v in episodes.items()},
+                "clips": len(vectors), "kept": len(vectors),
+            }  # fmt: skip
+            self._write(item.output, "\n".join(lines) + "\n")
+            self._write(item.centre, record)
+            yield ItemResult(item.id, item, data=VoicesDone(item.output, len(vectors)))
+
+
+def _cosine_distance(a, b) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return 1.0 - dot / norm if norm else 0.0
 
 
 class MediaSessions:

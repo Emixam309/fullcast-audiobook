@@ -10,7 +10,7 @@ A work keeps four places for its media:
 
 | Folder | Kind | What it holds |
 |---|---|---|
-| `media/` | durable, yours: you open it | `media.toml`, and later the table of speakers, proposals and groups |
+| `media/` | durable, yours: you open it | `media.toml`, `speakers.tsv`, and later proposals and groups |
 | `media-store/` | durable, **not to be opened** | what was decided on hidden episodes, until they become readable |
 | `build/media/` | can be recomputed | audio tracks, clips, measures and states, under opaque names |
 | `build/private/media/` | can be recomputed, text of the work | file names of the episodes, subtitles, timed words, listings |
@@ -422,6 +422,249 @@ episode tied to none is hidden.
 A source with `story = "other"` tells nothing of the book (episodes of another work, used for
 their voices): it is never hidden, and its clips are admitted everywhere. The tool cannot check
 this: declaring `other` a source that tells the book lifts all these protections for it.
+
+## The speakers table
+
+`media/speakers.tsv` says which speaker of the subtitles is which voice of the book: tabs, one
+header line, `#` for a comment. Each line is the unit everything later works on: the clips
+kept, the centre of a voice, its register.
+
+| Column | What it holds |
+|---|---|
+| `id` | `spk-NNNN`, written by the tool |
+| `dub` | the dub group |
+| `speaker` | the speaker's name in the subtitles; `group-NNNN` for a group without a name; **the line's `id` while the name is hidden** |
+| `episodes` | optional: ranges qualified by their source (`serie-s1:e01-e12, serie-sp:e01`) where the line holds (a character whose voice changes). Among the general lines of one speaker, two ranges never overlap, and a line without a range holds for the episodes no other covers |
+| `volume` | optional: the line holds **for that volume only** (a voice of one volume, kept in that volume's block of `cast.json`). Empty: a general line. A line for a volume may cover a general line: it serves when working on that volume |
+| `voice` | the voice of `cast.json`; empty until decided |
+| `label` | what you wrote when naming a group in the page |
+| `use` | `yes` or `no` (a speaker left out: a crowd, a sign, the voice of another actor) |
+| `same_as` | for a group: the `id` of the line it is the same voice as; never a line that is itself the same as another |
+| `split` | for a group: `yes` when two voices are mixed in it |
+| `recheck` | for a named group: `yes` when its tie is doubtful; empty it once confirmed |
+| `aliases` | other spellings of the same speaker, separated by `|` |
+| `note` | free text |
+
+A subtitle name is read with its edge spaces removed and its case ignored; a final parenthesis
+(`Brann (dialect)`) goes to the note and makes no other speaker; a name of several speakers
+(`Ilse / Brann`) marks a shared line; two names one letter or one final number apart
+(`Guard A`, `Guard B`) are two speakers.
+
+**A readable line and a hidden line.** A line is **hidden** when no readable episode it covers
+names its speaker, when one of its names (speaker or alias) is heard in the episodes it covers
+but in no readable one, when it is for a volume past `read_up_to`, or when its `voice` is not a
+shown voice. A spelling heard nowhere (one you typed) decides nothing. A hidden line keeps only `id`, `dub`, `speaker` (its `id`, or `group-NNNN`) and `use` in
+the file; its name and its other columns wait in the hidden store. When it becomes readable,
+they come back. A voice that is not shown, written by hand on a readable line, makes that line
+hidden at the next command. Every write reads the file again first and refuses if someone else
+changed it meanwhile.
+
+## The hidden store
+
+`media-store/`, at the root of the work, holds what was decided on hidden episodes:
+`speakers/<dub>.tsv` (the hidden lines of the table, every column, plus `held`: the unread
+episodes whose subtitles name the line, kept while their subtitles are missing), `counters.json` (the
+numbers of the identifiers, never given twice) and a one-line `README.txt`. **Do not open it**:
+it has the status of the annotations of a volume you have not read. It is durable, out of
+`build/`, and goes into version control with the rest of the work; `fullcast media clean` never
+touches it. No file name in it comes from the work, and no command ever quotes its content:
+they give paths, identifiers and counts.
+
+At the start of every media command (`fullcast media status`, `fullcast media prepare`
+and the others), what became readable (the boundary moved, an
+episode was tied to a volume, a voice became shown) leaves the store, and what became hidden
+goes into it. The new place is written first, the old one cleared after: run again after a cut,
+nothing changes but the old entry going. When the file already holds other values for a line
+coming back, nothing is overwritten, both stay, and the command prints `reveal_conflict` with
+the line's `id`.
+
+## Speakers
+
+`fullcast scout speakers <dub>` reads the subtitle lines of the `speakers` role in the prepared
+episodes of a dub group and prints, for each speaker: its line in the table, its lines and
+their seconds, the episodes it speaks in, its shared lines, and the near spellings (names one
+letter apart, candidates for `aliases`; `Guard A` and `Guard B` are never near). A line that
+names nobody counts for nobody; a shared line (`Ilse / Brann`) counts as shared for each, never
+in their lines or seconds; a line laid out on the picture (a sign, a song) is left out. A
+spelling listed in a line's `aliases` counts for that line. It adds a line to
+`media/speakers.tsv` for every speaker that has none, and never changes the lines you filled.
+
+**Everything said of a named speaker comes from the episodes you have read**: its numbers, its
+episodes, its spellings. A speaker seen only in episodes not read yet enters the table under
+its id, its name in the hidden store, and the screen only gives an anonymous total: so many
+speakers, so many lines in episodes not read yet. The names of every line, hidden ones
+included, are rewritten each time in `build/private/media/dubs/<dub>/speakers.json`.
+
+- `--volume vol03`: the same table computed on the episodes admitted for that volume, written to
+  `build/private/media/speakers/<dub>-vol03.tsv`; the screen keeps the counts and the path. It
+  is for an agent working on a volume you have not read.
+- `--set ID COLUMN=VALUE...`: writes columns of a line (`fullcast scout speakers serie-s1 --set
+  spk-0002 voice=Ilse`); any column but `id` and `dub`. A readable line is written in
+  `media/speakers.tsv`; a hidden line, or one that becomes hidden (a voice that is not shown, a
+  volume past `read_up_to`), in the hidden store. Neither the value nor the name is printed.
+- `--add SPEAKER --volume V`: adds a line for that volume only (the voice a speaker has in that
+  volume alone), placed by the same rule.
+
+## Clips
+
+`fullcast scout clips <dub> --all` (or `--speaker S...`, or `--voice V`: one of the three)
+cuts and measures every line of the chosen lines of `media/speakers.tsv` (`use = yes`) in the
+prepared episodes of a dub group; `--episodes serie-s1:e01-e03, serie-sp:e01` keeps to those
+episodes (ranges qualified by their source, as in the table: a dub group may span sources). A
+hidden line is chosen by its id; an unknown speaker is refused, and the error proposes only the
+speakers of readable lines. The screen gives counts only: clips cut, clips kept, lines where no
+word was heard, errors.
+
+For each line of a speaker in the subtitles (a unit), on `voice.flac`:
+
+1. the window is the line widened by `margin` on each side, never running into a line of
+   another speaker: a shared line (`Ilse / Brann`), a line laid out on the picture or a line
+   that names nobody bounds it, and gives no clip itself. A source of one voice (`speaker`) has
+   no bound;
+2. the engine transcribes the window, drops the edge words stuck to the cut or unsure, cuts
+   again to keep `lead` seconds before the first word and `tail` after the last when the
+   window allows, and transcribes the clip a second time: `agreement` compares the two. The
+   text of a `dub_text` line over the unit (its bracketed sounds removed) is checked against
+   the words heard and becomes the clip's text (`text_source = dub_text`);
+3. a voice print of the whole clip and of its sliding windows, and its measures.
+
+Steps 1 to 3 are made once per clip and kept per episode, in
+`build/media/sources/<source>/<code>/`: `clips/<hundredths>.wav`, `clips.tsv` (numbers only)
+and `embeddings.npz`; the texts heard and the subtitle of each clip go to `texts.tsv` under
+`build/private/`. A second run cuts only the windows not cut yet (a new episode, a line added,
+a window whose neighbours moved, a batch that failed); an episode separated again (another
+`separator`, or `media prepare --force`) has all its clips cut again. Of two neighbouring
+clips holding the same words, the first is kept.
+
+Then, per line of the table (the clips of a line `same_as` another count for that one), without
+the GPU, in `build/media/dubs/<dub>/rows/<id>/`: the centre of the voice in two passes (the
+quarter furthest away left out of the second, against wrong attributions), each clip's
+distance to it and its worst window (`row.tsv`), and the centre of each episode
+(`centre.json`). The **register is relative to the line**: a clip's `intensity` is the mean of
+its deviations of level, pitch and brightness from the line's, and `level` (`low`, `mid`,
+`high`) ranks it by thirds, so the ordinary tone of a speaker who always shouts is `mid`. These
+numbers are made again whenever the clips of a line change (a range added, a line merged).
+
+**Flags, never filters**: nothing is removed, each clip carries its flags. In `clips.tsv`:
+`overlap` (another speaker's line covers it), `text_unsure` (`agreement` under `agreement`),
+`no_speech` (`voiced` under `no_speech_voiced` or a word under `no_speech_prob`: words written
+where nearly nothing is voiced), `tight_edge` (less silence than wanted at an edge, by more than
+`edge_margin`, or an edge louder than `edge_db`), `clipped`, `short` (under `min_seconds`),
+`language` (the language heard is likely not the source's), and the alerts of the episode
+(`separation_suspect`, `no_speech_in_language`). In `row.tsv`: `other_voice` (the worst window
+is far from the line's centre) and `far_from_centre` (the whole clip is: a moved voice is still
+the character, so this alone sets nothing aside).
+
+Once clips are made, `fullcast scout speakers` adds two signals under each line, computed on
+the episodes you have read only (on the admitted ones with `--volume`, written privately):
+
+- **the voice moves away** in an episode, with the distance of its centre from the line's
+  (over `actor_change`): another actor? declare another dub group or a range of episodes;
+- **timbre only?**: the share of the line's clips flagged `text_unsure` or `language` reaches
+  `timbre_only_share`.
+
+## Candidates
+
+`fullcast scout candidates <voice> [--key K] [--level low|mid|high] [--all] [--volume V]`
+lists the clips of the lines tied to a voice of `cast.json`, to choose its reference: one line
+per clip with `clip`, `source`, `episode`, `volume` (the volume of its episode), `seconds`,
+`level`, `intensity`, `distance` (to the line's centre), `worst_window`, `agreement`, `flags`,
+the scores of the emotion model when there are some (`emo_<label>`), then `text_source`,
+`text`, `heard` (the words heard) and `subtitle`.
+
+By default only the **clean** clips are listed: none of `other_voice`, `overlap`,
+`text_unsure`, `no_speech`, `clipped`; the last line says how many each flag sets aside, and
+`--all` lists them too. For a voice in timbre only (`timbre_only` in `cast.json`),
+`text_unsure` sets nothing aside. No option hides a clip for its tone or its distance to the
+centre (`far_from_centre` included): those are columns to sort on. The clips come closest to
+the centre first; `--key calm` (or `neutral`) puts the quietest first, any other key the most
+intense first; `--level` keeps one register.
+
+`--volume V` says which volume you search for; without it, you search for the common part. The
+lines taken are the general lines of the voice and, with `--volume V`, its lines for that
+volume (a line for a volume without numbers of its own takes those of its speaker's general
+lines, in the episodes it covers). The listing holds only the clips of episodes admitted for
+that volume (for the common part: the readable ones), and its counts are made on those alone.
+For a volume read, or the common part, the listing goes to the screen; for a volume not read
+yet, it is written to `build/private/media/candidates/<volume>-<8 hex digits>.tsv` and the
+screen keeps the counts and the path. A voice without a line for what you search is refused.
+
+## Proposals
+
+A proposal says which clips each reference of a voice is made of, so the reference can be made
+again the same way. It is for **one voice, one dub group and one destination**: the common
+part of `cast.json`, or one volume (`volume`); each part is judged against that destination
+(see "The reading boundary"). It lives in one of three places:
+
+- `media/proposals/<voice>.json`: for the common part;
+- `media/proposals/<voice>.<vol>.json`: for a volume read;
+- `media-store/proposals/prop-NNNN.json`: when it is **hidden**, for a volume not read yet or
+  for a voice `fullcast cast show` would not name. The file name carries neither the voice nor
+  the volume, which are in the file. When it becomes readable, the next media or scout command
+  moves it to `media/proposals/` (a replayed move changes nothing; a different file already
+  there is a `reveal_conflict`, and both are kept).
+
+```json
+{
+  "format": 1,
+  "voice": "Ilse",
+  "dub": "serie-s1",
+  "volume": "vol02",
+  "timbre_only": false,
+  "refs": {
+    "calm": {
+      "parts": [
+        {"clip": "serie-s1_e01_0000085", "window": [0.85, 2.0]},
+        {"clip": "serie-s1_e03_0001210", "window": [12.1, 14.6], "from": 0.2, "to": 2.1,
+         "gap": 0.2},
+        {"clip": "serie-s1_e04_0000430", "window": [4.3, 7.9]}
+      ],
+      "why": "steady and low; the last part sets the tone"
+    }
+  },
+  "made": {"calm": {"dub": "serie-s1", "date": "2026-12-21"}}
+}
+```
+
+`volume` absent: the common part. A part names its clip and the clip's `window` in its episode
+(start and end, in seconds); `from` / `to` cut it (seconds into the clip, to stop before
+another voice); `gap` is the silence before the next part (default `[reference] gap`; none on
+the last part). The parts keep their order: **the last part gives the tone**. `why` is one line,
+with no text nor name of a hidden episode. `timbre_only` is `true` once the voice is confirmed
+in timbre only. `made` is written by `fullcast scout table`. Unknown keys are refused. One voice
+has one dub: changing dub group means a new file.
+
+## From a proposal to references
+
+`fullcast scout table <proposal.json> [--out T]` checks a proposal and writes the table of its
+references, one line per part, with the columns `voice`, `key`, `recording`, `from`, `to`,
+`part`, `gap`, `timbre_only` and `text_file` (paths relative to the table). The table goes by
+default to `build/private/media/tables/<proposal file name>.tsv`, and the text of each part to
+`build/private/media/tables/texts/`: they carry names. A part cut with `from` / `to` gets the
+words heard inside it; in timbre only, `timbre_only` is `yes` and there is no text. The
+destination is the proposal's: there is no `--volume`.
+
+A part whose clip was cut again since (after `build/` was removed, say) under another id takes
+the clip of the same episode whose window overlaps its own best, when their common part is at
+least `[clips] rematch` of the longer of the two; the command says so and writes the new id in
+the proposal.
+
+Refusals (exit code 1, nothing written): `clip_unknown` (no such clip, and none found again by
+its window), `voice_without_row` (no line of the voice in `media/speakers.tsv`), `two_dubs`
+(parts of another dub group, or keys made on another one), `episode_not_admitted` (a part of an
+episode not admitted for the destination; the message gives the key and the rank only),
+`proposal_misplaced` (a hidden proposal in `media/`), `bad_part` (`from` / `to` outside the
+clip, a `gap` outside `[reference] gap_min`-`gap_max`, or a gap on the last part).
+
+Warnings: `part_flagged` (a part's clip carries a flag that sets it aside), `single_part` (one
+part only for `calm` or `neutral`), `mixed_levels` (a `low` part in a reference that ends
+`high`), `length_out_of_range` (the parts and their gaps, joined, outside
+`[reference] target_seconds`), `last_part_no_sentence_end` (the last part's text ends on no
+sentence end: choose another), `other_dub_made` (another proposal of the voice, for another
+destination, was made on another dub group).
+
+Otherwise the table is written, `made` takes the dub group and the date of each key, and the
+last line gives the table's path. For a hidden proposal the screen gives counts and paths only.
 
 ## For other parts of fullcast
 

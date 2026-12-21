@@ -67,6 +67,15 @@ def _project(args: argparse.Namespace) -> Project:
     return Project.load(args.project) if args.project else Project.find()
 
 
+def _reconcile(project: Project) -> None:
+    """Move what became readable out of the hidden store, and what became hidden into it;
+    the screen gets counts and identifiers only."""
+    from fullcast.scout import store  # the scout reads the media work: imported when used
+
+    for line in store.report(store.reconcile(project)):
+        print(line)
+
+
 def _identifier(value: str, what: str) -> str:
     try:
         EpisodeRef(value, "e01")
@@ -154,6 +163,7 @@ def _selector_text(selector: Selector) -> str:
 def _run_add(args: argparse.Namespace) -> int:
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     name = _identifier(args.name, "source")
     dub = _identifier(args.dub, "dub") if args.dub else name
     if any(source.name == name for source in config.sources):
@@ -358,6 +368,7 @@ def _track_line(track: Any, chosen: str | None, readable: bool) -> str:
 def _run_tracks(args: argparse.Namespace) -> int:
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     source = config.source(args.source)
     refs = [EpisodeRef(source.name, code) for code in _episode_list(source, args.episodes)]
     probes = {ref: tracks.read_probe(project, ref) for ref in refs}
@@ -423,6 +434,7 @@ def _run_tracks(args: argparse.Namespace) -> int:
 def _run_assign(args: argparse.Namespace) -> int:
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     source = config.source(args.source)
     codes = _episode_list(source, args.episodes)
     volume = None if args.volume == "none" else args.volume
@@ -452,6 +464,7 @@ def _run_assign(args: argparse.Namespace) -> int:
 def _run_prepare(args: argparse.Namespace) -> int:
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     source = config.source(args.source)
     codes = None if args.episodes is None else _episode_list(source, args.episodes)
     steps = tuple(step.strip() for step in args.steps.split(",") if step.strip())
@@ -528,6 +541,7 @@ def _episode_status(project: Project, config: MediaConfig, ref: EpisodeRef, sepa
 def _run_status(args: argparse.Namespace) -> int:
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     sources = [config.source(args.source)] if args.source else list(config.sources)
     if not sources:
         print("no source yet: `fullcast media add` declares one")
@@ -548,6 +562,7 @@ def _run_clean(args: argparse.Namespace) -> int:
     never ``clips/``, never ``media/`` nor ``media-store/``, never the source's folder."""
     project = _project(args)
     config = load_config(project)
+    _reconcile(project)
     source = config.source(args.source)
     names = [media_prepare.MIX_NAME]
     if args.rest or args.all:

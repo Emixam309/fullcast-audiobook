@@ -49,6 +49,12 @@ Files of one volume (`vol03`, chapter `07`):
 | `build/media/sources/<source>/<code>/rest.flac` | `fullcast media prepare` | everything but the voice (music and effects), two channels, at 44,100 Hz: see [media](media.md) |
 | `build/media/sources/<source>/<code>/levels.json` | `fullcast media prepare` | the level of `voice.flac`, frame by frame: see [media](media.md) |
 | `build/private/media/sources/<source>/<code>/words.json` | `fullcast media prepare` | the words heard on `voice.flac`, with their times and probabilities: see [media](media.md) |
+| `build/media/sources/<source>/<code>/clips.tsv` | `fullcast scout clips` | one line per clip of an episode, numbers and flags only; the clips are `clips/<hundredths>.wav` beside it: see [media](media.md) |
+| `build/private/media/sources/<source>/<code>/texts.tsv` | `fullcast scout clips` | the text, the words heard and the subtitle of each clip: see [media](media.md) |
+| `build/media/dubs/<dub>/rows/<id>/row.tsv` | `fullcast scout clips` | each clip of a line of the speakers table against the centre of its voice: distance, worst window, register: see [media](media.md) |
+| `media/speakers.tsv` | the media commands, the agent, you | which subtitle speaker is which voice of the book; a hidden line keeps only its id: see [media](media.md) |
+| `media/proposals/<voice>.json` | the agent, you, `fullcast scout table` | which clips each reference of a voice is made of, for the common part (`<voice>.<vol>.json`: for a volume); a hidden one waits in `media-store/proposals/prop-NNNN.json`: see [media](media.md) |
+| `media-store/` | the media commands | the hidden store: what was decided on hidden episodes, not to be opened: see [media](media.md) |
 
 **The spoiler boundary.** `read_up_to` in `project.toml` names the last volume the owner has
 read; past it, everything shown holds numbers and paths only and the details go to

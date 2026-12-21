@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 from fullcast.media import boundary, paths
 from fullcast.media.config import EpisodeRef, Source, load_config
 from fullcast.media.errors import MediaError
-from fullcast.media.state import FINISHED, STEPS, read_state
+from fullcast.media.state import FINISHED, STEPS, inputs_digest, is_current, read_state
 from fullcast.media.subtitles import Cue, read_cues
 from fullcast.quality.transcript import Word
 
@@ -57,9 +57,14 @@ class EpisodeInfo:
 
 @dataclass(frozen=True)
 class AudioFile:
-    """A track of an episode. ``current``: the step that made it is up to date (false after a
-    change of separator until the episode is prepared again); ``separator``: the one that made
-    the track, empty for ``mix`` and for a voice that was not separated."""
+    """A track of an episode. ``current``: the steps that made it finished on the inputs the
+    settings ask now (false after a change of separator, of ``separate_slice_seconds`` or of
+    ``separate_overlap_seconds``, until the episode is prepared again); ``separator``: the one
+    that made the track, empty for ``mix`` and for a voice that was not separated.
+
+    ``current`` compares the digests kept in ``state.json``, starting from the one the
+    extraction recorded: it does not see what only a new probe would (an episode file replaced
+    in its folder, another choice of track by the selectors). ``media prepare`` sees both."""
 
     path: Path
     current: bool
@@ -112,11 +117,23 @@ def audio(project: Project, ref: EpisodeRef, kind: str) -> AudioFile | None:
 
     if kind == "mix":
         return AudioFile(path, finished("extract"), "")
-    made = finished("extract") and finished("assemble")
+    extracted = state.step("extract").inputs
+    if not finished("extract") or not extracted:
+        return AudioFile(path, False, state.separator if source.separate else "")
+    # the digests media prepare computes (_Run._separate_inputs, _assemble_inputs)
+    settings = config.prepare
     if source.separate:
-        current = made and finished("separate") and state.separator == config.prepare.separator
+        separated = inputs_digest("separate", extracted, settings.separator,
+                                  settings.separate_slice_seconds,
+                                  settings.separate_overlap_seconds)  # fmt: skip
+        assembled = inputs_digest("assemble", separated, state.separation)
+        current = is_current(state, "separate", separated) and is_current(
+            state, "assemble", assembled
+        )
         return AudioFile(path, current, state.separator)
-    return AudioFile(path, made and state.step("separate").state == "skipped", "")
+    assembled = inputs_digest("assemble", extracted, "mono")
+    current = is_current(state, "assemble", assembled) and state.step("separate").state == "skipped"
+    return AudioFile(path, current, "")
 
 
 def is_readable(project: Project, ref: EpisodeRef) -> bool:

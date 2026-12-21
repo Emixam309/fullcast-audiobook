@@ -121,6 +121,22 @@ def test_audio_is_no_longer_current_after_a_separator_change(tmp_path, monkeypat
     assert rest is not None and not rest.current and rest.separator == "htdemucs"
 
 
+def test_audio_is_no_longer_current_after_a_change_of_slice_size(tmp_path, monkeypatch):
+    project = prepared(tmp_path, monkeypatch)
+    config = load_config(project)
+    smaller = dataclasses.replace(config.prepare, separate_slice_seconds=30.0)
+    save_config(project, dataclasses.replace(config, prepare=smaller))
+    assert not fullcast.media.audio(project, E01, "rest").current
+    assert not fullcast.media.audio(project, E01, "voice").current
+    assert fullcast.media.audio(project, E01, "mix").current
+
+
+def test_the_package_gives_the_types_other_parts_use():
+    assert fullcast.media.EpisodeRef("serie-s1", "e01") == E01
+    assert fullcast.media.MediaError is MediaError
+    assert fullcast.media.Cue.__name__ == "Cue" and fullcast.media.Word.__name__ == "Word"
+
+
 def test_audio_is_no_longer_current_after_a_force_not_finished(tmp_path, monkeypatch):
     project = prepared(tmp_path, monkeypatch)
     errors = {("separate", "e01-0005800"): ("failed", "engine stopped")}

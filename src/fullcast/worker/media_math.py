@@ -118,3 +118,164 @@ def join_faults(
                 faults.append((rank, "no_overlap"))
         filled = end if filled is None else max(filled, end)
     return faults
+
+
+# -- clips: measures of one clip (as the earlier per-line register measured them) --
+
+# Spectral frames of ``acoustics``: 1024 samples with a hop of 256 at 16 kHz, scaled to the rate.
+SPECTRUM_FRAME = 1024 / 16000
+SPECTRUM_HOP = 256 / 16000
+# A frame is active above this share of the loudest frame's RMS.
+ACTIVE_SHARE = 0.1
+# A sample at or over this magnitude counts as clipped.
+CLIP_LEVEL = 0.98
+# Seconds of each edge ``edge_level`` measures.
+EDGE_SECONDS = 0.02
+
+
+def sliding_windows(seconds: float, window: float, hop: float) -> list[tuple[float, float]]:
+    """The windows of ``window`` seconds every ``hop`` seconds that fit in ``seconds``; none
+    when the clip is shorter than one window."""
+    if seconds < window or window <= 0 or hop <= 0:
+        return []
+    count = int((seconds - window) / hop + 1e-9) + 1
+    return [(k * hop, k * hop + window) for k in range(count)]
+
+
+def _frames(mono: np.ndarray, rate: int) -> np.ndarray:
+    size = max(2, int(round(SPECTRUM_FRAME * rate)))
+    hop = max(1, int(round(SPECTRUM_HOP * rate)))
+    if len(mono) < size:
+        mono = np.concatenate([mono, np.zeros(size - len(mono))])
+    count = 1 + (len(mono) - size) // hop
+    index = np.arange(size)[None, :] + hop * np.arange(count)[:, None]
+    return mono[index]
+
+
+def acoustics(samples: np.ndarray, rate: int) -> dict[str, float]:
+    """``db``: the RMS level of the active frames (over a tenth of the loudest frame's RMS);
+    ``centroid`` (Hz) and ``flatness``: medians over the active frames; ``clipping``: the share
+    of samples at or over ``CLIP_LEVEL``."""
+    mono = np.asarray(samples, dtype=np.float64)
+    if mono.ndim == 2:
+        mono = mono.mean(axis=1)
+    if mono.size == 0:
+        return {"db": LEVEL_FLOOR_DB, "centroid": 0.0, "flatness": 0.0, "clipping": 0.0}
+    frames = _frames(mono, rate)
+    rms = np.sqrt(np.mean(frames**2, axis=1))
+    active = rms > ACTIVE_SHARE * rms.max() if rms.max() > 0 else np.zeros(len(rms), bool)
+    level, centroid, flatness = LEVEL_FLOOR_DB, 0.0, 0.0
+    if active.any():
+        level = 20.0 * np.log10(np.sqrt(np.mean(rms[active] ** 2)) + 1e-9)
+        spectrum = np.abs(np.fft.rfft(frames[active] * np.hanning(frames.shape[1]), axis=1))
+        bins = np.fft.rfftfreq(frames.shape[1], 1.0 / rate)
+        total = spectrum.sum(axis=1)
+        weighted = (spectrum * bins).sum(axis=1) / np.maximum(total, 1e-12)
+        centroids = np.where(total > 0, weighted, 0.0)
+        power = np.maximum(spectrum**2, 1e-10)
+        flat = np.exp(np.mean(np.log(power), axis=1)) / np.mean(power, axis=1)
+        centroid, flatness = float(np.median(centroids)), float(np.median(flat))
+    clipping = float(np.mean(np.abs(mono) >= CLIP_LEVEL))
+    return {"db": max(float(level), LEVEL_FLOOR_DB), "centroid": centroid, "flatness": flatness,
+            "clipping": clipping}  # fmt: skip
+
+
+def floor_level(samples: np.ndarray, rate: int, speech: list[tuple[float, float]]) -> float:
+    """The RMS level in dB of what lies outside the ``speech`` spans (seconds);
+    ``LEVEL_FLOOR_DB`` when nothing does."""
+    values = np.asarray(samples, dtype=np.float64)
+    keep = np.ones(len(values), dtype=bool)
+    for start, end in speech:
+        keep[max(0, int(round(start * rate))) : max(0, int(round(end * rate)))] = False
+    return db(values[keep])
+
+
+def edge_level(samples: np.ndarray, rate: int) -> float:
+    """The louder of the two edges, each ``EDGE_SECONDS`` long, in dB."""
+    values = np.asarray(samples, dtype=np.float64)
+    size = max(1, int(round(EDGE_SECONDS * rate)))
+    return max(db(values[:size]), db(values[-size:]))
+
+
+# -- voices: a row's centre, each clip's distance to it, its register relative to the row --
+
+
+def unit_rows(vectors: np.ndarray) -> np.ndarray:
+    """Each row scaled to length one (a row of zeros stays zeros)."""
+    values = np.asarray(vectors, dtype=np.float64)
+    if values.ndim == 1:
+        values = values[None, :]
+    norms = np.linalg.norm(values, axis=1, keepdims=True)
+    return values / np.where(norms > 0, norms, 1.0)
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    norm = float(np.linalg.norm(vector))
+    return vector / norm if norm > 0 else vector
+
+
+def cosine_distances(vectors: np.ndarray, centre: np.ndarray) -> np.ndarray:
+    """One minus the cosine similarity of each row to ``centre``."""
+    return 1.0 - unit_rows(vectors) @ _unit(np.asarray(centre, dtype=np.float64))
+
+
+def two_pass_centre(vectors: np.ndarray, drop: float) -> tuple[np.ndarray, np.ndarray]:
+    """The centre of the rows (mean of the unit rows, scaled to length one) and the mask of the
+    rows it is computed from: from four rows on, the share ``drop`` least similar to a first
+    centre is left out of a second (a clip of another voice under the same name)."""
+    units = unit_rows(vectors)
+    centre = _unit(units.mean(axis=0))
+    kept = np.ones(len(units), dtype=bool)
+    if len(units) >= 4:
+        similarity = units @ centre
+        kept = similarity >= np.percentile(similarity, drop * 100.0)
+        centre = _unit(units[kept].mean(axis=0))
+    return centre, kept
+
+
+def worst_windows(windows: list[np.ndarray], centre: np.ndarray, whole: np.ndarray) -> np.ndarray:
+    """For each clip, the largest distance of its windows to ``centre``; a clip without
+    windows (shorter than one) has the distance of the whole clip (row of ``whole``)."""
+    whole_distances = cosine_distances(whole, centre) if len(whole) else np.zeros(0)
+    worst = np.empty(len(windows))
+    for rank, rows in enumerate(windows):
+        rows = np.asarray(rows)
+        worst[rank] = (
+            float(cosine_distances(rows, centre).max()) if len(rows) else whole_distances[rank]
+        )
+    return worst
+
+
+def _reduced(values: np.ndarray) -> np.ndarray:
+    return (values - np.nanmean(values)) / (np.nanstd(values) + 1e-9)
+
+
+def relative_intensity(db: np.ndarray, f0: np.ndarray, centroid: np.ndarray) -> np.ndarray:
+    """The mean of each clip's reduced deviations (level, pitch, brightness) from the means
+    of its row; a pitch of 0 (nothing voiced) does not count."""
+    import warnings
+
+    pitch = np.asarray(f0, dtype=np.float64).copy()
+    pitch[pitch <= 0] = np.nan
+    parts = [_reduced(np.asarray(db, dtype=np.float64)), _reduced(pitch),
+             _reduced(np.asarray(centroid, dtype=np.float64))]  # fmt: skip
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a row with no pitch at all
+        return np.nanmean(parts, axis=0)
+
+
+def thirds(values: np.ndarray) -> list[str]:
+    """``low``, ``mid`` or ``high``: under the 33rd percentile, over the 67th, or between;
+    under three values, all ``mid``."""
+    values = np.asarray(values, dtype=np.float64)
+    if len(values) < 3:
+        return ["mid"] * len(values)
+    low, high = np.nanpercentile(values, [33, 67])
+    return ["low" if v < low else ("high" if v > high else "mid") for v in values]
+
+
+def centres_by(vectors: np.ndarray, labels: list[str]) -> dict[str, np.ndarray]:
+    """The centre (mean of the unit rows, scaled to length one) of the rows of each label."""
+    units = unit_rows(vectors)
+    names = np.asarray(labels)
+    return {name: _unit(units[names == name].mean(axis=0)) for name in dict.fromkeys(labels)}

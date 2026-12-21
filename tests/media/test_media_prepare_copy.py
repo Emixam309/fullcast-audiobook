@@ -137,6 +137,30 @@ def test_the_room_counts_the_largest_file_in_copy_mode(tmp_path, monkeypatch):
     assert copies(project) == []
 
 
+def test_the_room_checked_after_a_copy_does_not_count_the_copy_twice(tmp_path, monkeypatch):
+    """Tracks unknown until the copy is read: the check made then finds the copy already
+    taken from the free room, and asks only for the work."""
+    fake_media_session.install(monkeypatch)
+    project = media_project(tmp_path)
+    make_source(project, codes=("e01",))
+    keep_access(project, "copy")
+    config = load_config(project)
+    work = int(config.prepare.bytes_per_second * 150.0)
+    margin = media_prepare.largest_file(config.source("serie-s1")) // 2
+    assert margin > 0
+    media_prepare.prepare(project, "serie-s1", None, free_bytes=lambda: work + margin)
+    assert state.read_state(project, EpisodeRef("serie-s1", "e01")).step("extract").state == (
+        "done"
+    )
+    other = media_project(tmp_path / "other")
+    make_source(other, codes=("e01",))
+    keep_access(other, "copy")
+    with pytest.raises(MediaError) as caught:
+        media_prepare.prepare(other, "serie-s1", None, free_bytes=lambda: work - 1)
+    assert caught.value.code == "disk_full"
+    assert copies(other) == []
+
+
 def test_a_folder_changed_detects_the_access_again(tmp_path, monkeypatch, capsys):
     project = media_project(tmp_path)
     make_source(project)

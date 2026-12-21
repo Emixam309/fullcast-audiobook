@@ -1,6 +1,8 @@
 import subprocess
 import sys
 
+import pytest
+
 import fullcast
 from fullcast import cli
 
@@ -100,3 +102,13 @@ def test_configure_streams_sets_utf8_on_both_streams_and_survives_a_lone_surroga
         sys.stdout, sys.stderr = old
     assert "日本語 \U0001f600 ".encode() in out
     assert "日本語".encode() in err
+
+
+def test_the_media_and_scout_commands_close_the_command_modules(capsys):
+    from fullcast.media import commands as media_commands
+    from fullcast.scout import commands as scout_commands
+
+    assert cli.COMMAND_MODULES[-2:] == (media_commands, scout_commands)
+    with pytest.raises(SystemExit):
+        cli.main(["scout", "--help"])
+    assert "speakers" in capsys.readouterr().out

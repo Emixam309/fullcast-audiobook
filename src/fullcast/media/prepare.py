@@ -156,13 +156,20 @@ def _remove_tree(path: Path) -> None:
 
 
 def estimate_bytes(
-    config: MediaConfig, source: Source, seconds: dict[str, float], access: access.Access
+    config: MediaConfig,
+    source: Source,
+    seconds: dict[str, float],
+    access: access.Access,
+    *,
+    copy_on_disk: bool = False,
 ) -> int:
     """The room the preparation of episodes lasting ``seconds`` (by code) takes at most:
     ``prepare.bytes_per_second`` for each second, and in copy mode the largest file of the
-    source (one copy exists at a time)."""
+    source (one copy exists at a time), unless that copy is already on the disk
+    (``copy_on_disk``): the free room already counts it."""
     work = int(config.prepare.bytes_per_second * sum(seconds.values()))
-    return work + (largest_file(source) if access.mode == "copy" else 0)
+    copying = access.mode == "copy" and not copy_on_disk
+    return work + (largest_file(source) if copying else 0)
 
 
 def largest_file(source: Source) -> int:
@@ -572,8 +579,8 @@ class _Run:
                 if self._needs_file(episode) and not self._copy(episode):
                     continue
                 self._probe([episode], worker)
-                if not known:
-                    self._check_room([episode])
+                if not known:  # the copy is on the disk: the free room already counts it
+                    self._check_room([episode], copy_on_disk=True)
                 self._extract([episode], worker)
             finally:
                 access.drop_copy(self.project, episode.ref)
@@ -646,7 +653,7 @@ class _Run:
             episode.chosen = tracks.choose(self.source, source_episode, episode.probe)
         return not episode.chosen.problems
 
-    def _check_room(self, working: list[_Episode]) -> None:
+    def _check_room(self, working: list[_Episode], *, copy_on_disk: bool = False) -> None:
         seconds = {}
         for episode in working:
             if not self._ready(episode):
@@ -662,10 +669,12 @@ class _Run:
         if not seconds:
             return
         assert self.access is not None
-        needed = estimate_bytes(self.config, self.source, seconds, self.access)
+        needed = estimate_bytes(
+            self.config, self.source, seconds, self.access, copy_on_disk=copy_on_disk
+        )
         free = self.free_bytes()
         if free < needed:
-            copy = largest_file(self.source) if self._copying() else 0
+            copy = largest_file(self.source) if self._copying() and not copy_on_disk else 0
             raise MediaError(
                 "not enough room: about {needed} MB needed to prepare {count} episode(s)"
                 + (", {copy} MB of it for the copy of one episode" if copy else "")

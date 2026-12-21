@@ -341,12 +341,33 @@ def fake_media_transcribe(ctx, item) -> protocol.TranscribedSlice:
     return protocol.TranscribedSlice(item.output, 0)
 
 
+def fake_media_clips(ctx, item) -> protocol.ClipsMade:
+    clips = []
+    for w in item.windows:
+        centi = f"{int(round(w.start * 100)):07d}"
+        measures = (0.15, 0.35, -60.0, -20.0, 200.0, 260.0, 0.6, 1500.0, 0.05, 0.0, -60.0)
+        clips.append(protocol.ClipMade(f"{item.prefix}_{centi}", w.id,
+                                       f"{item.clips_dir}/{centi}.wav", 0, "", w.start,
+                                       round(w.end - w.start, 3), *measures, 0.9, 1.0, 0.95,
+                                       "heard", "", ""))  # fmt: skip
+    return protocol.ClipsMade(tuple(clips), ())
+
+
+def fake_media_voices(ctx, item) -> protocol.VoicesDone:
+    _fake_output(ctx, item.output)
+    if item.centre:
+        _fake_output(ctx, item.centre)
+    return protocol.VoicesDone(item.output, len(item.clips))
+
+
 MEDIA_FAKES = {
     "media_probe": fake_media_probe,
     "media_extract": fake_media_extract,
     "media_assemble": fake_media_assemble,
     "separate": fake_separate,
     "media_transcribe": fake_media_transcribe,
+    "media_clips": fake_media_clips,
+    "media_voices": fake_media_voices,
 }
 
 
