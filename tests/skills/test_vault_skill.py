@@ -127,10 +127,24 @@ def test_vault_findings_are_sent_once_and_answers_are_written_under_their_questi
     has_all(text, "fix the vault", "fix the text", "leave it", "listening-feedback")
 
 
-def test_keep_vault_does_not_name_the_view_yet():
-    text = flat(body())
-    assert "vault view" not in text
-    assert "held.json" not in text
+def test_keep_vault_never_shows_a_held_line():
+    text = section("Keeping it merged")
+    has_all(
+        text,
+        "never show a held line",
+        "never open `build/private/vault/held.json`",
+        "listed under `held out of the view:` by `fullcast vault status`",
+        "`view: not checked while a merge runs`",
+        "run it again once the merge is over",
+    )
+
+
+def test_keep_vault_writes_the_view_after_a_merge_never_before():
+    has_all(section("Keeping it merged"), "run `fullcast vault view`", "never before the merge")
+
+
+def test_advancing_the_boundary_is_the_owner_s_move():
+    has_all(section("Moving the boundary"), "when the owner says a volume is read", "`read_up_to`")
 
 
 def test_the_list_of_chapters_is_never_read_only_searched_for_three_keys():
@@ -238,11 +252,20 @@ def test_listening_feedback_launches_the_keeper_after_a_re_review():
     )
 
 
-def test_no_file_of_this_task_names_the_view():
-    for path in (
-        ROOT / "agents" / "volume-reviewer.md",
-        ROOT / "skills" / "produce-volume" / "SKILL.md",
-        ROOT / "skills" / "listening-feedback" / "SKILL.md",
-        ROOT / "docs" / "vault.md",
-    ):
-        assert "fullcast vault view" not in flat(path.read_text(encoding="utf-8")), path.name
+def test_produce_volume_vault_block_writes_the_view():
+    steps = steps_of(skill_body("produce-volume"))
+    (review,) = [s for s in steps if "**Review.**" in s]
+    block = review[review.rindex("**Vault.**") :]
+    assert block.startswith(
+        "**Vault.** Only if `vault-store/vault.toml` exists: once the answers are applied, launch "
+        "one `fullcast:vault-keeper` with `<vol>`; it merges the volume, then writes the reading "
+        "view with `fullcast vault view`."
+    )
+    # the upkeep paragraph that opens the steps and the resume row did not change
+    assert steps[0].endswith(
+        "**Vault upkeep.** If `vault-store/vault.toml` exists and `<vol>` is past `read_up_to`, "
+        "run `fullcast vault status` before step 1; when its last line is "
+        "`past the boundary: upkeep needed`, launch one `fullcast:vault-keeper` with the single "
+        "word `upkeep`, with no volume, and never tell the owner which volumes."
+    )
+    test_resume_table_covers_the_vault()

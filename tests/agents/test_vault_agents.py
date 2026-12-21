@@ -19,6 +19,7 @@ AFTER_REVIEW = '## After a review: input "vol03"'
 CATCH_UP = '## Catch-up: input "vol03 catch-up 01 02"'
 RECHECK = '## Recheck: input "vol03 recheck 07 09"'
 UPKEEP = '## Upkeep: input "upkeep"'
+HELD = '## Held lines: input "vol03 held"'
 
 
 def body() -> str:
@@ -41,7 +42,7 @@ def has(text: str, *patterns: str) -> None:
 
 def test_vault_keeper_has_its_five_entries():
     text = body()
-    for title in (AFTER_REVIEW, CATCH_UP, RECHECK, UPKEEP):
+    for title in (AFTER_REVIEW, CATCH_UP, RECHECK, UPKEEP, HELD):
         assert re.search(rf"^{re.escape(title)}$", text, re.M), title
     meta, _ = front_matter(KEEPER)
     assert meta["effort"] == "high"
@@ -119,8 +120,30 @@ def test_catch_up_past_the_boundary_files_findings_privately_and_asks_nothing():
     has(section(CATCH_UP), "build/private/<vol>-vault-keeper.md", "no question is asked")
 
 
-def test_vault_keeper_does_not_name_the_view_yet():
-    assert "fullcast vault view" not in flat(body())
+def test_vault_keeper_held_entry_follows_past_boundary_rules_whatever_the_volume():
+    has(
+        section(HELD),
+        "even when the volume is read",
+        "numbers and paths only",
+        "never quote the line or the word",
+        "build/private/<vol>-vault-keeper.md",
+        "no question",
+    )
+
+
+def test_held_entry_finds_the_line_in_the_copy_and_fixes_the_working_extract():
+    has(
+        section(HELD),
+        "the line in the copy",
+        "correct the same line in the working extract",
+        "only against the reference text of its own chapter",
+        "`quote:`",
+    )
+
+
+def test_the_view_is_written_after_a_merge_never_before():
+    for title in (AFTER_REVIEW, CATCH_UP, RECHECK, UPKEEP, HELD):
+        has(section(title), "run `fullcast vault view`", "never before the merge")
 
 
 def test_every_command_of_the_keeper_exists():
@@ -129,7 +152,7 @@ def test_every_command_of_the_keeper_exists():
     assert commands
     assert not [w for w in commands if command_problem(w, parser)]
     steps = {tuple(w[:2]) for w in commands}
-    assert {("vault", s) for s in ("status", "check", "merge", "context", "show")} <= steps
+    assert {("vault", s) for s in ("status", "check", "merge", "context", "show", "view")} <= steps
 
 
 def test_the_extract_guide_asks_for_forms_of_address_and_speech():

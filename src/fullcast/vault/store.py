@@ -281,6 +281,10 @@ def _unlock(handle: IO[Any]) -> None:
         pass
 
 
+class VaultBusy(VaultError):
+    """The lock is held by another run and the wait ran out: the vault is busy."""
+
+
 class VaultLock:
     """``build/vault/lock``: one writer of the vault at a time (``merge``, ``view``).
 
@@ -303,7 +307,7 @@ class VaultLock:
             deadline = time.monotonic() + wait
             while not _try_lock(handle):
                 if time.monotonic() >= deadline:
-                    raise VaultError(
+                    raise VaultBusy(
                         "{path}: a merge of the vault is in progress; run the command again "
                         "when it ends",
                         project=self.project, path=self.path,
