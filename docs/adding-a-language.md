@@ -140,6 +140,16 @@ codes are fixed by the engine.
 wrong and the rule fixed it, on more than one line. A rule for one book, one name or one
 character belongs to that work's `lexicon.tsv` or `listening.md`, not to the language.
 
+**The respelling table.** A common word of the dictionary that the model says wrong (a
+vowel sounded where it should not be) goes in `src/fullcast/languages/<code>_respellings.tsv`,
+not in code. Its format is that of `lexicon.tsv`
+(`<regular expression><TAB><replacement>[<TAB><note>]`, `#` comments, applied in file order),
+and it is applied to every project in that language, right after the project's own
+`lexicon.tsv` (which can pre-empt a line) and before `Language.prepare`. Dictionary words
+only, never a name or a term of a work. A line enters once the owner has heard the
+respelling and chosen it, never on an agent's guess. A language without the file has an
+empty table.
+
 ## 5. Testing it
 
 Tests run without a GPU (`uv run pytest`):

@@ -86,6 +86,21 @@ match nothing at all, a reference to a group that does not exist, a fourth colum
 faults are reported together with their line numbers. `fullcast new` writes a commented
 starting file.
 
+To choose a respelling by ear, run
+`fullcast lexicon try "<sentence with {}>" <word> <candidate>...`: the sentence is read with the word as written, then with each candidate,
+each spelling sent exactly as given (neither `lexicon.tsv` nor the language's table is
+applied; the language rules are), `respelling_takes` times (`[engine]` in `project.toml`, 2
+by default), in the narrator's calm voice (`--voice` a voice of `cast.json`, `--emotion`
+another reference). The takes go to `build/lexicon/try/<n>/` and into one blind `listen`
+request of the [local page](ui.md): one item whose sounds are all the takes, in a drawn
+order, where the owner ticks every sound that says the word right (none right: skip the item
+with a remark); the spelling of each sound is told only once the answer is submitted. With no `--volume` the request is
+anonymous while `read_up_to` is set: write a sentence that holds no name or term past it.
+`--volume` past `read_up_to` is refused (`past_read_up_to`). The command writes no rule:
+after the owner's answer, the agent adds the chosen spelling to `lexicon.tsv`, or to
+`src/fullcast/languages/<code>_respellings.tsv` for a dictionary word. A phoneme measure of
+the takes may be added later.
+
 The lexicon checks read each chapter's lines (ignored ones left out):
 
 - `variant`: a form a rule catches when case and accents are ignored, but not as written.

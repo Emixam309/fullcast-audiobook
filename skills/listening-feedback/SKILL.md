@@ -76,7 +76,8 @@ Invented remarks, one per level:
   Find its id (`0042`), then `fullcast produce vol03 --retake 07/0042`.
 - **Rule of the work.** "Brann is said 'Brane'; it should rhyme with 'gran'." A line in
   `lexicon.tsv` (`\bBrann\b`, a tab, a spelling tried by ear), then `fullcast check vol03` and
-  `fullcast produce vol03`.
+  `fullcast produce vol03`. To choose a respelling, run `fullcast lexicon try` (a blind
+  request in the page), then add the chosen line only after the owner's answer.
 - **Rule of the language.** "In French, 'Pfff' is read letter by letter, in every book." An
   entry in `proposals.md` naming `src/fullcast/languages/fr.py` (its interjection rules);
   meanwhile, if the owner agrees, a `lexicon.tsv` line in this work.
