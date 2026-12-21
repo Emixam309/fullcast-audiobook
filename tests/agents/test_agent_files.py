@@ -32,6 +32,7 @@ EXPECTED = {
     "volume-reviewer": "opus",
     "voice-scout": "sonnet",
     "vault-keeper": "opus",
+    "music-planner": "opus",
 }
 # Front-matter keys Claude Code reads for a plugin agent (unknown keys are silently ignored,
 # and hooks, mcpServers, permissionMode are ignored for plugin agents). `effort` (low, medium,

@@ -1,0 +1,170 @@
+"""The ``prepare-music`` skill: the owner says what each track is, and hears the transitions of
+the tracks a plan needs only.
+
+The common rules of every skill (front matter, setup page, local page, spoiler boundary, stops,
+real commands) are tested in ``test_skill_files.py``; here, what is proper to the music.
+"""
+
+import re
+from pathlib import Path
+
+from plugin_text import commands_in, flat, front_matter
+
+ROOT = Path(__file__).resolve().parents[2]
+SKILL = ROOT / "skills" / "prepare-music" / "SKILL.md"
+
+
+def body() -> str:
+    return front_matter(SKILL)[1]
+
+
+def section(title: str) -> str:
+    match = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", body(), re.S | re.M)
+    assert match, f"no '## {title}' section"
+    return flat(match.group(1))
+
+
+def test_description_says_when_to_load_it():
+    meta, _ = front_matter(SKILL)
+    assert meta["description"].startswith("Use when the owner brings music for a work")
+
+
+def test_leads_the_music_commands_in_their_order():
+    steps = [tuple(w[:2]) for w in commands_in(body())]
+    order = [("music", s) for s in ("init", "add", "analyze", "extract", "candidates", "ask")]
+    order.append(("music", "record"))
+    firsts = [steps.index(step) for step in order]
+    assert firsts == sorted(firsts)
+    assert ("request", "new") in steps
+
+
+def test_never_edits_the_titles_part():
+    text = section("Spoiler boundary").replace("`", "")
+    assert "Never edit the [titles] part of music/music.toml." in text
+
+
+def test_a_sheet_is_written_on_the_owners_word_only():
+    text = flat(body())
+    assert re.search(r"[Nn]ever fill a sheet from an automatic label", text)
+    assert re.search(r"on the owner's word", text)
+    # the remark of a `listen` item, one track per item, with an extract, is the description
+    assert re.search(r"one `listen` request per batch", text)
+    assert re.search(r"one track per item", text)
+    assert re.search(r"remark is the description", text)
+
+
+def test_candidates_only_for_the_tracks_a_plan_needs():
+    text = flat(body())
+    assert re.search(r"[Oo]nly for the tracks a plan needs", text)
+    assert re.search(r"[Nn]ever ask for candidates of the whole library", text)
+
+
+def test_the_owner_keeps_or_refuses_and_describes_no_defect():
+    text = flat(body())
+    assert re.search(r"keep or refuse", text)
+    assert re.search(r"reason for a refusal is optional", text)
+    assert re.search(r"[Nn]ever ask the owner to describe defects", text)
+
+
+def test_sends_to_the_structure_layer_without_installing_it():
+    text = flat(body())
+    assert "${CLAUDE_PLUGIN_ROOT}/docs/install.md" in text
+    assert re.search(r"structure layer", text)
+    assert re.search(r"[Nn]ever install", text)
+
+
+# --- score-volume and the music-planner agent -------------------------------------------------
+
+SCORE = ROOT / "skills" / "score-volume" / "SKILL.md"
+PLANNER = ROOT / "agents" / "music-planner.md"
+MUSIC_GUIDE = ROOT / "docs" / "music-guide.md"
+
+
+def score_steps() -> str:
+    text = front_matter(SCORE)[1]
+    match = re.search(r"^## Steps\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert match
+    return match.group(1)
+
+
+def test_score_volume_says_when_to_load_it():
+    meta, _ = front_matter(SCORE)
+    assert meta["description"].startswith("Use when a volume should get its music")
+
+
+def test_score_volume_runs_the_batches_one_after_the_other():
+    text = flat(score_steps())
+    assert "`fullcast:music-planner`" in text
+    assert re.search(r"one after the other, never in parallel", text)
+    assert re.search(r"[Nn]ever write or change a plan yourself", text)
+
+
+def test_score_volume_checks_before_producing_and_names_the_way_out():
+    commands = commands_in(score_steps())
+    steps = [tuple(w[:2]) for w in commands]
+    brief, check = steps.index(("music", "brief")), steps.index(("music", "check"))
+    voices = commands.index(["produce", "<vol>", "--until", "relisten"])
+    again = steps.index(("music", "check"), voices)  # on the true instants
+    mixes = commands.index(["produce", "<vol>"])
+    assert brief < check < voices < again < mixes
+    assert "--no-music" in {w for words in commands for w in words}
+    # what a plan misses goes to prepare-music, for those tracks only
+    text = flat(score_steps())
+    assert re.search(r"`prepare-music` skill, step 6,\s+for those tracks only", text)
+    assert re.search(r"never for the whole library", text)
+
+
+def test_plans_already_written_are_kept_unless_the_owner_asks():
+    assert re.search(r"ask the owner which chapters to plan again", flat(score_steps()))
+    for path in (PLANNER, MUSIC_GUIDE):
+        assert re.search(r"on the owner's word", flat(path.read_text(encoding="utf-8"))), path
+
+
+def test_the_skill_and_the_agent_never_edit_the_titles_part():
+    for path in (SCORE, PLANNER):
+        text = front_matter(path)[1]
+        match = re.search(r"^## Spoiler boundary\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+        assert match, path.name
+        assert "Never edit the [titles] part of music/music.toml." in flat(
+            match.group(1).replace("`", "")
+        ), path.name
+
+
+def test_the_agent_reads_its_inputs_and_reports_fades_and_reserved_tracks():
+    meta, text = front_matter(PLANNER)
+    text = flat(text)
+    for read in ("build/private/music/<vol>/<CC>.md", "build/private/music/<vol>/tracks.md",
+                 "${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md", "`listening.md`", "`decisions.md`",
+                 "`music/pins.json`", "`music/plans/<vol>/`"):  # fmt: skip
+        assert read in text, read
+    assert ("music", "check", "--volume") in {tuple(w[:3]) for w in commands_in(text)}
+    assert re.search(r"every fade used as an end", text)
+    assert re.search(r"every reserved track laid", text)
+    assert re.search(r"`cues` empty", text)
+
+
+def test_the_music_guide_carries_the_owners_rules():
+    text = flat(MUSIC_GUIDE.read_text(encoding="utf-8"))
+    for rule in (
+        r"60 to 75 %",
+        r"Silence where it carries",
+        r"mood is the scene's mood",
+        r"never a name",
+        r"Fight tracks on a real fight only",
+        r"theme stays on its scene",
+        r"Two tracks may follow each other",
+        r"Do not repeat a track across the volume",
+        r"longer than its track is not filled with loops",
+        r"key moment[^.]*falls on the event",
+        r"`anchor`",
+        r"Loop as little as possible",
+        r"whole progression",
+        r"a fade is not an ending",
+        r"true ending",
+        r"real silence of\s+the track, never in a mere quiet dip",
+        r"from its\s+start, in one piece",
+        r"Say where a track comes from and why",
+        r"When to write `needs`",
+        r"`pin_missing`",
+    ):
+        assert re.search(rule, text), rule

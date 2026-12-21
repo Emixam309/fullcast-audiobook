@@ -81,7 +81,7 @@ def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[
     if warn:
         for finding in findings:
             if finding.level == "warning":
-                where = f"{volume}/{finding.chapter}"
+                where = volume if finding.chapter is None else f"{volume}/{finding.chapter}"
                 if finding.cue:
                     where += f" cue {finding.cue}"
                 out(f"warning {finding.code} {where}: {finding.text}")
@@ -90,7 +90,7 @@ def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[
     errors: dict[str, int] = {}
     for finding in findings:
         if finding.level == "error":
-            where = f"{volume}/{finding.chapter}"
+            where = volume if finding.chapter is None else f"{volume}/{finding.chapter}"
             if finding.cue:
                 where += f" cue {finding.cue}"
             out(f"error {finding.code} {where}: {finding.text}")

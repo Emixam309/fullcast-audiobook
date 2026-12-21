@@ -11,7 +11,10 @@ chains of the cues that pass (cues joined by crossings) are placed by the render
 placing (``fullcast.music.placing``) on the chapter's voice; two cues of one chain overlap by
 the fade of their crossing, which is no ``overlap``. While the chapter is not
 assembled, or a track it cites is not decoded, the voice or the track's length is an estimate,
-and every timed finding is then a warning marked ``estimated``, whatever its level.
+and every timed finding is then a warning marked ``estimated``, whatever its level. The
+owner's sheets (sung, reserved, forbidden arrivals, forward only), the analyses (uniform) and
+the pins are judged too; ``check_volume`` ends with a volume pass (a track laid in several
+chapters, a mix without a source).
 
 Past the reading boundary a finding carries codes, numbers and ids only: a cue is named by its
 place in the plan (``#2``), and the detail is written to ``build/private/`` (its path is
@@ -93,6 +96,17 @@ RULES: dict[str, str] = {
     "transition_superseded": "warning",
     "grid_degraded": "warning",
     "answer_pending": "warning",
+    "sung_not_whole": "error",
+    "sung_outside_voice": "error",
+    "reserved_unexplained": "error",
+    "forbidden_arrival": "error",
+    "backward_on_forward_only": "error",
+    "pin_missing": "error",
+    "repeated_in_volume": "warning",
+    "anchor_on_uniform": "warning",
+    "vocals_unknown": "warning",
+    "cover_to_short": "warning",
+    "mix_orphan": "warning",
 }
 # library warnings said once per code, their track ids listed under build/music/check/
 LISTED = {
@@ -110,6 +124,8 @@ TIMED = frozenset(
         "moved",
         "intro_clamped",
         "coverage_low",
+        "sung_outside_voice",
+        "cover_to_short",
     )  # fmt: skip
 )
 
@@ -289,12 +305,99 @@ def _length(track: Track) -> float | None:
 def check_volume(
     project: Project, volume: str, chapters: Sequence[str] | None = None
 ) -> list[Finding]:
-    """Every chapter of ``volume`` that has a plan (or ``chapters``), in order."""
+    """Every chapter of ``volume`` that has a plan (or ``chapters``), in order, then the
+    volume pass: a track (its ``same_as`` group included) laid in several chapters of the
+    volume, and the mixes without a source. With ``chapters``, the pass says only what
+    concerns one of them."""
     paths.require_music(project)
     project.volume_settings(volume)  # validates the name
     found: list[Finding] = []
     for chapter in planned_chapters(project, volume) if chapters is None else chapters:
         found.extend(check_chapter(project, volume, chapter))
+    return found + _volume_pass(project, volume, chapters)
+
+
+def _valid_sheets(project: Project) -> dict[str, Any]:
+    """The sheets that can be read, by track id (a refused one is ``check_library``'s)."""
+    from fullcast.music.sheets import read_sheet, sheet_files
+
+    found = {}
+    for path in sheet_files(project):
+        sheet, _ = read_sheet(path)
+        if sheet is not None:
+            found[path.stem] = sheet
+    return found
+
+
+def _volume_pass(project: Project, volume: str, chapters: Sequence[str] | None) -> list[Finding]:
+    """``repeated_in_volume`` and ``mix_orphan``: ids, chapter numbers and paths only."""
+    from fullcast.music.library import group
+    from fullcast.music.mixes import chapter_source
+
+    wanted = None if chapters is None else set(chapters)
+    library = load_library(project)
+    sheets = _valid_sheets(project)
+    kept = set(volume_chapters(project, volume))
+    laid: dict[frozenset[str], list[str]] = {}
+    for chapter in planned_chapters(project, volume):
+        if chapter not in kept:
+            continue
+        try:
+            plan = load_plan(project, volume, chapter)
+        except MusicError:  # said by the chapter's own check
+            continue
+        for cue in plan.cues if plan is not None else ():
+            try:
+                same = group(library, cue.track, sheets)
+            except MusicError:  # track_unknown, said by the chapter's check
+                continue
+            places = laid.setdefault(same, [])
+            if chapter not in places:
+                places.append(chapter)
+    found = []
+    for same, places in laid.items():
+        if len(places) > 1 and (wanted is None or wanted & set(places)):
+            found.append(_finding("repeated_in_volume", None, None,
+                                  f"{' '.join(sorted(same))} laid in chapters "
+                                  f"{', '.join(places)} of {volume}"))  # fmt: skip
+    found += _pins_without_plan(project, volume, kept, wanted)
+    folder = paths.mix_path(project, volume, "00").parent
+    mixed = sorted({p.name.split(".")[0] for p in folder.glob("*.mix.*")} if folder.is_dir()
+                   else ())  # fmt: skip
+    for chapter in mixed:
+        if wanted is not None and chapter not in wanted:
+            continue
+        try:
+            source = chapter_source(project, volume, chapter)
+        except MusicError:  # plan_invalid, said by the chapter's check
+            continue
+        if source is None:
+            where = paths.relative(project, paths.mix_path(project, volume, chapter))
+            found.append(_finding("mix_orphan", chapter, None,
+                                  f"{where}: a mix without a source (neither a plan with cues "
+                                  "nor a part of the bookends plan)"))  # fmt: skip
+    return found
+
+
+def _pins_without_plan(project: Project, volume: str, kept: set[str],
+                       wanted: set[str] | None) -> list[Finding]:  # fmt: skip
+    """``pin_missing`` for each pin on a kept chapter of ``volume`` that has no plan (a
+    chapter with a plan has its pins judged by its own check). Ids only."""
+    from fullcast.music.pins import load_pins
+
+    found = []
+    for pin in load_pins(project):
+        chapter = pin.chapter
+        if pin.volume != volume or chapter not in kept:
+            continue
+        if wanted is not None and chapter not in wanted:
+            continue
+        if paths.plan_path(project, volume, chapter).is_file():
+            continue
+        track = pin.track if _TRACK_RE.fullmatch(pin.track) else "a track"
+        found.append(_finding("pin_missing", chapter, None,
+                              f"pin {pin.id}: the owner chose {track} for its segment; "
+                              f"chapter {chapter} has no plan, so nothing lays it"))  # fmt: skip
     return found
 
 
@@ -527,9 +630,10 @@ def _id(ident: str) -> str:
 
 def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: Settings,
            library: Library, registry: Registry, voice: placing.Voice, voice_estimated: bool,
-           project: Project) -> None:  # fmt: skip
+           project: Project, sheets: dict[str, Any]) -> None:  # fmt: skip
     """Place the chains whose cues all passed, and say what the placing says."""
     chains, placed_at, estimated = [], [], voice_estimated
+    placed_groups: list[list[int]] = []
     ids = played_as(registry, cues)
     whole = [group for group in grouped(cues) if all(i in passing for i in group)]
     for group in whole:
@@ -567,6 +671,7 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
         estimated = estimated or any(t.get("estimated") for t in tracks.values())
         chains.append(chain)
         placed_at.append(index)
+        placed_groups.append(group)
     if not chains:
         return
     rules = settings.placing
@@ -590,6 +695,7 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
         index = placed_at[note.chain]
         state.add(note.code, index, cues[index], texts[note.code].format(_seconds(note.samples)),
                   estimated)  # fmt: skip
+    _placed_rules(state, cues, chains, placed_groups, placement, voice, sheets, estimated)
     if len(chains) == len(grouped(cues)):
         share = placing.coverage(voice, placement)
         low, high = rules.coverage_target
@@ -598,6 +704,39 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
                       f"music under {share:.0%} of the voice; the target is {low:.0%} to "
                       f"{high:.0%} (coverage_warn_below {rules.coverage_warn_below:.0%})",
                       estimated)  # fmt: skip
+
+
+def _placed_rules(state: _Chapter, cues: Sequence[Cue], chains: Sequence[placing.Chain],
+                  groups: Sequence[list[int]], placement: placing.Placement,
+                  voice: placing.Voice, sheets: dict[str, Any],
+                  estimated: bool) -> None:  # fmt: skip
+    """On the placement: a sung track mostly outside the voice (from its first sentence to its
+    last), and a ``cover_to`` the chain does not reach."""
+    offset = placement.voice_offset
+    low = offset + (voice.takes[0].start if voice.takes else 0)
+    high = offset + (voice.takes[-1].end if voice.takes else 0)
+    for chain, group, placed in zip(chains, groups, placement.chains, strict=True):
+        at = placed.start
+        for leg, index in zip(chain.legs, group, strict=True):
+            played = sum(span.stop - span.start for span in placing._leg_route(leg))
+            sheet = sheets.get(leg.track)
+            if sheet is not None and sheet.vocals == "sung":
+                outside = played - max(0, min(at + played, high) - max(at, low))
+                if 2 * outside > played:
+                    state.add("sung_outside_voice", index, cues[index],
+                              f"{leg.track} is sung and {_seconds(outside)} of its "
+                              f"{_seconds(played)} fall outside the voice: a song is laid "
+                              "under the voice, never as an interlude", estimated)  # fmt: skip
+            at += played
+        for index in group:
+            cover_to = cues[index].cover_to
+            if cover_to is None:
+                continue
+            wanted = offset + placing.instant(voice, cover_to.segment, cover_to.edge)[0]
+            if wanted > placed.end:
+                state.add("cover_to_short", index, cues[index],
+                          f"the music ends {_seconds(wanted - placed.end)} before cover_to",
+                          estimated)  # fmt: skip
 
 
 def check_chapter(project: Project, volume: str, chapter: str) -> list[Finding]:
@@ -624,16 +763,120 @@ def check_chapter(project: Project, volume: str, chapter: str) -> list[Finding]:
         return []
     library = load_library(project)
     registry = load_registry(project)
+    sheets = _valid_sheets(project)
     segments = chapter_annotation(project, volume, chapter).segments
     spoken = [s for s in segments if not s.ignore]
     passing = _static(state, plan.cues, settings, library, registry, {s.id for s in segments},
                       spoken[0].id if spoken else None)  # fmt: skip
     _pending(state, plan.cues, registry, project)
+    _sheet_rules(state, plan.cues, sheets, registry, project)
+    _pins(state, plan.cues, project, volume, chapter, library, sheets,
+          [s.id for s in segments])  # fmt: skip
     if plan.cues:
         voice, estimated = _voice(project, volume, chapter, spoken)
         _timed(state, plan.cues, passing, settings, library, registry, voice, estimated,
-               project)  # fmt: skip
+               project, sheets)  # fmt: skip
     return _shown(project, volume, state, hidden)
+
+
+def _played(registry: Registry, ident: str) -> Transition | None:
+    """The entry ``ident`` is played as; None when it is not in the register."""
+    try:
+        return current(registry, ident)
+    except MusicError:
+        return None
+
+
+def _sheet_rules(state: _Chapter, cues: Sequence[Cue], sheets: dict[str, Any],
+                 registry: Registry, project: Project) -> None:  # fmt: skip
+    """The rules the owner wrote in the sheets and the analyses: a sung track laid whole, a
+    reserved track explained, no arrival in a forbidden range, no return on a track that
+    moves forward, no anchor on a uniform track, the vocals of a track laid known. A track
+    without a sheet is ``sheet_missing``'s (library)."""
+    from fullcast.music.analysis import load_analysis
+
+    for index, cue in enumerate(cues):
+        if cue.anchor is not None:
+            try:
+                analysis = load_analysis(project, cue.track)
+            except MusicError:  # analysis_stale, said by the library
+                analysis = None
+            if analysis is not None and analysis.uniform:
+                state.add("anchor_on_uniform", index, cue,
+                          f"{cue.track} is uniform (no strong moment): an anchor on it falls "
+                          "on nothing heard; lay the cue by its start")  # fmt: skip
+        sheet = sheets.get(cue.track)
+        if sheet is None:
+            continue
+        if sheet.vocals == "unknown":
+            state.add("vocals_unknown", index, cue,
+                      f"{cue.track}: its sheet does not say whether it is sung "
+                      "(vocals)")  # fmt: skip
+        elif sheet.vocals == "sung" and (cue.enter != "start" or cue.path
+                                         or cue.end.how in ("stop", "cross")):  # fmt: skip
+            state.add("sung_not_whole", index, cue,
+                      f"{cue.track} is sung: laid from its start (enter start), in one piece "
+                      "(no path), ending by itself (track_end, or a fade with its "
+                      "reason)")  # fmt: skip
+        if sheet.reserved_for.strip() and not (cue.reserved_use or "").strip():
+            state.add("reserved_unexplained", index, cue,
+                      f"{cue.track} is reserved (its sheet's reserved_for): say the use made "
+                      "of it in reserved_use")  # fmt: skip
+        arrivals = [] if cue.enter == "start" else [cue.enter]
+        for ident in [*arrivals, *cue.path]:
+            entry = _played(registry, ident)
+            if entry is None or entry.to is None:
+                continue
+            onto = entry.to_track if entry.kind == "cross" else entry.track
+            if onto != cue.track:  # transition_other_track
+                continue
+            at = entry.to / placing.RATE
+            for low, high in sheet.forbidden_arrivals:
+                if low <= at <= high:
+                    state.add("forbidden_arrival", index, cue,
+                              f"{entry.id} arrives at {at:.1f} s of {cue.track}, inside its "
+                              f"forbidden_arrivals {low:g}-{high:g} s")  # fmt: skip
+            if (sheet.forward_only and ident in cue.path and entry.from_ is not None
+                    and entry.to < entry.from_):  # fmt: skip
+                state.add("backward_on_forward_only", index, cue,
+                          f"{entry.id} goes back from {_seconds(entry.from_)} to "
+                          f"{at:.1f} s of {cue.track}, a track that only moves forward "
+                          "(forward_only)")  # fmt: skip
+
+
+def _pins(state: _Chapter, cues: Sequence[Cue], project: Project, volume: str, chapter: str,
+          library: Library, sheets: dict[str, Any], order: list[str]) -> None:  # fmt: skip
+    """Each pin of the chapter is carried: a cue of the pinned track (its ``same_as`` group
+    included) laid at the pinned segment, or whose ``at`` to ``cover_to`` holds it (a cue
+    entering by a crossing counts from its chain's ``at``)."""
+    from fullcast.music.library import group
+    from fullcast.music.pins import load_pins
+
+    pins = [p for p in load_pins(project) if (p.volume, p.chapter) == (volume, chapter)]
+    if not pins:
+        return
+    place = {segment: number for number, segment in enumerate(order)}
+    for pin in pins:
+        try:
+            same = group(library, pin.track, sheets)
+        except MusicError:
+            same = frozenset((pin.track,))
+        carried = False
+        for chain in grouped(cues):
+            first = cues[chain[0]].at
+            for index in chain:
+                cue = cues[index]
+                start = cue.at or first
+                end = cue.cover_to or start
+                if cue.track not in same or start is None or pin.segment not in place:
+                    continue
+                low, high = place.get(start.segment), place.get(end.segment)
+                if low is not None and high is not None and low <= place[pin.segment] <= high:
+                    carried = True
+        if not carried:
+            state.add("pin_missing", None, None,
+                      f"pin {pin.id}: the owner chose {pin.track} for its segment; no cue lays "
+                      "it there (at that segment, or from at to cover_to over it)")  # fmt: skip
 
 
 def related(registry: Registry, ids: Sequence[str]) -> set[str]:
