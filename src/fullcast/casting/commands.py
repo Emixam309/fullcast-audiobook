@@ -140,7 +140,7 @@ def _run_check(args: argparse.Namespace) -> int:
         )
     )
     if args.similar:
-        _print_similar(project, args.volume)
+        _print_similar(project, args.volume, annotations)
     return 1 if needs or errors else 0
 
 
@@ -156,20 +156,27 @@ def _describe_pair(project: Project, pair: Any) -> str:
     return "\n    ".join(lines)
 
 
-def _print_similar(project: Project, volume: str) -> None:
-    """``cast check --similar``: warnings only. The cast holds voices of every volume: for a
-    volume read, a pair with a voice that may not be named (``showable_voices``) is counted,
-    its names kept in ``build/private/``."""
+def _print_similar(project: Project, volume: str, annotations: list[Annotation]) -> None:
+    """``cast check --similar``: warnings only. For a volume read, a pair with a voice that may
+    not be named (``showable_voices``) is counted, its names kept in ``build/private/``."""
     from fullcast.casting import prepare
     from fullcast.casting.similar import similar_voices
 
     cast = Cast.load(project, volume)
-    found = similar_voices(project, volume, cast, session=prepare.default_session())
+    session = prepare.default_session()
+    found = similar_voices(project, volume, cast, annotations, session=session)
+    if not found.speaking:
+        print(
+            f"{volume}: similar voices: no annotated line is read with a voice of the cast, "
+            "nothing compared"
+        )
+        return
     showable = showable_voices(project)
 
     def details(shown: bool) -> dict[str, str]:
         def kept(*names: str) -> bool:
-            return (showable is None or showable.issuperset(names)) == shown
+            voices = [voice for name in names for voice in found.members[name]]
+            return (showable is None or showable.issuperset(voices)) == shown
 
         out = {
             f"{n + 1:03d}": _describe_pair(project, pair)
@@ -188,13 +195,14 @@ def _print_similar(project: Project, volume: str) -> None:
             project,
             volume,
             "{volume}: similar voices: {pairs} warning(s): pair(s) of voices whose centres are "
-            "more similar than {limit}, of {voices} voice(s) compared; {left} reference(s) "
-            "missing or unreadable, left out",
+            "more similar than {limit}, of {voices} voice(s) compared, {shared} of them sharing "
+            "their recordings with another; {left} reference(s) missing or unreadable, left out",
             details(True) or None,
             volume=Path(volume),
             pairs=len(found.pairs),
             limit=project.volume_settings(volume).similar_voices,
             voices=found.compared,
+            shared=found.shared,
             left=len(found.left_out),
         )
     )
