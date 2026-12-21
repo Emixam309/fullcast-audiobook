@@ -21,6 +21,7 @@ from fullcast.project import ConfigError, Project
 from fullcast.vault import VaultError
 from fullcast.vault.codes import ERROR, WARNING, Problem
 from fullcast.vault.context import build_pack
+from fullcast.vault.holdback import held_counts
 from fullcast.vault.merge import (
     MERGED,
     NEEDS_MERGE,
@@ -36,19 +37,31 @@ from fullcast.vault.notes import entity_note
 from fullcast.vault.status import broken_inputs, store_problems, store_status
 from fullcast.vault.store import (
     STORE_DIR,
+    VIEW_DIR,
     extract_path,
     has_vault,
     init_store,
     merged_path,
+    private_dir,
     rel,
     split_by_boundary,
     state_path,
     volume_dir,
     write_private,
 )
+from fullcast.vault.view import (
+    EDITED_DIR,
+    ViewPlan,
+    checked_view,
+    view_problems,
+    view_state,
+    write_view,
+)
 
 NO_VAULT = "error: no vault in this project: run fullcast vault init"
 PAST_BOUNDARY = "past the boundary: "
+VIEW_BUSY = "view: not checked while a merge runs"
+VIEW_BROKEN = "view: not checked: an input file does not read"
 
 
 def _project(args: argparse.Namespace) -> Project:
@@ -82,11 +95,13 @@ def _is_read(project: Project, volume: str) -> bool:
     return bool(split_by_boundary(project, [volume])[0])
 
 
-def _report(problems: Iterable[Problem]) -> int:
-    """Each problem line, then the counts; 1 when there is an error."""
+def _report(problems: Iterable[Problem], note: str | None = None) -> int:
+    """Each problem line, ``note`` if any, then the counts; 1 when there is an error."""
     problems = list(problems)
     for problem in problems:
         print(problem.render())
+    if note is not None:
+        print(note)
     errors = sum(1 for p in problems if p.severity == ERROR)
     warnings = sum(1 for p in problems if p.severity == WARNING)
     print(f"{errors} errors, {warnings} warnings")
@@ -139,7 +154,11 @@ def _run_check(args: argparse.Namespace) -> int:
                 problems += check_volume(project, volume.volume)
         if status.read:
             problems += _unreadable_copies(project, status.read[-1].volume, None)
-        return _report(problems + store_problems(project, status))
+        problems += store_problems(project, status)
+        plan, note = _checked(project, status.broken, write_held=False)
+        if plan is not None:
+            problems += view_problems(project, plan)
+        return _report(problems, note)
     broken = _probe_through(project, args.volume)
     if broken:
         return _report(broken)
@@ -147,6 +166,16 @@ def _run_check(args: argparse.Namespace) -> int:
         return _report(check_volume(project, args.volume, chapter=args.chapter))
     problems = check_volume(project, args.volume)
     return _report(problems + _unreadable_copies(project, args.volume, args.volume))
+
+
+def _checked(
+    project: Project, broken: list[str], *, write_held: bool
+) -> tuple[ViewPlan | None, str | None]:
+    """The plan of the view, or the one line that stands for all its checks."""
+    if broken:
+        return None, VIEW_BROKEN
+    plan = checked_view(project, write_held=write_held)
+    return (plan, None) if plan is not None else (None, VIEW_BUSY)
 
 
 def _paths(title: str, paths: list[str]) -> None:
@@ -221,6 +250,16 @@ def _run_status(args: argparse.Namespace) -> int:
         [p for v in status.read for p in extracts(v.volume, v.missing)],
     )
     _paths("recheck", [p for v in status.read for p in extracts(v.volume, v.recheck)])
+    plan, note = _checked(project, status.broken, write_held=True)
+    if plan is None:
+        print(note)
+    else:
+        counts = held_counts(plan.details)
+        print(f"held out of the view: {sum(counts.values())}")
+        for volume in status.read:
+            if counts.get(volume.volume):
+                print(f"  {rel(project, volume_dir(project, volume.volume))}")
+        print(f"view: {view_state(project, plan)}")
     print(PAST_BOUNDARY + ("upkeep needed" if status.upkeep else "nothing to do"))
     return 0
 
@@ -335,6 +374,36 @@ def _run_context(args: argparse.Namespace) -> int:
     return 0
 
 
+VIEW_NOTHING_READ = "nothing is readable yet: read_up_to is vol00"
+
+
+def _run_view(args: argparse.Namespace) -> int:
+    project = _vault_project(args)
+    if project is None:
+        return 1
+    report = write_view(project)
+    print(f"view: {VIEW_DIR}")
+    if report.kept_in_place:
+        print(f"view kept as it is: {len(report.waiting)} read volumes wait for their merge")
+        for volume in report.waiting:
+            print(f"  {rel(project, volume_dir(project, volume))}")
+        return 0
+    if report.boundary is None:
+        print(f"no boundary: everything merged is shown, {report.notes} notes")
+    elif _volume_number(report.boundary) == 0:
+        print(VIEW_NOTHING_READ)
+    else:
+        print(f"through {report.boundary}: {report.notes} notes")
+    print(f"{report.written} files written, {report.removed} removed")
+    print(f"{report.held_lines} lines held, {report.held_summaries} summaries left out")
+    if report.edited_saved:
+        edited = rel(project, private_dir(project) / EDITED_DIR)
+        print(f"{report.edited_saved} edited files saved under {edited}")
+    if report.waiting:
+        print(f"the vault is merged through {report.through or 'none'} only")
+    return 0
+
+
 def register(subparsers: Any) -> None:
     """Register ``fullcast vault``."""
     parser = subparsers.add_parser(
@@ -378,5 +447,9 @@ def register(subparsers: Any) -> None:
         help="who reads the pack (default: annotator); a reviewer's pack is larger",
     )
     context.set_defaults(handler=_run_context)
-    for step in (init, check, merge, status, show, context):
+    view = steps.add_parser(
+        "view", help="write the reading view to vault/, up to read_up_to, through the hold"
+    )
+    view.set_defaults(handler=_run_view)
+    for step in (init, check, merge, status, show, context, view):
         step.add_argument("--project", help="project folder (default: search upwards from here)")

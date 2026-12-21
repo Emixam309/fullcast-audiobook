@@ -10,7 +10,7 @@ from fullcast.vault.codes import CODES
 PAGE = Path(__file__).resolve().parents[2] / "docs" / "vault.md"
 
 # the codes of the reading view, documented with the view
-NOT_YET = {"store_opened", "view_ahead", "view_stale", "view_held"}
+NOT_YET: set[str] = set()
 
 
 def _text() -> str:

@@ -213,6 +213,7 @@ STOPS = {
         "answers to the vault findings": r"`Vault findings`",
         "a text fix in a volume already made": r"`listening-feedback`",
         "two entities that may be one": r"same entity",
+        "a first view without a boundary": r"without a boundary",
     },
     "prepare-music": {
         "where the tracks are and the rights": r"`\[\[tracks\]\]`.*rights",

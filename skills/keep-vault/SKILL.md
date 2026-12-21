@@ -85,6 +85,10 @@ of chapters or an annotation that does not read), the state stops at that volume
   again after each one.
 - Never open `vault-store/recheck.tsv`: for the extracts listed under `recheck:` by `fullcast vault status`, launch one `fullcast:vault-keeper` per volume with `<vol> recheck <CC> <CC>...`, and say nothing else about the queue.
 - Never name a volume past `read_up_to`: when the last line is `past the boundary: upkeep needed`, launch one `fullcast:vault-keeper` with the single word `upkeep`, with no volume, only when the owner asks, never right after a correction.
+- Never show a held line and never open `build/private/vault/held.json`: for each volume listed under `held out of the view:` by `fullcast vault status`, launch one `fullcast:vault-keeper` with `<vol> held`.
+- Run `fullcast vault view` after a merge of a read volume that succeeded, never before the merge.
+- When `fullcast vault status` prints `view: not checked while a merge runs`, run it again once the merge is over.
+  When it prints `view: not checked: an input file does not read`, repair first the files listed under `unreadable inputs:` (above).
 
 Of what each agent says in the end, report the numbers and the paths. Of the `upkeep` agent,
 repeat its numbers only, never a path or a volume. Then
@@ -131,6 +135,17 @@ Open only the `volume_review.md` of volumes up to `read_up_to`.
      volume already made; nothing is made again without the owner's yes;
    - "leave it": nothing.
 
+## Moving the boundary
+
+When the owner says a volume is read, change `read_up_to` in `project.toml`, then run `fullcast vault view`.
+The view then shows what the volumes now read establish; lines that only a later volume made
+suspect may now pass, and their notes appear. Before a first view without a boundary, ask the owner.
+Without `read_up_to`, the view shows everything merged.
+
+The view lives in `vault/`, the folder the owner opens in Obsidian. It keeps the owner's own
+notes: only the files it generated are rewritten, and a generated file the owner edited is
+first copied to `build/private/vault/edited/`.
+
 ## Where the user decides
 
 - Before a catch-up, the owner hears its cost and says yes; wait for that yes.
@@ -141,6 +156,8 @@ Open only the `volume_review.md` of volumes up to `read_up_to`.
   only with the owner's yes.
 - Two entities that may be the same entity: the owner decides; the join is written in the
   extract of the chapter whose text shows it.
+- A first view without a boundary (no `read_up_to`) shows everything merged: ask the owner
+  before running `fullcast vault view` without a boundary.
 
 ## Local page
 

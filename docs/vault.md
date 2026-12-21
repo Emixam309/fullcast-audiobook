@@ -413,10 +413,12 @@ fullcast vault check [<vol> [<CC>]] --project <folder>
 fullcast vault merge <vol> --project <folder>
 fullcast vault status --project <folder>
 fullcast vault show <name-or-handle> [--as-of <vol> [<CC>]] --project <folder>
+fullcast vault view --project <folder>
 ```
 
-Without a vault, all four refuse: `error: no vault in this project: run fullcast vault init`,
+Without a vault, all five refuse: `error: no vault in this project: run fullcast vault init`,
 exit code 1. Every line they print is a number, a code or a path, never a word of an extract.
+`fullcast vault view` writes the reading view (see "The reading view" below).
 
 **`fullcast vault check`** writes nothing but the private upkeep file. It prints one line per problem,
 `<path>:<line>: <severity> <code>` (with a count after the code for the lines that count), then
@@ -430,8 +432,9 @@ exit code 1. Every line they print is a number, a code or a path, never a word o
   no longer reads as an extract (merge that volume again).
 - `check` alone: each merged volume up to `read_up_to`, then the lines of the store as a whole:
   `pending`, `needs_merge` and `recheck` for the volumes read, and a single `upkeep` line, with
-  no number, when a volume past the boundary needs upkeep. A volume past the boundary is
-  checked by naming it.
+  no number, when a volume past the boundary needs upkeep; then the checks of the view
+  (`store_opened`, `view_ahead`, `view_stale`, `view_held`, see "The reading view"). A volume
+  past the boundary is checked by naming it.
 
 **`fullcast vault merge <vol>`** merges a volume, all or nothing, and only in order: every
 earlier annotated volume must be merged (`out_of_order`, with the number of those that are
@@ -470,6 +473,9 @@ pending extracts: 1
   vault-store/vol01/02.md
 chapters without extract: 0
 recheck: 0
+held out of the view: 1
+  vault-store/vol01
+view: fresh
 past the boundary: nothing to do
 ```
 
@@ -477,8 +483,19 @@ past the boundary: nothing to do
 `pending extracts`, the working extracts that differ from their merged copy, or that have none
 yet (a chapter annotated since the merge); `chapters without extract`, the kept and annotated
 chapters with no working extract; `recheck`, the extract named by each request that can be
-treated. The last line is `past the boundary: upkeep needed` or
+treated; `held out of the view`, the number of lines the guard holds, then the path of each
+volume read that has some (its `fullcast:vault-keeper` treats them, entry `held`); `view:`
+`fresh`, `stale` or `none` (no view yet). `status` rewrites `build/private/vault/held.json` for
+that agent. The last line is `past the boundary: upkeep needed` or
 `past the boundary: nothing to do`.
+
+**The view while a merge runs.** `status` and `check` compute the view without the lock, then
+try it once, without waiting. When a merge or `vault view` holds it, or a merge ran while they
+computed, the lines of the view (in `status`) or its checks (in `check`, before the counts) are
+replaced by the single line `view: not checked while a merge runs`, and `held.json` is not
+written: no passing `view_stale` or `view_held`. When an input of a volume read does not read,
+the line is `view: not checked: an input file does not read`. The rest of the output and the
+exit code do not change.
 
 The voices of a chapter are read in its annotation at each reading: an annotation changed
 after the merge changes who carries a voice, without putting anything "pending".
@@ -510,6 +527,108 @@ it either, only a count on its own volume (`vault-store/vol05: error bad_line 1`
 
 `missing` is a merged volume past the boundary with a kept and annotated chapter that has no
 working extract (annotated or cut out since the merge).
+
+## The reading view
+
+```
+fullcast vault view --project <folder>
+```
+
+It writes `vault/`, the folder the owner opens in Obsidian: `Index.md` (how far the view goes,
+counts, links to the volumes), `Timeline.md` (time markers and events, in reading order), one
+note per volume under `Volumes/`, and one note per visible entity under `Characters/`,
+`Places/`, `Terms/` and `Events/`. Every generated note bears `generated: fullcast` in its
+header. `vault/.fullcast-view.json` is the manifest: the boundary used, the last volume merged
+that the view covers, the hashes of the merged copies read and of the files written.
+
+**What it never shows.** The view is composed from the merged copies of the volumes up to
+`read_up_to` only, then passed through a guard. Nothing of a volume past the boundary enters it,
+the manifest included: no text, name, alias, kind, file name, count or date. A `rename` or a
+`same` of an unread volume is not applied; a fact learnt later is not there. Voices, `main` and
+`characters.json` are never shown.
+
+**The guard.** An extract or a summary of a volume read may have been written by an agent that
+knew more. The names that the volumes past the boundary write, and the names of
+`characters.json`, are stopped unless the reference text of a chapter read holds them. A line
+that holds a stopped name is held out of the view, an entity whose name is stopped has no note,
+and a borrowed summary that holds one is left out whole; nothing in the view marks the absence.
+The command gives numbers only (`2 lines held, 1 summaries left out`); the details (the merged
+copy, the line, the rank of the word) go to `build/private/vault/held.json`. A held line is
+shown to no one to be "accepted": it may be the leak itself. It is corrected in its extract
+against the chapter's text, or it passes by itself once the boundary reaches the volume that
+gives the name.
+
+**The output** speaks of the visible part only:
+
+```
+view: vault
+through vol02: 41 notes
+12 files written, 0 removed
+2 lines held, 1 summaries left out
+```
+
+Without a boundary, the second line is `no boundary: everything merged is shown, <n> notes`;
+at `read_up_to = "vol00"`, `nothing is readable yet: read_up_to is vol00`, and the view holds
+its index only. `<n> edited files saved under build/private/vault/edited` comes when a
+generated file was edited, and `the vault is merged through <vol> only` when a volume read waits
+for its merge: the view then stops at the last volume merged.
+
+**The boundary moves forward**: run the command again; new notes, new facts in old notes,
+renames and identities revealed are applied. **It moves back** (a typing error corrected): the
+same command removes what goes past it, and says how many files, never which. It knows its files
+by the manifest, or, when the manifest is missing or damaged (an entry that points outside
+`vault/` damages it, and nothing outside the view is then read nor removed), by the
+`generated: fullcast` mark of their header.
+
+**The view does not shrink** while a volume read waits for its merge (newly annotated, to merge
+again, or with all its chapters gone from the annotation and its copies still there): when the
+merged part became shorter than that of the view in place, and the boundary did not move back,
+nothing is written, and the command says `view kept as it is: <n> read volumes wait for their
+merge`, then the path of each. Once they are merged, the view is written again, shorter if a
+volume left the work.
+
+**The owner's files.** Only generated files are rewritten or removed; `.obsidian/` and the
+owner's own notes are never touched. A generated file the owner edited is copied under a neutral
+name to `build/private/vault/edited/` before it is rewritten or removed. If a file of the owner
+has the path of a note to write, the command stops with that path and writes nothing: rename
+it, then run the command again.
+
+**Its checks**, in `fullcast vault check` and `fullcast vault status`, computed as the command
+would write the view, never naming a note: `view_stale` (warning, on `vault`): the boundary or
+the merged copies read changed since the view, or a generated file differs from what the command
+would write; `view_ahead` (error, on `vault`, with a number): the view was written for a higher
+boundary, or holds generated files that should no longer exist (their number, never their
+name); `view_held` (warning, on `vault-store/<vol>`, with the number of lines held of that
+volume read). A view in place that still shows a line the guard now holds (written before a
+merge brought the name) gives `view_stale` and `view_held`, without the line; the next
+`vault view` writes it again without it. `store_opened` (error): a `.obsidian/` folder in
+`vault-store/` or at the root of the work; Obsidian must open `vault/` only. Its limit: an
+Obsidian opened above the work, or on `annotations/`, is not seen.
+
+**Without a manifest**, an edit of the owner cannot be told apart: every marked file whose
+content differs from the note to write, or that is about to be removed, is first copied to
+`build/private/vault/edited/`.
+
+**A limit of Obsidian.** Obsidian keeps, in its own settings under `.obsidian/`, the names of
+the notes opened recently. A note removed when the boundary moved back may still be named there.
+
+**The owner's way through it** (the `keep-vault` skill leads it):
+
+1. **Open the view.** Open `vault/` as a vault in Obsidian, and nothing above it nor
+   `vault-store/`. Start from `Index.md`. Notes of your own may live in `vault/` beside the
+   generated ones: the view never touches them.
+2. **Say that a volume is read.** Tell the skill; it changes `read_up_to` in `project.toml`
+   and runs `fullcast vault view`. The view grows to the new boundary. Before a first view
+   without a boundary, the skill asks you: it would show everything merged.
+3. **Have a line corrected.** Point at the line in a note; it carries its date (`vol03 ch07`).
+   The skill corrects it in the extract of that chapter, against the chapter's text, merges the
+   volume, then runs `fullcast vault view` once the merge has succeeded. A held line is
+   never shown to you: when `fullcast vault status` lists a volume under `held out of the view:`,
+   the skill launches that volume's `fullcast:vault-keeper` with `<vol> held`, which reads each
+   entry of `build/private/vault/held.json` (`copy`, `extract`, `line` in the copy, `word`, the
+   rank of the word, never the word), corrects or removes the line in the working extract with
+   the words of its chapter, merges, and runs `fullcast vault view`. It follows the rules of a
+   volume past the boundary even for a volume read: numbers and paths only.
 
 ## The note of an entity
 
@@ -706,3 +825,7 @@ the extract.
 | a line of `recheck.tsv` that is not a volume, a chapter and a volume | `bad_line` |
 | a volume read with pending extracts; to merge again; with requests to re-check | `pending`, `needs_merge`, `recheck` (information) |
 | a volume past the boundary that needs upkeep, whatever the reason | `upkeep` (information, no count) |
+| a `.obsidian/` folder in `vault-store/` or at the root of the work | `store_opened` |
+| a view written for a higher boundary, or holding generated files that should no longer exist | `view_ahead` (error, their number) |
+| the boundary or the merged copies read changed since the view; a generated file that differs from what the command would write | `view_stale` (warning) |
+| lines of a volume read that the guard holds | `view_held` (warning, their number) |

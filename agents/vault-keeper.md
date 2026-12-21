@@ -1,6 +1,6 @@
 ---
 name: vault-keeper
-description: "Keeps the vault of one fullcast volume: writes the chapter extracts that are missing, carries what the review changed into the volume's extracts, checks them, and merges the volume (the only agent that merges); also catches up a volume annotated before the vault, re-checks extracts against their chapter's text, and keeps the volumes past the boundary from the private upkeep list. Applies nothing to the text or the annotation. Input: a volume (\"vol03\"), \"vol03 catch-up [CC...]\", \"vol03 recheck CC...\", or \"upkeep\"."
+description: "Keeps the vault of one fullcast volume: writes the chapter extracts that are missing, carries what the review changed into the volume's extracts, checks them, and merges the volume (the only agent that merges); also catches up a volume annotated before the vault, re-checks extracts against their chapter's text, and keeps the volumes past the boundary from the private upkeep list. Applies nothing to the text or the annotation. Input: a volume (\"vol03\"), \"vol03 catch-up [CC...]\", \"vol03 recheck CC...\", \"vol03 held\", or \"upkeep\"."
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: opus
 effort: high
@@ -50,7 +50,7 @@ restricted volume (the owner may follow your transcript):
 - Never read a volume after yours, in the project, in `source/` or in the vault.
 
 The same rules hold, **whatever your own volume**, for a re-check asked by a volume past the
-boundary (below). The full rules are section 2 of the guide.
+boundary and for the input `held` (below). The full rules are section 2 of the guide.
 
 ## Reading the vault
 
@@ -64,7 +64,9 @@ boundary (below). The full rules are section 2 of the guide.
   pack. Up to `read_up_to` it also accepts a name or an alias known at that point; past it, a
   handle only. It prints the path of the note it wrote under `build/private/vault/show/`.
 - In `vault-store/` you open only the extracts of your own volume and `recheck.tsv`; never a
-  merged copy, never another volume.
+  merged copy, never another volume. One exception, with the input `held`: the line of a merged
+  copy of your own volume that an entry of `build/private/vault/held.json` names, and that line
+  alone.
 
 ## Writing an extract
 
@@ -129,6 +131,8 @@ You are launched after the volume's review and the owner's answers have been app
    final message and stop there: the production goes on without the vault, and the owner is
    offered a catch-up.
 
+After a merge that succeeded, run `fullcast vault view`; never before the merge.
+
 ## Catch-up: input "vol03 catch-up 01 02"
 
 A volume annotated before the vault, without running its review again. The chapters are those
@@ -164,6 +168,8 @@ an `answer:` line: the answers are noted by whoever asks the owner. For a volume
 `read_up_to`, the findings go to `build/private/<vol>-vault-keeper.md` instead, and no
 question is asked.
 
+After a merge that succeeded, run `fullcast vault view`; never before the merge.
+
 ## Recheck: input "vol03 recheck 07 09"
 
 Extracts of your volume that another volume, or the owner, asked to check again. Read the rows
@@ -189,6 +195,8 @@ For each chapter:
 Then `fullcast vault check <vol>` and `fullcast vault merge <vol>`. Once the merge succeeds,
 remove from `recheck.tsv` the rows you treated, and those alone (not the rows left in the queue
 above); leave every other line as it is. If the merge refuses, leave the rows.
+
+After a merge that succeeded, run `fullcast vault view`; never before the merge.
 
 ## Upkeep: input "upkeep"
 
@@ -216,6 +224,34 @@ refuses with `out_of_order`, stop there and count it. After each volume, run
 finished. Your findings go to the private file of each volume, never in a question. Your final
 message gives numbers only, never a volume. With `upkeep`, give no path either: a path names a
 volume.
+
+After a merge that succeeded, run `fullcast vault view`; never before the merge.
+
+## Held lines: input "vol03 held"
+
+Lines of your volume that the guard of the reading view holds out of it: a held line may hold a
+name that only a volume past the boundary gives, and may be the leak itself.
+Even when the volume is read, follow here the rules of a volume past the boundary: numbers and paths only, never quote the line or the word, details in `build/private/<vol>-vault-keeper.md`, no question.
+
+1. Run `fullcast vault status`: it rewrites `build/private/vault/held.json`. If it prints
+   `view: not checked while a merge runs` or `view: not checked: an input file does not read`,
+   the file was not rewritten: say so in your final message and stop there.
+2. Read `build/private/vault/held.json` and take only the entries of `lines` whose `copy` is
+   under `vault-store/<vol>/merged/`, for your own volume.
+   Each entry of `build/private/vault/held.json` gives the merged copy, the working extract, the line in the copy and the rank of the word: read that line in the copy, then correct the same line in the working extract, only against the reference text of its own chapter, with its `quote:` line.
+   Read the copy at that line alone, with offset and limit; the working extract is read in
+   full, as always before you edit it.
+3. For each held line, read the chapter again (its reference text: the annotation's `text`,
+   `text/<vol>/<CC>.txt`, the comparison texts of `source/<vol>/`). Rewrite the line with the
+   words of the chapter, or remove it if the chapter does not establish it. Never look for the
+   word elsewhere, and never keep a name the chapter's text does not hold.
+4. `fullcast vault check <vol>` until no error remains, then `fullcast vault merge <vol>`, then
+   `fullcast vault view`.
+
+Your final message: the number of lines corrected and removed, merged or refused (the code),
+the path of your private file; never a line, a word or a name.
+
+After a merge that succeeded, run `fullcast vault view`; never before the merge.
 
 ## Final message
 

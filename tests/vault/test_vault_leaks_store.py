@@ -98,7 +98,8 @@ def test_status_lists_the_extracts_of_the_requests_that_can_be_treated_and_no_ot
     work = four_volumes(tmp_path)
     _queue(work, "vol01\t02\tvol02", "vol01\t01\tvol04", "vol05\t01\tvol01")
     run = work.run("vault", "status")
-    assert "recheck: 1\n  vault-store/vol01/02.md\npast the boundary: upkeep needed" in run.out
+    assert "recheck: 1\n  vault-store/vol01/02.md\nheld out of the view: " in run.out
+    assert run.out.splitlines()[-1] == "past the boundary: upkeep needed"
     _no_late(work, run)
 
 

@@ -73,7 +73,7 @@ run in parallel: launch them all in one message.
    no command: note the answer in `volume_review.md` under its question, and in
    `decisions.md` if it is meant to last.
 
-   **Vault.** Only if `vault-store/vault.toml` exists: once the answers are applied, launch one `fullcast:vault-keeper` with `<vol>`. If it says the merge was refused because an earlier volume is not merged, go on with step 4 all the same: the vault never stops a production; tell the owner at the end and offer the `keep-vault` skill.
+   **Vault.** Only if `vault-store/vault.toml` exists: once the answers are applied, launch one `fullcast:vault-keeper` with `<vol>`; it merges the volume, then writes the reading view with `fullcast vault view`. If it says the merge was refused because an earlier volume is not merged, go on with step 4 all the same: the vault never stops a production; tell the owner at the end and offer the `keep-vault` skill.
 4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
    come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
    are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see

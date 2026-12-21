@@ -67,6 +67,11 @@ class _Writer:
         return f"- {_date(fact.volume, fact.chapter)} {body}".rstrip()
 
 
+def fact_line(fact: DatedFact, registry: Registry, *, link: Link | None = None) -> str:
+    """One fact as a dated list line, each ``[[Name]]`` rendered by ``link``."""
+    return _Writer(registry, link or default_link).line(fact)
+
+
 def _target(registry: Registry, fact: DatedFact) -> Entity | None:
     return None if fact.target is None else registry.get(fact.target)
 
