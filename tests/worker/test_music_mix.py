@@ -8,12 +8,11 @@ import numpy as np
 import pytest
 from music_signals import noise, silence, sine, stereo_noise
 
-from fullcast.assembly.loudness import TAKE_LIMITER
 from fullcast.music.placing import Placed, Placement
 from fullcast.worker import music_mix
 from fullcast.worker.music_geometry import RenderInputError, to_pcm16
 from fullcast.worker.music_loudness import integrated_loudness
-from fullcast.worker.music_mix import PEAK, ChainAudio, CueGain, mix_chapter
+from fullcast.worker.music_mix import ChainAudio, CueGain, mix_chapter
 
 RATE = 48000
 LEVELS = {"under_voice_lu": 16.0, "pause_lift_db": 5.0, "pause_min_s": 1.5,
@@ -59,10 +58,6 @@ def speech(seconds: float, seed: int) -> np.ndarray:
     return noise(seconds, 0.08, seed=seed)
 
 
-def test_peak_is_the_take_limiter():
-    assert PEAK == TAKE_LIMITER
-
-
 def test_music_sits_under_voice_lu_below_the_voice_both_measured_mono():
     voice = speech(20.0, 11)
     track = stereo_noise(16.0, 0.3, seed=12)
@@ -73,7 +68,7 @@ def test_music_sits_under_voice_lu_below_the_voice_both_measured_mono():
     assert abs(integrated_loudness(voice, RATE) - 16.0 - music) <= 0.2
     out = mix_chapter(voice, [chain(track)], where, LEVELS)
     assert len(out.music_gain_db) == 1
-    assert out.lowered_frames == 0 and out.voice_over_peak is False
+    assert out.clipped == 0
 
 
 def validated_levelled(bus: np.ndarray) -> np.ndarray:
@@ -279,42 +274,29 @@ def test_the_gain_of_a_cue_ramps_in_half_a_second():
     assert -5.5 < change(s(5.0) - WINDOW // 2) < -0.5
 
 
-def test_over_the_peak_only_the_music_is_lowered():
-    voice = sine(1000.0, 6.0, 0.6)
-    track = sine(1000.0, 4.0, 0.6, channels=2)
-    loud = {**LEVELS, "under_voice_lu": 0.0}
-    where = placement(len(voice), [(s(1.0), s(5.0))])
-    out = mix_chapter(voice, [chain(track)], where, loud)
-    assert out.lowered_frames > 0 and out.voice_over_peak is False
-    assert np.abs(out.samples.astype(np.int64)).max() <= round(PEAK * 32768) + 1
-    voice_rounded = to_pcm16(voice[:, None])[:, 0].astype(np.int64)
-    for channel in (0, 1):  # outside the music: the voice itself
-        assert np.array_equal(out.samples[: s(1.0), channel], voice_rounded[: s(1.0)])
-        assert np.array_equal(out.samples[s(5.0) :, channel], voice_rounded[s(5.0) :])
-    music = out.samples[s(1.0) : s(5.0), 0].astype(np.int64) - voice_rounded[s(1.0) : s(5.0)]
-    assert np.abs(music).max() <= round((PEAK - 0.6) * 32768) + 2  # the music gave way
+def test_the_music_keeps_its_gain_under_a_voice_near_full_scale(monkeypatch):
+    # both voices measured alike, so that they give the music the same constant gain
+    monkeypatch.setattr(music_mix, "integrated_loudness", lambda samples, rate: -20.0)
+    track = sine(1000.0, 6.0, 0.3, channels=2)
+    where = placement(s(8.0), [(s(1.0), s(7.0))])
+    parts = []
+    for peak in (0.5, 0.95):
+        voice = np.concatenate([speech(3.0, 50), sine(1000.0, 2.0, peak), speech(3.0, 51)])
+        mixed = mix_chapter(voice, [chain(track)], where, LEVELS)
+        assert mixed.clipped == 0
+        parts.append(mixed.samples.astype(np.int64) - to_pcm16(voice[:, None]).astype(np.int64))
+    assert np.abs(parts[0][s(3.0) : s(5.0)]).max() > 100  # the music is there under the burst
+    assert np.abs(parts[1] - parts[0]).max() <= 1
 
 
-def test_a_voice_alone_over_the_peak_is_left_and_said():
-    voice = np.concatenate([sine(1000.0, 2.0, 0.9), sine(1000.0, 2.0, 0.3)])
+def test_a_sum_past_full_scale_is_bounded_and_counted():
+    voice = np.concatenate([sine(1000.0, 2.0, 1.2), sine(1000.0, 2.0, 0.3)])
     track = silence(3.0, channels=2)
-    where = placement(len(voice), [(0, len(track))])
-    out = mix_chapter(voice, [chain(track)], where, LEVELS)
-    assert out.voice_over_peak is True
+    out = mix_chapter(voice, [chain(track)], placement(len(voice), [(0, len(track))]), LEVELS)
+    assert out.clipped == np.count_nonzero(np.abs(voice) > 1.0) > 0
+    assert out.samples.max() == 32767 and out.samples.min() == -32768
     rounded = to_pcm16(voice[:, None])[:, 0]
     assert np.array_equal(out.samples[:, 0], rounded) and np.array_equal(out.samples[:, 1], rounded)
-
-
-def test_music_under_a_voice_over_the_peak_never_passes_the_voice():
-    voice = np.concatenate([sine(1000.0, 2.0, 0.9), sine(1000.0, 2.0, 0.3)])
-    track = sine(1000.0, 4.0, 0.6, channels=2)
-    loud = {**LEVELS, "under_voice_lu": 0.0}
-    where = placement(len(voice), [(0, len(track))])
-    out = mix_chapter(voice, [chain(track)], where, loud)
-    assert out.voice_over_peak is True and out.lowered_frames > 0
-    bound = np.maximum(PEAK, np.abs(voice)) * 32768 + 1
-    for channel in (0, 1):
-        assert np.all(np.abs(out.samples[:, channel].astype(np.float64)) <= bound)
 
 
 def test_same_inputs_same_bytes_and_the_length_of_the_placement(monkeypatch):

@@ -52,3 +52,26 @@ def test_over_silent_music_each_channel_carries_the_line_in_its_place():
     assert np.array_equal(mixed.samples[3 * S : 5 * S, 0], expected)
     assert np.array_equal(mixed.samples[3 * S : 5 * S, 1], expected)
     assert not mixed.samples[: 3 * S].any() and not mixed.samples[5 * S :].any()
+
+
+def test_the_music_is_not_lowered_further_under_a_line_near_full_scale():
+    track = sine(220.0, 20.0, 0.1, channels=2)
+    line = sine(1000.0, 4.0, 0.95)
+    mixed = mix_bookend([line], [8 * S], track, LEVELS, -22.0)
+    out = mixed.samples.astype(np.float64) / 32768.0
+    free = rms(out[2 * S : 4 * S])
+    under = rms(out[9 * S : 11 * S] - line[S : 3 * S, None])
+    assert 20 * np.log10(under / free) == pytest.approx(-10.0, abs=0.1)
+    assert mixed.clipped == 0
+
+
+def test_a_sum_past_full_scale_is_bounded_and_each_sample_frame_counted_once():
+    track = sine(220.0, 3.0, 0.6, channels=2)
+    track[:, 1] *= 0.5  # only the left channel passes full scale
+    line = sine(220.0, 1.0, 0.6)
+    own = integrated_loudness(track, S)  # the music at its own level: a gain of 0 dB
+    mixed = mix_bookend([line], [S], track, {**LEVELS, "bookend_duck_db": 0.0}, own)
+    total = track.copy()
+    total[S : 2 * S] += line[:, None]
+    assert mixed.clipped == np.count_nonzero((np.abs(total) > 1.0).any(axis=1)) > 0
+    assert mixed.samples.max() == 32767 and mixed.samples.min() == -32768

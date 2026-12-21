@@ -564,6 +564,9 @@ bits. The voice chapter (`07.wav` and its timeline) is never changed. The worker
 halfway is never taken for a finished one. A `.part` left behind is removed before the chapter
 is mixed again. Excerpts to listen to again are written to `build/music/relisten/vol03/07/`.
 
+Voice and music are summed as they are: the music never gives way to the voice's peaks. Samples
+past full scale are bounded when the file is written, and counted (`clipped:N`).
+
 `07.mix.json` holds numbers, ids, digests and codes, never a text nor a title:
 
 | Field | What |
@@ -582,7 +585,7 @@ is mixed again. Excerpts to listen to again are written to `build/music/relisten
 | `fingerprint` | the chapter's print when it was mixed |
 | `cues` | per cue: `id`, `kind`, `chain`, `track`, `pcm_sha256`, `start_sample` and `end_sample` in the mix, `track_to` (the sample of the track reached at its end), `shift_s` (how far its start was moved), `path`, `gain_db`; for an `ending_start` cue, `end_gain_db` (the gain on the mix's last sample of music) |
 | `coverage` | the share of the voice with music under it, from 0 to 1 |
-| `warnings` | closed codes, `code:chain` (`gap_short:1`) |
+| `warnings` | closed codes, `code:chain` (`gap_short:1`); `clipped:N` when N samples of voice and music summed passed full scale (bounded in the file) |
 
 ### The book
 
@@ -807,8 +810,9 @@ at the exact bounds of its timeline: one take per line, since the chapter is in
   the volume are brought to (−22 LUFS: a constant, so that a bookend's mix depends on no other
   chapter), plus `bookend_level_lu`. It is lowered by `bookend_duck_db` from 0.3 s before each
   line to 0.2 s after it, with ramps of 0.5 s. Each line is copied as it is into both channels;
-  where voice and music together pass the peak, only the music gives way, as in the mix of a
-  chapter.
+  voice and music are summed as they are, as in the mix of a chapter: the music never gives way to
+  the voice's peaks, and samples past full scale are bounded when the file is written and counted
+  (`clipped:N`).
 
 Its `CC.mix.json` has `kind` `opening` or `ending`, `voice_offset` `0`, one cue (the track, its
 constant gain in `gain_db`) and a warning `line_on_song:N` for each line N that a passage

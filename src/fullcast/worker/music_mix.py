@@ -10,11 +10,10 @@ music on its audible samples only. The music is lifted by ``pause_lift_db`` in t
 the voice of at least ``pause_min_s`` (found on the voice's own level, 50 ms frames), in the
 lead-in and in the tail, ``LIFT_MARGIN_S`` inside them, the target smoothed over one second and
 added in dB. There is no automatic lowering of the music under the voice (no ducking), but for
-the peak guard below and the end of a lift's ramp, which runs about 0.25 s into the voice.
-Then each cue's gain (``gain_db``, plus ``song_gain_db`` for a sung cue; ramps of ``CUE_RAMP``
-between two cues). Where voice and music together pass ``PEAK`` on a frame, only the music is
-lowered there, so that the mix stays within ``PEAK``, or within the voice where the voice alone
-is over it (left as it is, and said).
+the end of a lift's ramp, which runs about 0.25 s into the voice. Then each cue's gain
+(``gain_db``, plus ``song_gain_db`` for a sung cue; ramps of ``CUE_RAMP`` between two cues).
+Voice and music are summed as they are: the music never gives way to the voice's peaks; samples
+past full scale are bounded when written in 16 bits, and counted (``MixOut.clipped``).
 
 What is promised: the same inputs give the same bytes on one machine (tested). From one
 machine to another numpy's FFTs, sums and logarithms may differ in their last bit; the
@@ -42,8 +41,7 @@ from fullcast.worker.music_loudness import (
     moving_mean,
 )
 
-PEAK = 0.8  # the peak of the takes (fullcast.assembly.loudness.TAKE_LIMITER)
-FRAME = RATE // 2  # 0.5 s: the frames of the levelling and of the peak
+FRAME = RATE // 2  # 0.5 s: the frames of the levelling
 CUE_RAMP = RATE // 2  # 0.5 s from one cue's gain to the next one's
 AUDIBLE = 1e-4  # a music sample is audible when a channel passes this
 LIFT_FRAME_S = 0.05  # the voice's level is read on frames this long
@@ -79,10 +77,9 @@ class ChainAudio:
 class MixOut:
     samples: np.ndarray  # 16-bit integers, (n, 2)
     music_gain_db: tuple[float, ...]  # the constant gain, one per chain (the same for all)
-    lowered_frames: int  # frames where the music gave way to the peak
-    voice_over_peak: bool
+    clipped: int  # sample frames of the sum past full scale (bounded in ``samples``)
     # per chain (mix_chapter): the whole gain in dB on its last sample (levelling, constant
-    # gain, lift, cue gain and peak rule)
+    # gain, lift and cue gain)
     end_gains_db: tuple[float, ...] = ()
 
 
@@ -196,36 +193,9 @@ def _cue_points(cues: Sequence[CueGain], song_db: float) -> list[tuple[float, fl
     return _increasing(points)
 
 
-def _peak_points(bus: np.ndarray, voice: np.ndarray, offset: int) -> tuple[list, int]:
-    """Per frame, the factor that keeps voice + music within ``PEAK`` (within the voice
-    where the voice alone is over it); as ramps between frame centres that never pass a
-    frame's factor."""
-    length = len(bus)
-    frames = -(-length // FRAME)
-    allowed = np.ones(frames, dtype=np.float64)
-    for start in range(0, length, _CHUNK):
-        stop = min(start + _CHUNK, length)
-        music = bus[start:stop].astype(np.float64)
-        speech = np.zeros(stop - start, dtype=np.float64)
-        low, high = max(start, offset), min(stop, offset + len(voice))
-        if high > low:
-            speech[low - start : high - start] = voice[low - offset : high - offset]
-        speech = speech[:, None]
-        bound = np.maximum(PEAK, np.abs(speech))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            limit = np.where(music > 0, (bound - speech) / music, (-bound - speech) / music)
-        limit = np.where(music != 0, limit, np.inf).min(axis=1)
-        pad = (-len(limit)) % FRAME
-        limit = np.concatenate([limit, np.full(pad, np.inf)]).reshape(-1, FRAME).min(axis=1)
-        first = start // FRAME
-        allowed[first : first + len(limit)] = np.clip(limit, 0.0, 1.0)
-    lowered = int(np.count_nonzero(allowed < 1.0))
-    if not lowered:
-        return [], 0
-    padded = np.concatenate([[1.0], allowed, [1.0]])
-    held = np.minimum(np.minimum(padded[:-2], padded[1:-1]), padded[2:])
-    points = [(index * FRAME + FRAME / 2, float(value)) for index, value in enumerate(held)]
-    return points, lowered
+def _past_full_scale(part: np.ndarray) -> int:
+    """The sample frames of ``part`` (n, 2) with a channel past full scale."""
+    return int(np.count_nonzero((np.abs(part) > 1.0).any(axis=1)))
 
 
 def mix_chapter(voice: np.ndarray, chains: Sequence[ChainAudio], placement: Placement,
@@ -280,27 +250,23 @@ def mix_chapter(voice: np.ndarray, chains: Sequence[ChainAudio], placement: Plac
             factor = _ramps(0, placed.end - placed.start, cue_points)
             part = bus[placed.start : placed.end] * factor[:, None]
             bus[placed.start : placed.end] = part.astype(np.float32)
-    peak_points, lowered = _peak_points(bus, voice, offset)
     out = np.empty((length, 2), dtype=np.int16)
+    clipped = 0
     for start in range(0, length, _CHUNK):
         stop = min(start + _CHUNK, length)
         part = bus[start:stop]
-        if peak_points:
-            part = (part * _ramps(start, stop - start, peak_points)[:, None]).astype(np.float32)
         low, high = max(start, offset), min(stop, offset + len(voice))
         if high > low:  # the bus is not read again: the voice may be added in place
             part[low - start : high - start] += voice[low - offset : high - offset, None]
+        clipped += _past_full_scale(part)
         out[start:stop] = to_pcm16(part)
-    over = bool(np.any(np.abs(voice) > PEAK))
     ends = []
     for chain, placed in zip(chains, placement.chains, strict=True):
         at = placed.end - 1
         db = gain + _ramps(at, 1, level_points, 0.0)[0] + _ramps(at, 1, lift_points, 0.0)[0]
         factor = _ramps(at - placed.start, 1, _cue_points(chain.cues, song_db))[0]
-        if peak_points:
-            factor *= _ramps(at, 1, peak_points)[0]
         ends.append(float(db + 20.0 * math.log10(max(factor, 1e-12))))
-    return MixOut(out, tuple(gain for _ in chains), lowered, over, tuple(ends))
+    return MixOut(out, tuple(gain for _ in chains), clipped, tuple(ends))
 
 
 # -- an opening or an ending ----------------------------------------------------------------
@@ -342,9 +308,10 @@ def mix_bookend(lines: Sequence[np.ndarray], starts: Sequence[int], track: np.nd
     without a cut or a fade): the music at ``voice_lufs + bookend_level_lu`` (measured on
     both channels), lowered by ``bookend_duck_db`` from ``DUCK_BEFORE`` before each line to
     ``DUCK_AFTER`` after it, ramps of ``DUCK_RAMP``; each line (mono float) copied at gain 1
-    into both channels at its start; the peak rule of ``mix_chapter``. ``start_gain_db``: the
-    music's gain at its first sample, reached the level over ``rise`` samples (an ending that
-    goes on from the last chapter); without it, the level from the first sample."""
+    into both channels at its start and summed with the music as in ``mix_chapter``.
+    ``start_gain_db``: the music's gain at its first sample, reached the level over ``rise``
+    samples (an ending that goes on from the last chapter); without it, the level from the first
+    sample."""
     track = np.asarray(track, dtype=np.float32)
     if track.ndim != 2 or track.shape[1] != 2:
         raise RenderInputError("track_shape", f"the track is stereo; got {track.shape}")
@@ -369,13 +336,11 @@ def mix_bookend(lines: Sequence[np.ndarray], starts: Sequence[int], track: np.nd
         stop = min(start + _CHUNK, length)
         db = _ramps(start, stop - start, base, gain) + _ramps(start, stop - start, duck, 0.0)
         bus[start:stop] = (track[start:stop] * (10.0 ** (db / 20.0))[:, None]).astype(np.float32)
-    peak_points, lowered = _peak_points(bus, voice, 0)
     out = np.empty((length, 2), dtype=np.int16)
+    clipped = 0
     for start in range(0, length, _CHUNK):
         stop = min(start + _CHUNK, length)
-        part = bus[start:stop]
-        if peak_points:
-            part = (part * _ramps(start, stop - start, peak_points)[:, None]).astype(np.float32)
-        part = part + voice[start:stop, None]
+        part = bus[start:stop] + voice[start:stop, None]
+        clipped += _past_full_scale(part)
         out[start:stop] = to_pcm16(part)
-    return MixOut(out, (gain,), lowered, bool(np.any(np.abs(voice) > PEAK)))
+    return MixOut(out, (gain,), clipped)
