@@ -1,0 +1,11 @@
+# Respellings of common French words for the voice model, applied to every French project.
+# Format, as in a project's lexicon.tsv: <regular expression><TAB><replacement>[<TAB><note>]
+# Python re syntax; applied in file order, each rule to the text left by the rules above it;
+# lines starting with # are comments. Only the text sent to the voice model changes.
+# Order: the project's lexicon.tsv first (it can pre-empt a line here), then this table,
+# then the language rules.
+# Only words of the dictionary enter here, never a name or a term of a work: those go to the
+# project's own lexicon.tsv.
+# A line enters only once the owner has chosen the respelling by ear (measured or heard,
+# for example with fullcast lexicon try). No agent picks one.
+# A new line gives new takes for the lines holding a word it matches, and only for those.

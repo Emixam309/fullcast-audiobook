@@ -16,6 +16,7 @@ an error and the other checks still run.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import PurePath
 
 from fullcast.annotation.accepted import load_accepted, unused_finding
 from fullcast.annotation.attributions import attribution_findings, learn_genders
@@ -220,7 +221,10 @@ def _lexicon(project: Project, volume: str, annotations, report: Report) -> None
     try:
         lexicon = Lexicon.load(project)
     except FullcastError as error:
-        report.add(_failure(project, None, "lexicon_file", "lexicon.tsv", error))
+        # lexicon.tsv, or the respelling table of the project's language
+        where = getattr(error, "params", {}).get("path")
+        where = where.name if isinstance(where, PurePath) else LEXICON_FILE
+        report.add(_failure(project, None, "lexicon_file", where, error))
         return
     from fullcast.engine.speech import unmatched
 
@@ -251,8 +255,8 @@ def _lexicon(project: Project, volume: str, annotations, report: Report) -> None
         report.mark_ran(annotation.chapter, "variant", "capitals")
         if language.elision_rules is not None:
             report.mark_ran(annotation.chapter, "elision")
-    for line, seconds in checker.slow_rules():
-        where = f"{LEXICON_FILE} line {line}"
+    for file, line, seconds in checker.slow_rules():
+        where = f"{file} line {line}"
         report.add(
             Finding(
                 "lexicon_slow",

@@ -9,12 +9,20 @@ Order in the pipeline: ``apply`` runs on the raw line, before the language rules
 (``Language.prepare``), so that those rules see the respelt words, as in the tool this one
 replaces.
 
+A language may also carry a table of respellings of common dictionary words, in the same
+format, beside its code: ``languages/<code>_respellings.tsv``. ``Lexicon.load`` returns the
+project's rules followed by that table's, so every consumer sees one chain: the work's lexicon,
+then the language's table, then the language rules. The work's lexicon comes first so that a
+project can pre-empt a table line. A line of the table changes the text sent to the voice model
+(part of a take's cache key) only for the lines holding a word it matches.
+
 Rules are story information (names of characters and places): a faulty line is reported by
 number and code, the expression itself only in ``details``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import re
 from collections.abc import Iterator
@@ -50,6 +58,17 @@ class Rule:
     # words every match contains (see ``_required_literal``): when absent from a text, the
     # rule cannot match it and is skipped without running the expression
     literal: str = ""
+    # file the rule comes from: "" for the project's lexicon.tsv, else a language's table
+    origin: str = ""
+
+    @property
+    def file(self) -> str:
+        return self.origin or LEXICON_FILE
+
+    @property
+    def label(self) -> str:
+        """``rule line N``, with the table's file name for a rule of a language's table."""
+        return f"rule line {self.line}" + (f" of {self.origin}" if self.origin else "")
 
     def sub(self, text: str) -> str:
         if self.literal not in text:
@@ -188,19 +207,29 @@ class Lexicon:
 
     @classmethod
     def load(cls, project: Any) -> Lexicon:
-        """Read ``lexicon.tsv`` at the project root; a missing file is an empty lexicon."""
+        """Read ``lexicon.tsv`` at the project root (a missing file has no rule), followed by
+        the respelling table of the project's language (``language_table``)."""
+        table = language_table(getattr(project, "language", None))
         path = Path(project.root) / LEXICON_FILE
         if not path.is_file():
-            return cls()
+            return table
+        return cls(cls._read(path, project).rules + table.rules)
+
+    @classmethod
+    def _read(cls, path: Path, project: Any = None, origin: str = "") -> Lexicon:
         try:
             text = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
             raise LexiconError("{path}: not UTF-8 text", project=project, path=path) from None
-        return cls.parse(text, path, project)
+        return cls.parse(text, path, project, origin)
 
     @classmethod
-    def parse(cls, text: str, path: Path = Path(LEXICON_FILE), project: Any = None) -> Lexicon:
-        """Check every line; all faults are reported together (``LexiconError``)."""
+    def parse(
+        cls, text: str, path: Path = Path(LEXICON_FILE), project: Any = None, origin: str = ""
+    ) -> Lexicon:
+        """Check every line; all faults are reported together (``LexiconError``).
+
+        ``origin`` names the file of a language's table on each rule (empty: lexicon.tsv)."""
         rules: list[Rule] = []
         faults: list[tuple[int, str, str]] = []
         for number, line in enumerate(text.splitlines(), start=1):
@@ -210,7 +239,7 @@ class Lexicon:
             if fault is not None:
                 faults.append(fault)
             elif rule is not None:
-                rules.append(rule)
+                rules.append(dataclasses.replace(rule, origin=origin) if origin else rule)
         if faults:
             listed = ", ".join(f"line {n} {code}" for n, code, _ in faults)
             raise LexiconError(
@@ -243,3 +272,33 @@ class Lexicon:
             after = rule.pattern.sub(rule.replacement, text)
             yield Step(rule, text, after, matches)
             text = after
+
+
+# The languages' respelling tables sit beside the languages' code.
+TABLES_DIR = Path(__file__).resolve().parent.parent / "languages"
+TABLE_SUFFIX = "_respellings.tsv"
+
+
+def table_path(code: str) -> Path:
+    """Where the respelling table of language ``code`` lives (the file may be absent)."""
+    return TABLES_DIR / f"{code}{TABLE_SUFFIX}"
+
+
+def language_table(code: str | None) -> Lexicon:
+    """The respelling table of language ``code``: common words of the dictionary, never a
+    name or a term of a work. No file (or no language): an empty table. A faulty table is a
+    ``LexiconError`` naming the table file, as for lexicon.tsv."""
+    if not code or "/" in code or "\\" in code:
+        return Lexicon()
+    path = table_path(code)
+    try:
+        stat = path.stat()
+    except OSError:
+        return Lexicon()
+    return _table_at(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+@functools.lru_cache(maxsize=8)
+def _table_at(path: str, _mtime: int, _size: int) -> Lexicon:
+    # read once per process and per version of the file: every Lexicon.load uses it
+    return Lexicon._read(Path(path), origin=Path(path).name)

@@ -101,7 +101,7 @@ class LexiconChecker:
     ) -> None:
         self.lexicon = lexicon
         self.clock = clock or time.perf_counter
-        self.spent: dict[int, float] = defaultdict(float)
+        self.spent: dict[tuple[str, int], float] = defaultdict(float)
         self.elision = language.elision_rules
         self.loose: list[_Loose] = []
         for rule in lexicon.rules:
@@ -155,11 +155,11 @@ class LexiconChecker:
             for g in groups.values()
         ]
 
-    def slow_rules(self) -> list[tuple[int, float]]:
-        """(line, seconds) of the rules whose expressions took more than ``SLOW_RULE_SECONDS``
+    def slow_rules(self) -> list[tuple[str, int, float]]:
+        """(file, line, seconds) of the rules whose expressions took more than ``SLOW_RULE_SECONDS``
         in total over the chapters checked so far. Nothing guards against an expression that
         never ends (catastrophic backtracking): the check, like generation, would hang."""
-        return sorted((line, t) for line, t in self.spent.items() if t > SLOW_RULE_SECONDS)
+        return sorted((f, line, t) for (f, line), t in self.spent.items() if t > SLOW_RULE_SECONDS)
 
     def _capitals(self, annotation, segments: list[Segment], starts, note) -> bytearray:
         """Note the drop caps; return a mask of their characters in the joined text."""
@@ -182,7 +182,7 @@ class LexiconChecker:
             if rule.literal in joined:
                 for match in rule.pattern.finditer(joined):
                     covered[match.start() : match.end()] = b"\x01" * (match.end() - match.start())
-            self.spent[rule.line] += self.clock() - began
+            self.spent[rule.file, rule.line] += self.clock() - began
         plain = fold(joined)
         lower = plain.lower()
         for loose in self.loose:
@@ -190,7 +190,7 @@ class LexiconChecker:
                 continue
             began = self.clock()
             matches = list(loose.pattern.finditer(plain))
-            self.spent[loose.rule.line] += self.clock() - began
+            self.spent[loose.rule.file, loose.rule.line] += self.clock() - began
             for match in matches:
                 a, b = match.span()
                 if a == b or any(covered[a:b]):
@@ -203,7 +203,7 @@ class LexiconChecker:
                     pass
                 if loose.for_name and form[:1].islower() and not form.isupper():
                     continue  # a common word against a rule for a name
-                details = f"form: {form} | rule line {loose.rule.line}: {loose.rule.source}"
+                details = f"form: {form} | {loose.rule.label}: {loose.rule.source}"
                 note("variant", a, details, loose.rule.source, form)
 
     def _elisions(self, joined: str, starts: list[int], note) -> None:
@@ -218,5 +218,5 @@ class LexiconChecker:
                 # rules keep the line breaks: the segment is found by counting them
                 index = min(step.before.count("\n", 0, match.start()), len(starts) - 1)
                 offset = starts[index]
-                details = f"reads: {fault} | rule line {step.rule.line}: {step.rule.source}"
+                details = f"reads: {fault} | {step.rule.label}: {step.rule.source}"
                 note("elision", offset, details, step.rule.source, fault)

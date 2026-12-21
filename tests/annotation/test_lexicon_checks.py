@@ -137,7 +137,7 @@ def test_a_slow_rule_is_named_by_its_line():
         Lexicon.parse("fast\tx\n\\bOdile\\b\ty\n"), FR, clock=lambda: next(ticks)
     )
     checker.findings(annotation("Odile vint."))
-    assert [line for line, _ in checker.slow_rules()] == [1, 2]
+    assert [line for _, line, _ in checker.slow_rules()] == [1, 2]
     assert LexiconChecker(Lexicon.parse("a\tb\n"), FR).slow_rules() == []
 
 

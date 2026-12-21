@@ -46,6 +46,8 @@ class EngineSettings:
     # The voice drift check embeds the 1.2 s windows of a take in one batch: a little faster,
     # its distances move a little (up to 3.5e-4 measured), so off by default.
     batch_voice_windows: bool = False
+    # Takes made of each spelling by ``fullcast lexicon try`` (two, as in the bench it ports).
+    respelling_takes: int = 2
 
 
 DEFAULT_IMAGE = "fullcast-engine:dev"
@@ -242,6 +244,7 @@ class _Reader:
                 "tense_steps",
                 "narrator_tense_steps",
                 "max_sequences",
+                "respelling_takes",
             ):
                 out[key] = self.integer(value, spot, 1)
             elif key == "cfg":
@@ -406,6 +409,8 @@ language = {language}
 # The voice check embeds the short windows of each take in one batch: a little faster on the
 # GPU, but its distances move slightly (no refusal changed on the takes measured).
 # batch_voice_windows = false
+# Takes of each spelling made by `fullcast lexicon try` to hear a respelling.
+# respelling_takes = 2
 
 # Exceptions for one volume; any [engine] key may be repeated here.
 #   [engine.volumes."vol02"]
