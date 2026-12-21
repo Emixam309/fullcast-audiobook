@@ -35,15 +35,39 @@ class LanguageProbability:
 
 
 @dataclass(frozen=True)
+class ForcedWord:
+    """One expected word at stake (written otherwise or not heard), as Whisper weighs it when
+    the expected text is imposed on the sound (``quality.forced``): its token ``index`` in the
+    reading (``Language.tokens``), the token, what was heard in its place, and its
+    probability (the lowest of its Whisper tokens)."""
+
+    index: int
+    expected: str
+    heard: str
+    probability: float
+
+
+@dataclass(frozen=True)
+class ForcedReading:
+    """The words at stake of one expected reading (``text``)."""
+
+    text: str
+    words: tuple[ForcedWord, ...] = ()
+
+
+@dataclass(frozen=True)
 class Transcript:
     """Text heard in one take. ``words`` are empty unless word times were asked for;
     ``language_probs`` are empty unless language detection was asked for (Whisper's
-    probabilities of the most likely languages and of the expected one)."""
+    probabilities of the most likely languages and of the expected one). ``forced``: for a
+    take whose words differ from its text, the probability of each expected word at stake,
+    per reading (``quality.forced``); empty otherwise, and in records made before it."""
 
     text: str
     language: str
     words: tuple[Word, ...] = ()
     language_probs: tuple[LanguageProbability, ...] = ()
+    forced: tuple[ForcedReading, ...] = ()
 
     def probability_of(self, code: str) -> float:
         """Probability Whisper gave to language ``code`` (0 when not listed)."""
@@ -81,12 +105,35 @@ def transcript_path(take: Path) -> Path:
 
 
 def transcript_to_dict(transcript: Transcript) -> dict:
-    return {
+    data = {
         "text": transcript.text,
         "language": transcript.language,
         "words": [[w.text, w.start, w.end, w.probability] for w in transcript.words],
         "language_probs": {p.code: p.probability for p in transcript.language_probs},
     }
+    if transcript.forced:
+        data[FORCED_FIELD] = forced_to_list(transcript.forced)
+    return data
+
+
+FORCED_FIELD = "forced"
+
+
+def forced_to_list(forced: tuple[ForcedReading, ...]) -> list:
+    return [
+        {"text": r.text, "words": [[w.index, w.expected, w.heard, w.probability] for w in r.words]}
+        for r in forced
+    ]
+
+
+def forced_from_list(data: list) -> tuple[ForcedReading, ...]:
+    return tuple(
+        ForcedReading(
+            str(r["text"]),
+            tuple(ForcedWord(int(i), str(e), str(h), float(p)) for i, e, h, p in r["words"]),
+        )
+        for r in data
+    )
 
 
 def transcript_from_dict(data: dict) -> Transcript:
@@ -98,6 +145,7 @@ def transcript_from_dict(data: dict) -> Transcript:
             LanguageProbability(str(code), float(p))
             for code, p in data.get("language_probs", {}).items()
         ),
+        forced=forced_from_list(data.get(FORCED_FIELD, [])),
     )
 
 
@@ -151,6 +199,23 @@ def read_take_record(take: Path) -> TakeRecord | None:
                           gain if isinstance(gain, dict) else None)  # fmt: skip
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def add_forced(take: Path, forced: tuple[ForcedReading, ...]) -> bool:
+    """Complete the stored record of ``take`` with ``forced``, in one atomic write: the field
+    is added (or replaced), every other field is written back as it was read. False when
+    there is no record."""
+    path = transcript_path(take)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    data[FORCED_FIELD] = forced_to_list(forced)
+    temporary = path.with_name(path.name + ".part")
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    temporary.write_text(text + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+    return True
 
 
 def read_transcript(take: Path) -> Transcript | None:

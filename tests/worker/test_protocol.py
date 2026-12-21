@@ -146,6 +146,7 @@ def test_every_op_has_items_and_keys():
         "media_join",
         "media_train_lora",
         "media_emotion",
+        "force_words",
     } | MUSIC_OPS  # fmt: skip
 
 

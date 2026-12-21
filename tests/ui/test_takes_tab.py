@@ -150,6 +150,8 @@ seen.cellMarks = cells().map((c) => c.className);
 seen.labels = cells().map((c) => c.getAttribute("aria-label"));
 seen.listen = byClass("listen-entry").length;
 seen.listenWhy = byClass("listen-why").map((n) => n.textContent);
+seen.checks = byClass("take-check").map((n) => n.textContent);
+seen.missing = byClass("word-missing").map((n) => n.title);
 seen.preload = [...new Set(audios().map((a) => a.preload))];
 seen.getsFirst = calls.map((c) => `${c.method} ${c.path}`);
 const chapterAudio = all().find((n) => n.tagName === "AUDIO" && n.parentElement?.parentElement
@@ -363,6 +365,10 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["badge"] == answers["/api/volumes/vol01/to-listen"]["count"]
     assert seen["listen"] == 5  # the first five: the others are not in the page until asked for
     assert any("spoken alone" in why for why in seen["listenWhy"])
+    # beside each player, without a click: the take's score, reasons with values, its words
+    shown = ("Take 3, score 0.5 / 0.9", "end cut off: 0.4 dB", "Expected:", "Heard by Whisper:")
+    assert any(all(part in c for part in shown) for c in seen["checks"])
+    assert seen["missing"] and set(seen["missing"]) == {"not heard"}
     assert seen["preload"] == ["none"]
     assert seen["getsFirst"] == [
         "GET /api/volumes/vol01/chapters",

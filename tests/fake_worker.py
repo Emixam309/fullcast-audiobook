@@ -167,6 +167,14 @@ def make_result(ctx, op: str, item, large: bool):
         return fake_encode(ctx, item)
     if op in MEDIA_FAKES:
         return MEDIA_FAKES[op](ctx, item)
+    if op == "force_words":
+        from fake_forced import fake_force_words
+
+        return fake_force_words(item)
+    if op == "embed":
+        from fake_embeddings import fake_embedding
+
+        return fake_embedding(item)
     return Embedding(vector=(0.25, 0.5))
 
 

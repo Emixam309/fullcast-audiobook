@@ -1474,3 +1474,58 @@ thead th {
   flex: 1 1 14rem;
   min-width: 0;
 }
+
+/* why a take is to listen to, beside its player: its words, never coloured alone */
+.take-check {
+  border-left: 3px solid var(--border);
+  margin: 0.5rem 0;
+  padding: 0.125rem 0 0.125rem 0.625rem;
+}
+
+.take-check > p {
+  margin: 0.125rem 0;
+}
+
+.check-head {
+  font-weight: 600;
+}
+
+.check-line {
+  overflow-wrap: anywhere;
+}
+
+.check-label {
+  color: var(--muted);
+  margin-right: 0.5rem;
+}
+
+.word-replaced {
+  color: var(--warn);
+  text-decoration: underline wavy;
+  text-underline-offset: 0.2em;
+}
+
+.word-missing {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+
+.word-extra {
+  color: var(--bad);
+  font-style: italic;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
+.word-doubtful::after {
+  content: "?";
+  color: var(--warn);
+  font-weight: 600;
+}
+
+/* Whisper's spelling of a word said right: not counted (task G2) */
+.word-excused {
+  color: inherit;
+  text-decoration: underline dotted var(--ok, currentColor);
+  text-underline-offset: 0.2em;
+}

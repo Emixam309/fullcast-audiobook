@@ -146,7 +146,9 @@ Skipping leaves the decision open. For a second round, ask for a new request.
 ## Takes
 
 A volume and one of its chapters, chosen at the top (a chapter not assembled yet, or whose
-audio and timeline do not match, says so).
+audio and timeline do not match, says so). Until you choose one, the tab opens on the first
+volume you have read that has something to listen to, else on the last one with an assembled
+chapter, else on the last one.
 
 - **To listen to:** the places the tool says deserve an ear, in one list: the extracts written
   at assembly (`build/relisten/`, [formats](formats.md) section 10: a speech tag cut from its
@@ -160,6 +162,14 @@ audio and timeline do not match, says so).
   the first five keep playing meanwhile. When an extract is written again (a retake), the list
   says so above its places. "Show in the chapter" selects the take below; the time given is
   that take's own start. Nothing marks a place as heard: the tool keeps no such record.
+  Under each player, without a click, every take of the place, in chapter order, says why:
+  its score beside the threshold ("0.78 / 0.9"), its tries, each reason in words with the
+  value measured, then the words expected (the book's text, or the text sent to the engine
+  when that is what Whisper came closest to; for a speech tag cut from its line, the tag) and
+  the words Whisper heard (`build/takes/<key>.transcript.json`), aligned as the volume audit
+  aligns them: words heard otherwise are underlined, words not heard struck through, words
+  heard but not in the text dotted and in italics, and a word Whisper was unsure of is
+  followed by "?" (a legend at the head of the list says it once). None of it for a volume past your reading.
 - **The chapter:** one player for the assembled chapter (`build/chapters/<vol>/<CC>.wav`,
   fetched in parts as you seek) and one cell per take in reading order; a wider gap marks a
   long silence before a take. The take playing is highlighted and kept in view, except while

@@ -139,7 +139,68 @@ def _run_check(args: argparse.Namespace) -> int:
             warnings=len(found) - errors,
         )
     )
+    if args.similar:
+        _print_similar(project, args.volume)
     return 1 if needs or errors else 0
+
+
+def _describe_pair(project: Project, pair: Any) -> str:
+    lines = [f"{pair.first} / {pair.second}: similarity {pair.similarity:.3f}"]
+    for ref in pair.refs:
+        other = pair.second if ref.voice == pair.first else pair.first
+        lines.append(
+            f"{ref.voice} {spoilers.public_path(project, ref.path)}: "
+            f"{ref.voice} {ref.own:.3f}, {other} {ref.other:.3f}"
+            + (f" (nearer {other})" if ref.misplaced else "")
+        )
+    return "\n    ".join(lines)
+
+
+def _print_similar(project: Project, volume: str) -> None:
+    """``cast check --similar``: warnings only. The cast holds voices of every volume: for a
+    volume read, a pair with a voice that may not be named (``showable_voices``) is counted,
+    its names kept in ``build/private/``."""
+    from fullcast.casting import prepare
+    from fullcast.casting.similar import similar_voices
+
+    cast = Cast.load(project, volume)
+    found = similar_voices(project, volume, cast, session=prepare.default_session())
+    showable = showable_voices(project)
+
+    def details(shown: bool) -> dict[str, str]:
+        def kept(*names: str) -> bool:
+            return (showable is None or showable.issuperset(names)) == shown
+
+        out = {
+            f"{n + 1:03d}": _describe_pair(project, pair)
+            for n, pair in enumerate(found.pairs)
+            if kept(pair.first, pair.second)
+        }
+        left = [
+            f"{voice} {spoilers.public_path(project, path)}"
+            for voice, path in found.left_out
+            if kept(voice)
+        ]
+        return out | ({"left out": ", ".join(left)} if left else {})
+
+    print(
+        spoilers.redact(
+            project,
+            volume,
+            "{volume}: similar voices: {pairs} warning(s): pair(s) of voices whose centres are "
+            "more similar than {limit}, of {voices} voice(s) compared; {left} reference(s) "
+            "missing or unreadable, left out",
+            details(True) or None,
+            volume=Path(volume),
+            pairs=len(found.pairs),
+            limit=project.volume_settings(volume).similar_voices,
+            voices=found.compared,
+            left=len(found.left_out),
+        )
+    )
+    if hidden := details(False):
+        where = spoilers.write_private(project, volume, hidden)
+        print(f"some of these name voices not met yet [details: {where}]")
 
 
 def _visible_voices(project: Project, volume: str | None, cast: Cast) -> set[str] | None:
@@ -666,6 +727,11 @@ def register(subparsers: Any) -> None:
     approve.set_defaults(handler=_run_approve)
     check = steps.add_parser("check", help="what a volume still needs before generation")
     check.add_argument("volume", help="a volume such as vol03")
+    check.add_argument(
+        "--similar",
+        action="store_true",
+        help="also warn of the voices of the cast too close to each other (runs the worker)",
+    )
     check.set_defaults(handler=_run_check)
     show = steps.add_parser("show", help="the voices of cast.json and their references")
     show.add_argument("voice", nargs="?", help="one voice only")

@@ -14,6 +14,7 @@ import numpy as np
 
 from fullcast.languages.base import TAKE_SECONDS
 from fullcast.quality import signal
+from fullcast.quality.forced import PLAUSIBLE_WORD
 from fullcast.quality.signal import Pitch, PitchTracker, Sound
 from fullcast.quality.text_check import text_verdict
 from fullcast.quality.transcript import Transcript
@@ -88,11 +89,20 @@ def check_take(
                      sound_caps(audio, take, language, voice, tracker))  # fmt: skip
 
 
-def words_verdict(transcript: Transcript, take: CheckedTake, language: Language) -> Verdict:
+def words_verdict(
+    transcript: Transcript, take: CheckedTake, language: Language,
+    plausible: float = PLAUSIBLE_WORD,
+) -> Verdict:  # fmt: skip
     """The words heard against the take's text: the part of ``check_take`` that reads the
-    transcript. Its score is between 0 and 1 (a similarity, capped no lower than 0.5)."""
-    expected = [take.text] if take.original == take.text else [take.text, take.original]
-    return text_verdict(expected, transcript, language, judge_start=not take.carrier)
+    transcript. Its score is between 0 and 1 (a similarity, capped no lower than 0.5).
+    ``plausible``: ``[engine] plausible_word`` (``quality.forced``)."""
+    return text_verdict(readings_of(take), transcript, language, judge_start=not take.carrier,
+                        plausible=plausible)  # fmt: skip
+
+
+def readings_of(take: CheckedTake) -> list[str]:
+    """The texts the words check compares with: the text sent, then the book's."""
+    return [take.text] if take.original == take.text else [take.text, take.original]
 
 
 def sound_caps(

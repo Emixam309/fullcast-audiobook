@@ -45,6 +45,7 @@ refused (403 ``restricted_volume``): the owner cannot name a take they cannot se
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import threading
@@ -63,7 +64,7 @@ from fullcast.assembly.relisten import (
 )
 from fullcast.engine import cache, wav
 from fullcast.project import Project
-from fullcast.quality.audit import LISTEN_NOTES
+from fullcast.quality.audit import LISTEN_NOTES, SUSPECT
 from fullcast.quality.audit_command import AUDIT_DIR
 from fullcast.quality.transcript import transcript_path
 from fullcast.quality.verdict import REASONS, THRESHOLD
@@ -160,6 +161,7 @@ def _strict_json(text: str) -> Any:
 
 
 _memo_lock = threading.Lock()
+_log = logging.getLogger(__name__)
 _chapters: dict[tuple[str, str, str], tuple[tuple[int, ...], Chapter]] = {}
 _RECORDS = views._FileMemo(limit=100_000)
 _ANNOTATIONS = views._FileMemo()
@@ -273,6 +275,7 @@ class Record:
     score: float
     codes: tuple[str, ...]
     tries: int | None
+    measures: tuple[tuple[str, float], ...] = ()  # each reason lot 1 owns, with its value
 
 
 def _read_record(path: Path) -> Record | None:
@@ -287,14 +290,18 @@ def _read_record(path: Path) -> Record | None:
     if not isinstance(reasons, list):
         return None
     codes = []
+    measures = []
     for reason in reasons:
         if isinstance(reason, list) and reason and isinstance(reason[0], str):
             if reason[0] in REASONS and reason[0] not in codes:  # a code lot 1 owns, only
                 codes.append(reason[0])
+                value = reason[1] if len(reason) > 1 and _number(reason[1]) else None
+                if value is not None:
+                    measures.append((reason[0], float(value)))
     tries = data.get("attempts")
     score = float(verdict["score"])
     return Record(score >= THRESHOLD, score, tuple(codes),
-                  tries if _whole(tries) and tries >= 0 else None)  # fmt: skip
+                  tries if _whole(tries) and tries >= 0 else None, tuple(measures))  # fmt: skip
 
 
 def record_of(project: Project, key: str) -> Record | None:
@@ -398,7 +405,7 @@ def _read_audit(path: Path) -> tuple[str, tuple[tuple[str, str, str], ...]]:
             continue
         chapter, key, reason = item.get("chapter"), item.get("key"), item.get("reason")
         if (isinstance(chapter, str) and _CHAPTER.fullmatch(chapter) and isinstance(key, str)
-                and _KEY.fullmatch(key) and reason in LISTEN_NOTES):  # fmt: skip
+                and _KEY.fullmatch(key) and reason in (*LISTEN_NOTES, SUSPECT)):  # fmt: skip
             found.append((chapter, key, reason))
     return "ok", tuple(found)
 
@@ -486,11 +493,12 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
         return Listen([], {})
     takes = chapter.takes
     reasons: dict[int, set[str]] = {}
+    now = Judge(project, volume)
     for take in takes:
         record = record_of(project, take.key)
         if record is None:
             continue
-        if not record.accepted:
+        if not record.accepted and not now.accepted(chapter, take):
             reasons.setdefault(take.index, set()).add("below_threshold")
         for note in LISTEN_NOTES:
             if note in record.codes:
@@ -549,6 +557,193 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
     groups.sort(key=lambda g: (g.start, g.takes[0]))
     taken = {i for g in groups for i in g.takes}
     return Listen(groups, {i: _ordered(reasons[i]) for i in sorted(taken)})
+
+
+# -- why a take is to listen to: its words, score, reasons and tries --------------------------
+
+
+_readings_memo: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, list[str]]]] = {}
+_tags_memo: dict[tuple[str, str, str], set[str]] = {}
+
+
+class Planner:
+    """Loads the volume's plan context once, for the chapters that need it (one request)."""
+
+    def __init__(self, project: Project, volume: str) -> None:
+        self.project, self.volume = project, volume
+        self._context: Any = None
+
+    def readings(self, chapter: Chapter) -> dict[str, list[str]]:
+        """The expected readings of each take of ``chapter``, by key (``audit._readings``:
+        the text sent and the book's; for a speech tag behind its carrier, the tag), as the
+        chapter is planned now; kept while the chapter's files do not change. Empty when it
+        cannot be planned now."""
+        from fullcast.engine.plan import PlanContext, build_plan
+        from fullcast.quality.audit import _readings
+
+        stamp = (chapter.stamp, _stat(self.project.annotations_dir / self.volume
+                                      / f"{chapter.name}.json"))  # fmt: skip
+        key = (str(self.project.root), self.volume, chapter.name)
+        with _memo_lock:
+            kept = _readings_memo.get(key)
+        if kept is not None and kept[0] == stamp:
+            return kept[1]
+        found: dict[str, list[str]] = {}
+        try:
+            if self._context is None:
+                self._context = PlanContext.load(self.project, self.volume)
+            plan = build_plan(self.project, self.volume, chapter.name, context=self._context)
+            tags = set()
+            for take in plan:
+                found.setdefault(take.key, _readings(take, self._context.language))
+                if take.carrier:
+                    tags.add(take.key)
+        except Exception:  # noqa: BLE001 - an annotation that cannot be planned: book text only
+            found, tags = {}, set()
+        with _memo_lock:
+            if len(_readings_memo) > 2048:
+                _readings_memo.clear()
+                _tags_memo.clear()
+            _readings_memo[key] = (stamp, found)
+            _tags_memo[key] = tags
+        return found
+
+    def is_tag(self, chapter: Chapter, key: str) -> bool:
+        """Whether take ``key`` of ``chapter`` is a speech tag behind its carrier, as planned
+        now (``readings``)."""
+        self.readings(chapter)
+        with _memo_lock:
+            return key in _tags_memo.get((str(self.project.root), self.volume, chapter.name), ())
+
+
+class Judge:
+    """The verdict of a stored take as the rule stands now (``quality.forced``), for the
+    takes of one volume: a refused record may be accepted now (Whisper's spelling of a word
+    said right). Loads the plan and the lexicon only when a refused record is met."""
+
+    def __init__(self, project: Project, volume: str) -> None:
+        self.project, self.volume = project, volume
+        self.planner = Planner(project, volume)
+        self._rejudge: Any = None
+
+    def rejudge(self) -> Any:
+        from fullcast.quality.forced import Rejudge
+
+        if self._rejudge is None:
+            try:
+                self._rejudge = Rejudge.for_project(self.project, self.volume)
+            except (FullcastError, OSError, ValueError):
+                _log.debug("rejudge: the volume's settings or lexicon cannot be read")
+                self._rejudge = False
+        return self._rejudge
+
+    def verdict(self, chapter: Chapter, take: Take, readings: list[str]) -> Any:
+        """The current verdict of ``take`` (None: no record, or none to judge with)."""
+        from fullcast.quality.transcript import read_take_record
+
+        rejudge = self.rejudge()
+        if not rejudge or not readings:
+            return None
+        try:
+            stored = read_take_record(cache.take_audio(self.project.root, take.key))
+            if stored is None:
+                return None
+            return rejudge.verdict(stored, readings, self.planner.is_tag(chapter, take.key))
+        except Exception:  # noqa: BLE001 - a record of another shape: judged as stored
+            _log.debug("rejudge: a record could not be judged again")
+            return None
+
+    def accepted(self, chapter: Chapter, take: Take) -> bool:
+        verdict = self.verdict(chapter, take, self.planner.readings(chapter).get(take.key, []))
+        return verdict is not None and verdict.accepted
+
+
+def take_check(project: Project, take: Take, readings: list[str],
+               language: Any, judge: Judge | None = None,
+               chapter: Chapter | None = None,
+               suspect: bool = False) -> dict[str, Any]:  # fmt: skip
+    """What the page shows beside a take to listen to (readable volumes only): the words
+    expected and heard, aligned and marked (``quality.alignment``), the score and the
+    threshold, each reason with its value and unit, and the tries. Words are None when the
+    take has no record, or nothing to compare with. ``suspect``: one of the volume's most
+    suspect takes (``fullcast audit``), with its suspicion and its parts
+    (``quality.suspicion``)."""
+    from fullcast.quality.alignment import align
+    from fullcast.quality.transcript import read_take_record
+
+    record = record_of(project, take.key)
+    try:
+        stored = read_take_record(cache.take_audio(project.root, take.key))
+    except Exception:  # noqa: BLE001 - a record of another shape only hides its words here
+        stored = None
+    words = None
+    now = None
+    if judge is not None and chapter is not None and record is not None and not record.accepted:
+        now = judge.verdict(chapter, take, readings)
+        if now is not None and not now.accepted:
+            now = None
+    if stored is not None and readings and any(r.strip() for r in readings):
+        aligned = align(readings, stored.transcript, language)
+        if judge is not None and judge.rejudge():
+            _mark_excused(aligned, readings, stored.transcript, judge.rejudge())
+        words = aligned.to_dict()
+        words["heard_text"] = stored.transcript.text.strip()
+        # the text sent to the engine was the closest, and its words are not the book's
+        words["as_sent"] = (
+            words.pop("reading") == 0
+            and len(readings) > 1
+            and language.tokens(readings[0]) != language.tokens(readings[-1])
+        )
+    measures = record.measures if record is not None else ()
+    if now is not None:  # accepted as the rule stands now: its verdict
+        measures = tuple((r.code, r.value) for r in now.reasons if r.code in REASONS)
+    found = None
+    if suspect and stored is not None and stored.verdict is not None:
+        from fullcast.quality.suspicion import suspicion
+
+        try:
+            rate, count = wav.info(cache.take_audio(project.root, take.key))
+            found = suspicion(now or stored.verdict, count / rate)
+        except (OSError, ValueError):
+            found = None
+    return {
+        "index": take.index,
+        "score": None if record is None else (now.score if now is not None else record.score),
+        "threshold": THRESHOLD,
+        "accepted": None if record is None else (now is not None or record.accepted),
+        "reasons": [] if record is None else [
+            {"code": code, "value": value, "unit": REASONS[code].unit}
+            for code, value in measures],
+        "tries": None if record is None else record.tries,
+        "words": words,
+        **({"suspicion": {"value": found.value, "parts": [
+            {"code": code, "value": value} for code, value in found.parts]}}
+           if found is not None else {}),
+    }  # fmt: skip
+
+
+def _mark_excused(aligned: Any, readings: list[str], transcript: Any, rejudge: Any) -> None:
+    """Mark ``excused`` each span written otherwise that the rule forgives
+    (``quality.forced.span_excuse``), each expected word of it with its forced probability."""
+    from fullcast.quality.forced import by_reading, span_excuse
+
+    options = [r for r in readings if r and r.strip()] or readings[:1]
+    reading = readings[aligned.reading] if aligned.reading < len(readings) else options[0]
+    probabilities = by_reading(transcript).get(reading)
+    variants = rejudge.variants(readings)
+    words = getattr(rejudge.language, "audit_words", None)
+    for span in aligned.spans:
+        if span.op != "replace":
+            continue
+        said = aligned.expected_tokens[span.i1 : span.i2]
+        got = aligned.heard_tokens[span.j1 : span.j2]
+        if span_excuse(said, got, span.i1, probabilities, rejudge.plausible, variants,
+                       words) is None:  # fmt: skip
+            continue
+        aligned.mark(span, "excused")
+        for i in range(span.i1, span.i2):
+            if probabilities and i in probabilities:
+                aligned.expected[aligned.expected_word_of[i]].probability = probabilities[i]
 
 
 # -- the routes -----------------------------------------------------------------------------
@@ -700,11 +895,14 @@ def get_chapter(request: Request) -> dict[str, Any]:
     seconds = chapter.seconds(chapter.samples) if chapter.assembled else None
     revision = revision_of(project, volume, chapter, audit)
 
+    judge = Judge(project, volume)
+
     def restricted() -> dict[str, Any]:
         below = 0
         for take in chapter.takes:
             record = record_of(project, take.key)
-            below += record is not None and not record.accepted
+            below += record is not None and not record.accepted and not judge.accepted(
+                chapter, take)  # fmt: skip
         return {"chapter": Label(name), "state": Label(chapter.state),
                 "count": len(chapter.takes), "seconds": seconds,
                 "to_listen": listen.count, "below": below,
@@ -718,6 +916,15 @@ def get_chapter(request: Request) -> dict[str, Any]:
         takes = []
         for take, part in zip(chapter.takes, _part_of(chapter.takes), strict=True):
             record = record_of(project, take.key)
+            verdict = None if record is None else {
+                "accepted": record.accepted, "score": record.score,
+                "reasons": list(record.codes)}  # fmt: skip
+            if record is not None and not record.accepted:
+                readings = judge.planner.readings(chapter).get(take.key, [])
+                now = judge.verdict(chapter, take, readings)
+                if now is not None and now.accepted:  # as the rule stands now (quality.forced)
+                    verdict = {"accepted": True, "score": now.score,
+                               "reasons": [c for c in now.codes if c in REASONS]}  # fmt: skip
             takes.append({
                 "index": take.index,
                 "key": take.key,
@@ -727,9 +934,7 @@ def get_chapter(request: Request) -> dict[str, Any]:
                 "segments": list(take.segments),
                 "part": part,
                 **_words(take, segments),
-                "verdict": None if record is None else {
-                    "accepted": record.accepted, "score": record.score,
-                    "reasons": list(record.codes)},
+                "verdict": verdict,
                 "tries": None if record is None else record.tries,
                 "listen": listen.reasons.get(take.index, []),
                 "remarks": remarks.get(take.index, []),
@@ -771,12 +976,26 @@ def get_to_listen(request: Request) -> dict[str, Any]:
         return {"count": count, "chapters": chapters}
 
     def readable() -> dict[str, Any]:
+        from fullcast.languages import get_language
+
         entries = []
         chapters = []
+        judge = Judge(project, volume)
+        planner = judge.planner
+        language = get_language(project.language)
         for chapter, listen, whole in found:
             if whole:
                 chapters.append({"chapter": chapter.name, "whole": True})
             segments = segments_of(project, volume, chapter.name)
+            readings = planner.readings(chapter) if listen.groups else {}
+
+            def check(i: int) -> dict[str, Any]:
+                take = chapter.takes[i]  # noqa: B023 - used in this turn of the loop only
+                text = _words(take, segments)["text"]  # noqa: B023
+                mine = readings.get(take.key) or ([text] if text else [])  # noqa: B023
+                return take_check(project, take, mine, language, judge, chapter,  # noqa: B023
+                                  SUSPECT in listen.reasons.get(i, ()))  # noqa: B023  # fmt: skip
+
             whole_sound = None
             for group in listen.groups:
                 sound = _sound(request, group.extract, volume)
@@ -799,6 +1018,8 @@ def get_to_listen(request: Request) -> dict[str, Any]:
                     "end": chapter.seconds(group.end), "audio": sound, "region": region,
                     "extract": region is None and sound is not None,
                     "text": words["text"], "voice": words["voice"],
+                    # each take of the place, in chapter order: why it is to listen to
+                    "checks": [check(i) for i in group.takes],
                 })  # fmt: skip
         return {"count": count, "entries": entries, "chapters": chapters, "audit": state}
 

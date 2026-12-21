@@ -15,7 +15,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from fullcast import spoilers
+from fullcast.casting.similar import SIMILAR
 from fullcast.languages.registry import LANGUAGES, describe_languages
+from fullcast.quality.forced import PLAUSIBLE_WORD
+from fullcast.quality.suspicion import SUSPECTS
 from fullcast.spoilers import FullcastError
 from fullcast.text.lexicon import LEXICON_FILE
 from fullcast.text.lexicon import STARTER as LEXICON_STARTER
@@ -48,6 +51,15 @@ class EngineSettings:
     batch_voice_windows: bool = False
     # Takes made of each spelling by ``fullcast lexicon try`` (two, as in the bench it ports).
     respelling_takes: int = 2
+    # A word Whisper writes otherwise is not counted against a take when Whisper, given the
+    # expected text, finds it at least this probable (``quality.forced``).
+    plausible_word: float = PLAUSIBLE_WORD
+    # ``fullcast audit`` lists this many of the volume's most suspect takes by sound to listen
+    # to (``quality.suspicion``); 0: none.
+    suspects: int = SUSPECTS
+    # ``fullcast cast check --similar`` warns of two voices whose centres have a cosine
+    # similarity over this (``casting.similar``).
+    similar_voices: float = SIMILAR
 
 
 DEFAULT_IMAGE = "fullcast-engine:dev"
@@ -247,7 +259,9 @@ class _Reader:
                 "respelling_takes",
             ):
                 out[key] = self.integer(value, spot, 1)
-            elif key == "cfg":
+            elif key == "suspects":
+                out[key] = self.integer(value, spot, 0)
+            elif key in ("cfg", "plausible_word", "similar_voices"):
                 out[key] = self.number(value, spot)
             elif key == "unmerged_chapters":
                 out[key] = self.chapters(value, spot)
@@ -411,6 +425,15 @@ language = {language}
 # batch_voice_windows = false
 # Takes of each spelling made by `fullcast lexicon try` to hear a respelling.
 # respelling_takes = 2
+# A word Whisper writes otherwise (a homophone, an agreement, a name) does not count against a
+# take when Whisper, given the expected text, finds it at least this probable from the sound.
+# plausible_word = 0.005
+# fullcast audit lists this many of the volume's takes that sound the most suspect (a voice
+# drifting, dragging, hissing, a low score), to listen to; 0 lists none.
+# suspects = 20
+# fullcast cast check --similar warns of two voices whose timbres are more similar than this
+# (1: the same voice); raise it if it names voices you tell apart by ear.
+# similar_voices = 0.4
 
 # Exceptions for one volume; any [engine] key may be repeated here.
 #   [engine.volumes."vol02"]

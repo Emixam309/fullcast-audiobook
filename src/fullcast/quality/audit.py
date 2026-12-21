@@ -36,7 +36,9 @@ a group swallowed); its findings that weigh go with it, every other finding is a
 each finding is reported once.
 
 Takes kept with a note only an ear can judge are listed apart, to listen to (``to_listen``:
-a speech tag spoken alone, ``LISTEN_NOTES``). Standard library only.
+a speech tag spoken alone, ``LISTEN_NOTES``), and so are the volume's most suspect takes by
+sound (``suspects``: ``quality.suspicion``, ``[engine] suspects`` of them). Standard library
+only.
 """
 
 from __future__ import annotations
@@ -131,6 +133,22 @@ class ToListen:
 # line (no take of the line gave a clean cut), starts higher, like a sentence of its own, and
 # some voices mumble it.
 LISTEN_NOTES = ("tag_alone",)
+# The reason of a take listed among the volume's most suspect by sound (``Suspect``).
+SUSPECT = "suspect"
+
+
+@dataclass(frozen=True)
+class Suspect:
+    """One of the volume's most suspect takes by sound (``quality.suspicion``): its
+    suspicion and the parts of it, as (code, value)."""
+
+    chapter: str
+    segment_ids: tuple[str, ...]
+    key: str
+    voice: str
+    suspicion: float
+    parts: tuple[tuple[str, float], ...]
+    places: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +164,7 @@ class AuditReport:
     without_words: int = 0
     to_listen: tuple[ToListen, ...] = ()
     chapter_keys: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    suspects: tuple[Suspect, ...] = ()
 
     def findings(self) -> list[Finding]:
         """Every finding once: those of the lines to retake, then the warnings."""
@@ -347,8 +366,11 @@ def audit_volume(
     stored under ``root`` (the project's, by default). Each key is audited once, at its first
     place; its findings and its retake name every place it is heard (``places``), and a retake
     asked for it (its line key) reaches all of them."""
+    from fullcast.engine import wav
     from fullcast.engine.commands import plan_volume
     from fullcast.languages import get_language
+    from fullcast.quality.forced import Rejudge
+    from fullcast.quality.suspicion import most_suspect, suspicion
 
     language = get_language(project.language)
     lexicon = Lexicon.load(project)
@@ -365,6 +387,9 @@ def audit_volume(
             if where not in places.setdefault(take.key, []):
                 places[take.key].append(where)
     audited = not_made = without_words = 0
+    settings = project.volume_settings(volume)
+    rejudge = Rejudge(language, lexicon, settings.plausible_word)
+    scored: list[tuple[Suspect, Any]] = []
     for plan in plans:
         for take in plan:
             if take.key in seen:
@@ -378,6 +403,15 @@ def audit_volume(
                 if note in record.verdict.codes:
                     listen.append(ToListen(plan.chapter, take.segment_ids, take.key, take.voice,
                                            note, tuple(places[take.key])))  # fmt: skip
+            try:
+                rate, count = wav.info(cache.take_audio(root, take.key))
+            except (OSError, ValueError):
+                rate, count = 1, 0
+            found = suspicion(rejudge.of_take(record, take) or record.verdict, count / rate)
+            if found is not None:
+                scored.append((Suspect(plan.chapter, take.segment_ids, take.key, take.voice,
+                                       found.value, found.parts, tuple(places[take.key])),
+                               found))  # fmt: skip
             if not record.transcript.words:
                 without_words += 1
                 continue
@@ -398,4 +432,5 @@ def audit_volume(
                 warnings += findings
     return AuditReport(volume, tuple(retakes), tuple(warnings), audited, not_made,
                        without_words, tuple(listen),
-                       {p.chapter:[t.key for t in p] for p in plans})  # fmt: skip
+                       {p.chapter:[t.key for t in p] for p in plans},
+                       tuple(s for s, _ in most_suspect(scored, settings.suspects)))  # fmt: skip

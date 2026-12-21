@@ -42,13 +42,27 @@ function volumesOf(overview) {
     restricted: volume.restricted === true }));
 }
 
-function pickVolume(overview) {
+// The volume to show, with its chapters when choosing it fetched them. Without a choice yet:
+// the first volume read with something to listen to, else the last one with an assembled
+// chapter, else the last one. A volume past the reading has nothing to hear here: never asked.
+async function pickVolume(client, overview) {
   const volumes = volumesOf(overview);
-  if (!volumes.length) return null;
-  if (chosen.volume && volumes.some((v) => v.name === chosen.volume)) return chosen.volume;
-  const read = volumes.filter((v) => !v.restricted);
-  chosen.volume = (read.length ? read[read.length - 1] : volumes[0]).name;
-  return chosen.volume;
+  if (!volumes.length) return { volume: null };
+  const made = () => volumes.some((v) => v.name === chosen.volume);
+  if (made()) return { volume: chosen.volume };
+  let assembled = null;
+  let last = { volume: volumes[0].name };
+  for (const { name } of volumes.filter((v) => !v.restricted)) {
+    const chapters = await client.get(`/api/volumes/${name}/chapters`);
+    if (made()) return { volume: chosen.volume }; // chosen while this was fetched
+    last = { volume: name, chapters };
+    const list = chapters.chapters ?? [];
+    if (list.some((c) => c.state === "assembled")) assembled = last;
+    if (list.some((c) => c.to_listen > 0)) break;
+  }
+  const found = assembled ?? last;
+  chosen.volume = found.volume;
+  return found;
 }
 
 function pickChapter(chapters) {
@@ -61,10 +75,11 @@ function pickChapter(chapters) {
 }
 
 async function load(client, previous, overview) {
-  const volume = pickVolume(overview);
+  const picked = await pickVolume(client, overview);
+  const volume = picked.volume;
   if (!volume) return { volume: null };
   const kept = previous && previous.volume === volume ? previous : {};
-  const chapters = await client.get(`/api/volumes/${volume}/chapters`);
+  const chapters = picked.chapters ?? await client.get(`/api/volumes/${volume}/chapters`);
   // a chapter assembled again (version), or what its view shows changed (revision)
   const versions = (chapters.chapters ?? [])
     .map((c) => `${c.chapter}:${c.version}:${c.revision}`).join(",");
@@ -253,6 +268,10 @@ function buildPage(panel) {
   page.listenAgain.setAttribute("role", "status");
   page.listenAgain.hidden = true;
   page.listenEmpty = element("p", "empty", t("takes.listen.empty"));
+  // what the marks on the words of the takes mean: said once for the whole list
+  page.checkLegend = element("p", "hint check-legend", t("takes.check.legend"));
+  page.checkExcused = element("p", "hint check-legend", t("takes.check.excused"));
+  page.checkLegend.hidden = page.checkExcused.hidden = true;
   // the first places, then the others (in the page only once asked for), then the control
   // that shows or folds them
   page.listenList = element("ol", "listen-list");
@@ -273,7 +292,7 @@ function buildPage(panel) {
     if (!page.listenOpen) page.listenMore.focus(); // folded: the focus stays on the control
   });
   page.listen.append(page.listenTitle, page.listenHint, page.listenWhole, page.listenAgain,
-    page.listenEmpty, page.listenList, page.listenRest, page.listenMore);
+    page.listenEmpty, page.checkLegend, page.checkExcused, page.listenList, page.listenRest, page.listenMore);
 
   // the chapter
   page.chapter = element("section", "chapter");
@@ -493,8 +512,83 @@ function listenItem(entry, players) {
   const player = createPlayer({ url: entry.audio, region: entry.region,
     label: t("takes.listen.player", { chapter: entry.chapter, time }) });
   players.push(player);
-  item.append(why, where, text, player.element, show);
+  item.append(why, where, text, player.element);
+  // beside the player, without a click: each take of the place, why the tool sent it here
+  for (const check of entry.checks ?? []) item.append(checkBlock(check));
+  item.append(show);
   return item;
+}
+
+function reasonValue(reason) {
+  const value = format.number(reason.value);
+  const key = `takes.unit.${reason.unit}`;
+  const text = t(key, { value });
+  return text === key ? value : text;
+}
+
+// A word as written, with its marks: a class per mark (underlined, struck through, dotted:
+// never colour alone) and a title that says them.
+function wordNode(word) {
+  const marks = (word.marks ?? []).filter((mark) => mark !== "equal");
+  const node = element("span", "check-word", word.text);
+  if (!marks.length) return node;
+  for (const mark of marks) node.classList.add(`word-${mark}`);
+  node.title = format.list(marks.map((mark) => t(`takes.word.${mark}`, {
+    probability: format.number(word.probability ?? 0) })));
+  return node;
+}
+
+// Whisper splits "it's" in "it" and "'s", "half-open" in "half" and "-open": in the words
+// heard, such an end sticks to the word before it (display only: each keeps its own marks).
+const WORD_END = /^['\u2019\u2010\u2011-]/;
+
+function wordsLine(label, words, joinEnds = false) {
+  const line = element("p", "check-line");
+  line.append(element("span", "check-label", label));
+  words.forEach((word, i) => {
+    if (i && !(joinEnds && WORD_END.test(word.text))) line.append(" ");
+    line.append(wordNode(word));
+  });
+  return line;
+}
+
+// One take of a place to listen to: its number, score and threshold, tries, each reason with
+// its value, then the words expected and the words heard, their differences marked.
+function checkBlock(check) {
+  const block = element("div", "take-check");
+  const head = [t("takes.check.take", { number: check.index + 1 })];
+  if (typeof check.score === "number") {
+    head.push(t("takes.check.score", { score: format.number(check.score),
+      threshold: format.number(check.threshold) }));
+  }
+  if (typeof check.tries === "number" && check.tries > 0) head.push(tn("takes.check.tries", check.tries));
+  block.append(element("p", "check-head", format.list(head)));
+  const reasons = (check.reasons ?? []).map((reason) => t("takes.check.reason", {
+    reason: word("refusal", reason.code), value: reasonValue(reason) }));
+  if (reasons.length) block.append(element("p", "check-reasons", format.items(reasons)));
+  if (check.suspicion) {
+    const parts = (check.suspicion.parts ?? []).map((part) => t("takes.check.reason", {
+      reason: word("takes.suspect", part.code), value: format.number(part.value) }));
+    block.append(element("p", "check-suspicion", t("takes.check.suspicion", {
+      value: format.number(check.suspicion.value), parts: format.items(parts) })));
+  }
+  const words = check.words;
+  if (!words) {
+    block.append(element("p", "hint", t("takes.check.no_words")));
+    return block;
+  }
+  block.append(
+    wordsLine(t(words.as_sent ? "takes.check.expected_sent" : "takes.check.expected"),
+      words.expected ?? []),
+    wordsLine(t("takes.check.heard"), words.heard ?? [], true));
+  return block;
+}
+
+// The marks the words of these places carry, besides "equal".
+function marksOf(entries) {
+  return new Set(entries.flatMap((entry) => entry.checks ?? [])
+    .flatMap((check) => [...(check.words?.expected ?? []), ...(check.words?.heard ?? [])])
+    .flatMap((word) => word.marks ?? []).filter((mark) => mark !== "equal"));
 }
 
 function dropPlayers(players) {
@@ -583,6 +677,9 @@ function updateListen(data) {
     page.restPlayers[0]?.button.focus(); // its first control: the player's play button
   }
   page.listenEmpty.hidden = entries.length > 0;
+  const marks = marksOf(entries);
+  page.checkLegend.hidden = marks.size === 0;
+  page.checkExcused.hidden = !marks.has("excused");
   page.listenList.hidden = entries.length === 0;
   const whole = (listen.chapters ?? []).filter((c) => c.whole).map((c) => c.chapter);
   setText(page.listenWhole, whole.length

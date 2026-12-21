@@ -100,3 +100,40 @@ def embed(
         return Embedding(tuple(float(v) for v in vector))
 
     _each_file(ctx, params.files, reader, factory, work)
+
+
+def force_words(
+    ctx: Any, params: Any, *, reader: Reader = read_sound, factory: Callable[[], Any] = LocalModels
+) -> None:
+    """Whisper's probability of each word of each reading imposed on each kept take
+    (``ForceParams`` -> ``ForcedWords``), item by item as ``_each_file``."""
+    from fullcast.worker.protocol import ForcedText, ForcedToken, ForcedWords
+
+    total = len(params.items)
+    engine: ModelEngine | None = None
+    for done, item in enumerate(params.items):
+        if ctx.cancelled:
+            return
+        path = ctx.resolve(item.audio)
+        if not path.is_file():
+            ctx.item_error(item.id, "missing_file", f"{item.audio} does not exist")
+            continue
+        if engine is None or not engine.alive:
+            ctx.progress(done, total, "loading")
+            engine = shared_models(ctx.worker, factory)
+        ctx.progress(done, total, "loading" if engine.calls == 0 else "working")
+        try:
+            sound = reader(path)
+        except Exception as exc:  # noqa: BLE001 - one unreadable file
+            ctx.item_error(item.id, "failed", f"cannot read {item.audio}: {type(exc).__name__}")
+            continue
+        try:
+            found = engine.force(sound, params.language, list(item.readings))
+        except ModelError as exc:
+            ctx.item_error(item.id, "failed", f"{item.audio}: {exc}")
+            engine = None
+            continue
+        ctx.result(item.id, ForcedWords(tuple(
+            ForcedText(text, tuple(ForcedToken(w, float(p)) for w, p in words))
+            for text, words in zip(item.readings, found, strict=True))))  # fmt: skip
+    ctx.progress(total, total)
