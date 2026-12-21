@@ -589,6 +589,8 @@ class RenderedCue:
     shift_s: float
     path: tuple[str, ...]
     gain_db: float
+    # an ``ending_start`` cue only: the gain, in dB, on the mix's last sample of music
+    end_gain_db: float | None = None
 
 
 @dataclass(frozen=True)

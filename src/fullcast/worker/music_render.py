@@ -6,7 +6,16 @@ voice and the decodings, builds each chain's music track (``music_geometry.music
 places the chains (``placing.place``, the very code of the host's check), levels and mixes them
 under the voice (``music_mix.mix_chapter``), then writes the mix at ``output`` (a provisional
 name the host renames) and the excerpts to listen to again in the job's ``relisten`` folder.
-It opens no file of ``music/`` and no timeline.
+It opens no file of ``music/`` and no timeline. An opening's or an ending's job
+(``kind``) is cut into its takes at the job's bounds, each placed in the one track of the part
+(``placing.place_lines``) and mixed over the track played whole (``music_mix.mix_bookend``);
+an excerpt is written for each line (``NN-line``), and a warning ``line_on_song:<n>`` for each
+line a passage without singing does not hold (on a sung track). A chapter's job may carry
+``ending_start``: the ending's track is laid from ``placing.early_start`` to the end of the
+voice, as a cue under the voice, and reported as an ``ending_start`` cue (``track_to``,
+``end_gain_db``); without a start possible, the warning ``early_start_impossible``. An ending's
+job with ``continue_from`` goes on from that sample of its track, from ``continue_gain_db``,
+rising to its level over ``RISE``.
 
 A job may take kept transitions (``transitions``, ``proofs``): what is validated is what is
 rendered. Each splice laid is compared (``music_listen.compare_window``) to the sound the owner
@@ -62,17 +71,19 @@ from fullcast.worker.music_geometry import (
     splice_positions,
 )
 from fullcast.worker.music_listen import FORMS, compare_window, listen_sound
-from fullcast.worker.music_mix import ChainAudio, CueGain, MixOut, mix_chapter
+from fullcast.worker.music_mix import ChainAudio, CueGain, MixOut, mix_bookend, mix_chapter
 from fullcast.worker.protocol import MusicRendered, RenderedCue
 
 RATE = placing.RATE
 ENTRY = (5 * RATE, 15 * RATE)  # an entry's excerpt: before and after the cue's start
 SPLICE = (5 * RATE, 15 * RATE)  # a transition's excerpt: before and after the splice
 END = (15 * RATE, 5 * RATE)  # an end's excerpt: before and after the cue's end
+LINE = (5 * RATE, 15 * RATE)  # an opening's or an ending's line: before and after its start
 EXCERPT = re.compile(r"\d+-[a-z_]+\.flac")  # the name of an excerpt this op writes
 LEVEL_KEYS = ("under_voice_lu", "pause_lift_db", "pause_min_s", "song_gain_db")  # numbers
 RELISTEN_DIR = paths.BUILD_DIR / "relisten"  # the excerpts' folder; a job's is one inside it
 ROUNDING = 2  # the samples a resampler's rounding may add or leave out
+RISE = RATE  # an ending that goes on from the last chapter reaches its level over this
 
 
 class _Refused(Exception):
@@ -128,7 +139,11 @@ def _read_job(text: str) -> dict:
         raise _Refused("bad_request", "job_unreadable") from None
     if not isinstance(job, dict):
         raise _Refused("bad_request", "job_unreadable")
-    if not _integer(job.get("format")) or job["format"] != FORMAT or job.get("kind") != "chapter":
+    if not _integer(job.get("format")) or job["format"] != FORMAT:
+        raise _Refused("bad_request", "job_format")
+    if job.get("kind") in placing.BOOKEND_KINDS:
+        return _bookend_job(job)
+    if job.get("kind") != "chapter":
         raise _Refused("bad_request", "job_format")
     voice, levels, placed = job.get("voice"), job.get("levels"), job.get("placing")
     tracks, chains = job.get("tracks"), job.get("chains")
@@ -168,6 +183,44 @@ def _read_job(text: str) -> dict:
         for leg in data["legs"]:
             if leg.get("track") not in tracks:
                 raise _Refused("bad_request", "track_unknown")
+    early = job.get("ending_start")
+    if early is not None and not (isinstance(early, dict) and _number(early.get("before_end_s"))
+                                  and early.get("track") in tracks):  # fmt: skip
+        raise _Refused("bad_request", "job_unreadable")
+    return job
+
+
+def _voice_shaped(voice: Any) -> bool:
+    return (isinstance(voice, dict) and isinstance(voice.get("audio"), str)
+            and all(_integer(voice.get(k)) for k in ("size", "rate", "file_samples", "samples"))
+            and voice["rate"] > 0 and isinstance(voice.get("takes"), list))  # fmt: skip
+
+
+def _bookend_job(job: dict) -> dict:
+    """An opening's or an ending's job, its shape checked as far as the rendering reads it."""
+    levels, tracks, part = job.get("levels"), job.get("tracks"), job.get("part")
+    shaped = (
+        _voice_shaped(job.get("voice")) and isinstance(job.get("relisten"), str)
+        and isinstance(levels, dict)
+        and all(_number(levels.get(k)) for k in ("bookend_level_lu", "bookend_duck_db"))
+        and _number(job.get("voice_lufs"))
+        and isinstance(tracks, dict) and isinstance(part, dict)
+        and isinstance(part.get("track"), str) and isinstance(tracks.get(part["track"]), dict)
+        and isinstance(tracks[part["track"]].get("decoded"), str)
+        and _integer(tracks[part["track"]].get("samples"))
+        and isinstance(part.get("vocal_free"), list)
+        and all(isinstance(p, list) and len(p) == 2 and all(_number(x) for x in p)
+                for p in part["vocal_free"])
+    )  # fmt: skip
+    if not shaped:
+        raise _Refused("bad_request", "job_unreadable")
+    start, gain = job.get("continue_from"), job.get("continue_gain_db")
+    if start is None and gain is None:
+        return job
+    samples = tracks[part["track"]]["samples"]
+    if not (job["kind"] == "ending" and _integer(start) and 0 <= start < samples
+            and _number(gain)):  # fmt: skip
+        raise _Refused("bad_request", "job_unreadable")
     return job
 
 
@@ -479,10 +532,10 @@ def _windows(placement: placing.Placement,
     return found
 
 
-def _write(output: Path, relisten: Path, samples: np.ndarray, placement: placing.Placement,
-           splices: list[tuple[int, ...]], io: Any) -> list[str]:  # fmt: skip
-    """Write the mix then its excerpts (slices of it); their names. On any failure nothing
-    is left at ``output`` nor of the excerpts."""
+def _write(output: Path, relisten: Path, samples: np.ndarray,
+           windows: list[tuple[str, int, int]], io: Any) -> list[str]:  # fmt: skip
+    """Write the mix then its excerpts (``windows``, slices of it); their names. On any
+    failure nothing is left at ``output`` nor of the excerpts."""
     relisten.mkdir(parents=True, exist_ok=True)
     for old in relisten.iterdir():
         if EXCERPT.fullmatch(old.name) and (old.is_symlink() or old.is_file()):
@@ -491,7 +544,7 @@ def _write(output: Path, relisten: Path, samples: np.ndarray, placement: placing
     attempted, names = [output], []
     try:
         io.write_flac16(output, samples, RATE)
-        for number, (kind, start, stop) in enumerate(_windows(placement, splices), 1):
+        for number, (kind, start, stop) in enumerate(windows, 1):
             name = f"{number:02d}-{kind}.flac"
             attempted.append(relisten / name)
             io.write_flac16(relisten / name, samples[start:stop], RATE)
@@ -509,6 +562,8 @@ def _write(output: Path, relisten: Path, samples: np.ndarray, placement: placing
 
 def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
     job = _read_job(item.job)
+    if job["kind"] != "chapter":
+        return _render_bookend(ctx, item, job, io)
     output = _confined(ctx, item.output)
     voice_path = _confined(ctx, job["voice"]["audio"])
     relisten = _confined(ctx, job["relisten"])
@@ -520,14 +575,16 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
     except (TypeError, ValueError):  # takes that are not [start, end, [segments]]
         raise _Refused("bad_request", "job_unreadable") from None
     chains = _chains(job, voice)
-    placement = placing.place(voice, chains, placing.limits(job["placing"]))
+    limits = placing.limits(job["placing"])
+    placement = placing.place(voice, chains, limits)
     if any(note.code == "past_outro" for note in placement.notes):
         raise _Refused("bad_request", "past_outro")
-    for chain in chains:
-        for leg in chain.legs:
-            entry = job["tracks"][leg.track]
-            if not isinstance(entry.get("pcm_sha256"), str) or entry.get("estimated"):
-                raise _Refused("bad_request", f"not_decoded:{leg.track}")
+    early = _early(job, voice, placement, limits)
+    tracks_read = [leg.track for chain in chains for leg in chain.legs]
+    for track_id in tracks_read + ([job["ending_start"]["track"]] if early else []):
+        entry = job["tracks"][track_id]
+        if not isinstance(entry.get("pcm_sha256"), str) or entry.get("estimated"):
+            raise _Refused("bad_request", f"not_decoded:{track_id}")
     audio, refused = _chain_audio(ctx, job, chains, decoded, proof_paths, io)
     if refused:  # a splice not proved: the chapter is not written
         return MusicRendered(
@@ -535,21 +592,67 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
             tail=placement.tail, cues=(), coverage=placing.coverage(voice, placement),
             warnings=(), relisten=(), refused=tuple(refused),
         )  # fmt: skip
-    mixed = _mix(ctx, job, voice_path, audio, placement, io)
+    mixed_with = placement
+    if early is not None:  # the ending's track, from its first sample to the end of the voice
+        track_id, at, wanted = early
+        entry = job["tracks"][track_id]
+        pcm = _decoding(track_id, entry, decoded[track_id], io)
+        count = placement.length - at
+        if pcm.ndim != 2 or pcm.shape[1] != 2 or len(pcm) != entry["samples"]:
+            raise _Refused("stale_input", f"decoding_changed:{track_id}")
+        start = pcm[:count].astype(np.float32) / np.float32(32768.0)
+        del pcm
+        audio.append(ChainAudio(start, (CueGain(0, count, 0.0, bool(entry.get("sung"))),)))
+        placed = placing.Placed(at, at + count, wanted, at - wanted)
+        mixed_with = dataclasses.replace(placement, chains=(*placement.chains, placed))
+    mixed = _mix(ctx, job, voice_path, audio, mixed_with, io)
     del audio
     _stop_if_cancelled(ctx)
     splices = [splice_positions(chain.legs) for chain in chains]
-    names = _write(output, relisten, mixed.samples, placement, splices, io)
+    windows = _windows(placement, splices)
+    cues = _cues(job, chains, placement, mixed)
+    warnings = _warnings(placement, mixed)
+    if early is not None:
+        track_id, at, wanted = early
+        windows.append(("entry", max(0, at - ENTRY[0]), min(placement.length, at + ENTRY[1])))
+        entry = job["tracks"][track_id]
+        song = float(job["levels"]["song_gain_db"]) if entry.get("sung") else 0.0
+        cues += (RenderedCue(
+            id="ending_start", kind="ending_start", chain=len(chains), track=track_id,
+            pcm_sha256=entry["pcm_sha256"], start_sample=at, end_sample=placement.length,
+            track_to=placement.length - at, shift_s=(at - wanted) / RATE, path=(),
+            gain_db=mixed.music_gain_db[-1] + song, end_gain_db=mixed.end_gains_db[-1],
+        ),)  # fmt: skip
+    elif job.get("ending_start") is not None:
+        warnings += ("early_start_impossible",)
+    names = _write(output, relisten, mixed.samples, windows, io)
     return MusicRendered(
         output=item.output,
         samples=placement.length,
         voice_offset=placement.voice_offset,
         tail=placement.tail,
-        cues=_cues(job, chains, placement, mixed),
+        cues=cues,
         coverage=placing.coverage(voice, placement),
-        warnings=_warnings(placement, mixed),
+        warnings=warnings,
         relisten=tuple((PurePosixPath(job["relisten"]) / name).as_posix() for name in names),
     )
+
+
+def _early(job: Mapping, voice: placing.Voice, placement: placing.Placement,
+           limits: placing.Limits) -> tuple[str, int, int] | None:  # fmt: skip
+    """The early start of the ending the job asks for (``ending_start``): its track, the mix
+    sample where it starts (``placing.early_start``) and the one wanted; None when the job asks
+    for none or it cannot start (a track shorter than what is left of the chapter included)."""
+    early = job.get("ending_start")
+    if early is None:
+        return None
+    before = round(float(early["before_end_s"]) * RATE)
+    at = placing.early_start(voice, placement, before, limits)
+    track_id = early["track"]
+    if at is None or placement.length - at > job["tracks"][track_id]["samples"]:
+        return None
+    wanted = placement.voice_offset + (voice.takes[-1].end if voice.takes else 0) - before
+    return track_id, at, wanted
 
 
 def _cues(job: Mapping, chains: tuple[placing.Chain, ...], placement: placing.Placement,
@@ -585,3 +688,73 @@ def _warnings(placement: placing.Placement, mixed: MixOut) -> tuple[str, ...]:
     if mixed.voice_over_peak:
         found.append("voice_over_peak")
     return tuple(found)
+
+
+# -- an opening or an ending ------------------------------------------------------------------
+
+
+def _render_bookend(ctx: Any, item: Any, job: Mapping, io: Any) -> MusicRendered:
+    """The voice cut into its takes at the job's bounds, each placed in the track
+    (``placing.place_lines``) and mixed over it, played whole (``music_mix.mix_bookend``).
+    A line that does not fit before the track's end is refused (``line_overflow``)."""
+    track_id = job["part"]["track"]
+    entry = job["tracks"][track_id]
+    output = _confined(ctx, item.output)
+    voice_path = _confined(ctx, job["voice"]["audio"])
+    relisten = _confined(ctx, job["relisten"])
+    decoded = _confined(ctx, entry["decoded"])
+    _writable(ctx, output, relisten, (voice_path, decoded))
+    try:
+        voice = placing.voice_from_job(job["voice"])
+    except (TypeError, ValueError):
+        raise _Refused("bad_request", "job_unreadable") from None
+    if not isinstance(entry.get("pcm_sha256"), str) or entry.get("estimated"):
+        raise _Refused("bad_request", f"not_decoded:{track_id}")
+    lines, pauses = placing.lines_of(voice)
+    free = placing.free_samples(job["part"]["vocal_free"])
+    # an ending that goes on from the last chapter: its mix starts at that sample of the track
+    begin = job.get("continue_from") or 0
+    placed = placing.place_lines(job["kind"], lines, pauses, entry["samples"], free,
+                                 offset=begin)  # fmt: skip
+    if placed.overflow:
+        raise _Refused("bad_request", "line_overflow")
+    pcm = _decoding(track_id, entry, decoded, io)
+    if pcm.ndim != 2 or pcm.shape[1] != 2 or len(pcm) != entry["samples"]:
+        raise _Refused("stale_input", f"decoding_changed:{track_id}")
+    _stop_if_cancelled(ctx)
+    speech = _voice(job["voice"], voice_path, io)
+    cut = [speech[start:end] for start, end in lines]
+    del speech
+    starts = [at - begin for at in placed.starts]
+    rise = {} if job.get("continue_from") is None else {
+        "rise": RISE, "start_gain_db": float(job["continue_gain_db"])}  # fmt: skip
+    try:
+        mixed = mix_bookend(cut, starts, pcm[begin:].astype(np.float32) / np.float32(32768.0),
+                            job["levels"], float(job["voice_lufs"]), **rise)  # fmt: skip
+    except RenderInputError as error:
+        raise _Refused("bad_request", error.code) from None
+    del pcm, cut
+    _stop_if_cancelled(ctx)
+    length = len(mixed.samples)
+    ends = [at + end - start for at, (start, end) in zip(starts, lines, strict=True)]
+    windows = [("line", max(0, at - LINE[0]), min(length, at + LINE[1]))
+               for at in starts]  # fmt: skip
+    names = _write(output, relisten, mixed.samples, windows, io)
+    warnings = []
+    if entry.get("sung"):
+        warnings += [f"line_on_song:{i + 1}" for i in placing.on_song(placed.starts, lines, free)]
+    if mixed.lowered_frames:
+        warnings.append("peak_lowered")
+    if mixed.voice_over_peak:
+        warnings.append("voice_over_peak")
+    cue = RenderedCue(
+        id=job["kind"], kind=job["kind"], chain=0, track=track_id,
+        pcm_sha256=entry["pcm_sha256"], start_sample=0, end_sample=length,
+        track_to=begin + length, shift_s=0.0, path=(), gain_db=mixed.music_gain_db[0],
+    )  # fmt: skip
+    return MusicRendered(
+        output=item.output, samples=length, voice_offset=0,
+        tail=length - max(ends, default=0), cues=(cue,), coverage=1.0 if lines else 0.0,
+        warnings=tuple(warnings),
+        relisten=tuple((PurePosixPath(job["relisten"]) / name).as_posix() for name in names),
+    )  # fmt: skip

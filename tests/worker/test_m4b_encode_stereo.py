@@ -124,6 +124,22 @@ def test_the_same_voices_give_the_same_gain_with_and_without_music(root):
     assert voice.lists[0] == music.lists[0]  # the very same measure list
 
 
+def test_a_book_with_its_bookends_is_measured_as_the_book_without_them(root):
+    # the stereo book has an opening and an ending around the text; the mono book has the text
+    for name in ("build/chapters/vol01/90.mix.flac", "build/chapters/vol01/92.mix.flac"):
+        (root / name).write_bytes(b"fLaC")
+    marks = tuple(ChapterMark(t, 3000 * n, 3000 * n + 1000) for n, t in enumerate("OTTE"))
+    with_bookends = stereo(
+        inputs=("build/chapters/vol01/90.mix.flac", *VOICES, "build/chapters/vol01/92.mix.flac"),
+        input_channels=(2, 1, 1, 2), gaps=(2.0, 2.0, 0.0), chapters=marks,
+    )  # fmt: skip
+    voice, music = FakeFfmpeg(measured="-19.5"), FakeFfmpeg(measured="-19.5")
+    alone = run(root, [item()], voice)["vol01"]["data"]["gain_db"]
+    mixed = run(root, [with_bookends], music)["vol01"]["data"]["gain_db"]
+    assert alone == mixed
+    assert voice.lists[0] == music.lists[0]
+
+
 def test_the_stereo_graph_converts_each_input_and_writes_stereo_silences(root):
     ffmpeg = FakeFfmpeg()
     args = m4b_encode.stereo_args(stereo(), ["mix.flac", "voice.wav"], ["gap0.wav"],

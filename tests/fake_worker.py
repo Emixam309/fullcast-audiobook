@@ -199,7 +199,8 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     ``music_recognize`` writes a cues file of one fixed passage (track ``t0001``) at each
     item's ``output``. ``music_render``
     places the job's chains with the real placing, writes a few bytes at ``output`` and gives
-    one cue per leg. ``music_beats`` writes a grid at 120 per minute over ``music-seconds``;
+    one cue per leg (an opening's or an ending's job: as long as its track, one cue).
+    ``music_beats`` writes a grid at 120 per minute over ``music-seconds``;
     ``no-beats``: the whole request fails as ``not_implemented`` (the image has no beats
     model); ``beats-error=TEXT``: it fails as ``failed`` with TEXT. ``music_analyze`` writes a
     minimal valid analysis whose mode follows the item (``manual`` with a grid, ``full`` with
@@ -443,6 +444,8 @@ def fake_render(ctx, item):
     from fullcast.worker.protocol import MusicRendered, RenderedCue
 
     job = json.loads(item.job)
+    if job["kind"] in placing.BOOKEND_KINDS:
+        return fake_bookend(ctx, item, job)
     voice = placing.voice_from_job(job["voice"])
     chains = placing.chains(job, voice)
     placement = placing.place(voice, chains, placing.limits(job["placing"]))
@@ -460,8 +463,39 @@ def fake_render(ctx, item):
                                     at, at + played, spans[-1].stop, placed.shift / 48000,
                                     tuple(s.id for s in leg.path), 0.0))  # fmt: skip
             at += played
+    warnings: tuple[str, ...] = ()
+    early = job.get("ending_start")  # the ending's track to the end of the voice, at -20 dB
+    if early is not None:
+        limits = placing.limits(job["placing"])
+        before = round(early["before_end_s"] * 48000)
+        start = placing.early_start(voice, placement, before, limits)
+        if start is None:
+            warnings = ("early_start_impossible",)
+        else:
+            entry = job["tracks"][early["track"]]
+            cues.append(RenderedCue("ending_start", "ending_start", len(placement.chains),
+                                    early["track"], entry["pcm_sha256"] or "", start,
+                                    placement.length, placement.length - start, 0.0, (), -20.0,
+                                    -20.0))  # fmt: skip
     return MusicRendered(item.output, placement.length, placement.voice_offset, placement.tail,
-                         tuple(cues), placing.coverage(voice, placement), (), ())  # fmt: skip
+                         tuple(cues), placing.coverage(voice, placement), warnings,
+                         ())  # fmt: skip
+
+
+def fake_bookend(ctx, item, job):
+    """An opening's or an ending's ``MusicRendered``: as long as its track, one cue; a few
+    bytes at ``output``."""
+    from fullcast.worker.protocol import MusicRendered, RenderedCue
+
+    track = job["part"]["track"]
+    length = job["tracks"][track]["samples"]
+    path = ctx.resolve(item.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fLaC")
+    begin = job.get("continue_from") or 0  # an ending that goes on from the last chapter
+    cue = RenderedCue(job["kind"], job["kind"], 0, track, job["tracks"][track]["pcm_sha256"] or "",
+                      0, length - begin, length, 0.0, (), 0.0)  # fmt: skip
+    return MusicRendered(item.output, length - begin, 0, 0, (cue,), 1.0, (), ())
 
 
 def fake_splice(ctx, item, scenario):

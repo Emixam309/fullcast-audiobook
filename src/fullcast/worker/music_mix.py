@@ -81,6 +81,9 @@ class MixOut:
     music_gain_db: tuple[float, ...]  # the constant gain, one per chain (the same for all)
     lowered_frames: int  # frames where the music gave way to the peak
     voice_over_peak: bool
+    # per chain (mix_chapter): the whole gain in dB on its last sample (levelling, constant
+    # gain, lift, cue gain and peak rule)
+    end_gains_db: tuple[float, ...] = ()
 
 
 def _ramps(origin: int, length: int, points: Sequence[tuple[float, float]],
@@ -289,4 +292,90 @@ def mix_chapter(voice: np.ndarray, chains: Sequence[ChainAudio], placement: Plac
             part[low - start : high - start] += voice[low - offset : high - offset, None]
         out[start:stop] = to_pcm16(part)
     over = bool(np.any(np.abs(voice) > PEAK))
-    return MixOut(out, tuple(gain for _ in chains), lowered, over)
+    ends = []
+    for chain, placed in zip(chains, placement.chains, strict=True):
+        at = placed.end - 1
+        db = gain + _ramps(at, 1, level_points, 0.0)[0] + _ramps(at, 1, lift_points, 0.0)[0]
+        factor = _ramps(at - placed.start, 1, _cue_points(chain.cues, song_db))[0]
+        if peak_points:
+            factor *= _ramps(at, 1, peak_points)[0]
+        ends.append(float(db + 20.0 * math.log10(max(factor, 1e-12))))
+    return MixOut(out, tuple(gain for _ in chains), lowered, over, tuple(ends))
+
+
+# -- an opening or an ending ----------------------------------------------------------------
+
+DUCK_BEFORE = RATE * 3 // 10  # 0.3 s: the music is lowered this long before a line
+DUCK_AFTER = RATE // 5  # 0.2 s: and this long after it
+DUCK_RAMP = RATE // 2  # 0.5 s: the lowering's ramps (a moving mean of it, in dB)
+
+
+def _duck_points(spans: Sequence[tuple[int, int]], duck_db: float,
+                 length: int) -> list[tuple[float, float]]:  # fmt: skip
+    """The lowering, in dB: ``duck_db`` on the union of ``spans`` (bounded by the track),
+    averaged over ``DUCK_RAMP``: exact at each edge plus or minus half the ramp, straight
+    between them."""
+    merged: list[list[int]] = []
+    for low, high in sorted((max(0, a), min(length, b)) for a, b in spans):
+        if high <= low:
+            continue
+        if merged and low <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], high)
+        else:
+            merged.append([low, high])
+    if not merged:
+        return []
+    half = DUCK_RAMP / 2
+    xs = sorted({x for low, high in merged for e in (low, high) for x in (e - half, e + half)})
+
+    def mean_at(x: float) -> float:
+        covered = sum(max(0.0, min(high, x + half) - max(low, x - half)) for low, high in merged)
+        return duck_db * covered / DUCK_RAMP
+
+    return [(x, mean_at(x)) for x in xs]
+
+
+def mix_bookend(lines: Sequence[np.ndarray], starts: Sequence[int], track: np.ndarray,
+                levels: Mapping[str, Any], voice_lufs: float, *, rise: int = 0,
+                start_gain_db: float | None = None) -> MixOut:  # fmt: skip
+    """The mix of an opening or an ending, as long as ``track`` (stereo float, played whole,
+    without a cut or a fade): the music at ``voice_lufs + bookend_level_lu`` (measured on
+    both channels), lowered by ``bookend_duck_db`` from ``DUCK_BEFORE`` before each line to
+    ``DUCK_AFTER`` after it, ramps of ``DUCK_RAMP``; each line (mono float) copied at gain 1
+    into both channels at its start; the peak rule of ``mix_chapter``. ``start_gain_db``: the
+    music's gain at its first sample, reached the level over ``rise`` samples (an ending that
+    goes on from the last chapter); without it, the level from the first sample."""
+    track = np.asarray(track, dtype=np.float32)
+    if track.ndim != 2 or track.shape[1] != 2:
+        raise RenderInputError("track_shape", f"the track is stereo; got {track.shape}")
+    if len(lines) != len(starts):
+        raise RenderInputError("line_count", f"{len(lines)} lines for {len(starts)} starts")
+    length = len(track)
+    voice = np.zeros(length, dtype=np.float32)
+    spans = []
+    for line, at in zip(lines, starts, strict=True):
+        line = np.asarray(line, dtype=np.float32)
+        if line.ndim != 1 or at < 0 or at + len(line) > length:
+            raise RenderInputError("line_overflow", "a line does not fit in the track")
+        voice[at : at + len(line)] += line
+        spans.append((at - DUCK_BEFORE, at + len(line) + DUCK_AFTER))
+    music_db = integrated_loudness(track, RATE)
+    target = voice_lufs + float(levels["bookend_level_lu"])
+    gain = round(target - music_db, _DB_DIGITS) if math.isfinite(music_db) else 0.0
+    duck = _duck_points(spans, float(levels["bookend_duck_db"]), length)
+    base = [] if start_gain_db is None else [(0.0, float(start_gain_db)), (float(rise), gain)]
+    bus = np.empty((length, 2), dtype=np.float32)
+    for start in range(0, length, _CHUNK):
+        stop = min(start + _CHUNK, length)
+        db = _ramps(start, stop - start, base, gain) + _ramps(start, stop - start, duck, 0.0)
+        bus[start:stop] = (track[start:stop] * (10.0 ** (db / 20.0))[:, None]).astype(np.float32)
+    peak_points, lowered = _peak_points(bus, voice, 0)
+    out = np.empty((length, 2), dtype=np.int16)
+    for start in range(0, length, _CHUNK):
+        stop = min(start + _CHUNK, length)
+        part = bus[start:stop]
+        if peak_points:
+            part = (part * _ramps(start, stop - start, peak_points)[:, None]).astype(np.float32)
+        part = part + voice[start:stop, None]
+        out[start:stop] = to_pcm16(part)
+    return MixOut(out, (gain,), lowered, bool(np.any(np.abs(voice) > PEAK)))

@@ -40,6 +40,8 @@ Files of one volume (`vol03`, chapter `07`):
 | `music/plans/vol03/07.json` | the plugin's agent (no command), checked by `fullcast music check` | the music of a chapter: which track starts where, how it ends, and why: see [music](music.md) |
 | `music/analysis/<track>.json` | `fullcast music analyze` | the form of a track: beats, sections, silences, articulations, repeats, key moment, and where its bars came from: see [music](music.md) |
 | `music/transitions.json` | `fullcast music propose` and the other music commands (never by hand) | every transition proposed, kept or refused, with its points in samples, its fade and the proof of the sound heard: see [music](music.md) |
+| `music/bookends.toml` | you | the opening, the quote and the ending of each volume: their tracks, lines and chapter numbers; `fullcast music bookends` writes their chapters from it: see [music](music.md) |
+| `music/plans/vol03/bookends.json` | `fullcast music bookends` (generated, never by hand) | the bookends plan of a volume: the track and the passages without singing of its opening and ending, and the early start of the ending; the source of their mixes: see [music](music.md) |
 | `music/pins.json` | `fullcast music pin` | your own choices of a track for a scene: the plan must lay that track on that segment: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
@@ -564,7 +566,10 @@ takes of the current plan, in order; a volume with a chapter missing is never en
 - **Chapters**: one per annotated chapter, at the place its timeline gives (in a stereo
   book, a chapter with music starts where its mix starts), titled by its
   kept section of `text/<vol>/chapters.toml` (the section whose `file` is the chapter's
-  text), or `Chapter 7` without one.
+  text), or `Chapter 7` without one. A volume with bookends (`music/bookends.toml`) puts
+  them in the book's order in a stereo book (opening, quote, the text, ending, titled by
+  their `titles`), and leaves all three out of a book of the voice alone
+  ([music.md](music.md#the-book-with-its-bookends)).
 - **Tags**: `title` (`book_title` of `chapters.toml`, or `<title> - vol03` from
   `project.toml`), `album` (the work's title), `artist` and `album_artist` (its author),
   `genre` (`Audiobook`), `track` (the volume number), and the audio track's language (ISO
