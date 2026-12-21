@@ -56,19 +56,41 @@ def _wait_for_control(project: Any, sleep: Callable[[float], None]) -> None:
 
 
 def _targets(project: Any, volume: str, chapters: Sequence[str] | None) -> list[str]:
-    """The chapters to render, in the book's order: those given, else those with a plan."""
+    """The chapters to render, in the book's order: those given, else those with a plan and
+    the opening and the ending."""
+    from fullcast.music.jobs import bookend_part
     from fullcast.music.plans import planned_chapters
     from fullcast.text.chapters import volume_chapters
 
     book = volume_chapters(project, volume)
+    early = mixes.early_chapter(project, volume)
     if chapters is None:
         planned = set(planned_chapters(project, volume))
-        return [c for c in book if c in planned]
-    unknown = [c for c in chapters if c not in book]
-    if unknown:
-        raise MusicError(f"{volume}: not a kept, annotated chapter of the volume: "
-                         f"{' '.join(unknown)}", project=project, volume=volume)  # fmt: skip
-    return [c for c in book if c in set(chapters)]
+        found = [c for c in book if c in planned or bookend_part(project, volume, c)
+                 or c == early]  # fmt: skip
+    else:
+        unknown = [c for c in chapters if c not in book]
+        if unknown:
+            raise MusicError(f"{volume}: not a kept, annotated chapter of the volume: "
+                             f"{' '.join(unknown)}", project=project, volume=volume)  # fmt: skip
+        found = [c for c in book if c in set(chapters)]
+    return _early_first(project, volume, found, early)
+
+
+def _early_first(project: Any, volume: str, found: list[str], early: str | None) -> list[str]:
+    """The last chapter of the text before the ending when the ending may go on from it: the
+    ending's mix reads where the last chapter left its track. Asked without it, the ending
+    brings it along when its mix is not fresh."""
+    from fullcast.music.jobs import bookend_part
+
+    ending = [c for c in found if (bookend_part(project, volume, c) or {}).get("kind") == "ending"]
+    if early is None or not ending:
+        return found
+    if early not in found and mixes.is_fresh(project, volume, early):
+        return found
+    others = [c for c in found if c != early]
+    index = others.index(ending[0])
+    return [*others[:index], early, *others[index:]]
 
 
 def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[[str], None],
@@ -96,7 +118,8 @@ def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[
             out(f"error {finding.code} {where}: {finding.text}")
             errors[finding.chapter or ""] = errors.get(finding.chapter or "", 0) + 1
     for chapter, count in errors.items():
-        events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=count)
+        if chapter:  # an error of the volume (its bookends) is said by the lines above
+            events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=count)
     raise MusicError(f"{volume}: {{count}} error(s) in the plans; nothing mixed. Correct "
                      f"them, then: {_resume(volume)}; or make the book without music: "
                      f"fullcast produce {volume} --no-music", project=project, volume=volume,
@@ -106,17 +129,24 @@ def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[
 def _to_verify(project: Any, volume: str, chapters: Sequence[str]) -> list[str]:
     """The kept transitions the plans of ``chapters`` play that are to verify."""
     from fullcast.music.jobs import cited, played_as
-    from fullcast.music.plans import load_plan
     from fullcast.music.proofs import to_verify
     from fullcast.music.registry import load_registry
 
     registry = load_registry(project)
     played: list[str] = []
     for chapter in chapters:
-        cues = load_plan(project, volume, chapter).cues
+        cues = _cues(project, volume, chapter)
         ids = played_as(registry, cues)
         played += [ids[i] for cue in cues for i in cited(cue) if i in ids]
     return to_verify(project, list(dict.fromkeys(played))) if played else []
+
+
+def _cues(project: Any, volume: str, chapter: str) -> tuple:
+    """The cues of the chapter's plan; none without a plan (an opening, an ending)."""
+    from fullcast.music.plans import load_plan
+
+    plan = load_plan(project, volume, chapter)
+    return plan.cues if plan is not None else ()
 
 
 def _refused(project: Any, volume: str, chapter: str, ids: Sequence[str],
@@ -185,8 +215,8 @@ def render_volume(
     from fullcast.events import EventLog
     from fullcast.music.asking import record
     from fullcast.music.decoding import ensure_decoded
-    from fullcast.music.jobs import chapter_job
-    from fullcast.music.plans import load_plan
+    from fullcast.music.jobs import bookend_part, chapter_job
+    from fullcast.music.placing import BOOKEND_KINDS
     from fullcast.worker.protocol import MusicRenderItem
 
     paths.require_music(project)
@@ -204,7 +234,9 @@ def render_volume(
             raise MusicError(f"{{path}}: chapter {chapter} is not assembled; assemble it, "
                              f"then: fullcast music render {volume}", project=project,
                              volume=volume, path=audio)  # fmt: skip
-    tracks = [cue.track for c in sources for cue in load_plan(project, volume, c).cues]
+    tracks = [cue.track for c in sources for cue in _cues(project, volume, c)]
+    tracks += [str(part["track"]) for c in sources for part in sources[c].parts
+               if part["kind"] in (*BOOKEND_KINDS, "ending_start")]  # fmt: skip
     for track in dict.fromkeys(tracks):  # a sheet refused stops here, before anything is made
         load_sheet(project, track)
     decoded = ensure_decoded(project, open_session, tracks, out=out)
@@ -231,12 +263,21 @@ def render_volume(
             _refuse_errors(project, volume, targets, out, events)  # a sound changed: refused
         kept = [c for c in sources if mixes.is_fresh(project, volume, c)]
         todo = [c for c in sources if c not in kept]
+        # the ending goes on from the last chapter: judged once that chapter is mixed again
+        later = [c for c in kept if mixes.early_chapter(project, volume) in todo
+                 and (bookend_part(project, volume, c) or {}).get("kind") == "ending"]  # fmt: skip
+        kept = [c for c in kept if c not in later]
+        todo = [c for c in sources if c in todo or c in later]
         _check_room(project, volume, todo, out, free)
         for chapter in kept:
             out(f"{volume}/{chapter}: mix unchanged")
         if todo:
             session = session_()
             for index, chapter in enumerate(todo):
+                if chapter in later and mixes.is_fresh(project, volume, chapter):
+                    out(f"{volume}/{chapter}: mix unchanged")
+                    kept.append(chapter)
+                    continue
                 if index:
                     _wait_for_control(project, sleep)
                 part = mixes.part_path(project, volume, chapter)

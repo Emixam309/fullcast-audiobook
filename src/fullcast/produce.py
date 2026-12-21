@@ -518,10 +518,14 @@ def _fp_m4b(ctx: _Run) -> str | None:
     planned = ctx.planned()
     if planned is None:
         return None
-    chapters = [c["chapter"] for c in planned]
+    mode = book_mode(ctx)
+    chapters = book_chapters(ctx)
     cover = m4b.find_cover(ctx.project, ctx.volume)
     tags = [(t.key, t.value) for t in m4b.book_tags(ctx.project, ctx.volume)]
     titles = m4b.chapter_titles(ctx.project, ctx.volume, chapters)
+    own = _bookends_of(ctx)
+    if mode == "mix" and own:
+        titles.update({c: t for c, t in _bookend_titles(ctx).items() if c in titles})
     p = Print(ctx.root, "m4b", m4b.GAP_SECONDS, m4b.LOUDNESS_LUFS, m4b.PEAK_DB,
               m4b.BITRATE_K, ctx.project.language, tags, titles)  # fmt: skip
     for chapter in chapters:
@@ -531,13 +535,15 @@ def _fp_m4b(ctx: _Run) -> str | None:
     if cover is not None:
         p.stat(cover)
     p.stat(m4b.book_path(ctx.project, ctx.volume))
-    if book_mode(ctx) == "voice":
+    if mode == "voice":
         return p.digest()  # the arguments of a book without music, unchanged
     from fullcast.music import mixes, paths
     from fullcast.music.settings import load_settings
 
     taken = _mix_sources(ctx) or {}
     p.add(["mix", m4b.GAP_SECONDS, 2, m4b.STEREO_RATE, load_settings(ctx.project).book.bitrate_k])
+    if own:  # by value: the book's order, the gap at each boundary, the chapters measured
+        p.add(["bookends", chapters, _book_gaps(ctx, chapters), _book_order(ctx, "voice")])
     for chapter in chapters:
         fresh = chapter in taken and mixes.is_fresh(ctx.project, ctx.volume, chapter)
         p.add([chapter, "mix" if fresh else ("stale" if chapter in taken else "voice")])
@@ -567,6 +573,63 @@ def _mix_sources(ctx: _Run) -> list[str] | None:
     return ctx.memo("mix-sources", read)
 
 
+def _bookends_of(ctx: _Run) -> dict[str, str]:
+    """``{chapter: kind}`` of the volume's bookends among its planned chapters (named as the
+    plan names them); empty without a part for the volume in ``music/bookends.toml``."""
+    from fullcast.music import bookends
+
+    def read() -> dict[str, str]:
+        own = {
+            int(n): kind for n, kind in bookends.bookend_chapters(ctx.project, ctx.volume).items()
+        }
+        return {c: own[int(c)] for c in _planned_names(ctx) if c.isdigit() and int(c) in own}
+
+    return ctx.memo("bookends", read)
+
+
+def _planned_names(ctx: _Run) -> list[str]:
+    planned = ctx.planned()
+    if planned is not None:
+        return [c["chapter"] for c in planned]
+    return [p.chapter for p in ctx.plans()]
+
+
+def _book_order(ctx: _Run, mode: str) -> list[str]:
+    chapters = _planned_names(ctx)
+    own = _bookends_of(ctx)
+    if not own:
+        return chapters
+    text = [c for c in chapters if c not in own]
+    if mode == "voice":
+        return text  # an announcement is never read without its music (docs/music.md)
+    first = {kind: c for c, kind in own.items()}
+    head = [first[k] for k in ("opening", "quote") if k in first]
+    return head + text + ([first["ending"]] if "ending" in first else [])
+
+
+def book_chapters(ctx: _Run) -> list[str]:
+    """The chapters of the book, in its order. ``mix`` mode: opening, quote, the chapters of
+    the text, ending, whatever their numbers; ``voice`` mode: the chapters of the text only,
+    the bookends left out; without bookends for the volume: every chapter, in order."""
+    return _book_order(ctx, book_mode(ctx))
+
+
+def _bookend_titles(ctx: _Run) -> dict[str, str]:
+    from fullcast.music import bookends
+
+    found = bookends.load_bookends(ctx.project, check_tracks=False)
+    part = None if found is None else found.volumes.get(ctx.volume)
+    if part is None:
+        return {}
+    return {c: part.titles[kind] for c, kind in _bookends_of(ctx).items()}
+
+
+def _book_gaps(ctx: _Run, chapters: list[str]) -> dict[str, float]:
+    from fullcast.music import mixes
+
+    return {c: mixes.gap_before(ctx.project, ctx.volume, c) for c in chapters[1:]}
+
+
 def book_mode(ctx: _Run) -> str:
     """``"voice"`` when no chapter of the volume has a music source, or with --no-music;
     else ``"mix"``."""
@@ -593,6 +656,10 @@ def _fp_music(ctx: _Run) -> str | None:
         return Print(ctx.root, "music", "none").digest()
     p = Print(ctx.root, "music", [[c, mixes.chapter_print(ctx.project, ctx.volume, c)]
                                   for c in sources])  # fmt: skip
+    if _bookends_of(ctx):  # a stale bookends plan: the step runs again, and its check refuses
+        from fullcast.music import bookends
+
+        p.add(["bookends-stale", bookends.is_stale(ctx.project, ctx.volume)])
     for chapter in sources:
         p.stat(paths.mix_path(ctx.project, ctx.volume, chapter))
         p.stat(paths.mix_info_path(ctx.project, ctx.volume, chapter))
@@ -962,15 +1029,23 @@ def _book_mixes(ctx: _Run) -> dict[str, Any] | None:
 def _m4b(ctx: _Run) -> None:
     from fullcast.assembly import m4b
 
-    plans = ctx.plans()
     found = _book_mixes(ctx)
+    by_name = {p.chapter: p for p in ctx.plans()}
+    order = book_chapters(ctx)
+    plans = [by_name[c] for c in order if c in by_name]
+    own = _bookends_of(ctx)
     if found is None:
         item = m4b.book_item(ctx.project, ctx.volume, plans)
     else:
         from fullcast.music.settings import load_settings
 
+        extra: dict[str, Any] = {}
+        if own:
+            extra = {"titles": _bookend_titles(ctx), "gaps": _book_gaps(ctx, order),
+                     "measure": _book_order(ctx, "voice")}  # fmt: skip
         item = m4b.book_item(ctx.project, ctx.volume, plans, mixes=found,
-                             bitrate_k=load_settings(ctx.project).book.bitrate_k)  # fmt: skip
+                             bitrate_k=load_settings(ctx.project).book.bitrate_k,
+                             **extra)  # fmt: skip
     cover = m4b.find_cover(ctx.project, ctx.volume)
     if cover is None:
         where = spoilers.public_path(ctx.project, Path(ctx.project.root) / m4b.COVERS_DIR)
@@ -1000,6 +1075,9 @@ def _m4b(ctx: _Run) -> None:
         f"{data.size / 1e6:.1f} MB, loudness {data.measured_lufs} LUFS + {data.gain_db} dB -> "
         f"{spoilers.public_path(ctx.project, final)}{note}"
     )
+    if found is None and own:
+        ctx.out(f"m4b: {len(own)} bookend chapter(s) left out of the book: without music, "
+                "an opening, a quote or credits are not read")  # fmt: skip
     if found is not None:
         ctx.out(f"m4b: stereo, {len(found)} chapter(s) with music; the voice is at the target "
                 "loudness, so the book measures about 3 dB above it")  # fmt: skip

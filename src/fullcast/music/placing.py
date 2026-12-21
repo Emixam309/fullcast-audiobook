@@ -370,6 +370,28 @@ def place(voice: Voice, chains: Sequence[Chain], limits: Limits) -> Placement:
     return Placement(offset, length, length - offset - voice.samples, placed, tuple(notes))
 
 
+EARLY_MIN = 5 * RATE  # an early start of the ending leaves at least this much of the chapter
+
+
+def early_start(voice: Voice, placement: Placement, before_end: int,
+                limits: Limits) -> int | None:  # fmt: skip
+    """The mix sample where the ending's track starts under the last lines of the chapter: the
+    voice's pause (``MIN_PAUSE`` or longer) nearest to the end of the last take less
+    ``before_end``, not before ``min_gap`` after the chapter's own music. None when
+    ``before_end`` is 0, when no such pause is left, or when less than ``EARLY_MIN`` of the
+    chapter would be left over it (then the ending starts after the usual gap)."""
+    if before_end <= 0 or not voice.takes:
+        return None
+    offset = placement.voice_offset
+    pauses = [(a.end, b.start) for a, b in zip(voice.takes, voice.takes[1:], strict=False)
+              if b.start - a.end >= MIN_PAUSE]  # fmt: skip
+    music = [p.end - offset + limits.min_gap for p in placement.chains]
+    start = _nearest(pauses, voice.takes[-1].end - before_end, max(music, default=None))
+    if start is None or voice.samples - start < EARLY_MIN:
+        return None
+    return start + offset
+
+
 def coverage(voice: Voice, placement: Placement) -> float:
     """The share of the voice's length (from its first to its last sample) under music."""
     if voice.samples <= 0:
@@ -382,3 +404,115 @@ def coverage(voice: Voice, placement: Placement) -> float:
             covered += end - start
             reached = end
     return covered / voice.samples
+
+
+# -- the lines of an opening or an ending ---------------------------------------------------
+
+LINE_MARGIN = 24000  # 0.5 s: an ending's line keeps this inside a passage without singing
+OPENING_DEFAULT = 48000  # 1 s: an opening's first line, at the earliest
+ENDING_LEAD = 96000  # 2 s: an ending's first line, at the earliest
+INTRO_LIMIT = 30 * RATE  # an opening's announcement goes in the passages starting before this
+BOOKEND_KINDS = ("opening", "ending")
+
+
+@dataclass(frozen=True)
+class LinePlacement:
+    starts: tuple[int, ...]  # each line's first sample in the track
+    overflow: int  # the lines that end past the end of the track
+
+
+def lines_of(voice: Voice) -> tuple[list[tuple[int, int]], list[int]]:
+    """A bookend chapter's lines (one take each: ``unmerged_chapters``) and the assembly's
+    pause after each (the last: none)."""
+    lines = [(t.start, t.end) for t in voice.takes]
+    pauses = [max(0, b[0] - a[1]) for a, b in zip(lines, lines[1:], strict=False)]
+    return lines, [*pauses, 0][: len(lines)]
+
+
+def free_samples(passages: Sequence[Sequence[float]]) -> list[tuple[int, int]]:
+    """Passages without singing given in seconds, in samples."""
+    return [(round(float(a) * RATE), round(float(b) * RATE)) for a, b in passages]
+
+
+def _opening(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple[int, int]],
+             offset: int) -> list[int]:  # fmt: skip
+    """The announcement in the passages of the intro (those starting before ``INTRO_LIMIT``,
+    else the first one): each line where the passage holds it whole, ``OPENING_DEFAULT`` into
+    the next passage when it does not. When a line fits in none, the whole announcement is
+    one block from ``OPENING_DEFAULT`` into the first passage of the intro (into the track
+    when there is none), over the singing if need be."""
+    intro = [p for p in free if p[0] - offset < INTRO_LIMIT] or list(free[:1])
+    starts: list[int] = []
+    at, passage = offset + OPENING_DEFAULT, 0
+    for index, length in enumerate(lengths):
+        while passage < len(intro) and max(at, intro[passage][0]) + length > intro[passage][1]:
+            passage += 1
+            if passage < len(intro):
+                at = intro[passage][0] + OPENING_DEFAULT
+        if passage == len(intro):
+            break
+        at = max(at, intro[passage][0])
+        starts.append(at)
+        at += length + pauses[index]
+    else:
+        return starts
+    early = free and free[0][0] - offset < INTRO_LIMIT
+    at = free[0][0] + OPENING_DEFAULT if early else offset + OPENING_DEFAULT
+    starts = []
+    for index, length in enumerate(lengths):
+        starts.append(at)
+        at += length + pauses[index]
+    return starts
+
+
+def _ending(lengths: Sequence[int], pauses: Sequence[int], free: Sequence[tuple[int, int]],
+            offset: int) -> list[int]:  # fmt: skip
+    """The credits in the passages but the last, each in the first one still free that holds
+    it whole with ``LINE_MARGIN`` on both sides, from ``ENDING_LEAD`` on; the lines left over
+    are one block that ends with the last passage (``LINE_MARGIN`` before its end), never
+    before the previous line: rather over the singing before it than an empty gap."""
+    starts: list[int] = []
+    at, passage = offset + ENDING_LEAD, 0
+    for index, length in enumerate(lengths):
+        while passage < len(free) - 1 and (max(at, free[passage][0] + LINE_MARGIN) + length
+                                           + LINE_MARGIN > free[passage][1]):  # fmt: skip
+            passage += 1
+        if passage >= len(free) - 1:
+            break
+        at = max(at, free[passage][0] + LINE_MARGIN)
+        starts.append(at)
+        at += length + pauses[index]
+    rest = range(len(starts), len(lengths))
+    if free and rest:
+        block = sum(lengths[i] for i in rest) + sum(pauses[i] for i in rest[:-1])
+        at = max(at, free[-1][1] - LINE_MARGIN - block)
+    for index in rest:
+        starts.append(at)
+        at += lengths[index] + pauses[index]
+    return starts
+
+
+def place_lines(kind: str, lines: Sequence[tuple[int, int]], pauses: Sequence[int],
+                track_length: int, vocal_free: Sequence[tuple[int, int]], *,
+                offset: int = 0) -> LinePlacement:  # fmt: skip
+    """Where each line of an opening (``_opening``) or an ending (``_ending``) starts in its
+    track, as the tool validated by ear placed them (docs/music.md). No line starts before
+    ``offset``, the track's sample where the mix starts."""
+    if kind not in BOOKEND_KINDS:
+        raise ValueError(kind)
+    lengths = [end - start for start, end in lines]
+    free = sorted((max(a, offset), b) for a, b in vocal_free if b > offset)
+    place = _opening if kind == "opening" else _ending
+    starts = place(lengths, pauses, free, offset)
+    overflow = sum(1 for at, n in zip(starts, lengths, strict=True) if at + n > track_length)
+    return LinePlacement(tuple(starts), overflow)
+
+
+def on_song(starts: Sequence[int], lines: Sequence[tuple[int, int]],
+            vocal_free: Sequence[tuple[int, int]]) -> list[int]:  # fmt: skip
+    """The indexes of the lines not held whole by a passage without singing."""
+    found = []
+    for index, (at, (start, end)) in enumerate(zip(starts, lines, strict=True)):
+        if not any(a <= at and at + end - start <= b for a, b in vocal_free):
+            found.append(index)
+    return found

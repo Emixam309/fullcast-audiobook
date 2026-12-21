@@ -15,7 +15,7 @@ from typing import Any
 from fullcast.music import paths
 from fullcast.music.library import Library, load_library
 from fullcast.music.paths import MusicError
-from fullcast.music.placing import RATE, voice_of, voice_to_job
+from fullcast.music.placing import BOOKEND_KINDS, RATE, voice_of, voice_to_job
 from fullcast.music.plans import Cue, load_plan
 from fullcast.music.registry import Registry, Transition, current, load_registry
 from fullcast.music.settings import load_settings
@@ -140,19 +140,19 @@ def tracks_of(project: Project, library: Library, track_ids: Iterable[str]) -> d
     return found
 
 
-def chapter_job(project: Project, volume: str, chapter: str) -> dict:
-    """The job of rendering ``chapter`` of ``volume`` (format 1). ``MusicError`` when the
-    chapter has no plan, is not assembled, or its voice and timeline do not match."""
+def bookend_part(project: Project, volume: str, chapter: str) -> Mapping[str, Any] | None:
+    """The opening or ending part of the bookends plan that ``chapter`` is; None otherwise."""
+    from fullcast.music.bookends import parts_of
+
+    found = [p for p in parts_of(project, volume, chapter) if p["kind"] in BOOKEND_KINDS]
+    return found[0] if found else None
+
+
+def _voice_job(project: Project, volume: str, chapter: str) -> dict[str, Any]:
+    """The chapter's assembled voice as a job carries it; ``MusicError`` when it is not
+    assembled, or its voice and timeline do not match."""
     from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter
 
-    paths.require_music(project)
-    settings = load_settings(project)
-    plan = load_plan(project, volume, chapter)
-    if plan is None:
-        raise MusicError(
-            "{path}: no plan for this chapter", volume=volume, project=project,
-            path=paths.plan_path(project, volume, chapter),
-        )  # fmt: skip
     audio = chapter_path(project.root, volume, chapter)
     try:
         timeline = read_chapter(audio, project)
@@ -160,9 +160,76 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
         raise MusicError(error.template, volume=volume, project=project,
                          **error.params) from None  # fmt: skip
     voice = voice_of(timeline)
+    return {
+        "audio": paths.relative(project, audio), "size": timeline.audio_size,
+        "rate": timeline.rate, "file_samples": timeline.samples, "samples": voice.samples,
+        "takes": voice_to_job(voice),
+    }  # fmt: skip
+
+
+def _levels(project: Project) -> dict[str, Any]:
+    levels = asdict(load_settings(project).levels)
+    levels["levelling_db"] = list(levels["levelling_db"])
+    return levels
+
+
+def bookend_job(project: Project, volume: str, chapter: str,
+                part: Mapping[str, Any]) -> dict:  # fmt: skip
+    """The job of an opening or an ending (format 1): its voice, the one track of its part,
+    played whole, and its passages without singing. The voice's loudness is the one all the
+    volume's takes are brought to (``TAKE_LOUDNESS_LUFS``), so that the mix depends on no
+    other chapter."""
+    from fullcast.assembly.loudness import TAKE_LOUDNESS_LUFS
+
+    paths.require_music(project)
+    track = str(part["track"])
+    tracks = tracks_of(project, load_library(project), [track])
+    tracks[track]["sung"] = load_sheet(project, track).vocals == "sung"
+    job = {
+        "format": FORMAT, "kind": part["kind"], "volume": volume, "chapter": chapter,
+        "voice": _voice_job(project, volume, chapter),
+        "relisten": paths.relative(project, paths.relisten_dir(project, volume, chapter)),
+        "levels": _levels(project), "voice_lufs": TAKE_LOUDNESS_LUFS, "tracks": tracks,
+        "part": {"track": track, "vocal_free": [list(p) for p in part.get("vocal_free", [])]},
+        "continue_from": None, "continue_gain_db": None,
+    }  # fmt: skip
+    if part["kind"] == "ending":  # the ending started early under the last chapter goes on
+        from fullcast.music.mixes import ending_continuation
+
+        found = ending_continuation(project, volume)
+        if found is not None:
+            job["continue_from"], job["continue_gain_db"] = found
+    return job
+
+
+def _ending_start(project: Project, volume: str, chapter: str) -> Mapping[str, Any] | None:
+    """The ``ending_start`` part of the bookends plan that ``chapter`` carries; None otherwise."""
+    from fullcast.music.bookends import parts_of
+
+    found = [p for p in parts_of(project, volume, chapter) if p["kind"] == "ending_start"]
+    return found[0] if found else None
+
+
+def chapter_job(project: Project, volume: str, chapter: str) -> dict:
+    """The job of rendering ``chapter`` of ``volume`` (format 1): an opening's or an ending's
+    (``bookend_job``) when the chapter is one, else its plan's. ``MusicError`` when the
+    chapter has no plan, is not assembled, or its voice and timeline do not match."""
+    paths.require_music(project)
+    part = bookend_part(project, volume, chapter)
+    if part is not None:
+        return bookend_job(project, volume, chapter, part)
+    settings = load_settings(project)
+    plan = load_plan(project, volume, chapter)
+    early = _ending_start(project, volume, chapter)
+    if plan is None and early is None:
+        raise MusicError(
+            "{path}: no plan for this chapter", volume=volume, project=project,
+            path=paths.plan_path(project, volume, chapter),
+        )  # fmt: skip
+    cues = plan.cues if plan is not None else ()
     library = load_library(project)
     registry = load_registry(project)
-    ids = played_as(registry, plan.cues)
+    ids = played_as(registry, cues)
     transitions, proofs = {}, {}
     for ident in dict.fromkeys(ids.values()):
         entry = registry.get(ident)
@@ -170,23 +237,22 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
         proof = proof_of(entry, library)
         if proof is not None:  # without one, the worker refuses the chapter (not_supported)
             proofs[ident] = proof
-    tracks = tracks_of(project, library, (c.track for c in plan.cues))
+    laid = [c.track for c in cues] + ([str(early["track"])] if early is not None else [])
+    tracks = tracks_of(project, library, laid)
     for track_id, entry in tracks.items():  # a sung track gets song_gain_db in the mix
         entry["sung"] = load_sheet(project, track_id).vocals == "sung"
-    levels = asdict(settings.levels)
-    levels["levelling_db"] = list(levels["levelling_db"])
     placing = asdict(settings.placing)
-    return {
+    job = {
         "format": FORMAT, "kind": "chapter", "volume": volume, "chapter": chapter,
-        "voice": {
-            "audio": paths.relative(project, audio), "size": timeline.audio_size,
-            "rate": timeline.rate, "file_samples": timeline.samples, "samples": voice.samples,
-            "takes": voice_to_job(voice),
-        },
+        "voice": _voice_job(project, volume, chapter),
         "relisten": paths.relative(project, paths.relisten_dir(project, volume, chapter)),
-        "levels": levels,
+        "levels": _levels(project),
         "placing": {key: placing[key] for key in PLACING_KEYS},
         "tracks": tracks,
         "transitions": transitions, "proofs": proofs,
-        "chains": [chain_of([plan.cues[i] for i in chain], ids) for chain in grouped(plan.cues)],
+        "chains": [chain_of([cues[i] for i in chain], ids) for chain in grouped(cues)],
     }  # fmt: skip
+    if early is not None:  # the ending's track starts under the last lines (docs/music.md)
+        job["ending_start"] = {"track": str(early["track"]),
+                               "before_end_s": float(early["before_end_s"])}  # fmt: skip
+    return job

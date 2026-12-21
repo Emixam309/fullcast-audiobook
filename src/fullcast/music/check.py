@@ -14,7 +14,7 @@ assembled, or a track it cites is not decoded, the voice or the track's length i
 and every timed finding is then a warning marked ``estimated``, whatever its level. The
 owner's sheets (sung, reserved, forbidden arrivals, forward only), the analyses (uniform) and
 the pins are judged too; ``check_volume`` ends with a volume pass (a track laid in several
-chapters, a mix without a source).
+chapters, a mix without a source, the bookends of the volume and their plan).
 
 Past the reading boundary a finding carries codes, numbers and ids only: a cue is named by its
 place in the plan (``#2``), and the detail is written to ``build/private/`` (its path is
@@ -108,6 +108,13 @@ RULES: dict[str, str] = {
     "vocals_proposal_unread": "warning",
     "cover_to_short": "warning",
     "mix_orphan": "warning",
+    "bookends_plan_missing": "error",
+    "bookends_plan_stale": "error",
+    "bookend_chapter_taken": "error",
+    "bookend_not_unmerged": "error",
+    "bookend_track_unknown": "error",
+    "bookend_line_overflow": "error",
+    "early_start_impossible": "warning",
 }
 # library warnings said once per code, their track ids listed under build/music/check/
 LISTED = {
@@ -127,6 +134,7 @@ TIMED = frozenset(
         "coverage_low",
         "sung_outside_voice",
         "cover_to_short",
+        "bookend_line_overflow",
     )  # fmt: skip
 )
 
@@ -369,6 +377,7 @@ def _volume_pass(project: Project, volume: str, chapters: Sequence[str] | None) 
                                   f"{' '.join(sorted(same))} laid in chapters "
                                   f"{', '.join(places)} of {volume}"))  # fmt: skip
     found += _pins_without_plan(project, volume, kept, wanted)
+    found += _bookends(project, volume, wanted)
     folder = paths.mix_path(project, volume, "00").parent
     mixed = sorted({p.name.split(".")[0] for p in folder.glob("*.mix.*")} if folder.is_dir()
                    else ())  # fmt: skip
@@ -385,6 +394,116 @@ def _volume_pass(project: Project, volume: str, chapters: Sequence[str] | None) 
                                   f"{where}: a mix without a source (neither a plan with cues "
                                   "nor a part of the bookends plan)"))  # fmt: skip
     return found
+
+
+def _bookends(project: Project, volume: str, wanted: set[str] | None) -> list[Finding]:
+    """The volume's part of ``bookends.toml`` and its plan: the plan there and made from the
+    settings in place, each bookend's number free and read line by line, its tracks in the
+    catalogue, and the early start of the ending possible. With ``wanted``, only
+    what concerns one of those chapters. Chapter numbers and track ids only."""
+    from fullcast.music import bookends
+
+    found_part = bookends.load_bookends(project, check_tracks=False)
+    part = None if found_part is None else found_part.volumes.get(volume)
+    if part is None:
+        return []
+    numbers = bookends.bookend_chapters(project, volume)
+    text = bookends.text_chapters(project, volume)
+    early = text[-1] if part.ending_early_start_s > 0 and part.ending_chapter and text else None
+    concerned = set(numbers) | ({early} if early else set())
+
+    def shown(chapter: str | None) -> bool:
+        return wanted is None or (chapter in wanted if chapter else bool(wanted & concerned))
+
+    found = []
+    plan = bookends.load_bookends_plan(project, volume)
+    command = f"run fullcast music bookends {volume} again"
+    if plan is None and shown(None):
+        where = paths.relative(project, paths.bookends_plan_path(project, volume))
+        found.append(_finding("bookends_plan_missing", None, None,
+                              f"{where}: missing; music/bookends.toml has a part for {volume}: "
+                              f"{command}"))  # fmt: skip
+    elif plan is not None and shown(None) and bookends.is_stale(project, volume):
+        found.append(_finding("bookends_plan_stale", None, None,
+                              f"the bookends plan of {volume} was made from other settings, "
+                              f"chapters or voices: {command}"))  # fmt: skip
+    for number in bookends.taken_numbers(project, volume, list(numbers)):
+        if shown(number):
+            found.append(_finding("bookend_chapter_taken", number, None,
+                                  f"chapter {number} of {volume} belongs to the book: choose "
+                                  "another number in music/bookends.toml"))  # fmt: skip
+    for number in bookends.merged_numbers(project, volume, list(numbers)):
+        if shown(number):
+            found.append(_finding("bookend_not_unmerged", number, None,
+                                  f"bookend chapter {number} is not in unmerged_chapters: its "
+                                  f"lines would be read merged; {command} for the line to "
+                                  "add"))  # fmt: skip
+    tracks = {t.id for t in load_library(project).tracks}
+    for kind, number, track in (("opening", part.opening_chapter, part.opening_track),
+                                ("ending", part.ending_chapter, part.ending_track)):  # fmt: skip
+        if number is not None and track is not None and track not in tracks and shown(number):
+            found.append(_finding("bookend_track_unknown", number, None,
+                                  f"the {kind} of {volume}: {_track(track)} is not in the "
+                                  "catalogue"))  # fmt: skip
+    for item in plan.parts if plan is not None else ():
+        if item["kind"] in placing.BOOKEND_KINDS and shown(item["chapter"]):
+            found += _line_overflow(project, volume, item, tracks)
+    if early is not None and shown(early):
+        found += _early_start(project, volume, early)
+    return found
+
+
+def _early_start(project: Project, volume: str, chapter: str) -> list[Finding]:
+    """``early_start_impossible``: the last chapter of the text, once assembled, placed as the
+    rendering will (``placing.early_start``) leaves the ending's track no pause to start in.
+    Not judged before the chapter is assembled, nor on a plan its own check refuses."""
+    from fullcast.music.jobs import chapter_job
+
+    try:
+        job = chapter_job(project, volume, chapter)
+        voice = placing.voice_from_job(job["voice"])
+        rules = placing.limits(job["placing"])
+        placement = placing.place(voice, placing.chains(job, voice), rules)
+        before = round(float(job["ending_start"]["before_end_s"]) * placing.RATE)
+    except (MusicError, KeyError, ValueError, NotImplementedError):
+        return []
+    if placing.early_start(voice, placement, before, rules) is not None:
+        return []
+    return [_finding("early_start_impossible", chapter, None,
+                     f"the ending of {volume} cannot start under the end of chapter {chapter}: "
+                     "music still sounds there, or no pause is left; it starts after the usual "
+                     "gap")]  # fmt: skip
+
+
+def _line_overflow(project: Project, volume: str, part: Any,
+                   tracks: set[str]) -> list[Finding]:  # fmt: skip
+    """``bookend_line_overflow``: the lines of an opening or an ending placed in its track
+    (``placing.place_lines``) as the rendering will; estimated while the chapter is not
+    assembled or the track not decoded."""
+    chapter, track = part["chapter"], part["track"]
+    annotation = project.annotations_dir / volume / f"{chapter}.json"
+    if track not in tracks or not annotation.is_file():
+        return []
+    spoken = [s for s in chapter_annotation(project, volume, chapter).segments if not s.ignore]
+    voice, estimated = _voice(project, volume, chapter, spoken)
+    entry = load_library(project).get(track)
+    length = _length(entry)
+    if length is None:  # said by the library's check
+        return []
+    estimated = estimated or entry.decoded is None
+    lines, pauses = placing.lines_of(voice)
+    placed = placing.place_lines(part["kind"], lines, pauses, round(length * placing.RATE),
+                                 placing.free_samples(part.get("vocal_free", [])))  # fmt: skip
+    if not placed.overflow:
+        return []
+    return [_finding("bookend_line_overflow", chapter, None,
+                     f"the {part['kind']} of {volume}: {placed.overflow} line(s) end past the "
+                     f"end of {_track(track)}; shorten them or give more passages without "
+                     "singing in music/bookends.toml", estimated)]  # fmt: skip
+
+
+def _track(track: str) -> str:
+    return track if _TRACK_RE.fullmatch(track) else "a track"
 
 
 def _pins_without_plan(project: Project, volume: str, kept: set[str],

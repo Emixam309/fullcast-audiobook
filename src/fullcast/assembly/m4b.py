@@ -13,7 +13,8 @@ engine image), without the GPU. Here, on the host: the chapters are read with
 ``read_chapter`` only (an audio and timeline that do not match are refused) and must hold the
 takes of the current plan, in order: a chapter assembled from other takes is refused, and so
 is a volume with a chapter missing. Chapter ``n`` starts after the chapters before it and
-``GAP_SECONDS`` of silence after each.
+``GAP_SECONDS`` of silence after each (another value at a boundary the caller gives: none
+before an ending that went on from the last chapter, docs/music.md).
 
 Tags: ``title`` (``book_title`` of ``text/<vol>/chapters.toml``, else "<work> - <vol>"),
 ``album`` (the work), ``artist`` and ``album_artist`` (its author), ``genre``, ``track`` (the
@@ -145,15 +146,24 @@ def book_item(
     *,
     mixes: Mapping[str, MixEntry] | None = None,
     bitrate_k: int | None = None,
+    titles: Mapping[str, str] | None = None,
+    gaps: Mapping[str, float] | None = None,
+    measure: Sequence[str] | None = None,
 ) -> EncodeItem:
-    """What the worker encodes for ``volume``: every chapter of ``plans`` (the whole volume),
-    each checked against its plan (module docstring).
+    """What the worker encodes for ``volume``: every chapter of ``plans``, in the book's
+    order (the caller's), each checked against its plan (module docstring).
 
     ``mixes`` (chapter -> its mix; given in the ``mix`` mode only) makes a stereo book: a
     chapter in it enters by its mix (its mark at the start of the mix, lead-in included),
-    the others by their voice; the gain is measured on the voice chapters alone."""
+    the others by their voice; the gain is measured on the voice chapters alone.
+    ``titles`` replaces the title of the chapters it names; ``gaps`` gives the silence
+    before a chapter (default ``GAP_SECONDS``), one value per boundary in ``EncodeItem.gaps``;
+    ``measure`` names the chapters whose voice sets the gain, in that order (default: all).
+    Without them, nothing changes."""
     root = Path(project.root)
-    titles = chapter_titles(project, volume, [p.chapter for p in plans])
+    names = chapter_titles(project, volume, [p.chapter for p in plans])
+    names.update({c: t for c, t in (titles or {}).items() if c in names})
+    boundaries: list[float] = []
     marks: list[ChapterMark] = []
     inputs: list[str] = []
     voices: list[str] = []
@@ -168,12 +178,14 @@ def book_item(
                 "again", project=project, volume=volume, where=Path(volume) / plan.chapter,
             )  # fmt: skip
         if index:
-            start += GAP_SECONDS
+            gap = GAP_SECONDS if gaps is None else gaps.get(plan.chapter, GAP_SECONDS)
+            boundaries.append(gap)
+            start += gap
         seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
         mix = None if mixes is None else mixes.get(plan.chapter)
         if mix is not None:
             seconds = mix.samples / STEREO_RATE
-        marks.append(ChapterMark(titles[plan.chapter], round(start * 1000),
+        marks.append(ChapterMark(names[plan.chapter], round(start * 1000),
                                  round((start + seconds) * 1000)))  # fmt: skip
         start += seconds
         inputs.append(str(audio if mix is None else mix.audio))
@@ -194,6 +206,11 @@ def book_item(
         peak=PEAK_DB,
         bitrate_k=BITRATE_K,
     )
+    if gaps is not None:
+        item = dataclasses.replace(item, gaps=tuple(boundaries))
+    if measure is not None:
+        voices = [str(chapter_path(root, volume, chapter)) for chapter in measure]
+        item = dataclasses.replace(item, measure_inputs=tuple(voices))
     if mixes is None:
         return item
     return dataclasses.replace(

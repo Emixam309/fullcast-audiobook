@@ -10,6 +10,7 @@ fullcast music recognize SOURCE [EPISODE ...] [--tolerant [--full-mix]] [--confi
 fullcast music brief VOLUME [CHAPTER ...] [--project FOLDER]
 fullcast music pin --volume VOLUME --chapter CHAPTER --segment SEGMENT --track TRACK [--note TEXT] [--project FOLDER]
 fullcast music import TABLE [--dry-run] [--project FOLDER]
+fullcast music bookends VOLUME [--force] [--project FOLDER]
 ```
 
 A work can have music under its narration: tracks you own, laid under the chapters at a level
@@ -480,6 +481,13 @@ mixes):
 |---|---|---|
 | `repeated_in_volume` | warning | the same track, its `same_as` group included, laid in several chapters of the volume (the track ids and the chapters listed) |
 | `mix_orphan` | warning | a mix in `build/chapters/<vol>/` without a source: neither a plan with cues nor a part of the bookends plan |
+| `bookends_plan_missing` | error | `music/bookends.toml` has a part for the volume, and its bookends plan is not written: run `fullcast music bookends` |
+| `bookends_plan_stale` | error | the bookends plan was made from other settings, other chapters of the text or other voices heard in them: run `fullcast music bookends` again; a bookend is never mixed from old settings |
+| `bookend_chapter_taken` | error | a bookend's chapter number used by the book (a section, a text or an annotation the command did not write) |
+| `bookend_not_unmerged` | error | a bookend chapter missing from `[engine] unmerged_chapters`: its lines would be read merged |
+| `bookend_track_unknown` | error | the opening or ending track of the volume is not in the catalogue |
+| `bookend_line_overflow` | error | a line of the opening or the ending ends past the end of its track, placed as the rendering places it: never cut |
+| `early_start_impossible` | warning | the last chapter of the text, assembled and placed, leaves the ending no pause to start in early (its music still sounds there, or no pause is left): the ending starts after the usual gap |
 
 Rules of the library, checked first, before the plans (a finding names a track by its id;
 its file's path and its sheet's text show as a title does, see Titles and the reading
@@ -520,7 +528,8 @@ text show only as a title would.
 
 ## `fullcast music render`
 
-`fullcast music render vol03` mixes the chapters of `vol03` that have a plan with cues; with
+`fullcast music render vol03` mixes the chapters of `vol03` that have a plan with cues, and
+its opening and ending (their part of the bookends plan); with
 chapter numbers (`fullcast music render vol03 07 08`), those only. In order:
 
 1. The plans are checked as by `fullcast music check`. An error stops everything before any
@@ -561,17 +570,17 @@ is mixed again. Excerpts to listen to again are written to `build/music/relisten
 |---|---|
 | `format` | `1` |
 | `volume`, `chapter` | `vol03`, `07` |
-| `kind` | `chapter` |
+| `kind` | `chapter`; `opening` or `ending` for a bookend (see The mix of an opening or an ending) |
 | `renderer`, `geometry` | the versions of the rendering and of the geometry |
 | `audio`, `audio_size`, `audio_mtime_ns` | the name of the mix, its size and time: a mix whose file does not match is refused and mixed again |
 | `rate`, `channels`, `samples`, `seconds` | `48000`, `2`, the length of the mix |
 | `voice` | `audio_size`, `audio_mtime_ns`, `samples`, `rate` of the voice chapter read |
 | `voice_offset` | the sample of the mix where the voice starts (the music's lead-in): an instant `t` of the voice is at `voice_offset + t × 48000` |
 | `tail` | samples of music after the voice's end |
-| `source` | `plan_sha256` (the plan's digest), `bookends_sha256` (`null` for a chapter of the book) |
+| `source` | `plan_sha256` (the plan's digest, `null` without a plan), `bookends_sha256` (the digest of the chapter's parts of the bookends plan; `null` for a chapter without one) |
 | `settings_sha256` | the digest of the settings that change a rendering |
 | `fingerprint` | the chapter's print when it was mixed |
-| `cues` | per cue: `id`, `kind`, `chain`, `track`, `pcm_sha256`, `start_sample` and `end_sample` in the mix, `track_to` (the sample of the track reached at its end), `shift_s` (how far its start was moved), `path`, `gain_db` |
+| `cues` | per cue: `id`, `kind`, `chain`, `track`, `pcm_sha256`, `start_sample` and `end_sample` in the mix, `track_to` (the sample of the track reached at its end), `shift_s` (how far its start was moved), `path`, `gain_db`; for an `ending_start` cue, `end_gain_db` (the gain on the mix's last sample of music) |
 | `coverage` | the share of the voice with music under it, from 0 to 1 |
 | `warnings` | closed codes, `code:chain` (`gap_short:1`) |
 
@@ -601,6 +610,194 @@ has a mix that matches its voice chapter and its plan, the book is **stereo, 48 
 under its own volume lock; a plan in error stops the chain there, and the message also names
 `fullcast produce vol03 --no-music`, which makes the book of the voice alone without the step
 ([produce](produce.md)). The step runs again by itself when a mix is deleted or replaced.
+
+## Bookends: opening, quote and ending
+
+A volume can open on a track with a few lines announced over it, have a quote of its own as a
+chapter apart, and end on a track with the credits said over it. You write which tracks and
+which lines in `music/bookends.toml`; the tool never chooses a track for them.
+
+### `music/bookends.toml`
+
+```toml
+format = 1
+
+[credits]
+lines = ["Written by Ada Example", "Voices made with fullcast"]
+[credits.voices]              # one line per voice; only the voices heard in the volume are said
+"Ilse" = "Ilse: Jane Sample"
+
+[vol03]
+voice = "narrator"
+opening_chapter = "90"        # free chapter numbers, outside the sections of the book
+quote_chapter = "91"          # only with `quote`
+ending_chapter = "92"
+opening_track = "t0150"
+opening_vocal_free = [[0.0, 12.4]]        # passages without singing, in seconds
+announce = ["The Mill on the Hill", "Volume three"]
+quote = "No river runs twice past the same mill."
+ending_track = "t0151"
+ending_vocal_free = [[0.0, 8.0], [95.0, 110.2]]
+ending_early_start_s = 12.0
+titles = { opening = "Opening", quote = "Epigraph", ending = "Credits" }
+```
+
+- `format`: 1.
+- `[credits] lines`: said first at the end of every volume, in this order.
+- `[credits.voices]`: a voice of the annotations, and the line that credits it. Only the
+  voices that say at least one segment in the text chapters of the volume are said, the most
+  heard first; two voices with the same line give it once.
+- One table per volume, named like its folder (`vol03`); a volume without one has no
+  bookends, and nothing changes for it.
+- `voice`: the voice that says every line of the bookends (default `narrator`).
+- `opening_chapter`, `quote_chapter`, `ending_chapter`: the chapter numbers the bookends are
+  written as. Each is optional; they must differ, and none may be a section of the book.
+- `opening_track`, `ending_track`: the track ids (`music/library.json`) of the opening and the
+  ending; each goes with its chapter.
+- `opening_vocal_free`, `ending_vocal_free`: the passages of the track without singing,
+  `[start, end]` in seconds, each start before its end.
+- `announce`: the lines of the opening (default: the title of the work, then `Volume` and the
+  volume's number).
+- `quote`: one line, said as a chapter of its own; it goes with `quote_chapter`.
+- `ending_early_start_s`: how long before the end of the last text chapter the ending track may
+  start (0, the default: never).
+- `titles`: the chapter titles of the three bookends (defaults `Opening`, `Epigraph`,
+  `Credits`).
+
+An unknown key, a track missing from the catalogue or a wrong value is refused, every fault
+named at once.
+
+### `fullcast music bookends`
+
+```
+fullcast music bookends VOLUME [--force] [--project FOLDER]
+```
+
+Writes, for each bookend of the volume, an ordinary chapter: its text
+(`text/<vol>/NN.txt`, one line said per paragraph), its annotation (`annotations/<vol>/NN.json`,
+one segment per line, said by `voice`), and, when the volume has a `chapters.toml`, its kept
+section there (`reason = "bookend"`). `fullcast check` and `fullcast produce` then read these
+chapters like the others, one take per line.
+
+- **It refuses a number the book already uses**: a section of `chapters.toml`, a chapter text
+  or an annotation it did not write itself. Choose other numbers in `bookends.toml`.
+- **It asks for the bookends to be read line by line.** Each one must be in
+  `[engine] unmerged_chapters` of `project.toml`; when one is missing, the command stops and
+  gives the exact line to put there. It never writes `project.toml`.
+- **It never writes over a retouched bookend.** A file already as it would be written is left
+  untouched: running the command again with the same settings changes no byte. A bookend text
+  or annotation that differs from what it would write (you retouched it by hand, or
+  `bookends.toml` changed since) stops the command, which names each such file and writes
+  nothing; `--force` writes them over.
+- It writes nothing else: no sound, no mix. The screen shows chapter numbers and paths only.
+
+### The bookends plan
+
+Once the chapters are written, the command writes the volume's **bookends plan**,
+`music/plans/vol03/bookends.json`. It is generated: nobody writes it by hand, and the command
+writes it again each time (a plan already right keeps its bytes). A refusal of the chapters
+writes no plan either.
+
+```json
+{"format": 1, "volume": "vol03", "from_sha256": "…",
+ "parts": [
+  {"chapter": "90", "kind": "opening", "track": "t0150", "vocal_free": [[0.0, 12.4]]},
+  {"chapter": "92", "kind": "ending", "track": "t0151", "vocal_free": [[0.0, 8.0], [95.0, 110.2]]},
+  {"chapter": "24", "kind": "ending_start", "track": "t0151", "before_end_s": 12.0}]}
+```
+
+- `parts`: one per bookend with a track (`opening`, `ending`; the quote has none), and an
+  `ending_start` only when `ending_early_start_s` is positive, on the last chapter of the text.
+- `from_sha256`: the digest of what the plan is made from: the volume's part of
+  `bookends.toml`, `[credits]`, the list of the chapters of the text (the bookends left out, so
+  writing them changes nothing) and the voices heard in them. Contents only, never a file's
+  date: a project copied elsewhere keeps its plan.
+- **Stale.** When the digest no longer matches (you changed `announce`, a credit line, a track,
+  a chapter was added to the text, a voice now speaks in the volume), `fullcast music check`
+  refuses it (`bookends_plan_stale`): run `fullcast music bookends` again.
+- The **source** of a chapter's music is its plan with cues, its part of the bookends plan, or
+  both (the last chapter of the text): the check, the chapter's print and the book all judge by
+  it. A plan left behind after you removed the volume's part from `bookends.toml` is no source.
+
+### The mix of an opening or an ending
+
+`fullcast music render` (and the `music` step of `fullcast produce`) mixes the opening and the
+ending chapters from their part of the bookends plan. The voice chapter is cut into its takes,
+at the exact bounds of its timeline: one take per line, since the chapter is in
+`unmerged_chapters`. Each line is then placed in the track:
+
+- The track is played **whole**, from its first sample to its last, without a cut or a fade,
+  and it **starts with the mix**: no silence and no line before the music. The mix is as long
+  as the track.
+- **Opening**: the lines go into the passages without singing of the intro
+  (`opening_vocal_free`, those starting in the first 30 s; else the first passage), never
+  before 1 s: each where a passage still holds it whole, after the pause the assembly left
+  after the previous one, else 1 s into the next passage. When a line fits in none, the whole
+  announcement is one block from 1 s into the first passage of the intro (1 s into the track
+  when the first passage starts after 30 s), over the singing if need be: never at the end of
+  the song.
+- **Ending**: each credit line, in order, goes into the first passage without singing
+  (`ending_vocal_free`) still free that holds it whole with 0.5 s to spare on each side, never
+  before 2 s into the track; the last passage is kept for the lines left over, as one block
+  that ends 0.5 s before that passage's end (over the singing before it if it must, never an
+  empty instrumental gap), never before the previous line. A line that ends past the end of
+  the track is an error of the check (`bookend_line_overflow`), never a cut: shorten the lines
+  or give more passages.
+- **Level**: the music, measured on both channels, is brought to the loudness all the takes of
+  the volume are brought to (−22 LUFS: a constant, so that a bookend's mix depends on no other
+  chapter), plus `bookend_level_lu`. It is lowered by `bookend_duck_db` from 0.3 s before each
+  line to 0.2 s after it, with ramps of 0.5 s. Each line is copied as it is into both channels;
+  where voice and music together pass the peak, only the music gives way, as in the mix of a
+  chapter.
+
+Its `CC.mix.json` has `kind` `opening` or `ending`, `voice_offset` `0`, one cue (the track, its
+constant gain in `gain_db`) and a warning `line_on_song:N` for each line N that a passage
+without singing does not hold, on a sung track (its sheet says `sung`). Excerpts to listen to
+again start 5 s before each line. The quote chapter has no part: it is mixed only if a plan of
+its own gives it music.
+
+### The early start of the ending
+
+With a positive `ending_early_start_s`, the ending's track may start under the last lines of
+the **last chapter of the text**, whether that chapter has a plan of its own or not (its
+`ending_start` part of the bookends plan is enough to mix it).
+
+- **Where**: in the pause of the voice (0.4 s or longer) nearest to the end of the last take
+  less `ending_early_start_s`, at the level of a track under the voice (as a cue of the
+  chapter: levelled, `under_voice_lu`, lifted in the pauses). The chapter's mix ends with its
+  voice: the track plays to that end, and `outro_max_s` does not apply to it.
+- **Condition**: no music of the chapter's own plan sounds after that start less `min_gap_s`
+  (the start moves to a later pause if one is left), and at least 5 s of the chapter are left
+  over it. Otherwise there is no early start, said by the warning `early_start_impossible` (in
+  the check once the chapter is assembled, and in the chapter's `CC.mix.json`): the ending
+  starts from its beginning, after the usual gap.
+- The mix of the last chapter has a cue of `kind` `ending_start`: its `track_to` is the
+  sample of the track reached at the end of the mix, its `end_gain_db` the gain, in dB, on the
+  last sample of music.
+- The **ending** then goes on from there: its mix starts at that sample of the track, at that
+  gain, and rises to the level of a bookend over its first second; its lines are placed from
+  that sample on. The two mixes put end to end play the track once, without a gap or a
+  repetition, and the book puts **no gap** between the two chapters (2 s otherwise).
+- The ending's print counts where the last chapter left the track (`track_to` and
+  `end_gain_db`, contents, never a date): the ending is mixed again when that mix changes.
+  `fullcast music render` mixes the last chapter before the ending; asked for the ending alone,
+  it mixes the last chapter first when its mix is not fresh.
+
+### The book with its bookends
+
+- **With music** (the `mix` mode): the book is the opening, the quote, the chapters of the
+  text, then the ending, whatever their numbers; their marks carry the `titles` of
+  `bookends.toml`. A volume where only the bookends have music is stereo: their mixes are
+  inputs of the book like those of a plan. The gap before each chapter is two seconds, and
+  **none** before the ending when it went on from the last chapter (its early start took
+  place). The gain is measured on the chapters of the text alone, as without music: never on
+  the voice of a bookend.
+- **Without music** (`--no-music`, or no source in the volume): the book is the chapters of
+  the text only. The three chapters `bookends.toml` names for the volume (opening, **quote
+  included**, ending) are left out, and the summary says so: an announcement is never read
+  without its music. Their takes stay generated and assembled.
+- A stale bookends plan makes the `music` step run again, and its check refuses it.
+- A volume without a part in `bookends.toml` makes the book it made before, to the byte.
 
 ## `fullcast music recognize`
 
