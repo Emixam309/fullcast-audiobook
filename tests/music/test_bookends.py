@@ -87,6 +87,18 @@ def test_an_unknown_track_is_refused(project):
     assert "no track t0999 in the catalogue" in refused(project, text)
 
 
+def test_a_wrong_new_key_is_named_never_quoted(project):
+    text = EXAMPLE.replace('quote = "No river runs twice past the same mill."', "quote = []")
+    text = text.replace("[credits.voices]", 'voices_per_line = 0\nclosing_lines = ["Planted", 3]\n'
+                        "[credits.voices]")  # fmt: skip
+    said = refused(project, text + 'ending_gap_s = -1\ncredits_lines = "Planted"\n')
+    for fault in ("[vol03] quote: expected at least one line", "[credits] voices_per_line:",
+                  "[credits] closing_lines 2:", "[vol03] ending_gap_s:",
+                  "[vol03] credits_lines: expected a list"):  # fmt: skip
+        assert fault in said
+    assert "Planted" not in said
+
+
 def test_a_wrong_credit_line_is_named_by_its_position_never_its_voice(project):
     text = EXAMPLE.replace('"Ilse" = "Ilse: Jane Sample"', '"Ilse" = 3')
     said = refused(project, text)

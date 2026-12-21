@@ -487,7 +487,7 @@ mixes):
 | `bookend_not_unmerged` | error | a bookend chapter missing from `[engine] unmerged_chapters`: its lines would be read merged |
 | `bookend_track_unknown` | error | the opening or ending track of the volume is not in the catalogue |
 | `bookend_line_overflow` | error | a line of the opening or the ending ends past the end of its track, placed as the rendering places it: never cut |
-| `early_start_impossible` | warning | the last chapter of the text, assembled and placed, leaves the ending no pause to start in early (its music still sounds there, or no pause is left): the ending starts after the usual gap |
+| `early_start_impossible` | warning | the last chapter of the text, assembled and placed, leaves the ending no pause to start in early (its music still sounds there, or no pause is left): the ending starts after `ending_gap_s` (0 by default) |
 
 Rules of the library, checked first, before the plans (a finding names a track by its id;
 its file's path and its sheet's text show as a title does, see Titles and the reading
@@ -647,6 +647,12 @@ titles = { opening = "Opening", quote = "Epigraph", ending = "Credits" }
 - `[credits.voices]`: a voice of the annotations, and the line that credits it. Only the
   voices that say at least one segment in the text chapters of the volume are said, the most
   heard first; two voices with the same line give it once.
+- `[credits] voices_per_line`: how many voices are said in one line, their credits joined by a
+  space (1 or more, default 1).
+- `[credits] voices_heading`: lines said just before the voices (default none; not said when no
+  voice of the volume is credited). With a heading, the heading and the voices are **one
+  block, never parted by the singing** of the ending.
+- `[credits] closing_lines`: said after the voices (default none).
 - One table per volume, named like its folder (`vol03`); a volume without one has no
   bookends, and nothing changes for it.
 - `voice`: the voice that says every line of the bookends (default `narrator`).
@@ -658,14 +664,51 @@ titles = { opening = "Opening", quote = "Epigraph", ending = "Credits" }
   `[start, end]` in seconds, each start before its end.
 - `announce`: the lines of the opening (default: the title of the work, then `Volume` and the
   volume's number).
-- `quote`: one line, said as a chapter of its own; it goes with `quote_chapter`.
+- `quote`: one line, or a list of lines (the quote, the work, the author: one take each), said
+  as a chapter of its own; it goes with `quote_chapter`.
+- `credits_lines`, `credits_voices_heading`, `credits_closing_lines`: lists of lines that
+  replace, for this volume only, `lines`, `voices_heading` and `closing_lines` of `[credits]`;
+  an empty list says none. Without the key, `[credits]` stands.
 - `ending_early_start_s`: how long before the end of the last text chapter the ending track may
   start (0, the default: never).
+- `ending_gap_s`: the silence before the ending in the book, in seconds (0, the default: the
+  ending follows the last chapter at once). Always 0 after an early start.
 - `titles`: the chapter titles of the three bookends (defaults `Opening`, `Epigraph`,
   `Credits`).
 
 An unknown key, a track missing from the catalogue or a wrong value is refused, every fault
 named at once.
+
+A file that uses it all, for an ending said in this order: the lines of the volume, the
+heading, the voices three by three, the closing lines:
+
+```toml
+format = 1
+
+[credits]
+lines = ["Written by Ada Example.", "Voices made with fullcast."]
+voices_heading = ["Narration by Joan Sample.", "The voices of the characters:"]
+voices_per_line = 3
+closing_lines = ["All the voices of this book are synthetic.", "An unofficial recording."]
+[credits.voices]
+"Ilse" = "Ilse, by Jane Sample."
+"Odile" = "Odile, by Ann Sample."
+"Bram" = "Bram, by John Sample."
+"Miller" = "The miller, by Tom Sample."
+
+[vol03]
+quote_chapter = "91"
+quote = ["No river runs twice past the same mill.", "The Book of Mills", "Ada Example."]
+ending_chapter = "92"
+ending_track = "t0151"
+ending_vocal_free = [[0.0, 8.0], [30.0, 52.0], [95.0, 110.2]]
+ending_gap_s = 1.5
+credits_lines = ["You have been listening to volume three.", "Music by Max Sample."]
+```
+
+A line longer than the engine reads at once (220 characters in English or French) is cut at a
+sentence end into several takes: keep `voices_per_line` small enough. A block stays whole even
+then.
 
 ### `fullcast music bookends`
 
@@ -684,11 +727,20 @@ chapters like the others, one take per line.
 - **It asks for the bookends to be read line by line.** Each one must be in
   `[engine] unmerged_chapters` of `project.toml`; when one is missing, the command stops and
   gives the exact line to put there. It never writes `project.toml`.
-- **It never writes over a retouched bookend.** A file already as it would be written is left
-  untouched: running the command again with the same settings changes no byte. A bookend text
-  or annotation that differs from what it would write (you retouched it by hand, or
-  `bookends.toml` changed since) stops the command, which names each such file and writes
-  nothing; `--force` writes them over.
+- **It never writes over a retouched bookend.** It keeps the digests of the text and the
+  annotation it wrote for each bookend, in `music/plans/<vol>/bookends.written.json` (chapter
+  numbers and digests only; it is not a plan, and deleting `build/` does not touch it). For
+  each chapter:
+  - as it was written, or missing: written again freely, no `--force` needed after a change of
+    `bookends.toml`; a file already right keeps its bytes;
+  - retouched, while `bookends.toml` still gives the lines it gave: **kept as it is**, and the
+    command says so and goes on (a passage without singing or a title can change);
+  - retouched, and `bookends.toml` now gives something else (or the file has no known digest and
+    differs): the command stops, names each such file and writes nothing. `--force` writes over
+    these chapters only: a chapter kept stays kept, and is said so, even with `--force`.
+
+  To go back to what `bookends.toml` gives for a chapter kept, delete its text and its
+  annotation, both, and run the command again.
 - It writes nothing else: no sound, no mix. The screen shows chapter numbers and paths only.
 
 ### The bookends plan
@@ -702,16 +754,22 @@ writes no plan either.
 {"format": 1, "volume": "vol03", "from_sha256": "…",
  "parts": [
   {"chapter": "90", "kind": "opening", "track": "t0150", "vocal_free": [[0.0, 12.4]]},
-  {"chapter": "92", "kind": "ending", "track": "t0151", "vocal_free": [[0.0, 8.0], [95.0, 110.2]]},
+  {"chapter": "92", "kind": "ending", "track": "t0151", "vocal_free": [[0.0, 8.0], [95.0, 110.2]],
+   "together": [2, 4]},
   {"chapter": "24", "kind": "ending_start", "track": "t0151", "before_end_s": 12.0}]}
 ```
 
 - `parts`: one per bookend with a track (`opening`, `ending`; the quote has none), and an
   `ending_start` only when `ending_early_start_s` is positive, on the last chapter of the text.
+- `together`, on the ending, only with a `voices_heading` said: the first and last lines
+  (counted from 0) of the heading and the voices, never parted by the singing. Lines past those
+  of the chapter (you retouched it) are ignored; if you add or remove a line before them by
+  hand, they no longer name the same lines.
 - `from_sha256`: the digest of what the plan is made from: the volume's part of
   `bookends.toml`, `[credits]`, the list of the chapters of the text (the bookends left out, so
   writing them changes nothing) and the voices heard in them. Contents only, never a file's
-  date: a project copied elsewhere keeps its plan.
+  date: a project copied elsewhere keeps its plan. `ending_gap_s` changes no mix and is not
+  counted.
 - **Stale.** When the digest no longer matches (you changed `announce`, a credit line, a track,
   a chapter was added to the text, a voice now speaks in the volume), `fullcast music check`
   refuses it (`bookends_plan_stale`): run `fullcast music bookends` again.
@@ -740,7 +798,9 @@ at the exact bounds of its timeline: one take per line, since the chapter is in
   (`ending_vocal_free`) still free that holds it whole with 0.5 s to spare on each side, never
   before 2 s into the track; the last passage is kept for the lines left over, as one block
   that ends 0.5 s before that passage's end (over the singing before it if it must, never an
-  empty instrumental gap), never before the previous line. A line that ends past the end of
+  empty instrumental gap), never before the previous line. The lines held
+  `together` go whole into one passage; when none left holds them all, they join that last
+  block. A line that ends past the end of
   the track is an error of the check (`bookend_line_overflow`), never a cut: shorten the lines
   or give more passages.
 - **Level**: the music, measured on both channels, is brought to the loudness all the takes of
@@ -770,14 +830,14 @@ the **last chapter of the text**, whether that chapter has a plan of its own or 
   (the start moves to a later pause if one is left), and at least 5 s of the chapter are left
   over it. Otherwise there is no early start, said by the warning `early_start_impossible` (in
   the check once the chapter is assembled, and in the chapter's `CC.mix.json`): the ending
-  starts from its beginning, after the usual gap.
+  starts from its beginning, after `ending_gap_s`.
 - The mix of the last chapter has a cue of `kind` `ending_start`: its `track_to` is the
   sample of the track reached at the end of the mix, its `end_gain_db` the gain, in dB, on the
   last sample of music.
 - The **ending** then goes on from there: its mix starts at that sample of the track, at that
   gain, and rises to the level of a bookend over its first second; its lines are placed from
   that sample on. The two mixes put end to end play the track once, without a gap or a
-  repetition, and the book puts **no gap** between the two chapters (2 s otherwise).
+  repetition, and the book puts **no gap** between the two chapters (`ending_gap_s` otherwise).
 - The ending's print counts where the last chapter left the track (`track_to` and
   `end_gain_db`, contents, never a date): the ending is mixed again when that mix changes.
   `fullcast music render` mixes the last chapter before the ending; asked for the ending alone,
@@ -788,9 +848,10 @@ the **last chapter of the text**, whether that chapter has a plan of its own or 
 - **With music** (the `mix` mode): the book is the opening, the quote, the chapters of the
   text, then the ending, whatever their numbers; their marks carry the `titles` of
   `bookends.toml`. A volume where only the bookends have music is stereo: their mixes are
-  inputs of the book like those of a plan. The gap before each chapter is two seconds, and
-  **none** before the ending when it went on from the last chapter (its early start took
-  place). The gain is measured on the chapters of the text alone, as without music: never on
+  inputs of the book like those of a plan. The gap before each chapter is two seconds; before
+  the ending it is `ending_gap_s` (0 by default), and always **none** when the ending went on
+  from the last chapter (its early start took place). A book made when that gap was always two
+  seconds, without an early start, is encoded once more; nothing is mixed again. The gain is measured on the chapters of the text alone, as without music: never on
   the voice of a bookend.
 - **Without music** (`--no-music`, or no source in the volume): the book is the chapters of
   the text only. The three chapters `bookends.toml` names for the volume (opening, **quote

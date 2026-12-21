@@ -471,8 +471,8 @@ def _early_start(project: Project, volume: str, chapter: str) -> list[Finding]:
         return []
     return [_finding("early_start_impossible", chapter, None,
                      f"the ending of {volume} cannot start under the end of chapter {chapter}: "
-                     "music still sounds there, or no pause is left; it starts after the usual "
-                     "gap")]  # fmt: skip
+                     "music still sounds there, or no pause is left; it starts after "
+                     "ending_gap_s (0 by default)")]  # fmt: skip
 
 
 def _line_overflow(project: Project, volume: str, part: Any,
@@ -492,8 +492,10 @@ def _line_overflow(project: Project, volume: str, part: Any,
         return []
     estimated = estimated or entry.decoded is None
     lines, pauses = placing.lines_of(voice)
+    together = placing.held_takes(voice, part.get("together"))
     placed = placing.place_lines(part["kind"], lines, pauses, round(length * placing.RATE),
-                                 placing.free_samples(part.get("vocal_free", [])))  # fmt: skip
+                                 placing.free_samples(part.get("vocal_free", [])),
+                                 together=together)  # fmt: skip
     if not placed.overflow:
         return []
     return [_finding("bookend_line_overflow", chapter, None,

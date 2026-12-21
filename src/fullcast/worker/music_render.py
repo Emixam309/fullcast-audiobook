@@ -211,6 +211,9 @@ def _bookend_job(job: dict) -> dict:
         and isinstance(part.get("vocal_free"), list)
         and all(isinstance(p, list) and len(p) == 2 and all(_number(x) for x in p)
                 for p in part["vocal_free"])
+        and (part.get("together") is None
+             or (isinstance(part["together"], list) and len(part["together"]) == 2
+                 and all(_integer(x) for x in part["together"])))
     )  # fmt: skip
     if not shaped:
         raise _Refused("bad_request", "job_unreadable")
@@ -714,8 +717,9 @@ def _render_bookend(ctx: Any, item: Any, job: Mapping, io: Any) -> MusicRendered
     free = placing.free_samples(job["part"]["vocal_free"])
     # an ending that goes on from the last chapter: its mix starts at that sample of the track
     begin = job.get("continue_from") or 0
+    together = placing.held_takes(voice, job["part"].get("together"))
     placed = placing.place_lines(job["kind"], lines, pauses, entry["samples"], free,
-                                 offset=begin)  # fmt: skip
+                                 offset=begin, together=together)  # fmt: skip
     if placed.overflow:
         raise _Refused("bad_request", "line_overflow")
     pcm = _decoding(track_id, entry, decoded, io)

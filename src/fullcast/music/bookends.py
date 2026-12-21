@@ -7,7 +7,9 @@ tool. A bookend is an ordinary chapter of the volume for the voice: its text
 line by line through ``[engine] unmerged_chapters``) and, when the volume has a
 ``chapters.toml``, its kept section there. The command only rewrites chapters it wrote before
 (``reason = "bookend"`` in ``chapters.toml``, ``draft = "bookend"`` in the annotation); a number
-the book already uses is refused. Then it writes the volume's bookends plan
+the book already uses is refused. The digests of what it wrote
+(``music/plans/<vol>/bookends.written.json``) tell a file retouched by hand: it is never written
+over without ``force``. Then it writes the volume's bookends plan
 (``music/plans/<vol>/bookends.json``, ``write_plan``): the parts the bookend mixes are made from,
 and the digest of what they were made from (``from_digest``); a plan whose digest no longer
 matches is stale, an error of ``fullcast music check``.
@@ -51,13 +53,18 @@ _CHAPTER_RE = re.compile(r"\d+")
 _TRACK_RE = re.compile(r"t\d+")
 _KEYS = ("voice", "opening_chapter", "quote_chapter", "ending_chapter", "opening_track",
          "opening_vocal_free", "announce", "quote", "ending_track", "ending_vocal_free",
-         "ending_early_start_s", "titles")  # fmt: skip
+         "ending_early_start_s", "ending_gap_s", "titles", "credits_lines",
+         "credits_closing_lines", "credits_voices_heading")  # fmt: skip
+_CREDITS_KEYS = ("lines", "closing_lines", "voices_heading", "voices_per_line", "voices")
 
 
 @dataclass(frozen=True)
 class Credits:
     lines: tuple[str, ...] = ()
     voices: Mapping[str, str] = field(default_factory=dict)  # voice -> its credit line
+    closing_lines: tuple[str, ...] = ()  # said after the voices
+    voices_heading: tuple[str, ...] = ()  # said before the voices, held together with them
+    voices_per_line: int = 1
 
 
 @dataclass(frozen=True)
@@ -69,11 +76,16 @@ class VolumeBookends:
     opening_track: str | None
     opening_vocal_free: tuple[tuple[float, float], ...]
     announce: tuple[str, ...] | None  # None: the work's title and the volume
-    quote: str | None
+    quote: tuple[str, ...] | None  # one take per line
     ending_track: str | None
     ending_vocal_free: tuple[tuple[float, float], ...]
     ending_early_start_s: float
     titles: Mapping[str, str]
+    ending_gap_s: float = 0.0  # the silence before the ending in the book
+    # each replaces, for this volume, the list of [credits] of that name; None: [credits] stands
+    credits_lines: tuple[str, ...] | None = None
+    credits_closing_lines: tuple[str, ...] | None = None
+    credits_voices_heading: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -156,10 +168,21 @@ def _volume(name: str, table: object, tracks: set[str] | None,
     announce = get("announce")
     announced = None if announce is None else _lines(announce, f"[{name}] announce", problems)
     quote = get("quote")
-    said = None if quote is None else _line(quote, f"[{name}] quote", problems)
-    early = get("ending_early_start_s", 0.0)
-    if not _seconds(early) or early < 0:
-        problems.append(f"[{name}] ending_early_start_s: expected seconds, 0 or more")
+    said = None
+    if isinstance(quote, list):
+        said = _lines(quote, f"[{name}] quote", problems)
+        if not quote:
+            problems.append(f"[{name}] quote: expected at least one line")
+    elif quote is not None:
+        line = _line(quote, f"[{name}] quote", problems)
+        said = None if line is None else (line,)
+    early, gap = get("ending_early_start_s", 0.0), get("ending_gap_s", 0.0)
+    for key, seconds in (("ending_early_start_s", early), ("ending_gap_s", gap)):
+        if not _seconds(seconds) or seconds < 0:
+            problems.append(f"[{name}] {key}: expected seconds, 0 or more")
+    own = {key: _lines(table[key], f"[{name}] {key}", problems)
+           for key in ("credits_lines", "credits_closing_lines", "credits_voices_heading")
+           if key in table}  # fmt: skip
     titles = get("titles", {})
     if not isinstance(titles, dict) or any(k not in KINDS or not isinstance(v, str) or not v
                                            for k, v in titles.items()):  # fmt: skip
@@ -174,6 +197,7 @@ def _volume(name: str, table: object, tracks: set[str] | None,
         opening_vocal_free=opening, announce=announced, quote=said,
         ending_track=get("ending_track"), ending_vocal_free=ending,
         ending_early_start_s=float(early), titles={**DEFAULT_TITLES, **titles},
+        ending_gap_s=float(gap), **own,
     )  # fmt: skip
 
 
@@ -181,16 +205,22 @@ def _credits(value: object, problems: list[str]) -> Credits:
     if not isinstance(value, dict):
         problems.append("[credits]: expected a table")
         return Credits()
-    problems.extend(f"[credits] {k}: unknown key" for k in value if k not in ("lines", "voices"))
-    lines = _lines(value.get("lines", []), "[credits] lines", problems)
+    problems.extend(f"[credits] {k}: unknown key" for k in value if k not in _CREDITS_KEYS)
+    lists = {key: _lines(value.get(key, []), f"[credits] {key}", problems)
+             for key in ("lines", "closing_lines", "voices_heading")}  # fmt: skip
+    per_line = value.get("voices_per_line", 1)
+    if not isinstance(per_line, int) or isinstance(per_line, bool) or per_line < 1:
+        problems.append("[credits] voices_per_line: expected a whole number, 1 or more")
+        per_line = 1
     voices = value.get("voices", {})
     if not isinstance(voices, dict):
         problems.append("[credits.voices]: expected a table of voice = line")
-        return Credits(lines)
+        return Credits(**lists, voices_per_line=per_line)
     # the position, never the key: a voice may be a character of a volume not read yet
     said = {k: _line(v, f"[credits.voices] line {n}", problems)
             for n, (k, v) in enumerate(voices.items(), 1)}  # fmt: skip
-    return Credits(lines, {k: v for k, v in said.items() if v is not None})
+    return Credits(voices={k: v for k, v in said.items() if v is not None},
+                   voices_per_line=per_line, **lists)  # fmt: skip
 
 
 def load_bookends(project: Project, *, check_tracks: bool = True) -> Bookends | None:
@@ -269,9 +299,34 @@ def _speakers(project: Project, volume: str) -> Counter[str]:
     return said
 
 
+def _ending_lines(project: Project, volume: str, credits: Credits,
+                  part: VolumeBookends) -> tuple[list[str], list[int] | None]:  # fmt: skip
+    """The lines of the ending (the credits, the heading of the voices, the voices heard, the
+    closing lines), and the first and last lines of the heading and the voices, held together
+    when there is a heading (``lie`` of the tool replaced); None without one."""
+
+    def chosen(own: tuple[str, ...] | None, common: tuple[str, ...]) -> list[str]:
+        return list(common if own is None else own)
+
+    lines = chosen(part.credits_lines, credits.lines)
+    said = _speakers(project, volume)
+    order = list(credits.voices)
+    heard = sorted((v for v in order if said[v]), key=lambda v: (-said[v], order.index(v)))
+    voices: list[str] = []
+    for voice in heard:
+        if credits.voices[voice] not in (*lines, *voices):  # one actor for several voices
+            voices.append(credits.voices[voice])
+    step = credits.voices_per_line
+    grouped = [" ".join(voices[i : i + step]) for i in range(0, len(voices), step)]
+    heading = chosen(part.credits_voices_heading, credits.voices_heading) if grouped else []
+    held = [len(lines), len(lines) + len(heading) + len(grouped) - 1] if heading else None
+    closing = chosen(part.credits_closing_lines, credits.closing_lines)
+    return [*lines, *heading, *grouped, *closing], held
+
+
 def spoken_lines(project: Project, volume: str) -> dict[str, list[str]]:
     """The lines said in each bookend of the volume: the announce, the quote, then the
-    credits and the line of each voice heard in the text chapters, the most heard first."""
+    credits with the voices heard in the text chapters, the most heard first."""
     found = _part(project, volume)
     if found is None:
         return {}
@@ -281,17 +336,16 @@ def spoken_lines(project: Project, volume: str) -> dict[str, list[str]]:
         default = (project.title, f"Volume {volume_number(volume)}")
         lines["opening"] = list(part.announce or default)
     if part.quote_chapter is not None and part.quote is not None:
-        lines["quote"] = [part.quote]
+        lines["quote"] = list(part.quote)
     if part.ending_chapter is not None:
-        said = _speakers(project, volume)
-        order = list(whole.credits.voices)
-        heard = sorted((v for v in order if said[v]), key=lambda v: (-said[v], order.index(v)))
-        ending = list(whole.credits.lines)
-        for voice in heard:
-            if whole.credits.voices[voice] not in ending:  # one actor for several voices
-                ending.append(whole.credits.voices[voice])
-        lines["ending"] = ending
+        lines["ending"] = _ending_lines(project, volume, whole.credits, part)[0]
     return lines
+
+
+def ending_gap(project: Project, volume: str) -> float:
+    """``ending_gap_s`` of the volume, in seconds; 0 without a part for it."""
+    found = _part(project, volume, check_tracks=False)
+    return 0.0 if found is None else found[1].ending_gap_s
 
 
 # -- writing the chapters -----------------------------------------------------------------------
@@ -337,6 +391,7 @@ def taken_numbers(project: Project, volume: str, numbers: list[str]) -> list[str
     """The numbers of ``numbers`` the book already uses: a section, a text or an annotation
     the command did not write."""
     folder = project.text_dir / volume
+    prints = _written_prints(project, volume)
     taken: set[str] = set()
     if (folder / CHAPTERS_FILE).is_file():
         own = {int(n) for n in numbers}
@@ -346,7 +401,10 @@ def taken_numbers(project: Project, volume: str, numbers: list[str]) -> list[str
     for number in numbers:
         annotation = project.annotations_dir / volume / f"{number}.json"
         ours = annotation.is_file() and load_annotation(annotation).draft == BOOKEND
-        if not ours and (annotation.exists() or (folder / f"{number}.txt").exists()):
+        text = folder / f"{number}.txt"
+        if not annotation.exists() and text.is_file():  # its annotation deleted: still ours
+            ours = _text_print(_read(text)) == prints.get(number, {}).get("text")
+        if not ours and (annotation.exists() or text.exists()):
             taken.add(number)
     return sorted(taken, key=int)
 
@@ -382,6 +440,24 @@ def _refuse_merged(project: Project, volume: str, numbers: list[str]) -> None:
                      f"again: {line}", volume=volume)  # fmt: skip
 
 
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")  # every line end read as "\n"
+
+
+def _text_print(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _written_prints(project: Project, volume: str) -> dict[str, dict[str, str]]:
+    """``{chapter: {"text": digest, "annotation": digest}}`` of what the command last wrote;
+    empty without the file, or when it cannot be read (nothing is then known as written)."""
+    try:
+        data = json.loads(_read(paths.bookends_written_path(project, volume)))
+        return {str(n): dict(prints) for n, prints in data["chapters"].items()}
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _write(path: Path, text: str, written: list[Path]) -> None:
     """Write ``path`` unless it already holds ``text``: a run again changes no byte."""
     if not path.is_file() or path.read_text(encoding="utf-8") != text:
@@ -389,20 +465,26 @@ def _write(path: Path, text: str, written: list[Path]) -> None:
     written.append(path)
 
 
-def write_chapters(project: Project, volume: str, *, force: bool = False) -> list[Path]:
+def write_chapters(project: Project, volume: str, *,
+                   force: bool = False) -> tuple[list[Path], list[Path]]:  # fmt: skip
     """Write the text and the annotation of each bookend of the volume, and its section in
-    ``chapters.toml`` when the volume has one; return the files, written or already right.
-    A bookend file that differs from what would be written (retouched by hand, or written
-    from other settings) is refused, every one named, unless ``force``."""
+    ``chapters.toml`` when the volume has one; return the files written or already right, and
+    those kept. A chapter as the command wrote it is written again freely. One retouched by
+    hand is kept while ``bookends.toml`` gives what it gave when it was written; otherwise (or
+    when nothing is known of its writing) it is refused before any write, every file named.
+    ``force`` writes over the refused chapters only: one kept stays kept."""
     found = _part(project, volume)
     if found is None:
-        return []
+        return [], []
     part = found[1]
     numbers = _numbers(part)
     _refuse_taken(project, volume, list(numbers.values()))
     _refuse_merged(project, volume, list(numbers.values()))
     lines = spoken_lines(project, volume)
+    prints = _written_prints(project, volume)
     files: dict[Path, str] = {}
+    kept: list[Path] = []
+    refused: list[Path] = []
     sections: dict[str, list[str]] = {}
     for kind, number in numbers.items():
         said = lines.get(kind, [])
@@ -413,13 +495,25 @@ def write_chapters(project: Project, volume: str, *, force: bool = False) -> lis
                                  family="calm", register="narration")
                          for n, line in enumerate(said))  # fmt: skip
         annotation = Annotation(volume, number, project.language, BOOKEND, segments)
-        files[project.text_dir / volume / f"{number}.txt"] = text
-        files[project.annotations_dir / volume / f"{number}.json"] = annotation_to_json(annotation)
-        sections[number] = _section(number, part.titles[kind], len(text.rstrip("\n")))
-    changed = [p for p, text in files.items()
-               if p.is_file() and p.read_text(encoding="utf-8") != text]  # fmt: skip
-    if changed and not force:
-        shown = ", ".join(paths.relative(project, p) for p in changed)  # numbers only
+        text_path = project.text_dir / volume / f"{number}.txt"
+        # the annotation first: it carries the mark that makes the number the command's
+        made = {
+            "annotation": (project.annotations_dir / volume / f"{number}.json",
+                           annotation_to_json(annotation)),
+            "text": (text_path, text),
+        }  # fmt: skip
+        new = {what: _text_print(content) for what, (_, content) in made.items()}
+        before = prints.get(number, {})
+        touched = [path for what, (path, _) in made.items() if path.is_file()
+                   and _text_print(_read(path)) not in (before.get(what), new[what])]  # fmt: skip
+        if touched:
+            (kept if before == new else refused).extend(touched)
+        files.update({path: content for path, content in made.values() if path not in kept})
+        said_text = _read(text_path) if text_path in kept else text
+        sections[number] = _section(number, part.titles[kind], len(said_text.rstrip("\n")))
+        prints[number] = new  # a kept chapter: the digests it had
+    if refused and not force:
+        shown = ", ".join(paths.relative(project, p) for p in refused)  # numbers only
         raise MusicError(
             f"{shown}: differ from what music/bookends.toml gives (retouched by hand, or other "
             "settings): left as they are; run again with --force to write them over",
@@ -428,14 +522,20 @@ def write_chapters(project: Project, volume: str, *, force: bool = False) -> lis
     written: list[Path] = []
     for path, text in files.items():
         _write(path, text, written)
+    # after the files: cut short before this, a file is at worst taken for a retouched one
+    body = {"format": FORMAT, "volume": volume, "chapters": prints}
+    _write(paths.bookends_written_path(project, volume),
+           json.dumps(body, indent=2, sort_keys=True) + "\n", written)  # fmt: skip
     table = project.text_dir / volume / CHAPTERS_FILE
     if table.is_file():
         _write(table, _with_sections(table.read_text(encoding="utf-8"), sections), written)
-    return written
+    return written, kept
 
 
 # -- the bookends plan --------------------------------------------------------------------------
 
+_ADDED = {"closing_lines": (), "voices_heading": (), "voices_per_line": 1, "credits_lines": None,
+          "credits_closing_lines": None, "credits_voices_heading": None}  # fmt: skip
 PART_KINDS = ("opening", "ending", "ending_start")
 
 
@@ -454,6 +554,20 @@ def _sha256(data: object) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _digested(value: Credits | VolumeBookends) -> dict[str, Any]:
+    """The fields as the digest counts them: a key added since the first bookends plans only
+    when it is not at its default, and a quote of one line as a string, so that a file without
+    the new keys keeps its digest. ``ending_gap_s`` changes no mix: never counted."""
+    data = asdict(value)
+    data.pop("ending_gap_s", None)
+    for key, default in _ADDED.items():
+        if key in data and data[key] == default:
+            del data[key]
+    if data.get("quote") is not None and len(data["quote"]) == 1:
+        data["quote"] = data["quote"][0]
+    return data
+
+
 def from_digest(project: Project, volume: str) -> str:
     """The digest of what the plan is made from: the volume's part of ``bookends.toml``,
     ``[credits]``, the chapters of the text (the bookends left out: writing them changes
@@ -461,14 +575,15 @@ def from_digest(project: Project, volume: str) -> str:
     found = _part(project, volume, check_tracks=False)
     whole = load_bookends(project, check_tracks=False)
     return _sha256({
-        "part": None if found is None else asdict(found[1]),
-        "credits": None if whole is None else asdict(whole.credits),
+        "part": None if found is None else _digested(found[1]),
+        "credits": None if whole is None else _digested(whole.credits),
         "chapters": text_chapters(project, volume),
         "voices": sorted(_speakers(project, volume)),
     })  # fmt: skip
 
 
-def _plan_parts(project: Project, volume: str, part: VolumeBookends) -> list[dict[str, Any]]:
+def _plan_parts(project: Project, volume: str, credits: Credits,
+                part: VolumeBookends) -> list[dict[str, Any]]:  # fmt: skip
     parts: list[dict[str, Any]] = []
     for kind, chapter, track, free in (
         ("opening", part.opening_chapter, part.opening_track, part.opening_vocal_free),
@@ -477,6 +592,9 @@ def _plan_parts(project: Project, volume: str, part: VolumeBookends) -> list[dic
         if chapter is not None and track is not None:
             parts.append({"chapter": chapter, "kind": kind, "track": track,
                           "vocal_free": [list(pair) for pair in free]})  # fmt: skip
+            held = _ending_lines(project, volume, credits, part)[1] if kind == "ending" else None
+            if held is not None:
+                parts[-1]["together"] = held
     text = text_chapters(project, volume)
     if part.ending_early_start_s > 0 and part.ending_track is not None and text:
         parts.append({"chapter": text[-1], "kind": "ending_start", "track": part.ending_track,
@@ -491,7 +609,7 @@ def write_plan(project: Project, volume: str) -> Path:
     if found is None:
         raise MusicError(f"no part for {volume} in music/bookends.toml", volume=volume)
     body = {"format": FORMAT, "volume": volume, "from_sha256": from_digest(project, volume),
-            "parts": _plan_parts(project, volume, found[1])}  # fmt: skip
+            "parts": _plan_parts(project, volume, found[0].credits, found[1])}  # fmt: skip
     path = paths.bookends_plan_path(project, volume)
     _write(path, json.dumps(body, indent=2, ensure_ascii=True) + "\n", [])
     return path

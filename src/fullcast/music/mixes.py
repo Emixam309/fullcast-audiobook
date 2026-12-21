@@ -155,15 +155,17 @@ def ending_continuation(project: Project, volume: str) -> tuple[int, float] | No
 
 
 def gap_before(project: Project, volume: str, chapter: str) -> float:
-    """The silence before ``chapter`` in the book: none before the ending when it goes on from
-    the last chapter (its early start took place), else ``m4b.GAP_SECONDS``."""
+    """The silence before ``chapter`` in the book: before the ending, none when it goes on from
+    the last chapter (its early start took place), else its ``ending_gap_s``; before any other
+    chapter, ``m4b.GAP_SECONDS``."""
     from fullcast.assembly.m4b import GAP_SECONDS
+    from fullcast.music.bookends import ending_gap
     from fullcast.music.jobs import bookend_part
 
     part = bookend_part(project, volume, chapter)
-    if part is not None and part["kind"] == "ending" and ending_continuation(project, volume):
-        return 0.0
-    return GAP_SECONDS
+    if part is None or part["kind"] != "ending":
+        return GAP_SECONDS
+    return 0.0 if ending_continuation(project, volume) else ending_gap(project, volume)
 
 
 @dataclass(frozen=True)

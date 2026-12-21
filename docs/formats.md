@@ -42,6 +42,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `music/transitions.json` | `fullcast music propose` and the other music commands (never by hand) | every transition proposed, kept or refused, with its points in samples, its fade and the proof of the sound heard: see [music](music.md) |
 | `music/bookends.toml` | you | the opening, the quote and the ending of each volume: their tracks, lines and chapter numbers; `fullcast music bookends` writes their chapters from it: see [music](music.md) |
 | `music/plans/vol03/bookends.json` | `fullcast music bookends` (generated, never by hand) | the bookends plan of a volume: the track and the passages without singing of its opening and ending, and the early start of the ending; the source of their mixes: see [music](music.md) |
+| `music/plans/vol03/bookends.written.json` | `fullcast music bookends` (generated, never by hand) | the digests of the bookend chapters it wrote, by chapter number: how it knows a file you retouched; not a plan: see [music](music.md) |
 | `music/pins.json` | `fullcast music pin` | your own choices of a track for a scene: the plan must lay that track on that segment: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
@@ -575,7 +576,7 @@ the local page shows each with its suspicion and parts beside its extract.
 
 `fullcast produce` puts every chapter of a volume into one m4b: mono AAC at 96 kbit/s, the
 whole book brought to -16 LUFS (integrated) with its peaks kept under -1.5 dB, two seconds of
-silence between chapters. A volume with music under a chapter makes a stereo book instead (unless produced with `--no-music`),
+silence between chapters (before an ending with music: its `ending_gap_s`, 0 by default). A volume with music under a chapter makes a stereo book instead (unless produced with `--no-music`),
 its voice at the gain of the voice alone ([music.md](music.md#the-book)). It is encoded in the engine image, which has ffmpeg, without the
 GPU. A chapter is taken only if its audio and timeline match (section 9) and it holds the
 takes of the current plan, in order; a volume with a chapter missing is never encoded.

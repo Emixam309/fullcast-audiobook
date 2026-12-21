@@ -61,14 +61,16 @@ def job(track: np.ndarray, kind: str = "opening", vocal_free=((0.0, 4.0),), sung
     }  # fmt: skip
 
 
-def render(root: Path, track: np.ndarray, **fields):
+def render(root: Path, track: np.ndarray, part=None, **fields):
     for name, size in ((VOICE, 100), (DECODED, 4)):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"\0" * size)
     fake = FakeIO(voice_signal(), track)
     sink = io.BytesIO()
     worker = Worker(Channel(io.BytesIO(), sink), {}, root=root)
-    item = MusicRenderItem("90", json.dumps(job(track, **fields)), OUTPUT)
+    data = job(track, **fields)
+    data["part"].update(part or {})
+    item = MusicRenderItem("90", json.dumps(data), OUTPUT)
     music_render.music_render(RequestContext(worker, "r1"), MusicRenderParams((item,)), io=fake)
     messages = [json.loads(line) for line in sink.getvalue().splitlines()]
     (got,) = [m for m in messages if m["type"] in ("result", "item_error")]
@@ -98,6 +100,17 @@ def test_a_line_said_over_the_singing_is_a_warning(tmp_path):
     track = pcm(sine(220.0, 20.0, 0.1, channels=2))
     got, _ = render(tmp_path, track, sung=True)
     assert from_dict(MusicRendered, got["data"]).warnings == ("line_on_song:2",)
+
+
+def test_the_lines_held_together_are_placed_as_one_block(tmp_path):
+    track = pcm(silence(60.0, channels=2))
+    free = ((0.0, 5.0), (20.0, 26.0), (50.0, 58.0))  # the first line alone fits the first
+    voice = voice_signal()
+    for part, first in (({}, 2 * S), ({"together": [0, 1]}, 20 * S + S // 2),
+                        ({"together": [0, 7]}, 2 * S)):  # fmt: skip
+        _, fake = render(tmp_path, track, part=part, kind="ending", vocal_free=free)
+        mix = fake.written["90.mix.flac.part"]
+        assert np.array_equal(mix[first : first + 2 * S, 0], to_pcm16(voice[: 2 * S]))
 
 
 def test_a_line_past_the_end_of_the_track_is_refused(tmp_path):
