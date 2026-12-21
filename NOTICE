@@ -13,8 +13,28 @@ under the same MIT License.
 
 The image installs third-party packages listed in docker/requirements.lock, each under its
 own license, on top of the pytorch/pytorch base image. Models are not distributed with this
-project; they are downloaded at run time from Hugging Face at pinned revisions
-(docker/pinned_models.py):
+project; they are downloaded at run time, from Hugging Face at pinned revisions or, for the
+beat model, from a fixed address (docker/pinned_models.py):
 - openbmb/VoxCPM2: Apache License 2.0
 - dropbox-dash/faster-whisper-large-v3-turbo: MIT License
 - speechbrain/spkrec-ecapa-voxceleb: Apache License 2.0
+- adefossez/HTDemucs: weights of the Demucs project (MIT License); no separate licence is
+  stated for the weights
+- speechbrain/emotion-recognition-wav2vec2-IEMOCAP: Apache License 2.0
+- facebook/wav2vec2-base: Apache License 2.0
+- beat_this final0 (https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt):
+  MIT License
+The emotion model runs Python code that comes with its weights (custom_interface.py, and the
+constructors named in hyperparams.yaml); both files are pinned by the revision and checked
+against their SHA-256 checksums.
+
+The image build fetches the training code of OpenBMB/VoxCPM (Apache License 2.0) at a pinned
+commit, file by file, each file checked against its SHA-256 checksum
+(docker/voxcpm-trainer.sha256); it is not distributed with this project.
+
+The image can be built with an optional layer (docker/requirements-roformer.lock):
+audio-separator, beartype, pydub and rotary-embedding-torch (MIT License), ml_collections and
+absl-py (Apache License 2.0). With it, the BS-Roformer weights
+(model_bs_roformer_ep_317_sdr_12.9755.ckpt) and their two configuration files are downloaded
+at run time from TRvlvr/model_repo and TRvlvr/application_data; no licence is stated for them.
+None of this is distributed with this project.

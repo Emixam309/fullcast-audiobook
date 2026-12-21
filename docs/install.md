@@ -13,7 +13,7 @@ the plugin's skills read; this page does not repeat them.
 | GPU | an NVIDIA GPU with a recent driver; the engine peaked at 15.6 GB of video memory on a 16 GB card, with the desktop holding about 1 GB | RTX 4080 16 GB only |
 | System | Windows 11 with Docker Desktop (WSL 2 back end, GPU support on); Linux with Docker and the NVIDIA Container Toolkit | Windows 11 only. **Linux has not been tested** on real hardware |
 | Docker | the server must answer `docker version`, and containers must see the GPU (`--gpus all`) | Docker Desktop on Windows |
-| Disk | about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (size not measured) | |
+| Disk | about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (about 0.9 GB for the four added for separation, emotion scores and beats; the three others were not measured) | |
 | git | any recent git today; the repository will switch to SHA-256 object names before publication, and git 2.30 or newer is needed from then (older git cannot read them) | nothing has been tried from a SHA-256 clone yet |
 | uv | the Python package manager from Astral; it brings its own Python (3.11 or newer) | |
 | ffmpeg | none on the host: the audio tools run in the engine image | |
@@ -54,10 +54,17 @@ uv run pytest -q
 ## 4. The engine image
 
 The image holds the speech engine (VoxCPM2 served by nano-vllm-voxcpm), faster-whisper for
-the transcripts, SpeechBrain ECAPA for speaker similarity, and ffmpeg. Every package is
-pinned with its hash on a pinned base image (`docker/Dockerfile`, `docker/requirements.lock`),
-and two patches of nano-vllm-voxcpm are applied at build time (`docker/patches/`, MIT
-licence). Build it once, from the clone:
+the transcripts, SpeechBrain ECAPA for speaker similarity, and ffmpeg. It also holds Demucs
+for voice and music separation and beat_this for beats and downbeats; SpeechBrain, already
+there, gives the emotion scores. For LoRA training it holds four packages (argbind, datasets,
+tensorboardX and matplotlib) and the official training code of the speech model, taken from
+OpenBMB/VoxCPM at a pinned commit, each file checked against its SHA-256 checksum
+(`docker/voxcpm-trainer.sha256`). Every package is pinned with its hash on a pinned base image
+(`docker/Dockerfile`, `docker/requirements.lock`), and two patches of nano-vllm-voxcpm are
+applied at build time (`docker/patches/`, MIT licence). One package, argbind, has no wheel:
+the build makes it from its pinned source with the setuptools of the base image. One
+installed package is under the LGPL (lameenc, which Demucs pulls for MP3 export; fullcast
+never calls it). Build it once, from the clone:
 
 ```
 docker build -t fullcast-engine:dev docker
@@ -76,16 +83,65 @@ package, the build stops at that check (a `grep` of `ffmpeg-version.txt` in the
 version in that line of `docker/Dockerfile` to the one the build installed, knowing that
 this ffmpeg was never tried with fullcast.
 
+**An optional second separator.** The image can hold a second separator, BS-Roformer run by
+audio-separator; it is off by default, and you turn it on when you build the image.
+
+```
+docker build --build-arg SEPARATOR_ROFORMER=1 -t fullcast-engine:dev docker
+```
+
+An image built without this argument has the same packages as before: the optional packages
+go in a folder of their own, from a lock of their own (docker/requirements-roformer.lock). The
+layer installs audio-separator 0.47.0 and five small packages, each under the MIT or the
+Apache-2.0 licence. audio-separator declares more dependencies than the layer installs: diffq
+(under a non-commercial licence), onnx-weekly, onnx2torch-py313, resampy and samplerate are
+left out, because the BS-Roformer path does not import them with its default settings.
+Changing the pitch while separating is one setting that needs a package left out
+(samplerate): fullcast never uses it. Once the image has it, choose it with the key
+`separator` of `[prepare]` in `media/media.toml`, set to `"roformer"` (`"htdemucs"`, the
+default, is the separator every image holds); chosen in an image built without it, the
+command stops with a line that says how to build it. Its model is listed in section 5.
+
 ## 5. The models
 
-No model is in the image. Each is downloaded from Hugging Face the first time it is needed,
-at the exact revision pinned in `docker/pinned_models.py`, then reused without the network:
+No model is in the image. Each is downloaded the first time it is needed, then reused
+without the network: most from Hugging Face, at the exact revision pinned in
+`docker/pinned_models.py`, and the beat model from a fixed address:
 
-| Model | Used for | Licence |
-|---|---|---|
-| `openbmb/VoxCPM2` | speech synthesis | Apache-2.0 |
-| `dropbox-dash/faster-whisper-large-v3-turbo` | transcripts of the takes and references | MIT |
-| `speechbrain/spkrec-ecapa-voxceleb` | speaker similarity | Apache-2.0 |
+| Model | Used for | Size | Licence |
+|---|---|---|---|
+| `openbmb/VoxCPM2` | speech synthesis | not measured | Apache-2.0 |
+| `dropbox-dash/faster-whisper-large-v3-turbo` | transcripts of the takes and references | not measured | MIT |
+| `speechbrain/spkrec-ecapa-voxceleb` | speaker similarity | not measured | Apache-2.0 |
+| `adefossez/HTDemucs` | voice and music separation | 84 MB | see below |
+| `speechbrain/emotion-recognition-wav2vec2-IEMOCAP` | emotion scores | 378 MB | Apache-2.0 |
+| `facebook/wav2vec2-base` | the encoder that model loads | 380 MB | Apache-2.0 |
+| `beat_this final0` | beats and downbeats | 81 MB | MIT |
+| `TRvlvr/model_repo: model_bs_roformer_ep_317_sdr_12.9755.ckpt` | optional second separator | 639 MB | none found |
+
+**What is known of these licences.** No licence is stated for the HTDemucs weights; the Demucs
+project that publishes them is under the MIT licence. The emotion model is under Apache-2.0;
+the terms of IEMOCAP, the corpus it was trained on, were not examined. The beat_this code and
+weights are under the MIT licence; its authors note that some of the training data is
+copyrighted or under limited Creative Commons licences. No licence could be found for the
+BS-Roformer weights or for the two small files that come with them (their configuration and a
+list of models): this separator is never part of the default image, and turning it on is your
+own decision.
+
+**How the added models are checked.** Every file of the four models added for separation,
+emotion scores and beats is checked against its pinned checksum before its first use, whether
+it was downloaded or was already in the model cache; the check is remembered, so a large file
+is read for it only once, as long as the file does not change and the model cache can be
+written; a small one is checked again each time. The beat model is checked against a SHA-1
+checksum, the only one its host publishes. A file of the model cache that fails the check is
+neither used nor deleted: the run says in one line which file it is and what to do. A download
+of the beat model that is not the pinned file is never used: it is deleted before it takes the
+file's name in the model cache, and the run says so. The emotion model runs Python code that
+comes with its weights (custom_interface.py, and the constructors named in hyperparams.yaml);
+both files are pinned by the revision and checked against their SHA-256 checksums before they
+are loaded. The three files of the optional separator are checked the same way, each against
+its SHA-256 checksum; files you already have can be copied into its folder in the model cache,
+and are checked before they are used.
 
 They go into the Docker volume `fullcast-models` by default. To keep them in a folder of
 yours instead, set `model_cache` under `[gpu]` in `project.toml` (a path relative to the
@@ -99,7 +155,8 @@ network) is finished by the next run, and with no network the run says in one li
 model is incomplete or missing. A complete model is used without any network call. To
 download one model again, remove its folder `models--<owner>--<name>` from the model cache
 (in the Docker volume: `docker run --rm -v fullcast-models:/models <image> rm -rf
-/models/models--openbmb--VoxCPM2`, for example).
+/models/models--openbmb--VoxCPM2`, for example). The beat model does not come from Hugging
+Face: its folder is files--beats.
 
 ## 6. The Claude Code plugin
 
@@ -122,6 +179,11 @@ Said plainly, so that nobody takes them for working:
 - a GPU other than one RTX 4080 16 GB; a card with less memory will likely need fewer
   sequences at once (`max_sequences` under `[engine]` in `project.toml`);
 - installing from a SHA-256 clone with `uv tool install` or as a plugin;
-- the first download of all three models into an empty cache (only the ECAPA download was
-  tried; the other two came from a cache already filled);
+- the first download of the three models of the speech engine and its checks into an empty
+  cache (only the ECAPA download was tried; the other two came from a cache already filled);
+- everything the image gained for separation, beats, emotion scores and LoRA training: it is
+  locked and pinned from the public records of the packages and models, but the image has not
+  been rebuilt with it, none of it has run, and none of its models has been downloaded;
+- the optional BS-Roformer layer: its packages are locked and its three files pinned, but no
+  image has been built with it;
 - the image built on another machine than the one it was made on.

@@ -1,5 +1,7 @@
 # Engine image: VoxCPM2 speech synthesis served by nano-vllm-voxcpm, faster-whisper for
-# transcription, SpeechBrain ECAPA for speaker similarity, and audio tools.
+# transcription, SpeechBrain ECAPA for speaker similarity, and audio tools. It also holds
+# source separation (demucs), beat tracking (beat-this) and the official VoxCPM LoRA
+# training code.
 #
 #   docker build -t fullcast-engine:dev docker
 #   docker run --rm --gpus all -v fullcast-models:/models fullcast-engine:dev \
@@ -21,9 +23,11 @@ RUN apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Every package pinned with its hash; nothing is resolved at build time.
+# Every package pinned with its hash; nothing is resolved at build time. One package
+# (argbind) has no wheel and is built from its pinned source with the setuptools already in
+# the base image, so build isolation is off and nothing is resolved.
 COPY requirements.lock /tmp/requirements.lock
-RUN pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.lock \
+RUN pip install --no-cache-dir --no-deps --no-build-isolation --require-hashes -r /tmp/requirements.lock \
     && rm /tmp/requirements.lock
 
 # nano-vllm-voxcpm 2.0.4 (MIT, licence in patches/LICENSE.nanovllm-voxcpm) patches. The
@@ -45,15 +49,47 @@ RUN cd "$SITE_PACKAGES" \
     && patch -p1 --forward --fuzz=0 --no-backup-if-mismatch \
        < /opt/fullcast/patches/nanovllm-prefix-cache-adapter.patch
 
+# Official VoxCPM training code (Apache-2.0), for LoRA training only; each file is checked
+# against its SHA-256; not installed as a package.
+COPY fetch_trainer.py voxcpm-trainer.sha256 /tmp/trainer/
+RUN python /tmp/trainer/fetch_trainer.py /tmp/trainer/voxcpm-trainer.sha256 /opt/fullcast/voxcpm-train \
+    && rm -rf /tmp/trainer
+ENV FULLCAST_LORA_TRAINER=/opt/fullcast/voxcpm-train
+
 # Guard: the base torch is untouched, every installed package has its dependencies, and the
 # ffmpeg from the base image's apt sources is the recorded one.
 RUN python -c "import torch, triton; \
 assert torch.__version__ == '2.8.0+cu128', torch.__version__; \
 assert triton.__version__ == '3.4.0', triton.__version__; \
-import nanovllm_voxcpm, flash_attn, faster_whisper, speechbrain, librosa, soundfile, pyloudnorm" \
+import nanovllm_voxcpm, flash_attn, faster_whisper, speechbrain, librosa, soundfile, pyloudnorm, \
+demucs, beat_this, argbind, datasets, tensorboardX, matplotlib" \
     && pip check \
+    && PYTHONPATH="$FULLCAST_LORA_TRAINER/src" python -c "import voxcpm.training" \
     && ffmpeg -hide_banner -version | head -n 1 | tee /opt/fullcast/ffmpeg-version.txt \
     && grep -q "^ffmpeg version 4.4.2-0ubuntu0.22.04.1 " /opt/fullcast/ffmpeg-version.txt
+
+# Optional second separator (BS-Roformer through audio-separator), off by default; turned on
+# with docker build --build-arg SEPARATOR_ROFORMER=1. Its packages go in a folder of their own
+# from a lock of their own, so the packages of the default image are the same with or without
+# it (the image itself gains one variable and one small layer either way). The folder is never
+# on the default search path: only a separate process puts it first. The check below imports
+# the BS-Roformer path, which must load without the dependencies left out of the layer, and
+# checks that rotary-embedding-torch comes from the folder; it cannot see an import that only
+# happens while separating.
+ARG SEPARATOR_ROFORMER=0
+ENV FULLCAST_SEPARATOR_ROFORMER=/opt/fullcast/separator-roformer
+COPY requirements-roformer.lock /tmp/requirements-roformer.lock
+RUN if [ "$SEPARATOR_ROFORMER" = "1" ]; then \
+        pip install --no-cache-dir --no-deps --require-hashes --only-binary :all: --target "$FULLCAST_SEPARATOR_ROFORMER" -r /tmp/requirements-roformer.lock \
+        && PYTHONPATH="$FULLCAST_SEPARATOR_ROFORMER" python -c "import os; \
+import audio_separator.separator, audio_separator.separator.architectures.mdxc_separator, \
+audio_separator.separator.roformer.roformer_loader, \
+audio_separator.separator.uvr_lib_v5.roformer.bs_roformer, rotary_embedding_torch; \
+folder = os.path.realpath(os.environ['FULLCAST_SEPARATOR_ROFORMER']) + os.sep; \
+found = os.path.realpath(rotary_embedding_torch.__file__); \
+assert found.startswith(folder), found"; \
+    fi \
+    && rm /tmp/requirements-roformer.lock
 
 # Runtime scripts only; the benchmarks in bench/ are run with docker/ mounted.
 COPY pinned_models.py smoke_test.py /opt/fullcast/

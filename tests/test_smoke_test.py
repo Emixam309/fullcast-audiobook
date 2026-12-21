@@ -100,9 +100,10 @@ def test_default_sentence_is_plain_english(smoke):
 
 def test_models_are_pinned_to_full_revisions(smoke):
     models = smoke.pinned_models.MODELS
-    assert set(models) == {"voxcpm2", "whisper", "ecapa"}
-    for model in models.values():
-        assert re.fullmatch(r"[0-9a-f]{40}", model.revision)
+    engine = {"voxcpm2", "whisper", "ecapa"}  # the full list of names: tests/test_pinned_models.py
+    assert engine <= set(models)
+    for name in engine:
+        assert re.fullmatch(r"[0-9a-f]{40}", models[name].revision)
 
 
 def test_runtime_settings_ignore_the_callers_environment():
