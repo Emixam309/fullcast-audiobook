@@ -33,6 +33,7 @@ from fullcast.scout.proposals import (
     new_proposal_path,
     save_proposal,
 )
+from fullcast.scout.recordings import Lookup, Selection, select
 from fullcast.scout.rows import RowClip
 from fullcast.scout.speakers import Table
 
@@ -69,6 +70,7 @@ class Drafted:
     kept: tuple[str, ...]
     hidden: bool
     unmeasured: int = 0  # clean clips with no distance to the voice's centre
+    selection: Selection | None = None  # the recording drafted from; None: nothing drafted
 
 
 def _text(texts: dict[str, ClipText], clip_id: str) -> str:
@@ -152,9 +154,11 @@ def draft(
     volume: str | None = None,
     replace: bool = False,
     target: tuple[float, float] | None = None,
+    recording: str | None = None,
 ) -> Drafted:
     """Open the proposal of ``(voice, volume)`` or create it, and draft ``key`` from the clips of
-    episodes admitted for that destination; only absent keys are written, unless ``replace``."""
+    one recording (``recordings.select``) of the episodes admitted for that destination; only
+    absent keys are written, unless ``replace``."""
     from fullcast.casting.commands import showable_voices
     from fullcast.languages import get_language
 
@@ -178,6 +182,9 @@ def draft(
         else voice_is_timbre_only(project, voice, volume)
     )
     proposal = existing or Proposal(voice, dub, volume, timbre_only)
+    if recording is not None:
+        Lookup(project, config).check(recording)
+    selection = None
     if key in proposal.refs and not replace:
         written, kept, unmeasured = (), (key,), 0
     else:
@@ -191,8 +198,14 @@ def draft(
         for ref in dict.fromkeys(c.ref for c in ordered):
             texts.update(read_texts(project, ref))
         settings = config.reference
+        selection = select(
+            project, config, ordered, recording,
+            lambda c: is_clean(c.flags, timbre_only=timbre_only),
+        )  # fmt: skip
+        if selection.empty:
+            raise selection.refusal(project)
         ordered = [
-            c for c in ordered
+            c for c in selection.clips
             if fits_draft(c, _text(texts, c.clip.id), settings, timbre_only=timbre_only)
         ]  # fmt: skip
         unmeasured = sum(
@@ -215,4 +228,4 @@ def draft(
         save_proposal(path, proposal)
     elif written:
         save_proposal(path, proposal)
-    return Drafted(path, proposal, written, kept, hidden, unmeasured)
+    return Drafted(path, proposal, written, kept, hidden, unmeasured, selection)

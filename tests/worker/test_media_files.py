@@ -168,7 +168,7 @@ def test_probe_gives_the_tracks_and_nothing_of_the_container(tmp_path):
     )
     assert "Secret" not in sink.getvalue().decode()
     (argv,) = run.calls
-    assert argv[0] == "ffprobe" and "-show_chapters" not in argv
+    assert argv[0] == "ffprobe" and "-show_chapters" in argv
     assert argv[-1] == str(tmp_path / name)
 
 
@@ -207,7 +207,35 @@ def test_probe_stops_between_two_files_when_cancelled(tmp_path):
     assert len(run.calls) == 1
 
 
+def test_probe_gives_the_times_of_the_chapters_never_a_title(tmp_path):
+    answer = {
+        "streams": [{"index": 0, "codec_type": "audio", "codec_name": "aac"}],
+        "chapters": [
+            {"start_time": "0.000000", "end_time": "12.5", "tags": {"title": "Secret"}},
+            {"start_time": "12.5", "end_time": "30", "tags": {"title": "Secret"}},
+            {"start_time": "nan", "end_time": "31"},
+        ],
+        "format": {"duration": "30"},
+    }
+    probe = media_files.parse_probe(json.dumps(answer).encode())
+    assert probe.chapters == ((0.0, 12.5), (12.5, 30.0))
+    assert "Secret" not in json.dumps(to_dict(probe))
+    assert from_dict(MediaProbe, json.loads(json.dumps(to_dict(probe)))) == probe
+
+
 # -- media_extract ---------------------------------------------------------------------------
+
+
+def test_a_window_is_cut_before_the_input_and_no_tag_or_chapter_is_copied():
+    whole = ExtractItem("a", "in.m4b", 1, "audio", "out.flac")
+    part = ExtractItem("a", "in.m4b", 1, "audio", "out.flac", 20.0, 45.5)
+    plain = media_files.extract_args(whole, "in.m4b", "out.flac")
+    cut = media_files.extract_args(part, "in.m4b", "out.flac")
+    assert "-ss" not in plain and "-t" not in plain
+    assert cut[cut.index("-i") - 4 : cut.index("-i")] == ["-ss", "20.000", "-t", "25.500"]
+    for args in (plain, cut):
+        assert args[args.index("-map_metadata") + 1] == "-1"
+        assert args[args.index("-map_chapters") + 1] == "-1"
 
 
 def test_an_audio_track_is_extracted_as_flac_without_resampling(tmp_path):

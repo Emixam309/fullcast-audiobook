@@ -1,4 +1,5 @@
-"""``media/media.toml``: the sources of dubbed episodes, and every setting of the media work.
+"""``media/media.toml``: the sources (dubbed episodes, audiobooks), and every setting of the
+media work.
 
 The settings dataclasses below are the only place where a threshold or a provisional value of
 the media work is written: each field is a key of the table of the same name in
@@ -40,6 +41,7 @@ _CLIP_DIGITS = 7
 
 ACCESS = ("auto", "mount", "copy")
 STORIES = ("book", "other")
+KINDS = ("video", "audiobook")
 ROLES = ("speakers", "dub_text")
 DEFAULT_SEPARATORS = ("/", "&")
 
@@ -135,6 +137,8 @@ class Episode:
     volume: str | None = None
     audio_stream: int | None = None
     subtitle_streams: tuple[int, ...] = ()
+    start: float | None = None  # a chapter of a file: its window in seconds, both or neither
+    end: float | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,7 @@ class Source:
     audio: Selector
     subtitles: tuple[SubtitleTrack, ...]
     episodes: tuple[Episode, ...]
+    kind: str = "video"  # or "audiobook": only the files declared, one episode per chapter
 
 
 # -- settings: the only place where a threshold of the media work is written ---------------
@@ -232,6 +237,18 @@ class ReferenceSettings:
 
 
 @dataclass(frozen=True)
+class RecordingSettings:
+    """Which parts of a source share a recording (docs/media.md, "Recordings")."""
+
+    parts: int = 4  # the equal parts of an episode, each measured alone
+    min_part_seconds: float = 60.0  # fewer parts when one would last less
+    link_db: float = 1.2  # parts are one recording under this mean difference per band
+    floor_weight: float = 0.2  # the noise floor counts as one more band, at this weight
+    join_db: float = 1.0  # a part joins the main one within this difference of spectrum...
+    join_floor_db: float = 6.0  # ...and within this difference of noise floor
+
+
+@dataclass(frozen=True)
 class EmotionSettings:
     # reference key -> label of the emotion model; [emotion.keys] in media.toml
     keys: tuple[tuple[str, str], ...] = (
@@ -285,6 +302,7 @@ SETTINGS: tuple[tuple[str, type], ...] = (
     ("clips", ClipSettings),
     ("groups", GroupSettings),
     ("reference", ReferenceSettings),
+    ("recordings", RecordingSettings),
     ("emotion", EmotionSettings),
     ("lora", LoraSettings),
 )
@@ -321,6 +339,7 @@ class MediaConfig:
     clips: ClipSettings = field(default_factory=ClipSettings)
     groups: GroupSettings = field(default_factory=GroupSettings)
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
+    recordings: RecordingSettings = field(default_factory=RecordingSettings)
     emotion: EmotionSettings = field(default_factory=EmotionSettings)
     lora: LoraSettings = field(default_factory=LoraSettings)
 
@@ -543,7 +562,7 @@ class _Reader:
     def source(self, table: Mapping[str, Any], where: str) -> Source | None:
         allowed = (
             "name", "folder", "pattern", "access", "dub", "language", "story", "separate",
-            "speaker", "audio", "subtitles", "episode",
+            "speaker", "audio", "subtitles", "episode", "kind",
         )  # fmt: skip
         self.keys(table, allowed, where)
         before = len(self.problems)
@@ -571,6 +590,7 @@ class _Reader:
             audio=self.selector(audio_table, f"{where} [source.audio]"),
             subtitles=subtitles,
             episodes=episodes,
+            kind=self.text(table, "kind", where, default="video", choices=KINDS),
         )
         return None if len(self.problems) > before else source
 
@@ -597,7 +617,9 @@ class _Reader:
     def episodes(self, value: Any, source_where: str) -> tuple[Episode, ...]:
         episodes = []
         codes: set[str] = set()
-        allowed = ("code", "fingerprint", "volume", "audio_stream", "subtitle_streams")
+        allowed = (
+            "code", "fingerprint", "volume", "audio_stream", "subtitle_streams", "start", "end",
+        )  # fmt: skip
         for number, table in enumerate(self.tables(value, f"{source_where} [[source.episode]]"), 1):
             where = f"{source_where} [[source.episode]] #{number}"
             self.keys(table, allowed, where)
@@ -613,6 +635,7 @@ class _Reader:
             if not isinstance(streams, list):
                 self.bad(f"{where} subtitle_streams", f"expected a list, got {_short(streams)}")
                 streams = []
+            start, end = self.window(table, where)
             episodes.append(
                 Episode(
                     code=code or "",
@@ -622,9 +645,23 @@ class _Reader:
                     subtitle_streams=tuple(
                         self.index(s, f"{where} subtitle_streams") or 0 for s in streams
                     ),
+                    start=start,
+                    end=end,
                 )
             )
         return tuple(episodes)
+
+    def window(self, table: Mapping[str, Any], where: str) -> tuple[float | None, float | None]:
+        if "start" not in table and "end" not in table:
+            return None, None
+        if "start" not in table or "end" not in table:
+            self.bad(where, "start and end go together")
+            return None, None
+        start = self.number(table["start"], f"{where} start")
+        end = self.number(table["end"], f"{where} end")
+        if start is not None and end is not None and not 0 <= start < end:
+            self.bad(where, f"expected 0 <= start < end, got {start:g} and {end:g}")
+        return start, end
 
     def settings(self, value: Any, name: str, cls: type) -> Any:
         where = f"[{name}]"
@@ -743,6 +780,8 @@ def _source_lines(source: Source) -> list[str]:
     ]
     if source.speaker is not None:
         lines.append(f"speaker = {_value(source.speaker)}")
+    if source.kind != "video":
+        lines.append(f"kind = {_value(source.kind)}")
     audio = _selector_lines(source.audio)
     if audio:
         lines += ["", "[source.audio]", *audio]
@@ -760,6 +799,8 @@ def _source_lines(source: Source) -> list[str]:
             lines.append(f"audio_stream = {_value(episode.audio_stream)}")
         if episode.subtitle_streams:
             lines.append(f"subtitle_streams = {_value(episode.subtitle_streams)}")
+        if episode.start is not None:
+            lines += [f"start = {_value(episode.start)}", f"end = {_value(episode.end)}"]
     return lines
 
 

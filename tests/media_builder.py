@@ -78,6 +78,19 @@ def episode_description(
     }
 
 
+def audiobook_description(
+    name: str, *, sound: Mapping[str, Any], chapters: tuple[tuple[float, float], ...] = ()
+) -> dict[str, Any]:
+    """An audio file of an audiobook: a cover picture, one audio track, chapter times."""
+    seconds = float(sound["seconds"])
+    tracks = [
+        _track(0, "video", "mjpeg", None, 0, seconds),
+        _track(1, "audio", "aac", LANGUAGE, 1, seconds),
+    ]
+    description = episode_description(name, seconds=seconds, audio=sound, tracks=tracks)
+    return {**description, "chapters": [list(chapter) for chapter in chapters]}
+
+
 def add_source(
     project: Project,
     name: str = "serie-s1",

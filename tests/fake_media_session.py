@@ -2,8 +2,10 @@
 
 ``FakeMediaSession`` extends the session of ``cast add`` (``cut_audio``, ``transcribe``,
 ``embed``) with the media ops. An episode file is the JSON description of the episode
-(``media_builder.episode_description``); a sound is the JSON description of
-``fake_cast_session.write_recording``. Each later task adds its methods here, and nowhere else.
+(``media_builder.episode_description``, ``audiobook_description`` with its ``chapters``); a
+track extracted with a window is that part of the sound, on its own clock. A sound is the JSON
+description of ``fake_cast_session.write_recording``. Each later task adds its methods here, and
+nowhere else.
 
 ``install(monkeypatch, **options)`` puts a ``MediaSessions`` factory in place of
 ``fullcast.casting.prepare.default_session`` and makes entering a real ``WorkerSession`` fail
@@ -27,6 +29,9 @@ scores ``media_emotion`` gives a clip (``EMOTION_SCORES`` otherwise). In mode ``
 ``media_voices`` puts each clip in the first group whose first print is under ``link`` from
 its own (in request order), attaches each loose clip to the first such group, and lists the
 two known centres closest to each group.
+``media_recordings`` measures a sound by the recording its description names per span
+(``recordings``: ``[[start, end, name], ...]``, "A" elsewhere), one made-up spectrum per name
+(``A``, ``B``, ``C``), and groups the measures with the worker's own rule.
 ``media_train_lora``: ``launches``, the launches to write
 in ``launches.json`` (default: one more each request, ``start`` then ``latest``);
 ``base_changed``, the factory's first training request is refused ``base_changed``;
@@ -60,6 +65,7 @@ from fullcast.session import (
 )
 from fullcast.worker.media_files import unjoinable
 from fullcast.worker.media_math import join_faults
+from fullcast.worker.media_recordings import group_parts, part_count
 from fullcast.worker.protocol import (
     LEVEL_FRAME,
     SEPARATOR_RATE,
@@ -72,6 +78,7 @@ from fullcast.worker.protocol import (
     Extracted,
     MediaProbe,
     MediaTrack,
+    RecordingsDone,
     Separated,
     TrainProgress,
     TranscribedSlice,
@@ -259,7 +266,8 @@ class FakeMediaSession(FakeSession):
                     )
                     for t in data["tracks"]
                 )
-                probe = MediaProbe(float(data["seconds"]), tracks)
+                chapters = tuple((float(a), float(b)) for a, b in data.get("chapters", []))
+                probe = MediaProbe(float(data["seconds"]), tracks, chapters)
             except (ValueError, KeyError, TypeError) as exc:
                 yield ItemResult(str(value), value, error_code="failed",
                                  error=f"ffprobe {path}: {exc}")  # fmt: skip
@@ -286,6 +294,8 @@ class FakeMediaSession(FakeSession):
                 yield ItemResult(item.id, item, data=Extracted(item.output, 0.0, 0, 0))
                 continue
             sound = data["audio"][str(item.stream)]
+            if item.start is not None:
+                sound = _window(sound, item.start, item.end)
             self._write(item.output, sound)
             found = Extracted(item.output, float(sound["seconds"]), SOURCE_RATE, 2)
             yield ItemResult(item.id, item, data=found)
@@ -344,6 +354,45 @@ class FakeMediaSession(FakeSession):
             data = Assembled(item.output, joined["seconds"], SEPARATOR_RATE, channels,
                              SLICE_LEVEL_FRAME, _levels(joined))  # fmt: skip
             yield ItemResult(item.id, item, data=data)
+
+    def media_recordings(self, items, *, parts, min_part_seconds, link_db, floor_weight,
+                         join_db, join_floor_db):  # fmt: skip
+        self._refused("media_recordings")
+        for item in items:
+            self._given()
+            self.calls.append("media_recordings")
+            self.items.append(("media_recordings", item))
+            if failed := self._failed("media_recordings", item.id):
+                yield failed
+                continue
+            if item.mode == "measure":
+                sound = self._read(item.audio)
+                seconds = float(sound["seconds"])
+                count = part_count(seconds, parts, min_part_seconds)
+                found = []
+                for n in range(count):
+                    a, b = n * seconds / count, (n + 1) * seconds / count
+                    name = _recording_at(sound, (a + b) / 2)
+                    bands = [float(band % 2) * 8 * "ABC".index(name) for band in range(8)]
+                    part = {"start": round(a, 3), "end": round(b, 3), "bands": bands}
+                    found.append({**part, "floor": -60.0})
+                record = {"format": 1, "track": item.digest, "cut": [parts, min_part_seconds]}
+                self._write(item.output, {**record, "parts": found})
+                yield ItemResult(item.id, item, data=RecordingsDone(item.output, count))
+                continue
+            found, tracks = [], {}
+            for episode in item.episodes:
+                record = json.loads(self._path(episode.spectrum).read_text(encoding="utf-8"))
+                tracks[episode.episode] = record["track"]
+                found += [{"episode": episode.episode, **p} for p in record["parts"]]
+            recordings = group_parts(found, link_db=link_db, floor_weight=floor_weight,
+                                     join_db=join_db, join_floor_db=join_floor_db)  # fmt: skip
+            for part in found:
+                del part["bands"]
+            self._write(item.output, {"format": 1, "inputs": item.digest, "episodes": tracks,
+                                      "recordings": recordings, "parts": found})  # fmt: skip
+            done = RecordingsDone(item.output, len(found), len(recordings))
+            yield ItemResult(item.id, item, data=done)
 
     def media_join(self, items):
         """The parts' descriptions end to end, each followed by its gap; levels from ``loud``,
@@ -647,6 +696,10 @@ class FakeMediaSession(FakeSession):
                 continue
             scores = tuple(self.emotions.get(item.id, EMOTION_SCORES))
             yield ItemResult(item.id, item, data=EmotionScores(EMOTION_LABELS, scores))
+
+
+def _recording_at(sound: dict, t: float) -> str:
+    return next((name for a, b, name in sound.get("recordings", []) if a <= t < b), "A")
 
 
 def _cosine_distance(a, b) -> float:

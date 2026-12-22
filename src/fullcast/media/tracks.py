@@ -14,6 +14,7 @@ puts them back.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from dataclasses import dataclass
@@ -242,6 +243,13 @@ def propose(
     return audio, () if subtitle is None else (SubtitleTrack("speakers", subtitle),)
 
 
+def of_window(probe: MediaProbe, episode: Episode) -> MediaProbe:
+    """The probe of an episode: for a chapter of a file, its length is the chapter's."""
+    if episode.start is None or episode.end is None:
+        return probe
+    return dataclasses.replace(probe, seconds=round(episode.end - episode.start, 3), chapters=())
+
+
 # -- probe.json -------------------------------------------------------------------------------
 
 
@@ -289,6 +297,13 @@ def write_probe(project: Project, ref: EpisodeRef, probe: MediaProbe) -> None:
         tracks.append(row)
     body = {"format": PROBE_FORMAT, "seconds": probe.seconds, "tracks": tracks}
     atomic_write_text(probe_path(project, ref), json.dumps(body, ensure_ascii=False, indent=2))
+
+
+def drop_probe(project: Project, ref: EpisodeRef) -> None:
+    """Remove what was kept of a reading (``probe.json`` and its private files)."""
+    probe_path(project, ref).unlink(missing_ok=True)
+    for name in (TITLES_NAME, LANGUAGES_NAME):
+        _private(project, ref, name).unlink(missing_ok=True)
 
 
 def read_probe(project: Project, ref: EpisodeRef) -> MediaProbe | None:

@@ -34,7 +34,11 @@ never stop the other program, and never change the guard on the owner's behalf.
    `fullcast media add <name> <folder>`: it records the source and says whether the engine
    can read the folder (a network drive is read through a copy, which costs room and time:
    tell the owner what it says). `--story other` only for a source that tells nothing of the
-   book (another work where voices are borrowed), and only when the owner says so.
+   book (another work where voices are borrowed), and only when the owner says so. An
+   audiobook the owner has (a narrator playing roles) is declared with
+   `fullcast media add <name> <folder or files> --audiobook`: one episode a chapter, nothing
+   separated, no subtitle track to confirm, and `scout groups` tells the roles apart
+   (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "An audiobook as a source").
 2. **Tracks and volumes.** `fullcast media tracks <source>` shows the tracks of each episode
    and the ones chosen. The owner confirms the dubbed track and the subtitle track that names
    the speakers (chosen by language and title, never by rank). A wrong or refused choice is
@@ -75,7 +79,9 @@ never stop the other program, and never change the guard on the owner's behalf.
    `--all`: `--voice <voice>` names a voice. It takes the card:
    alone, as in step 3. The screen gives counts. Then run `fullcast scout speakers <dub>` again
    (with `--volume <vol>` past the boundary): it now gives the signals of each line, "the voice
-   moves away" and "timbre only?"; read them before launching the agents.
+   moves away" and "timbre only?"; read them before launching the agents. For a long source
+   (an audiobook, a series), `fullcast scout recordings <source>` then tells which parts share
+   one recording: a voice keeps to one, the main one unless the owner chooses another.
 6. **Proposals.** `fullcast cast check <vol>` lists the keys the volume needs of each voice.
    Launch one `voice-scout` agent per voice, with the work folder: `"<voice> <vol>"` for a
    volume read; past the boundary, its label and the private file instead

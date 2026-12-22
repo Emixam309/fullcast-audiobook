@@ -41,8 +41,9 @@ DRIVE_REMOTE = 4  # GetDriveTypeW: a network drive
 _COPY_STEM = "source"
 # the extensions a copy keeps (case ignored): containers only, never a word of a file's name
 CONTAINERS = frozenset(
-    ("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mka", "flac", "wav", "ogg", "opus")
-)
+    ("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mka", "flac", "wav", "ogg", "opus",
+     "mp3", "m4a", "m4b", "aac")
+)  # fmt: skip
 _FOLDER_DIGITS = 16
 
 

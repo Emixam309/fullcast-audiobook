@@ -847,6 +847,12 @@ def media_voices(ctx: RequestContext, params: Any) -> None:
     voices.media_voices(ctx, params)
 
 
+def media_recordings(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import media_recordings as recordings
+
+    recordings.media_recordings(ctx, params)
+
+
 def media_join(ctx: RequestContext, params: Any) -> None:
     from fullcast.worker import media_files
 
@@ -867,6 +873,7 @@ MEDIA_HANDLERS: dict[str, Handler] = {
     "media_transcribe": media_transcribe,
     "media_clips": media_clips,
     "media_voices": media_voices,
+    "media_recordings": media_recordings,
     "media_join": media_join,
     "media_emotion": media_emotion,
 }

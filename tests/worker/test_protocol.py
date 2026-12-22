@@ -145,6 +145,7 @@ def test_every_op_has_items_and_keys():
         "media_transcribe",
         "media_clips",
         "media_voices",
+        "media_recordings",
         "media_join",
         "media_train_lora",
         "media_emotion",
@@ -161,6 +162,7 @@ def test_only_the_audio_cut_and_the_encode_need_no_gpu():
         "media_extract",
         "media_assemble",
         "media_voices",
+        "media_recordings",
         "media_join",
     } | MUSIC_NO_GPU
 

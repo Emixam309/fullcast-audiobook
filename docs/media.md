@@ -1,9 +1,10 @@
-# Media: dubbed episodes as a source of voices
+# Media: dubbed episodes and audiobooks as sources of voices
 
-fullcast can prepare episodes of a dubbed series or film (their audio tracks, their subtitles,
-the voices separated from the music, the words with their times) to find in them reference
-recordings for the voices of a book. This page describes the files of that work, the reading
-boundary it keeps, and the values it uses that have not been measured yet. Every example is
+fullcast can prepare episodes of a dubbed series or film (their audio tracks, their subtitles, the
+voices separated from the music, the words with their times) to find in them reference recordings
+for the voices of a book. An audiobook you own, a narrator playing roles, is a source too (see [An
+audiobook as a source](#an-audiobook-as-a-source)). This page describes the files of that work, the
+reading boundary it keeps, and the values it uses that have not been measured yet. Every example is
 invented.
 
 A work keeps four places for its media:
@@ -23,8 +24,8 @@ voices made from them, is your responsibility.
 
 ## The settings file
 
-`media/media.toml` lists the sources of episodes and, optionally, the settings of the media
-work. Unknown keys are refused, every problem is named at once, and the file is always written
+`media/media.toml` lists the sources (episodes, audiobooks) and, optionally, the settings of the
+media work. Unknown keys are refused, every problem is named at once, and the file is always written
 in one piece. It starts with `format = 1`.
 
 ```toml
@@ -57,15 +58,16 @@ Each `[[source]]` holds:
 | `name` | the label of the source: lowercase letters, digits and dashes, 24 at most |
 | `folder` | the folder of its episodes, absolute or relative to the work; it may be outside the work |
 | `pattern` | optional: which files of the folder are episodes (`*.mkv`); never put a title in it |
+| `kind` | left out for videos; `audiobook`: only the audio files declared, one episode for each chapter (see "An audiobook as a source") |
 | `access` | `auto` (default), `mount` or `copy`: how the engine container reads the folder (see "A folder the container cannot read") |
 | `dub` | the dub group (one cast, one recording); by default the name of the source. Several sources may share a group |
 | `language` | the language of the dubbed track; by default the language of the work |
 | `story` | `book` (default): the source tells the book; `other`: it tells nothing of this book |
-| `separate` | `true` (default): separate the voices from the music; `false` for a clean recording |
+| `separate` | `true` (default): separate the voices from the music; `false` for a clean recording (what an audiobook is declared with) |
 | `speaker` | optional: the whole source is one voice, under this label (a reading, an interview) |
 | `[source.audio]` | chooses the audio track: `language`, `title_includes`, `title_excludes` |
 | `[[source.subtitles]]` | one subtitle track and its `role`: `speakers` (who speaks, roughly when) or `dub_text` (the exact text of the dub); the same keys as `[source.audio]`, plus `speaker_separators` (default `/` and `&`) |
-| `[[source.episode]]` | `code` (lowercase letters and digits, 12 at most), `fingerprint`, `volume` (`vol03`, or left out), and if needed `audio_stream` and `subtitle_streams` for an episode where the track choosers are not enough |
+| `[[source.episode]]` | `code` (lowercase letters and digits, 12 at most), `fingerprint`, `volume` (`vol03`, or left out), and if needed `audio_stream` and `subtitle_streams` for an episode where the track choosers are not enough; `start` and `end` (both or neither, seconds, `0 <= start < end`) for a chapter of a file |
 
 An episode is always named by its source and its code: `serie-s1:e05`. Two sources of one dub
 group may each have an `e01`. A track is chosen by its language and its title, never by its
@@ -80,8 +82,8 @@ rewritten in its middle at the same size, such as a repaired download.
 repository shared with other machines, keep `media/media.toml` out of it: add the line
 `media/media.toml` to the work's `.gitignore`.
 
-**Settings.** The tables `[prepare]`, `[clips]`, `[groups]`, `[reference]`, `[emotion]` and
-`[lora]` are optional; each key left out keeps its default, listed under
+**Settings.** The tables `[prepare]`, `[clips]`, `[groups]`, `[reference]`, `[recordings]`,
+`[emotion]` and `[lora]` are optional; each key left out keeps its default, listed under
 [Provisional values](#provisional-values). `[prepare]` also has `keep_mix` (`false` by
 default: whether to keep the mixed track once the voices are separated) and `separator`
 (`"htdemucs"` by default, or `"roformer"`: which separator splits the voice from the rest; see
@@ -109,14 +111,14 @@ fullcast media tracks serie-s1
 fullcast media assign serie-s1 e01-e04 vol01
 ```
 
-**`fullcast media add <name> <folder>`** creates `media/` if needed, reads the files of the
-folder (those of `--pattern` only, when given), gives each one a code and a fingerprint, reads
-their tracks and writes the source in `media/media.toml`. Its options write the source's keys
-as given: `--dub`, `--language`, `--story other`, `--no-separate`, `--speaker LABEL`,
-`--access mount|copy` (see "A folder the container cannot read"). The code
-of an episode is the `s01e05` read in its file name when every name holds one and only one;
-else the one number that changes from name to name (`e05`); else the order of the names (`e01`,
-`e02`...). No episode is tied to a volume yet. The pattern is written in `media/media.toml`:
+**`fullcast media add <name> <folder>`** (audio files take `--audiobook`, see below) creates
+`media/` if needed, reads the files of the folder (those of `--pattern` only, when given), gives
+each one a code and a fingerprint, reads their tracks and writes the source in `media/media.toml`.
+Its options write the source's keys as given: `--dub`, `--language`, `--story other`,
+`--no-separate`, `--speaker LABEL`, `--access mount|copy` (see "A folder the container cannot
+read"). The code of an episode is the `s01e05` read in its file name when every name holds one and
+only one; else the one number that changes from name to name (`e05`); else the order of the names
+(`e01`, `e02`...). No episode is tied to a volume yet. The pattern is written in `media/media.toml`:
 never put an episode's title in it.
 
 The command first decides how the engine container reads the folder (next section). Through
@@ -172,6 +174,48 @@ message, which may cite the file, is in `errors.log` there.
 private files are gone (a work copied without that folder) are read again by the next command
 that needs them, and the file map is made again by reading the folder.
 
+## An audiobook as a source
+
+For voices no dubbed video gives, take them from an audiobook you own, where one narrator plays
+the roles:
+
+```
+fullcast media add narrator-tales D:/audiobooks/tales --audiobook --story other
+fullcast media add narrator-saga D:/audiobooks/saga/part1.m4b D:/audiobooks/saga/part2.m4b --audiobook --dub saga
+fullcast media prepare narrator-tales
+fullcast scout groups narrator-tales
+```
+
+**Declaring.** `--audiobook` takes one folder, or one or several files of one folder; without
+it, `media add` takes one folder only. Only audio files count, by their extension (case
+ignored): `m4b`, `m4a`, `mp3`, `aac`, `flac`, `wav`, `ogg`, `opus`, `mka`; a cover, a cue sheet
+or a text of the folder is skipped. `--pattern` still narrows a folder; it does not go with
+files. The source is written with `kind = "audiobook"` and `separate = false`: nothing is
+separated, `voice.flac` is the file brought to one channel. For an audiobook with music, set
+`separate = true` by hand and it is separated like any source. No subtitle track is proposed
+(the chapter track of an audio file can look like one). Every file is read at `media add`, in
+copy mode too (one copy at a time, removed once read), since its chapters decide its episodes;
+a file that cannot be read refuses the whole command and no source is written.
+
+**Chapters.** A file with two chapters or more gives one episode for each, `<file code>c<NN>`
+(`e01c03`), with its window (`start`, `end`) in `media.toml`; empty chapters are left out. A
+file with no chapter, or one, is one episode. Only the times of the chapters are read, never
+their titles. Each chapter is prepared on its own clock, its own length checked. A file of
+several hours without chapters is held whole in memory by the joining and the clips: cut it
+into smaller files first.
+
+**The files declared, no more.** An audiobook never grows by itself: `media prepare` adds no
+episode for another audio file of the folder. It counts those no source declares, and you
+declare them with another `media add` (with the same `--dub` when it is the same narrator).
+
+**Story.** With `story = "book"`, the default, an episode tied to no volume stays hidden past
+the reading boundary, as a video does. An audiobook of another work takes `--story other`.
+
+**Who speaks.** With no subtitle, the unit is the sentence heard, and `scout groups` gathers
+the narrator's voices into groups, one for each role you can then name (see
+[Sources without speaker names](#sources-without-speaker-names)). A reading in one voice takes
+`--speaker LABEL` instead.
+
 ## A folder the container cannot read
 
 Docker does not mount a network drive: the engine then does not start, or starts on an empty
@@ -193,15 +237,16 @@ rate of the trial's copy and a print of the folder's path: never a path or a fil
   are in its `errors.log`).
 
 **The copy.** In copy mode nothing of the source's folder is given to the engine's mounts. Each
-episode is copied by blocks to `build/media/sources/<source>/<code>/source.part`, its size and
-its fingerprint checked, then renamed `source<ext>`: the file's extension when it is a known
-container (`mkv`, `mp4`, `m4v`, `avi`, `mov`, `webm`, `ts`, `m2ts`, `mka`, `flac`, `wav`,
-`ogg`, `opus`, case ignored), else plain `source`; never its name. The engine reads its tracks
-there, and the copy is deleted at once, whether the reading worked or not. One copy exists at
-a time; a copy that fails or is interrupted removes its `source.part`, and what a killed run
-left is deleted at the next launch. A copy that fails (a full disk, a file that changed during
-the copy) is the episode's `copy_failed` error. In copy mode, `media add` reads the tracks of
-the first episode only, and proposes the track choosers from it.
+episode is copied by blocks to `build/media/sources/<source>/<code>/source.part`, its size and its
+fingerprint checked, then renamed `source<ext>`: the file's extension when it is a known container
+(`mkv`, `mp4`, `m4v`, `avi`, `mov`, `webm`, `ts`, `m2ts`, `mka`, `flac`, `wav`, `ogg`, `opus`,
+`mp3`, `m4a`, `m4b`, `aac`, case ignored), else plain `source`; never its name. The engine reads its
+tracks there, and the copy is deleted at once, whether the reading worked or not. One copy exists at
+a time; a copy that fails or is interrupted removes its `source.part`, and what a killed run left is
+deleted at the next launch. A copy that fails (a full disk, a file that changed during the copy) is
+the episode's `copy_failed` error. In copy mode, `media add` reads the tracks of the first episode
+only, and proposes the track choosers from it (every file for an audiobook; a file is then copied
+once for all its chapters).
 
 **What it costs.** Room: the size of the largest file of the source, on top of the rest, while
 the episodes are prepared. Time: each file is read once in full over the network, about ten
@@ -295,7 +340,9 @@ code the file's name gives (its `errors.log` names the file), which may be anoth
 than the file at fault. When `access.json` is gone (a deleted `build/`, a source written by
 hand), when the key `folder` of the source changed, or when its key `access` was removed after
 forcing a mode, the way the engine reads the folder is found again on the first episode whose
-file is there: removing the key `access` makes the detection again.
+file is there: removing the key `access` makes the detection again. An audiobook is the
+exception to the first sentence: no file becomes an episode by itself (see "An audiobook as a
+source").
 
 **Through a copy.** A source read through a copy (see "A folder the container cannot read")
 is prepared the same way, but nothing of its folder is given to the engine: each episode whose
@@ -639,12 +686,58 @@ its centre and gives it its number back.
 **Listening without the page.** The representative clips of each group are copied into
 `build/media/dubs/<dub>/groups/<group>/`, one `.wav` per clip, named by the clip's id.
 
+## Recordings
+
+Inside one audiobook, or one series, the sound changes: another room, another microphone or
+mastering, from a chapter to the next or in the middle of one. A reference and the clips of a
+training set come from **one recording**, never mixed. `fullcast scout recordings <source>`
+finds which parts of a source share one:
+
+1. each prepared episode's `voice.flac` is cut into `parts` equal parts (fewer when a part would
+   last less than `min_part_seconds`, one at least). Per part, on the frames that hold speech:
+   the mean spectrum in third-octave bands from 80 Hz (to about 13 kHz, a band above what the
+   file can hold left out), centred on its mean, so the level of a recording does not count; and
+   the noise floor, in dB under the speech. A part with no sound has no measure;
+2. the parts of the source are grouped by the mean difference of their spectra per band, the
+   noise floor counting as one more band weighted `floor_weight`, while it stays under
+   `link_db`. The **main recording** is the group with the most seconds; a part of another group
+   joins it when its spectrum is within `join_db` of the main's and its floor within
+   `join_floor_db`.
+
+The six values are the `[recordings]` settings. Only new or changed episodes are measured again,
+and a run where nothing changed, settings included, does nothing. The command measures on the
+files, without the GPU. The screen gives ids, codes and numbers only, hidden episodes included,
+as `fullcast media status`: the main recording (`<source>:r1`) and each other one (`r2`...), by
+decreasing seconds, with its parts, its episodes, its seconds, its distance to the main and its
+floor; then one line per episode, one id per part (`-`: no sound); and how many episodes are not
+prepared. An id may name another recording when the command is run again on a source that grew.
+
+**Reading the result.** One id over the whole source: nothing to choose. A second id over a few
+episodes or a few parts: another session or another mastering, left aside by default. In a dubbed
+series, keep the rule of one season per reference: a source for each season, and a recording of
+that season. The values are provisional, and a likeness that was measured is a lead: the ear
+decides.
+
+**The recording of a clip** is that of the part holding the middle of the clip. It is read when
+needed, never written in `clips.tsv`; a clip has none when its source was not measured, or when
+its episode's voice track changed since.
+
+**One recording per voice.** `scout candidates`, `scout draft` and `scout dataset` keep to one
+recording of the voice's admitted clips: the one of `--recording <source>:rN`, else the main
+recording of the measured source that gives the voice the most clean seconds. The clips of other
+recordings, and those with none, are set aside, and one line gives their seconds per recording.
+The tool never takes another recording on its own: when the voice has nothing in the one kept
+to, `scout draft` writes nothing and `scout dataset` refuses, saying what each recording holds
+(`nothing_in_recording`). An id that does not exist is refused, with those that do
+(`unknown_recording`). While no clip of the voice has a recording, nothing is set aside.
+
 ## Candidates
 
-`fullcast scout candidates <voice> [--key K] [--level low|mid|high] [--all] [--volume V]`
-lists the clips of the lines tied to a voice of `cast.json`, to choose its reference: one line
+`fullcast scout candidates <voice> [--key K] [--level low|mid|high] [--all] [--volume V]
+[--recording R]` lists the clips of the lines tied to a voice of `cast.json`, to choose its reference: one line
 per clip with `clip`, `source`, `episode`, `volume` (the volume of its episode), `seconds`,
 `level`, `intensity`, `distance` (to the line's centre), `worst_window`, `agreement`, `flags`,
+`recording` (empty when not measured),
 `start` and `end` (the clip's window in its episode, in seconds: the `window` of a part of a
 proposal), `path` (the clip's file, relative to the project folder, to listen to it), the scores of the
 emotion model when there are some (`emo_<label>`), then `text_source`, `text`, `heard` (the
@@ -656,7 +749,8 @@ By default only the **clean** clips are listed: none of `other_voice`, `overlap`
 `text_unsure` sets nothing aside. No option hides a clip for its tone or its distance to the
 centre (`far_from_centre` included): those are columns to sort on. The clips come closest to
 the centre first; `--key calm` (or `neutral`) puts the quietest first, any other key the most
-intense first; `--level` keeps one register.
+intense first; `--level` keeps one register. The clips are those of one recording (see
+[Recordings](#recordings)); `--recording all` lists every recording.
 
 `--volume V` says which volume you search for; without it, you search for the common part. The
 lines taken are the general lines of the voice and, with `--volume V`, its lines for that
@@ -738,8 +832,8 @@ has one dub: changing dub group means a new file.
 
 ## Drafts
 
-`fullcast scout draft <voice> [--key calm] [--volume V] [--target-seconds MIN-MAX] [--replace]`
-writes the tool's draft of
+`fullcast scout draft <voice> [--key calm] [--volume V] [--recording R]
+[--target-seconds MIN-MAX] [--replace]` writes the tool's draft of
 a voice's ordinary tone in its proposal: a starting point for the `voice-scout` agent, which
 edits the same file, and enough for a minor voice. It takes the clean clips (as in
 "Candidates": no flag that sets a clip aside) of a `low` or `mid` register, from the episodes
@@ -752,7 +846,8 @@ chosen parts **in story order** (the sources in their order in `media/media.toml
 episodes, then the start of the clip). The last part must end a sentence: the draft steps back
 to the last clip that does. Fewer clips than the target: the draft keeps what it found, and
 `fullcast scout table` warns `length_out_of_range`. In timbre only (`timbre_only` in the proposal, else in `cast.json`),
-`text_unsure` sets nothing aside, and neither the word count nor the sentence rule applies.
+`text_unsure` sets nothing aside, and neither the word count nor the sentence rule applies. The
+clips are those of one recording (see [Recordings](#recordings)), so a draft never mixes two.
 
 **Where it writes.** Without `--volume`, the proposal is for the common part of `cast.json`
 (`media/proposals/<voice>.json`, from the episodes of the volumes read): a voice found in one
@@ -821,14 +916,17 @@ its window), `voice_without_row` (no line of the voice in `media/speakers.tsv`),
 (parts of another dub group, or keys made on another one), `episode_not_admitted` (a part of an
 episode not admitted for the destination; the message gives the key and the rank only),
 `proposal_misplaced` (a hidden proposal in `media/`), `bad_part` (`from` / `to` outside the
-clip, a `gap` outside `[reference] gap_min`-`gap_max`, or a gap on the last part).
+clip, a `gap` outside `[reference] gap_min`-`gap_max`, or a gap on the last part),
+`two_recordings` (the parts of one reference come from two recordings; see
+[Recordings](#recordings)).
 
 Warnings: `part_flagged` (a part's clip carries a flag that sets it aside), `single_part` (one
 part only for `calm` or `neutral`), `mixed_levels` (a `low` part in a reference that ends
 `high`), `length_out_of_range` (the parts and their gaps, joined, outside
 `[reference] target_seconds`), `last_part_no_sentence_end` (the last part's text ends on no
 sentence end: choose another), `other_dub_made` (another proposal of the voice, for another
-destination, was made on another dub group).
+destination, was made on another dub group), `other_recording` (two keys of the proposal come
+from different recordings). A part whose clip has no recording says nothing.
 
 Otherwise the table is written, `made` takes the dub group and the date of each key, and the
 last line gives the command that reads it: `next: fullcast cast add-many <table>`, with
@@ -949,7 +1047,7 @@ transcriptions match (the trust in the text).
 
 ## Training set
 
-`fullcast scout dataset <voice> [--volume V]` writes the training set of a voice, for a LoRA of
+`fullcast scout dataset <voice> [--volume V] [--recording R]` writes the training set of a voice, for a LoRA of
 the engine: the clean clips of its lines in `media/speakers.tsv` (no flag that sets a clip aside,
 as in "Candidates"), with a text, lasting at least `[lora] min_clip_seconds`, from **one dub
 group** (the one of the voice's proposal for that destination; with no proposal and lines in
@@ -957,7 +1055,9 @@ two dub groups, it refuses with `two_dubs`) and from the episodes admitted for t
 only, as a reference: without `--volume`, the episodes of the volumes read; with `--volume V`,
 those admitted for V. A voice in timbre only has no text to train on: `dataset_needs_text`.
 Under `[lora] min_clips` clips or `[lora] min_seconds` seconds, it refuses with
-`dataset_too_small` and both numbers.
+`dataset_too_small` and both numbers. The set keeps to one recording (see
+[Recordings](#recordings)): the screen and `dataset.json` give the recording used and the
+seconds each recording would give (clean clips with a text).
 
 One clip in `1 / [lora] validation_share`, by clip id, goes to the validation part: the same
 clips each time. The set is written under `voices/<voice>/lora/dataset/`
@@ -1084,6 +1184,12 @@ in the table and under the key its name gives.
 | `reference.part_other_voice` | `0.6` |
 | `reference.draft_clip_seconds` | `[1.0, 6.0]` |
 | `reference.draft_min_words` | `2` |
+| `recordings.parts` | `4` |
+| `recordings.min_part_seconds` | `60.0` |
+| `recordings.link_db` | `1.2` |
+| `recordings.floor_weight` | `0.2` |
+| `recordings.join_db` | `1.0` |
+| `recordings.join_floor_db` | `6.0` |
 | `emotion.keys` | `{"anger": "ang", "joy": "hap", "sadness": "sad", "calm": "neu"}` |
 | `lora.min_clips` | `200` |
 | `lora.min_seconds` | `600.0` |

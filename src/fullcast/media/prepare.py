@@ -14,6 +14,8 @@ gone), then works in two sessions, both with ``NO_VOLUME`` and the source's fold
    channel (``assemble``); in copy mode, each episode that needs its file is copied into the
    work (``access.copy_in``), its tracks read and its tracks extracted, and the copy removed
    at once, whatever happened: one copy at a time, all before any work on the card;
+   The chapters of one file (an audiobook) are read, copied and probed once for them all,
+   each extracted through its own window;
 2. a session with the GPU: the separation of every episode, slice by slice (``separate``),
    each one joined into ``voice.flac`` and ``rest.flac`` as soon as its slices are all there
    (``assemble``, no model); then the transcription of every episode, slice by slice
@@ -175,8 +177,7 @@ def estimate_bytes(
 def largest_file(source: Source) -> int:
     """The size of the largest file of the source's folder (0 when it cannot be read)."""
     try:
-        return max((path.stat().st_size for path in files.scan(source.folder, source.pattern)),
-                   default=0)  # fmt: skip
+        return max((path.stat().st_size for path in files.scan_source(source)), default=0)
     except OSError:
         return 0
 
@@ -259,12 +260,16 @@ def prepare(
 
 def _refresh(project: Project, config: MediaConfig, name: str) -> MediaConfig:
     """Read the folder again (once per launch), save the config when it holds a new episode,
-    and count the files no episode took (the same content as another file)."""
+    and count the files no episode took (the same content as another file; for an audiobook,
+    the audio files no source declares)."""
     config, new, _gone = files.refresh(project, config, name)
     if new:
         save_config(project, config)
         print(f"{name}: {len(new)} new episode(s), tied to no volume: {', '.join(new)}")
     source = config.source(name)
+    if source.kind == "audiobook":
+        _count_undeclared(config, source)
+        return config
     taken = {entry.name for entry in files.load_files(project, name).values()}
     try:
         others = [path for path in files.scan(source.folder, source.pattern)
@@ -277,6 +282,23 @@ def _refresh(project: Project, config: MediaConfig, name: str) -> MediaConfig:
             "file and are not prepared again"
         )
     return config
+
+
+def _count_undeclared(config: MediaConfig, source: Source) -> None:
+    """One line for the audio files of the folder no source declares: they are not added."""
+    declared = {e.fingerprint for other in config.sources for e in other.episodes}
+    others = 0
+    try:
+        for path in files.scan_source(source):
+            others += files.fingerprint(path) not in declared
+    except OSError:
+        return
+    if others:
+        print(
+            f"note: {others} other audio file(s) of the folder are not part of this source: "
+            "declare them with another `fullcast media add NAME FILE... --audiobook` (with the "
+            "same `--dub` if it is the same narrator)"
+        )
 
 
 def _access(
@@ -499,8 +521,10 @@ class _Run:
             (track.role, index, codecs.get(index, ""), list(track.speaker_separators))
             for track, index in zip(self.source.subtitles, episode.chosen.subtitles, strict=True)
         ]
-        fingerprint = self.config.episode(episode.ref).fingerprint
-        return inputs_digest("extract", fingerprint, episode.chosen.audio, tracks_)
+        found = self.config.episode(episode.ref)
+        # the window counts only when there is one: the digests of whole files do not change
+        window = [] if found.start is None else [[found.start, found.end]]
+        return inputs_digest("extract", found.fingerprint, episode.chosen.audio, tracks_, *window)
 
     def _separate_inputs(self, episode: _Episode) -> str:
         s = self.settings
@@ -570,21 +594,26 @@ class _Run:
         time, its copy, its tracks, its extraction, and the copy removed whatever happened."""
         for episode in working:
             if not self._forced(episode, "probe"):
-                episode.probe = tracks.read_probe(self.project, episode.ref)
+                episode.probe = self._read_probe(episode)
         self._check_room(working)
+        by_file: dict[Path, list[_Episode]] = {}
         for episode in working:
-            original = episode.path
-            known = episode.probe is not None
+            assert episode.path is not None
+            by_file.setdefault(episode.path, []).append(episode)
+        for original, group in by_file.items():
+            unknown = [e for e in group if e.probe is None]
             try:
-                if self._needs_file(episode) and not self._copy(episode):
-                    continue
-                self._probe([episode], worker)
-                if not known:  # the copy is on the disk: the free room already counts it
-                    self._check_room([episode], copy_on_disk=True)
-                self._extract([episode], worker)
+                needing = [e for e in group if self._needs_file(e)]
+                if needing:
+                    self._copy(needing, group)
+                self._probe([e for e in group if not e.failed], worker)
+                if unknown:  # the copy is on the disk: the free room already counts it
+                    self._check_room(unknown, copy_on_disk=True)
+                self._extract(group, worker)
             finally:
-                access.drop_copy(self.project, episode.ref)
-                episode.path = original
+                for episode in group:
+                    access.drop_copy(self.project, episode.ref)
+                    episode.path = original
 
     def _needs_file(self, episode: _Episode) -> bool:
         """Whether the episode's file is read in this launch: its tracks, or its extraction."""
@@ -596,28 +625,35 @@ class _Run:
             return "extract" in self.steps
         return self._mix_needed(episode) and not mix_path(self.project, episode.ref).is_file()
 
-    def _copy(self, episode: _Episode) -> bool:
-        """The episode's file copied into the work; its copy is then the path the worker reads."""
-        ref = episode.ref
+    def _copy(self, needing: list[_Episode], group: list[_Episode]) -> None:
+        """The file of ``group`` (one file) copied into the work, once, in the folder of the
+        first episode that needs it; the copy is then the path the worker reads for them all.
+        A copy that fails fails the episodes that needed it."""
+        ref = needing[0].ref
         started = time.perf_counter()
         try:
             copy = access.copy_in(self.project, self.config, ref)
         except MediaError as error:
-            self._fail(episode, "copy", error)
-            return False
+            for episode in needing:
+                self._fail(episode, "copy", error)
+            return
         elapsed = time.perf_counter() - started
-        size = copy.stat().st_size
-        inputs = inputs_digest("copy", self.config.episode(ref).fingerprint)
-        self._finish(episode, "copy", StepState("done", inputs),
-                     f"{-(-size // _MB)} MB in {elapsed:.0f} s")  # fmt: skip
-        episode.path = copy
-        return True
+        note = f"{-(-copy.stat().st_size // _MB)} MB in {elapsed:.0f} s"
+        for episode in needing:
+            inputs = inputs_digest("copy", self.config.episode(episode.ref).fingerprint)
+            self._finish(episode, "copy", StepState("done", inputs), note)
+            note = ""
+        for episode in group:
+            episode.path = copy
+
+    def _read_probe(self, episode: _Episode) -> MediaProbe | None:
+        found = tracks.read_probe(self.project, episode.ref)
+        return None if found is None else tracks.of_window(found, self.config.episode(episode.ref))
 
     def _probe(self, working: list[_Episode], worker: _Lazy) -> None:
-        wanted: dict[Path, _Episode] = {}
+        wanted: dict[Path, list[_Episode]] = {}
         for episode in working:
-            episode.probe = None if self._forced(episode, "probe") else (
-                tracks.read_probe(self.project, episode.ref))  # fmt: skip
+            episode.probe = None if self._forced(episode, "probe") else self._read_probe(episode)
             if episode.probe is not None:
                 if episode.state.step("probe").state != "done":  # read by media add
                     self._probed(episode, episode.probe)
@@ -626,19 +662,20 @@ class _Run:
                 self._blocked(episode, "extract", "probe")
                 continue
             assert episode.path is not None
-            wanted[episode.path] = episode
+            wanted.setdefault(episode.path, []).append(episode)
             self.redone.add((episode.ref, "probe"))
         if not wanted:
             return
         for result in worker().media_probe(list(wanted)):
-            episode = wanted[Path(result.source)]
-            if result.ok:
-                tracks.write_probe(self.project, episode.ref, result.data)
-                episode.probe = result.data
-                self._probed(episode, result.data)
-            else:
-                error = guard.item_failure(self.project, self.config, episode.ref, result)
-                self._fail(episode, "probe", error)
+            for episode in wanted[Path(result.source)]:
+                if result.ok:
+                    probe = tracks.of_window(result.data, self.config.episode(episode.ref))
+                    tracks.write_probe(self.project, episode.ref, probe)
+                    episode.probe = probe
+                    self._probed(episode, probe)
+                else:
+                    error = guard.item_failure(self.project, self.config, episode.ref, result)
+                    self._fail(episode, "probe", error)
 
     def _probed(self, episode: _Episode, probe: MediaProbe) -> None:
         inputs = inputs_digest("probe", self.config.episode(episode.ref).fingerprint)
@@ -723,8 +760,9 @@ class _Run:
         audio = episode.chosen.audio
         assert audio is not None
         output = mix_path(self.project, episode.ref)
+        window = self.config.episode(episode.ref)
         return ExtractItem(f"{episode.ref.code}.audio", str(episode.path), audio, "audio",
-                           str(output))  # fmt: skip
+                           str(output), window.start, window.end)  # fmt: skip
 
     def _extract_all(self, episode: _Episode, worker: _Lazy) -> None:
         """The dubbed track and every subtitle track; the cues read from the subtitles."""
