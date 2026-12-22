@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 
 import numpy as np
 from music_signals import pcm, sine
@@ -167,6 +168,14 @@ def test_no_part_of_a_kept_loop_and_nothing_near_the_register():
                "to_track": None, "state": "refused"}  # fmt: skip
     again = [heard(c) for c in found(form, taken=[refused])]
     assert ("loop", 30.0, 10.0) not in again
+
+
+def test_an_edit_of_a_source_keeps_every_rule_but_those_of_the_form():
+    form = analysis()
+    off = MusicCandidate("jump", 3 * S + S // 3, 22 * S + S // 3, 240, "sqrt", "source")
+    assert mc.admissible(off, form, spec(form))
+    assert not mc.admissible(replace(off, origin="repeats"), form, spec(form))
+    assert not mc.admissible(off, form, spec(form, forbidden_arrivals=[[22, 23]]))
 
 
 def test_a_track_without_a_pulse_fades_075_s_and_says_degraded():

@@ -352,14 +352,17 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
 
 
 def fake_align(item, scenario: dict):
-    """``music_align`` follows ``music-align=yes|no|ambiguous`` (``yes`` by default); with
-    ``yes`` it gives one candidate, origin ``source``, at the points it received."""
+    """``music_align`` follows ``music-align=yes|no|ambiguous|left-out`` (``yes`` by default);
+    with ``yes`` it gives one candidate, origin ``source``, at the points it received;
+    ``left-out`` is confirmed with no candidate (a rule left it out)."""
     from fullcast.worker.protocol import MusicAligned, MusicCandidate
 
     spec = json.loads(item.spec)
     how = scenario.get("music-align", "yes")
     from_ = None if spec.get("from") is None else round(float(spec["from"]) * 48000)
     to = round(float(spec["to"]) * 48000)
+    if how == "left-out":
+        return MusicAligned(True, 0.2, 0.2, from_, to, quality=0.8)
     if how != "yes":
         return MusicAligned(False, 0.0, 0.0, from_, to, ambiguous=how == "ambiguous",
                             quality=0.7 if how == "ambiguous" else 0.1)  # fmt: skip

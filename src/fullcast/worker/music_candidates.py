@@ -435,14 +435,15 @@ def _form_rules(candidate: MusicCandidate, analysis: dict, depart: int | None,
 
 def admissible(candidate: MusicCandidate, analysis: dict, spec: dict) -> bool:
     """The rules every generator keeps: no crossing; the rules of the form (``_form_rules``),
-    except for a segment of the structure model, which the owner's scripts proposed as it was
-    and his ear decided on; no arrival in a forbidden range; no going back on a track that only
+    except for a segment of the structure model and an edit of a source, proposed as they are:
+    the owner's ear decides; no arrival in a forbidden range; no going back on a track that only
     goes forward; no part of a kept loop; nothing within 20 ms of an entry of the register,
     whatever its state and fade."""
     if candidate.kind == "cross":
         return False
     depart, arrive = _musical(candidate)
-    if candidate.origin != "structure" and not _form_rules(candidate, analysis, depart, arrive):
+    as_it_is = candidate.origin in ("structure", "source")
+    if not as_it_is and not _form_rules(candidate, analysis, depart, arrive):
         return False
     if arrive is not None and any(low * RATE <= arrive <= high * RATE
                                   for low, high in spec.get("forbidden_arrivals", [])):  # fmt: skip
