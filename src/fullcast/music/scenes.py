@@ -8,16 +8,19 @@ read for its text: that text may be another version's.
 
 The link is a proposal, never a finding: the chapter and the paragraphs whose words the lines
 share most, kept only from ``LINK_MIN`` of likeness (provisional, to be measured on a real
-work). Then, as the tool replaced did, each line said from ``LEAD_S`` before the use to its
-end gets the paragraph that resembles it most within the scene's paragraphs and
-``ANCHOR_WINDOW`` around them, kept from ``ANCHOR_MIN``: an anchor ``{track_s, segment,
-score}``, the instant of the track played at that line and the first segment of that
-paragraph.
+work), and only for a use around which ``WORDS_MIN`` distinct compared words or more are said:
+on a handful of words the likeness is high by chance. Then, as the tool replaced did, each line
+said from ``LEAD_S`` before the use to its end gets the paragraph that resembles it most within
+the scene's paragraphs and ``ANCHOR_WINDOW`` around them, kept from ``ANCHOR_MIN``: an anchor
+``{track_s, segment, score}``, the instant of the track played at that line and the first
+segment of that paragraph.
 
 No episode past the volume's boundary is linked, nor one in another language than the
 project's. Linking again replaces the tool's own scenes of the volume; a scene of another
-volume is never removed, and an entry holding a field the tool does not write (a choice of
-the owner's) is kept as it is. No command prints the file and no route serves it: the
+volume is never removed, and an entry holding a field the tool does not write (the owner's
+scene) is kept as it is. The owner's scene, whatever its volume, stands for every use of its
+source and episode that it overlaps in time, of its track or another copy of the recording:
+no scene is proposed for such a use. No command prints the file and no route serves it: the
 planner's digest, which cites it, is written under ``build/private/``.
 """
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +42,9 @@ FORMAT = 1
 LINK_MIN = 0.5  # provisional: to be measured on a real work
 KEY_MIN = 0.75  # provisional: a scene this alike is a key scene for ``follow = "key_scenes"``
 ANCHOR_MIN = 0.34  # a line's anchor is kept from this share of its words in the paragraph
+# provisional: on one real episode, 11 of the 21 uses passing LINK_MIN were compared on 1 to 3
+# words, and the chapters found were scattered over the volume
+WORDS_MIN = 6
 ANCHOR_WINDOW = 15  # paragraphs around the scene where a line's paragraph is searched
 LEAD_S = 0.5  # lines starting this long before the use still belong to it
 PHRASE_GAP_S = 1.0  # timed words: a silence this long ends a phrase
@@ -170,16 +177,40 @@ def _order(scene: dict) -> tuple:
     return (*where, float(scene.get("start") or 0))
 
 
-def link(project: Project, volume: str) -> int:
+def _owners_spans(project: Project, owned: list[dict]) -> list[tuple]:
+    """``(source, episode, tracks, start, end)`` of each owner's scene that says a track and a
+    time span, ``tracks`` being every copy of its recording."""
+    owned = [s for s in owned if all(s.get(k) is not None for k in ("track", "start", "end"))]
+    if not owned:
+        return []
+    from fullcast.music.library import group, load_library
+    from fullcast.music.sheets import load_sheets
+
+    library, sheets = load_library(project), load_sheets(project)
+    known = {t.id for t in library.tracks}
+    return [(s.get("source"), s.get("episode"),
+             group(library, s["track"], sheets) if s["track"] in known else {s["track"]},
+             float(s["start"]), float(s["end"])) for s in owned]  # fmt: skip
+
+
+def _covered(use: dict, spans: list[tuple]) -> bool:
+    return any(use["source"] == source and use["episode"] == episode and use["track"] in tracks
+               and use["start"] < end and start < use["end"]
+               for source, episode, tracks, start, end in spans)  # fmt: skip
+
+
+def link(project: Project, volume: str, *, out: Callable[[str], None] | None = None) -> int:
     """Link each use of an episode admitted for ``volume``, in the project's language, to the
     chapter and paragraphs of ``volume`` that resemble it most, from ``LINK_MIN``; write
-    ``music/scenes.json``; return the number of scenes of ``volume`` found."""
+    ``music/scenes.json``; return the number of scenes of ``volume`` found. No scene is
+    proposed for a use an owner's scene covers, nor for one around which fewer than
+    ``WORDS_MIN`` words are said; ``out`` is told how many of those there are."""
     from fullcast.music.recognize import usages
     from fullcast.text.chapters import volume_chapters
 
     stop = get_language(project.language).stop_words
     chapters = {c: _paragraphs(project, volume, c, stop) for c in volume_chapters(project, volume)}
-    made: list[dict] = []
+    uses: list[tuple[dict, int, dict | None]] = []  # the use, its words said, its scene
     for episode in media_source.episodes(project):
         if episode.language != project.language:
             continue
@@ -195,19 +226,31 @@ def link(project: Project, volume: str) -> int:
             found = [s for c, paras in chapters.items()
                      if (s := _scene(cue, said, c, paras, stop)) is not None]  # fmt: skip
             best = max(found, key=lambda s: s["confidence"], default=None)
-            if best is not None and best["confidence"] >= LINK_MIN:
-                found_at = {"source": episode.source, "episode": episode.code,
-                            "volume": volume, **best}  # fmt: skip
-                made.append({key: found_at[key] for key in _ORDER})
+            use = {"source": episode.source, "episode": episode.code, "volume": volume,
+                   "start": round(a, 3), "end": round(b, 3), "track": cue["track"]}  # fmt: skip
+            words = frozenset().union(*(_words(text, stop) for _, _, text in said))
+            uses.append((use, len(words), best))
     from fullcast.music.lock import music_lock
 
     with music_lock(project):  # a shared file of music/ (docs/music.md, "The lock")
         old = load_scenes(project)
         kept = [s for s in old if s.get("volume") != volume or set(s) - _TOOL_KEYS]
         taken = {_key(s) for s in kept}
-        new = [s for s in made if _key(s) not in taken]
+        spans = _owners_spans(project, [s for s in kept if set(s) - _TOOL_KEYS])
+        new: list[dict] = []
+        few = 0
+        for use, words, best in uses:
+            if _key(use) in taken or _covered(use, spans):
+                continue
+            if words < WORDS_MIN:
+                few += 1
+            elif best is not None and best["confidence"] >= LINK_MIN:
+                found_at = {**use, **best}
+                new.append({key: found_at[key] for key in _ORDER})
         scenes = sorted(kept + new, key=_order)
         if scenes or old:
             text = json.dumps({"format": FORMAT, "scenes": scenes}, ensure_ascii=False, indent=2)
             atomic_write_text(scenes_path(project), text + "\n")
+    if few and out is not None:
+        out(f"{few} use(s) of a source not linked: under {WORDS_MIN} words said around them")
     return len(new)
