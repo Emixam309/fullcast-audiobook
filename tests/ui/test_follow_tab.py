@@ -4,11 +4,13 @@ once what it refused changed (C/M-6), the acknowledgement of a start kept until 
 shows (C/M-5)."""
 
 import shutil
+from datetime import UTC, datetime
 
 import pytest
 from page_driver import run_page
 
-NOW = "2026-12-19T10:00:00+00:00"
+# The page follows a volume whose last event is recent by the real clock: dated at the run.
+NOW = datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def block(volume, **fields):

@@ -382,3 +382,22 @@ def test_every_rule_has_its_test_and_every_finding_its_rule(project):
     assert len({f.code for f in found}) >= 6
     with pytest.raises(ValueError):
         check._finding("no_such_code", "07", None, "text")
+
+
+def _faded_until(until_s: float, **kw) -> dict:
+    return cue(end={"how": "fade", "fade_s": 2.0, "until_s": until_s,
+                    "reason": "An invented reason."}, **kw)  # fmt: skip
+
+
+def test_a_fade_until_ends_the_cue_there(project):
+    tracks = [("t0001", 30.0, 30 * S)]
+    late = chapter(project, cue(segment="0020"), tracks=tracks)
+    assert of(late, "past_outro")
+    found = chapter(project, _faded_until(10.0, segment="0020"), tracks=tracks)
+    assert [f for f in found if f.level == "error"] == []  # ends at 48 s, not at 68 s
+
+
+@pytest.mark.parametrize("until_s, said", [(10.5, "past the end"), (2.0, "no room")])
+def test_a_fade_until_outside_its_route_is_impossible(project, until_s, said):
+    (found,) = of(chapter(project, _faded_until(until_s)), "path_impossible")
+    assert found.level == "error" and said in found.text

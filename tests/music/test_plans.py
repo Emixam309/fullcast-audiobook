@@ -199,3 +199,14 @@ def test_a_project_without_music_is_refused(project):
     with pytest.raises(MusicError, match="fullcast music init"):
         load_plan(project, "vol01", "07")
     assert not paths.music_dir(project).exists()
+
+
+def test_a_fade_takes_until_s_and_only_a_fade(project):
+    write_settings(project)
+    end = {"how": "fade", "fade_s": 3, "until_s": 95, "reason": "An invented reason."}
+    write_plan(project, plan_data(cue(end=end)))
+    (only,) = load_plan(project, "vol01", "07").cues
+    assert only.end.until_s == 95.0
+    for wrong in ({"how": "track_end", "until_s": 95}, {**end, "until_s": 0},
+                  {**end, "until_s": "95"}):  # fmt: skip
+        assert any("until_s" in p for p in problems_of(project, plan_data(cue(end=wrong))))

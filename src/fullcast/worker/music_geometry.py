@@ -22,7 +22,8 @@ Geometry 1, with ``N`` the fade's samples (always even) and ``x = (k + 0.5) / N`
   ``a[from - N // 2 + k]`` and ``b[to - N // 2 + k]``, and ``b`` goes on at ``to - N // 2 + N``;
   their tables stay in float64, so their fades are mixed in float64 before the track's float32;
 - a leg ending with ``fade`` fades out over its last ``fade_samples``, in its ``fade_shape``
-  (``power`` unless the job names another; a plan's default is ``ramp``).
+  (``power`` unless the job names another; a plan's default is ``ramp``); with an ``until``, the
+  leg ends before that sample of its track instead of at its end.
 """
 
 from __future__ import annotations

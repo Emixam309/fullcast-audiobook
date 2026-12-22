@@ -34,11 +34,14 @@ def _leg(cue: Cue, ids: Mapping[str, str]) -> dict[str, Any]:
     def played(ident: str | None) -> str | None:
         return None if ident is None or ident == "start" else ids.get(ident, ident)
 
+    ending = {"how": end.how, "transition": played(end.transition), "fade_s": end.fade_s,
+              "shape": end.shape}  # fmt: skip
+    if end.until_s is not None:  # absent otherwise: a mix already made stays up to date
+        ending["until_s"] = end.until_s
     return {
         "cue": cue.id, "track": cue.track, "enter": played(cue.enter),
         "path": [played(p) for p in cue.path], "gain_db": cue.gain_db,
-        "end": {"how": end.how, "transition": played(end.transition), "fade_s": end.fade_s,
-                "shape": end.shape},
+        "end": ending,
     }  # fmt: skip
 
 

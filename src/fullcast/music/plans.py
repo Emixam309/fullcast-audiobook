@@ -31,7 +31,7 @@ _CUE_KEYS = ("id", "track", "at", "lead_in_s", "anchor", "enter", "path", "cover
              "gain_db", "relay", "reserved_use", "why")  # fmt: skip
 _AT_KEYS = ("segment", "edge")
 _ANCHOR_KEYS = ("track_s", "pass")
-_END_KEYS = ("how", "transition", "fade_s", "reason", "shape")
+_END_KEYS = ("how", "transition", "fade_s", "until_s", "reason", "shape")
 # The shapes of a cue's own fade-out (``end.how = "fade"``), those of the geometry; ``ramp``, the
 # straight line, is the one the owner heard at the ends of the mixes: the default.
 FADE_SHAPES = ("linear", "power", "ramp", "sqrt")
@@ -62,6 +62,7 @@ class End:
     fade_s: float | None
     reason: str | None
     shape: str = FADE_SHAPE
+    until_s: float | None = None  # a fade's end in the track; None: the track's end
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,11 @@ def _end(value: object, where: str, problems: list[str]) -> End | None:
         problems.append(f"{where} transition: expected the id of a transition")
     if fade_s is not None and not (_number(fade_s) and fade_s > 0):
         problems.append(f"{where} fade_s: expected a number of seconds > 0")
+    until_s = value.get("until_s")
+    if until_s is not None and not (_number(until_s) and until_s > 0):
+        problems.append(f"{where} until_s: expected a number of seconds > 0")
+    elif until_s is not None and value.get("how") != "fade":
+        problems.append(f'{where} until_s: only with how "fade"')
     if reason is not None and not isinstance(reason, str):
         problems.append(f"{where} reason: expected a string")
     shape = value.get("shape", FADE_SHAPE)
@@ -159,7 +165,8 @@ def _end(value: object, where: str, problems: list[str]) -> End | None:
         problems.append(f"{where} shape: expected one of {', '.join(FADE_SHAPES)}")
     if len(problems) > bad:
         return None
-    return End(value["how"], transition, None if fade_s is None else float(fade_s), reason, shape)
+    return End(value["how"], transition, None if fade_s is None else float(fade_s), reason, shape,
+               None if until_s is None else float(until_s))  # fmt: skip
 
 
 def _cue(table: dict, where: str, problems: list[str]) -> Cue | None:

@@ -295,7 +295,7 @@ says "no music in this chapter, on purpose" and makes no mix.
 | `enter` | `start` (the default): the track plays from its first sample; or the id of a kept `entry` of the track (it starts at its `to`); or the id of the `cross` the previous cue ends by |
 | `path` | the kept `loop` and `jump` transitions of the track, in the order they are taken; empty (the default): the track plays in one piece |
 | `cover_to` | optional: a segment and edge the music should last to |
-| `end` | `how` the cue ends: `track_end` (the track ends by itself); `fade` (`fade_s`, more than 0, and `reason` required: a fade-out over the last `fade_s` seconds, in `shape`, `ramp` by default, a straight line; `linear`, `power` and `sqrt` also); `stop` (`transition`: a kept `stop` of the track, where it ends); `cross` (`transition`: a kept `cross` of the track; the next cue of the list enters by it) |
+| `end` | `how` the cue ends: `track_end` (the track ends by itself); `fade` (`fade_s`, more than 0, and `reason` required: a fade-out over the last `fade_s` seconds, in `shape`, `ramp` by default, a straight line; `linear`, `power` and `sqrt` also; optional `until_s`, more than 0: the instant of the track, in seconds, where the cue ends instead of at the track's end, faded over the `fade_s` seconds before it, nothing playing after); `stop` (`transition`: a kept `stop` of the track, where it ends); `cross` (`transition`: a kept `cross` of the track; the next cue of the list enters by it) |
 | `gain_db` | optional: the cue's own cut, in dB (0 or less; default 0) |
 | `relay` | optional: `true` when the cue follows the previous one on purpose, without a sentence between them |
 | `reserved_use` | optional: what a track kept for special moments is used for here |
@@ -327,6 +327,8 @@ a cue by itself: music more than `outro_max_s` after the last sentence is an err
 
 - the last seconds of the music faded out: `end: {"how": "fade", "fade_s": 3, "reason": "…"}`
   (a straight-line fade, `ramp`, the default shape);
+- ended in a fade at a chosen instant of the track (a chapter's cut, a song under the voice cut
+  before its end): `end: {"how": "fade", "fade_s": 3, "until_s": 95, "reason": "…"}`;
 - music that would run past `outro_max_s`, ended earlier: a kept `stop` of the track (`end.how
   = "stop"`), or a `jump` with `to_ending` in its `path` and then `track_end`;
 - the track held until a later sentence, then faded out: loops in its `path` to last that long,
@@ -436,7 +438,7 @@ Static rules, always:
 | `transition_not_kept` | error | a transition not `kept` |
 | `transition_to_relisten` | error | a kept transition that no longer sounds as heard (`failed`): to hear again |
 | `path_kind` | error | a `path` taking anything else than a `loop` or a `jump` |
-| `path_impossible` | error | a transition leaving from behind the position reached (a stop included) |
+| `path_impossible` | error | a transition leaving from behind the position reached (a stop included); an `until_s` past the end of the track, or not more than `fade_s` after the position reached |
 | `loop_repeats` | error | the same `loop` taken more than `max_loop_repeats` times in a row |
 | `enter_invalid` | error | an `enter` that is neither `start`, a kept `entry` of the track, nor the `cross` the previous cue ends by |
 | `stop_invalid` | error | `end.how = "stop"` without a kept `stop` of the track |
