@@ -11,9 +11,10 @@
 // transitions), then one compact line per track (its label by the titles rule and its id in
 // small, length, state of its analysis, transitions kept / refused / to hear again, uses, a
 // button that plays it); a track with transitions to hear leads to its folder above in one
-// click. With more than one collection (the [[tracks]] entry of music/music.toml a track's
-// files sit under), a folder per collection, closed until opened, opened by a filter that
-// finds something in it; its name is the server's (the titles rule), else "Collection N".
+// click. With more than one collection (the folder that directly holds a track's file under a
+// [[tracks]] entry of music/music.toml), a folder per collection, closed until opened, opened by
+// a filter that finds something in it; its name is the server's (the titles rule), else
+// "Collection N".
 // A track is named by the label the server gives; a request's track without one takes the
 // library's label, else its id.
 // Volume (between the two, chosen at its head; the last volume read first): a folder per

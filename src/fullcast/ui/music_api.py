@@ -18,11 +18,12 @@ the music of a volume's chapters.
 guard them. Each track's line is first built of numbers, booleans and fixed words only (its
 id and the state of its analysis as ``Label``) and passes ``views.counts_only``; then two
 values are added: ``label``, made by ``music.labels.track_label`` (the titles rule), and
-``url``, the address of its canonical decoding. Each line also says, by a number, the
-``[[tracks]]`` entry of ``music/music.toml`` its files sit under (``collection``, 0: none); the
-name of a collection (the last part of that entry's path) is sent only when every one of its
-tracks may show its title, else ``null``. Nothing else of the track is sent: never a path, a
-file or folder name, a sheet's text, a plan's ``why``. Its tests are route by route
+``url``, the address of its canonical decoding. Each line also says, by a number, its collection
+(``collection``, 0: none): the folder that directly holds its file under a ``[[tracks]]`` entry
+of ``music/music.toml``. A collection's name (that folder's path below the entry, else the
+entry's own name) is sent only when every one of its tracks may show its title, else ``null``.
+Nothing else of the track is sent: never a full path, a file name, any other folder name, a
+sheet's text, a plan's ``why``. Its tests are route by route
 (``tests/ui/test_music_leaks.py``); read it as such.
 """
 
@@ -35,6 +36,7 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from fullcast.media.files import natural_order
 from fullcast.music import paths
 from fullcast.music.analysis import is_current, load_analysis
 from fullcast.music.check import check_chapter, has_errors
@@ -121,31 +123,37 @@ def _root(text: str) -> str:
     return text.casefold()
 
 
-def _collections(settings: Settings, library: Library) -> dict[str, int]:
-    """Per track: the number of the first ``[[tracks]]`` entry one of its files sits under."""
+def _collections(settings: Settings, library: Library) -> list[tuple[str, list[str]]]:
+    """The folders that directly hold the tracks' files, each as its name and its tracks, in the
+    order of the ``[[tracks]]`` entries above them, then by name. A track is in one: that of its
+    first file under an entry."""
     roots = [_root(source.path) for source in settings.tracks]
-    found: dict[str, int] = {}
+    found: dict[tuple[int, str], tuple[str, list[str]]] = {}
     for track in library.tracks:
         for file in track.files:
             path = file.path.casefold()
             number = next((n for n, root in enumerate(roots, 1)
                            if path == root or path.startswith(root + "/")), 0)  # fmt: skip
-            if number:
-                found[track.id] = number
-                break
-    return found
+            if not number:
+                continue
+            below = file.path.split("/")[roots[number - 1].count("/") + 1 : -1]
+            entry = settings.tracks[number - 1].path.replace("\\", "/").rstrip("/")
+            name = " / ".join(below) or entry.rsplit("/", 1)[-1]
+            key = (number, "/".join(below).casefold())
+            found.setdefault(key, (name, []))[1].append(track.id)
+            break
+    order = sorted(found, key=lambda key: (key[0], natural_order(found[key][0]), key[1]))
+    return [found[key] for key in order]
 
 
 def _collection_names(
-    project: Project, settings: Settings, library: Library, collection_of: dict[str, int]
+    project: Project, settings: Settings, collections: list[tuple[str, list[str]]]
 ) -> list[dict[str, Any]]:
-    """Every ``[[tracks]]`` entry: its number and its name (the last part of its path), the
-    name only when each of its tracks may show its title."""
+    """Every collection: its number and its name, the name only when each of its tracks may
+    show its title."""
     found = []
-    for number, source in enumerate(settings.tracks, 1):
-        members = [t.id for t in library.tracks if collection_of.get(t.id) == number]
-        open_ = bool(members) and all(detail_open(project, settings, m) for m in members)
-        name = source.path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    for number, (name, members) in enumerate(collections, 1):
+        open_ = all(detail_open(project, settings, m) for m in members)
         found.append({"number": number, "label": name if open_ else None})
     return found
 
@@ -192,7 +200,10 @@ def library_view(project: Project, url_of: UrlOf | None = None) -> dict[str, Any
     counted = _registry_counts(registry, library)
     uses = _uses(project)
     waiting = _waiting(project)
-    collection_of = _collections(settings, library)
+    collections = _collections(settings, library)
+    collection_of = {
+        member: number for number, (_, members) in enumerate(collections, 1) for member in members
+    }
     lines: list[dict[str, Any]] = []
     for track in library.tracks:
         sheet = sheets.get(track.id)
@@ -224,7 +235,7 @@ def library_view(project: Project, url_of: UrlOf | None = None) -> dict[str, Any
         decoded = paths.decoded_path(project, track.id)
         line["url"] = (url_of(decoded) if url_of and track.decoded is not None
                        and decoded.is_file() else None)  # fmt: skip
-    names = _collection_names(project, settings, library, collection_of)
+    names = _collection_names(project, settings, collections)
     return {"counts": counts, "collections": names, "tracks": lines}
 
 

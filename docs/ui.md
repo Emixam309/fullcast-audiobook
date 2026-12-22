@@ -335,10 +335,13 @@ filters (all, to hear, analyzed, with kept transitions), then one line per track
 the titles rule, its id in small beside it), its length, the state of its analysis, its
 transitions kept, refused and to hear again, how many cues of the plans use it, and a button
 that plays its canonical decoding; a track with transitions to hear has a button that opens its
-folder above. When the tracks sit under more than one `[[tracks]]` entry of `music/music.toml`,
-the library has a folder per entry (closed until opened, opened where a filter finds a track),
-named by the last part of its path only when every one of its tracks may show its title, else
-"Collection 1", "Collection 2"…
+folder above. A collection is a folder that directly holds track files under a `[[tracks]]`
+entry of `music/music.toml`; a track is in one only, even when the same recording has files in
+several. When there is more than one, the library has a folder per collection (closed until
+opened, opened where a filter finds a track), in the order of the entries, then by name (`Disc 2`
+before `Disc 10`), then the tracks under no entry. A collection is named by its path below the
+entry (`Box set / Disc 2`), or by the entry's own folder name for the files directly in it, only
+when every one of its tracks may show its title, else "Collection 1", "Collection 2"…
 
 *Volume* comes between the two, for the volume chosen at its head (the last volume read at
 first): a folder per chapter, closed when the volume has more than four chapters, its head
@@ -355,8 +358,8 @@ reason or notes, or an extract.
 The library's routes are not by volume: their filter (`music_api.library_view`) keeps to a
 convention. A track's line is built of numbers and fixed words, checked as such, plus two
 values: its label, made by the titles rule, and the address of its decoding; a collection's
-name is sent only under the same rule. No path, file or
-folder name, sheet text or plan reason is sent; read that filter as a convention when you
+name is sent only under the same rule. No full path, file name,
+other folder name, sheet text or plan reason is sent; read that filter as a convention when you
 change it.
 
 ## Guard
