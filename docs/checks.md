@@ -110,6 +110,28 @@ form, and writes no file. An argument of several words (quoted) makes one line, 
 respelt. The respelling is made by rule, not heard: hear it with `fullcast lexicon try`
 before adding a line.
 
+To find such words before a volume is generated, run
+`fullcast lexicon census <vol>... --from <code> --words <file>`. `--words` is your own list of
+the words of the book's language, one per line (UTF-8); none ships with the tool. It reads the
+segments of each chapter (ignored ones left out; the text file while a chapter is not
+annotated) and lists a word as a candidate when all of these hold:
+
+- it has 4 letters or more, and each of its hyphenated parts has the shape of the source
+  language (today Japanese romaji, `ja`);
+- neither it nor all its parts are in your list (case ignored; French also admits the
+  conjugated or derived forms of a listed word);
+- no letter comes three times in a row (a stretched cry);
+- neither it nor a part is a word of a name or alias of `characters.json`, or of a voice of
+  `cast.json`;
+- no rule of `lexicon.tsv` or of the language's table matches it where it stands.
+
+The list is `build/lexicon/census/<vol>.tsv` (`<first>_<last>.tsv` for several volumes): word,
+count, chapters and the first place it occurs, most frequent first. If one of the volumes is
+past `read_up_to`, the whole file is under `build/private/lexicon/census/` instead. The next
+run overwrites it. The screen shows counts and the path, never a word. A false candidate is
+settled by adding the word to your list; a real one is respelt (`lexicon respell`, then
+`lexicon try`) or translated.
+
 The lexicon checks read each chapter's lines (ignored ones left out):
 
 - `variant`: a form a rule catches when case and accents are ignored, but not as written.

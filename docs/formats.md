@@ -18,12 +18,14 @@ Files of one volume (`vol03`, chapter `07`):
 | `source/vol03/07_<lang>.txt` or `source/vol03/<lang>.txt` | you, optional | a comparison text: the original or another translation (plain UTF-8), per chapter or for the volume, read by the reviewing agents; the EPUB files of `source/` are the books imported |
 | `characters.json`, `cast.json`, `nuances.tsv` | you | who speaks, which recordings carry each voice: see [casting](casting.md) |
 | `lexicon.tsv` | you | respellings for the voice, applied just before synthesis: see [checks](checks.md) |
+| the word list of `fullcast lexicon census --words` | you, optional, any place | the words of the book's language, one per line (UTF-8), case ignored; none ships with the tool |
 | `src/fullcast/languages/<code>_respellings.tsv` | the tool's repository, a line only once the owner chose it by ear | respellings of common dictionary words of a language, in the format of `lexicon.tsv`, applied right after the project's `lexicon.tsv` and before the language rules; never a name or a term of a work. A faulty line is reported like one of `lexicon.tsv`, with its number. A new line changes the text sent, so the takes, only of the lines holding a word it matches. French has a table with no line yet |
 | `src/fullcast/languages/<source>_to_<target>.tsv` | the tool's repository | rules that respell words of one language for a voice reading another: `<regular expression><TAB><replacement>[<TAB><note>]`, applied once, left to right (not in file order over the whole text); read only by `fullcast lexicon respell`, which prints `lexicon.tsv` lines |
 | `checks_accepted.tsv` | you | warnings of `fullcast check` you have settled: see [checks](checks.md) |
 | `build/chapters/vol03/07.wav`, `07.timeline.json` | `fullcast assemble` | the chapter, and where each take is in it (section 9) |
 | `build/relisten/vol03/07/` | `fullcast assemble` | short extracts to hear again (section 10) |
 | `build/audit/vol03.json` | `fullcast audit` | words said wrong across the volume (section 11) |
+| `build/lexicon/census/vol03.tsv` (`vol03_vol05.tsv` for several volumes); under `build/private/lexicon/census/` when one is past `read_up_to` | `fullcast lexicon census` | the foreign words nothing respells yet: `word`, `count`, `chapters`, `example`, tab-separated, with a header; overwritten by the next run (see [checks](checks.md)) |
 | `covers/vol03.jpg` (or `.jpeg`, `.png`) | you, optional | the volume's cover, put in its m4b (section 12) |
 | `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |

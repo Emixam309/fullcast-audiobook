@@ -6,7 +6,7 @@ Each rule fixes something the model said wrong; the reason is given next to the 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from fullcast.languages.base import (
@@ -328,12 +328,24 @@ FRENCH_STOP_WORDS = frozenset(
     "plus moi toi lui".split()
 )
 
+# Endings of conjugated or derived forms, for ``French.is_word``.
+FRENCH_ENDINGS = ("erai", "era", "ai", "a", "ante", "ant", "ienne", "ien", "aine", "ain", "e")
+
 
 @dataclass(frozen=True)
 class French(Language):
     @property
     def stop_words(self) -> frozenset[str]:
         return FRENCH_STOP_WORDS
+
+    def is_word(self, word: str, words: Collection[str]) -> bool:
+        # conjugated or derived: the radical of a listed word, then another ending
+        return word in words or any(
+            word[: -len(ending)] + other in words
+            for ending in FRENCH_ENDINGS
+            if word.endswith(ending) and len(word) - len(ending) >= 3
+            for other in ("er", "re", "ir", "e", "")
+        )
 
     def quote_tags(self, inner: str) -> list[tuple[int, int]] | None:
         return quote_tags(inner)

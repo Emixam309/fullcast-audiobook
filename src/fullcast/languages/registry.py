@@ -63,6 +63,14 @@ _FAMILY = {
 _UNSPACED = {"zh", "ja", "th", "lo", "km", "my"}
 _FULL_STOP = {"zh": "。", "ja": "。", "hi": "।", "my": "။", "km": "។", "th": "", "lo": ""}
 
+# The shape of the words of a source language written in the book's alphabet, one part of a
+# hyphenated word at a time (``fullcast lexicon census``). Japanese romaji: syllables of an
+# optional consonant and a vowel, or a final or pre-consonant n; two at least.
+_SYLLABLE = r"(?:(?:sh|ch|ts|ky|gy|ny|hy|my|ry|by|py|j|[kgsztdnhbpmyrwf])?[aiueo]|n(?![aiueoy]))"
+WORD_SHAPES: dict[str, re.Pattern[str]] = {
+    "ja": re.compile(rf"(?:{_SYLLABLE}){{2,}}", re.IGNORECASE),
+}
+
 # Titles of front and back matter to leave out, as regular expressions over the whole title,
 # casefolded, with "'" for apostrophes. English applies to every language (books in any language
 # often keep English front matter); other lists hold only words known for sure.

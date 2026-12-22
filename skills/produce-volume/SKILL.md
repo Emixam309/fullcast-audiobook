@@ -77,7 +77,10 @@ run in parallel: launch them all in one message.
 4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
    come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
    are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see
-   `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`).
+   `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`). Optional, when the owner has a word list of the
+   book's language: `fullcast lexicon census <vol> --from <code> --words <file>` lists the
+   foreign words to respell; past `read_up_to`, never tell the owner the words of its private
+   file.
 5. **Voices.** `fullcast cast check <vol>`. Anything missing: follow the `cast-voices` skill,
    with its own stops (references, fallbacks, the owner's approval after listening).
 6. **Generation to m4b.** `fullcast produce <vol> --dry-run`, and tell the owner the takes, the
