@@ -76,8 +76,11 @@ Invented remarks, one per level:
   Find its id (`0042`), then `fullcast produce vol03 --retake 07/0042`.
 - **Rule of the work.** "Brann is said 'Brane'; it should rhyme with 'gran'." A line in
   `lexicon.tsv` (`\bBrann\b`, a tab, a spelling tried by ear), then `fullcast check vol03` and
-  `fullcast produce vol03`. To choose a respelling, run `fullcast lexicon try` (a blind
-  request in the page), then add the chosen line only after the owner's answer;
+  `fullcast produce vol03`. To choose a respelling, run `fullcast lexicon try`: in the page
+  the owner sees the spellings, hears one sound per spelling (its takes one after the other)
+  and ticks those said right; a spelling is right only if every take in its sound is (the
+  voice does not say a spelling the same way each time). Add the chosen line only after the
+  owner's answer;
   `--expect "n a ʃ i"` marks the takes where those phonemes are heard, a hint for you that
   the owner is not told before answering. For a word
   of another language, `fullcast lexicon respell --from <code> <word>` proposes a spelling to try.

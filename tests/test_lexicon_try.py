@@ -1,5 +1,5 @@
 """fullcast lexicon try on the fake engine image: the spellings sent as given, N takes each,
-one blind listen request with one sound per item; a volume past the boundary refused."""
+one choice request with one sound per spelling; a volume past the boundary refused."""
 
 import json
 import sys
@@ -9,6 +9,7 @@ import pytest
 
 from fullcast import cli
 from fullcast.container import ProcessLauncher
+from fullcast.engine import cache, generate, wav
 from fullcast.review.requests import RequestStore, check_answer
 from fullcast.session import WorkerSession
 from fullcast.text import lexicon_try
@@ -36,7 +37,7 @@ class Engine:
         return [json.loads(x)["text"] for x in path.read_text().splitlines()]
 
 
-def test_each_spelling_is_sent_as_given_and_heard_blind(tmp_path):
+def test_each_spelling_is_sent_as_given_and_asked_by_name(tmp_path):
     project = english_work(tmp_path, read_up_to="vol03")
     # a rule of the work that catches the word: not applied to the spellings tried
     (project.root / "lexicon.tsv").write_text("\\bgarden\\b\tgardn\n", encoding="utf-8")
@@ -45,21 +46,84 @@ def test_each_spelling_is_sent_as_given_and_heard_blind(tmp_path):
     expected = {SENTENCE.replace("{}", s) for s in ("garden", "gar-den", "gahden")}
     assert set(engine.texts()) == expected
     files = sorted(p.name for p in result.folder.glob("*.wav"))
-    assert len(files) == 6 and files[0] == "1-garden.take1.wav"
+    assert len(files) == 9 and files[:3] == [
+        "1-garden.take1.wav", "1-garden.take2.wav", "1-garden.wav"]  # fmt: skip
     assert result.folder == project.root / "build" / "lexicon" / "try" / "1"
     request = RequestStore(project).load(result.request)
-    assert request.kind == "listen" and request.blind and request.volume is None
+    assert request.kind == "choice" and not request.blind and request.volume is None
     assert request.anonymous  # no volume while read_up_to is set
-    assert len(request.items) == 1 and len(request.items[0].variants) == 6
-    assert request.items[0].select == "several"
     assert (project.root / "lexicon.tsv").read_text(encoding="utf-8") == "\\bgarden\\b\tgardn\n"
-    # two sounds right of six, or none (the item skipped with a remark): both accepted
-    item = request.items[0]
-    names = [v.media for v in item.variants]
-    two = {"items": {item.id: {"chosen": names[:2], "defects": {names[3]: ["wrong sound"]}}}}
-    none = {"items": {item.id: {"skipped": True, "remark": "every take says it wrong"}}}
-    for answer in (two, none):
+    (item,) = request.items
+    names = ["garden (as written)", "gar-den", "gahden"]
+    assert [v.label for v in item.variants] == names
+    assert [(o.id, o.text) for o in item.options] == [
+        ("s1", names[0]), ("s2", names[1]), ("s3", names[2]),
+        ("none", "None is said right")]  # fmt: skip
+    assert item.select == "several" and not item.other and not item.defects
+    assert result.asked == {"s1": names[0], "s2": names[1], "s3": names[2]}
+    for chosen in (["s1", "s3"], ["none"]):
+        answer = {"items": {item.id: {"chosen": chosen}}}
         assert check_answer(request, answer, complete=True)[1] == []
+    text = "\n".join(lexicon_try.report(project, result))
+    assert "  s1 = garden (as written)\n  s2 = gar-den\n  s3 = gahden\n" in text
+    assert f"fullcast request show {result.request} --json" in text
+
+
+def after_the_takes(monkeypatch, change):
+    """Run ``change(project, takes)`` once the takes are made."""
+    make = generate.make_takes
+
+    def made(project, volume, takes, **more):
+        make(project, volume, takes, **more)
+        change(project, takes)
+
+    monkeypatch.setattr(generate, "make_takes", made)
+
+
+def joined(folder, name, *takes):
+    """The joined file ``name`` is its ``takes``, 0.8 s of silence between two."""
+    samples, rate = wav.read_samples(folder / name)
+    expected = []
+    for number, take in enumerate(takes):
+        if number:
+            expected += [0.0] * round(0.8 * rate)
+        expected += wav.read_samples(folder / take)[0]
+    assert list(samples) == expected
+
+
+def test_a_sound_holds_the_takes_made_of_its_spelling(tmp_path, monkeypatch):
+    project = english_work(tmp_path)
+
+    def lose(project, takes):  # one take of gar-den, both of gahden
+        for take in (takes[3], takes[4], takes[5]):
+            cache.take_audio(project.root, take.key).unlink()
+
+    after_the_takes(monkeypatch, lose)
+    result = run_try(project, SENTENCE, "garden", ["gar-den", "gahden"],
+                     session=Engine(tmp_path).session)  # fmt: skip
+    joined(result.folder, "1-garden.wav", "1-garden.take1.wav", "1-garden.take2.wav")
+    joined(result.folder, "2-gar-den.wav", "2-gar-den.take1.wav")
+    assert not (result.folder / "3-gahden.wav").exists()
+    (item,) = RequestStore(project).load(result.request).items
+    assert [v.label for v in item.variants] == ["garden (as written)", "gar-den"]
+    assert [o.id for o in item.options] == ["s1", "s2", "none"]
+    text = "\n".join(lexicon_try.report(project, result))
+    assert "2 spelling(s) to choose from, 3 take(s) in their sounds; 3 failed" in text
+    assert "s3 =" not in text and "(failed)  gahden, take 1" in text
+
+
+def test_takes_of_a_spelling_at_two_rates_are_refused(tmp_path, monkeypatch):
+    project = english_work(tmp_path)
+
+    def resample(project, takes):
+        with wav.WavWriter(cache.take_audio(project.root, takes[1].key), 8000) as out:
+            out.write_silence(10)
+
+    after_the_takes(monkeypatch, resample)
+    with pytest.raises(LexiconTryError) as caught:
+        run_try(project, SENTENCE, "garden", ["gahden"], session=Engine(tmp_path).session)
+    assert caught.value.code == "sample_rate"
+    assert not RequestStore(project).ids()
 
 
 SPELLINGS = ["garden", "gar-den", "gahden"]

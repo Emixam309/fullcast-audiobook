@@ -1,4 +1,4 @@
-"""``fullcast lexicon try``: hear a word and candidate respellings, blind, before choosing one.
+"""``fullcast lexicon try``: hear a word and candidate respellings before choosing one.
 
 A word the voice says wrong is tried in a carrier sentence the agent writes (``{}`` marks the
 word): the word as written first, then each candidate spelling, each sent **exactly as
@@ -8,13 +8,14 @@ for any line). Each spelling is read ``respelling_takes`` times (``[engine]`` in
 ``project.toml``, 2 by default) in one voice of ``cast.json`` (the narrator by default), with
 its calm reference (``--emotion`` for another), by the take path of ``fullcast generate``.
 
-The takes are copied under ``build/lexicon/try/<n>/`` and listed in one blind ``listen``
-request of the page: one item whose sounds are all the takes, in an order the request store
-draws, ``select`` several: the owner ticks every take where the word is said right (none:
-the item skipped, with a remark). The spelling of each sound joins the answer only once it
-is submitted. The owner's choice becomes a line
-of ``lexicon.tsv``, or of the language's table for a dictionary word, written by the agent
-after the answer: this command writes neither.
+The takes are copied under ``build/lexicon/try/<n>/`` and those of each spelling joined, one
+after the other with ``GAP_S`` of silence between two, into one sound. The page gets one
+``choice`` request of one item: one sound and one option (``s1``, ``s2``..., in the order
+tried) per spelling, each named by the spelling as sent, and ``none``; ``select`` several:
+the owner ticks every spelling said right in each of its takes. A spelling with no take made
+has neither sound nor option. The owner's choice becomes a line of ``lexicon.tsv``, or of the
+language's table for a dictionary word, written by the agent after the answer: this command
+writes neither.
 
 Once the request is made, the phonemes of each take are measured, in a second worker session
 (``quality.phonemes``): those over the word's place in the sentence (the whole take when a word
@@ -40,6 +41,7 @@ from fullcast import spoilers
 from fullcast.annotation.model import NARRATOR, Annotation, Segment
 from fullcast.casting.characters import Characters
 from fullcast.casting.prepare import slug
+from fullcast.engine import wav
 from fullcast.languages import get_language
 from fullcast.quality import phonemes
 from fullcast.quality.transcript import read_take_record
@@ -51,7 +53,7 @@ NO_VOLUME = "vol00"  # the settings and cast of no volume (as ``casting.prepare`
 TRY_DIR = Path("build") / "lexicon" / "try"
 MARK = "{}"
 CHAPTER = "00"
-DEFECTS = ("wrong sound", "word cut", "voice glitch")
+GAP_S = 0.8  # of silence between two takes in the sound of a spelling
 TABLE = "phonemes.tsv"
 MARGIN_S = 0.1  # Whisper's word bounds are loose
 COLUMNS = ("file", "spelling", "take", "start", "end", "phonemes", "expected", "whole_take")
@@ -59,7 +61,7 @@ COLUMNS = ("file", "spelling", "take", "start", "end", "phonemes", "expected", "
 
 class LexiconTryError(FullcastError):
     """A try that cannot be made; ``code`` says why (``past_read_up_to``, ``carrier``,
-    ``expect``, ``unknown_voice``, ``failed``)."""
+    ``expect``, ``unknown_voice``, ``failed``, ``sample_rate``)."""
 
     def __init__(self, code: str, message: str, /, details: Any = None, **kwargs: Any) -> None:
         super().__init__(f"{code}: {message}", details, **kwargs)
@@ -92,6 +94,7 @@ class TryResult:
     folder: Path
     request: str | None
     tried: list[Tried] = field(default_factory=list)
+    asked: dict[str, str] = field(default_factory=dict)  # option id -> spelling, as shown
     measured: bool = False  # ``phonemes.tsv`` was written
     left_out: str | None = None  # why the measure was not made
 
@@ -178,8 +181,8 @@ def run_try(
     expect: str | None = None,
     session: Any = None,
 ) -> TryResult:
-    """Make the takes, copy them under ``build/lexicon/try/<n>/``, make the blind request,
-    then measure the phonemes of the takes (module docstring)."""
+    """Make the takes, copy them under ``build/lexicon/try/<n>/``, join those of each spelling,
+    make the request, then measure the phonemes of the takes (module docstring)."""
     from fullcast.engine import cache
     from fullcast.engine.generate import make_takes
     from fullcast.review.requests import RequestStore
@@ -205,24 +208,29 @@ def run_try(
     if not made:
         raise LexiconTryError("failed", "no take made; see the event log", project=project)
     sentence = carrier.replace(MARK, word)
-    # one item, every take a sound of it: heard side by side, each right one ticked (none
-    # right: the item skipped, with a remark); the store draws the order of the sounds
-    items = [
-        {
-            "id": "takes",
-            "question": f"Tick every sound where “{word}” is said right.",
-            "select": "several",
-            "facts": [{"label": "Word", "value": word}, {"label": "Sentence", "value": sentence}],
-            "variants": [
-                {"label": f"{t.index + 1}. {t.spelling} (take {t.take})", "audio": str(t.file)}
-                for t in made
-            ],
-            "defects": list(DEFECTS),
-        }
-    ]
+    variants, options = [], []
+    for index in sorted({t.index for t in made}):
+        takes = [t for t in made if t.index == index]
+        spelling = takes[0].spelling
+        label = f"{spelling} (as written)" if index == 0 else spelling
+        sound = folder / f"{index + 1}-{slug(spelling)}.wav"
+        _join(project, [t.file for t in takes], sound, f"s{index + 1}")
+        variants.append({"label": label, "audio": str(sound)})
+        options.append({"id": f"s{index + 1}", "text": label})
+        result.asked[f"s{index + 1}"] = label
+    item = {
+        "id": "takes",
+        "question": f"Tick every spelling where “{word}” is said right in each of its takes "
+        "(a sound plays the takes of one spelling, one after the other).",
+        "select": "several",
+        "other": False,
+        "facts": [{"label": "Word", "value": word}, {"label": "Sentence", "value": sentence}],
+        "variants": variants,
+        "options": [*options, {"id": "none", "text": "None is said right"}],
+    }
     spec: dict[str, Any] = {
-        "kind": "listen", "title": f"How is “{word}” said?", "blind": True,
-        "anonymous": spoilers.is_hidden(project, volume), "items": items,
+        "kind": "choice", "title": f"How is “{word}” said?",
+        "anonymous": spoilers.is_hidden(project, volume), "items": [item],
     }  # fmt: skip
     if volume is not None:
         spec["volume"] = volume
@@ -230,6 +238,21 @@ def run_try(
     # last: a stop or a failure of the measure loses nothing
     _measure(project, volume or NO_VOLUME, carrier, expected, result, session)
     return result
+
+
+def _join(project: Any, takes: list[Path], path: Path, spelling: str) -> None:
+    """The takes of one spelling in one file, ``GAP_S`` of silence between two."""
+    read = [wav.read_samples(take) for take in takes]
+    rates = sorted({rate for _, rate in read})
+    if len(rates) > 1:
+        raise LexiconTryError("sample_rate", "the takes of one spelling do not share a sample "
+                              "rate", {"spelling": spelling, "rates": rates},
+                              project=project)  # fmt: skip
+    with wav.WavWriter(path, rates[0]) as out:
+        for number, (samples, _) in enumerate(read):
+            if number:
+                out.write_silence(round(GAP_S * rates[0]))
+            out.write(samples)
 
 
 def _measure(
@@ -274,7 +297,7 @@ def _read_measure(
     tried: Tried,
     found: tuple[phonemes.Phoneme, ...],
 ) -> Measure:
-    from fullcast.engine import cache, wav
+    from fullcast.engine import cache
 
     record = read_take_record(cache.take_audio(Path(project.root), tried.key))
     place = None
@@ -324,8 +347,11 @@ def report(project: Any, result: TryResult) -> list[str]:
     shown = spoilers.public_path(project, result.folder)
     failed = sum(1 for t in result.tried if t.file is None)
     lines = [
-        f"request {result.request}: {len(result.tried) - failed} take(s) to hear blind "
-        f"(fullcast request show {result.request} --json once answered); {failed} failed",
+        f"request {result.request}: {len(result.asked)} spelling(s) to choose from, "
+        f"{len(result.tried) - failed} take(s) in their sounds; {failed} failed",
+        f"spellings asked (once answered, `chosen` in fullcast request show {result.request} "
+        "--json holds these ids, or none):",
+        *(f"  {option} = {label}" for option, label in result.asked.items()),
         f"takes in {shown}:",
     ]
     lines += [f"  {t.file.name if t.file else '(failed)'}  {t.spelling}, take {t.take}"
@@ -338,7 +364,7 @@ def report(project: Any, result: TryResult) -> list[str]:
     lines.append(
         "after the owner's answer only: add the chosen spelling as a line of lexicon.tsv (a "
         "name or term of the work) or of src/fullcast/languages/<code>_respellings.tsv (a "
-        "dictionary word), then close the request"
+        "dictionary word), then close the request; none chosen: try other spellings"
     )
     return lines
 
@@ -366,7 +392,7 @@ def register(subparsers: Any) -> None:
     parser = subparsers.add_parser("lexicon", help="respellings of the voice")
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
     tried = steps.add_parser(
-        "try", help="hear a word and candidate respellings in a sentence, blind, in the page"
+        "try", help="hear a word and candidate respellings in a sentence and choose in the page"
     )
     tried.add_argument("sentence", help="a sentence with {} where the word goes")
     tried.add_argument("word", help="the word as written")
