@@ -171,8 +171,8 @@ def _read_job(text: str) -> dict:
                      and _number(c["anchor"].get("track_s"))
                      and _integer(c["anchor"].get("pass"))))
                 and (c.get("lead_in_s") is None or _number(c["lead_in_s"]))
-                and all(leg["end"].get("fade_s") is None or _number(leg["end"]["fade_s"])
-                        for leg in c["legs"])
+                and all(leg["end"].get(k) is None or _number(leg["end"][k])
+                        for leg in c["legs"] for k in ("fade_s", "until_s"))
                 for c in chains)
     )  # fmt: skip
     if not shaped:

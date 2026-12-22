@@ -674,6 +674,8 @@ def _transitions(state: _Chapter, index: int, cues: Sequence[Cue], registry: Reg
                       f"path takes {entry.id} more than max_loop_repeats ({max_repeats}) times "
                       "in a row: a longer return, or a later start")  # fmt: skip
         at = entry.to or 0
+    if end.how == "fade" and end.until_s is not None:
+        _until(state, index, cue, library, at)
     entry = played.get(end.transition or "") if end.how in ("stop", "cross") else None
     if entry is None:
         return
@@ -692,6 +694,27 @@ def _transitions(state: _Chapter, index: int, cues: Sequence[Cue], registry: Reg
         state.add("path_impossible", index, cue,
                   f"end {entry.id} leaves from {_seconds(entry.from_)}, not after the position "
                   f"reached ({_seconds(at)})")  # fmt: skip
+
+
+def _until(state: _Chapter, index: int, cue: Cue, library: Library, at: int) -> None:
+    """A fade's ``until_s``: inside the track, its whole fade after the position ``at`` the
+    route has reached (an unknown track or length is said elsewhere)."""
+    until_s, fade_s = cue.end.until_s, cue.end.fade_s or 0.0
+    until = round(until_s * placing.RATE)
+    track = next((t for t in library.tracks if t.id == cue.track), None)
+    length = None
+    if track is not None and track.decoded is not None:
+        length = track.decoded.samples
+    elif track is not None and track.seconds is not None:
+        length = round(track.seconds * placing.RATE)
+    if length is not None and until > length:
+        state.add("path_impossible", index, cue,
+                  f"end until_s {until_s:g} s is past the end of {cue.track} "
+                  f"({_seconds(length)})")  # fmt: skip
+    elif until <= at + round(fade_s * placing.RATE):
+        state.add("path_impossible", index, cue,
+                  f"end until_s {until_s:g} s leaves no room for its fade of {fade_s:g} s "
+                  f"after the position reached ({_seconds(at)})")  # fmt: skip
 
 
 def played_id(registry: Registry, ident: str) -> str | None:

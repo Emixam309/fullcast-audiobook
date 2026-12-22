@@ -120,6 +120,7 @@ class Leg:
     end: Splice | None
     fade_samples: int
     fade_shape: str = "power"  # of the leg's own fade-out; a job names it (a plan: ``ramp``)
+    until: int | None = None  # the sample a leg ending by ``fade`` ends before
 
 
 @dataclass(frozen=True)
@@ -148,8 +149,8 @@ def _leg_route(leg: Leg) -> tuple[Span, ...]:
     """A leg starts at its entry's ``to_sample`` (0 without one; a crossing's ``to_sample`` when
     it enters by the previous leg's crossing), plays up to each splice of its path's
     ``from_sample`` (excluded) and goes on at its ``to_sample`` (included), and ends before its
-    stop's or crossing's ``from_sample``, or at the end of its track. A fade is centred on its
-    splice: the length of a route does not depend on it."""
+    stop's or crossing's ``from_sample``, at its fade's ``until``, or at the end of its track. A
+    splice's fade is centred on it: the length of a route does not depend on it."""
     if leg.end_how not in END_HOWS:
         raise ValueError(f"{leg.cue}: unknown end {leg.end_how!r}")
     at = leg.enter.to_sample if leg.enter is not None else 0
@@ -166,6 +167,8 @@ def _leg_route(leg: Leg) -> tuple[Span, ...]:
         if leg.end is None:
             raise ValueError(f"{leg.cue}: an end {leg.end_how!r} needs its transition")
         stop = leg.end.from_sample
+    elif leg.end_how == "fade" and leg.until is not None:
+        stop = leg.until
     else:
         stop = leg.length
     if stop <= at:
@@ -256,13 +259,14 @@ def chains(job: Mapping, voice: Voice) -> tuple[Chain, ...]:
         legs = []
         for leg in data["legs"]:
             end, length = leg["end"], int(job["tracks"][leg["track"]]["samples"])
-            fade_s = end.get("fade_s")
+            fade_s, until_s = end.get("fade_s"), end.get("until_s")
             legs.append(Leg(
                 cue=leg["cue"], track=leg["track"], length=length, enter=splice(leg.get("enter")),
                 path=tuple(splice(ident) for ident in leg.get("path") or ()),
                 end_how=end["how"], end=splice(end.get("transition")),
                 fade_samples=_samples(fade_s) if fade_s else 0,
                 fade_shape=end.get("shape") or "power",
+                until=_samples(until_s) if until_s else None,
             ))  # fmt: skip
         at, exact = instant(voice, data["at"]["segment"], data["at"]["edge"])
         chain = Chain(tuple(legs), at, None, _samples(data.get("lead_in_s") or 0.0),

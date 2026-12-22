@@ -55,7 +55,8 @@ Per chapter of the batch: the number of cues, the share of the voice the music c
 the check gives it, and the warnings left with why they stay. Then, always, even when there
 are none:
 
-- **every fade used as an end**: chapter, cue, `fade_s`, and why no kept end could do; the
+- **every fade used as an end**: chapter, cue, `fade_s` (and `until_s`, the instant of the
+  track where it ends, when it cuts before the track's end), and why no kept end could do; the
   owner decides;
 - **every reserved track laid**: chapter, cue, track id, and its `reserved_use`;
 - **every `needs`**: chapter, cue, track id, seconds missing; the skill sends them to

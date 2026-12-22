@@ -94,3 +94,10 @@ def test_a_decoding_of_another_length_is_refused():
     with pytest.raises(RenderInputError) as refused:
         music_track(decoded, [leg("t0001", 20, "fade", fade=21)])
     assert refused.value.code == "fade_too_long"
+
+
+def test_a_fade_until_ends_at_that_sample_of_the_track():
+    decoded = {"t0001": np.full((20, 2), 16384, dtype=np.int16)}
+    track = music_track(decoded, [leg("t0001", 20, "fade", fade=4, until=10)])
+    assert len(track) == 10
+    assert np.all(track[:6] == np.float32(0.5)) and np.all(track[6:] < np.float32(0.5))
