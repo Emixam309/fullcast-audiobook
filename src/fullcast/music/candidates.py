@@ -121,13 +121,15 @@ def propose_from_sources(
     tracks: Sequence[str],
     *,
     out: Callable[[str], Any],
+    said: set[str] | None = None,
 ) -> dict[str, int]:
     """The edits the video sources of the project make with ``tracks``, confirmed on their
     episodes, added to the register as ``proposed``, origin ``source``; the number added by
     track. One edit is one candidate across sources (points within ``SAME_EDIT_S``), and an
     edit within ``SAME_EDIT_S`` of an entry of the register for the track's group, whatever
     its state, is left out: another measure of a refused edit never comes back. Without an
-    episode ready (``media_source.available``), nothing changes."""
+    episode ready (``media_source.available``), nothing changes. ``said``: the tracks already
+    named as without an analysis."""
     from fullcast.music import media_source
     from fullcast.music.library import group, load_library
     from fullcast.music.recognize import confirmed_edits, same_edit
@@ -137,9 +139,10 @@ def propose_from_sources(
     if not media_source.available(project):
         return {}
     found: dict[str, list[Any]] = {}
+    said = set() if said is None else said
     for source in dict.fromkeys(e.source for e in media_source.episodes(project)):
         with open_session(project, NO_VOLUME) as session:
-            measured = confirmed_edits(project, session, source, tracks, out=out)
+            measured = confirmed_edits(project, session, source, tracks, out=out, said=said)
         for track, candidates in measured.items():
             mine = found.setdefault(track, [])
             mine += [c for c in candidates if not any(same_edit(c, m) for m in mine)]
@@ -161,11 +164,13 @@ def propose_for(
     *,
     again: bool = False,
     out: Callable[[str], Any],
+    said: set[str] | None = None,
 ) -> dict[str, int]:
     """Propose the candidates of ``tracks`` (decoded first when needed); the number of entries
     added by track passed. A track without an analysis of its decoding in place is said and
     left; a track unchanged since its last pass is left unless ``again``. Lines carry track
-    ids, codes and numbers only (a worker's text only for a track whose titles may show)."""
+    ids, codes and numbers only (a worker's text only for a track whose titles may show).
+    A track named as without an analysis is added to ``said``."""
     from fullcast.music.analysis import is_current, load_analysis
     from fullcast.music.decoding import ensure_decoded
     from fullcast.music.labels import detail_open
@@ -198,6 +203,8 @@ def propose_for(
         if analysis is None or not is_current(analysis, library.get(track)):
             out(f"{track}: no analysis of its decoding in place; run fullcast music analyze "
                 f"{track}")  # fmt: skip
+            if said is not None:
+                said.add(track)
             continue
         text = paths.analysis_path(project, track).read_text(encoding="utf-8")
         key = {"pcm_sha256": decoded[track].pcm_sha256,

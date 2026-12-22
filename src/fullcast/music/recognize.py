@@ -539,12 +539,15 @@ def confirmed_edits(
     tracks: Sequence[str],
     *,
     out: Callable[[str], Any],
+    said: set[str] | None = None,
 ) -> dict[str, list[Any]]:
     """The edits the episodes of ``source`` make with ``tracks`` (or a track of their group),
     measured by ``music_align`` on the episodes' tracks without voices; by track, the
     candidates the worker kept (``candidates.to_registry``), one per edit seen in several
     episodes. A track without a decoding or an analysis is skipped and named; an episode
-    without its track without voices is counted. Lines carry codes, ids and numbers only."""
+    without its track without voices is counted, as is a confirmed edit the rules leave out.
+    ``said``: the tracks already named as without an analysis, not named again (added to).
+    Lines carry codes, ids and numbers only."""
     from fullcast.music.candidates import to_registry, track_spec
     from fullcast.music.library import group
     from fullcast.music.sheets import load_sheets
@@ -553,12 +556,15 @@ def confirmed_edits(
     library = load_library(project)
     sheets = load_sheets(project)
     specs: dict[str, dict] = {}
+    said = set() if said is None else said
     for track in dict.fromkeys(tracks):
         try:
             specs[track] = track_spec(project, track)
         except MusicError:
-            out(f"{track}: no analysis of its decoding in place; run fullcast music analyze "
-                f"{track}")  # fmt: skip
+            if track not in said:
+                said.add(track)
+                out(f"{track}: no analysis of its decoding in place; run fullcast music analyze "
+                    f"{track}")  # fmt: skip
     groups = {track: group(library, track, sheets=sheets) for track in specs}
     owner = {other: track for track, ids in groups.items() for other in ids}
     one = lambda track: owner.get(track, track)  # noqa: E731
@@ -583,21 +589,23 @@ def confirmed_edits(
             f"({', '.join(unready)})")  # fmt: skip
     found: dict[str, list[tuple[float, Any]]] = {track: [] for track in specs}
     failed: Counter[str] = Counter()
-    confirmed = ambiguous = 0
+    confirmed = ambiguous = left_out = 0
     for result in session.music_align(items) if items else ():
         if not result.ok:
             failed[result.error_code] += 1
             continue
         confirmed += result.data.confirmed
         ambiguous += result.data.ambiguous
+        left_out += result.data.confirmed and not result.data.candidates
         track = of_item[result.item]
         for c in result.data.candidates:
             found[track].append((result.data.quality, to_registry(c, track)))
     for code, count in sorted(failed.items()):
         out(f"{code}: {count} edit(s) not measured")
     if items:
+        rest_out = f", {left_out} confirmed left out by the rules" if left_out else ""
         out(f"{source}: {len(items)} edit(s) found, {confirmed} confirmed, {ambiguous} "
-            "ambiguous")  # fmt: skip
+            f"ambiguous{rest_out}")  # fmt: skip
     kept: dict[str, list[Any]] = {}
     for track, pairs in found.items():
         merged: list[Any] = []

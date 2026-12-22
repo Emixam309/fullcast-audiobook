@@ -93,6 +93,7 @@ def test_a_confirmed_edit_enters_the_register_as_proposed_from_the_source(
     (entry,) = [e for e in load_registry(analysed).entries if e.origin == "source"]
     assert (entry.kind, entry.state, entry.from_, entry.to) == ("loop", "proposed", 20 * S, 5 * S)
     assert "serie-s1: 1 edit(s) found, 1 confirmed, 0 ambiguous" in said
+    assert "left out by the rules" not in said
     assert "mill" not in said.lower() and "vol09" not in said  # ids, codes and numbers only
 
 
@@ -103,6 +104,28 @@ def test_an_edit_not_confirmed_stays_out(analysed, tmp_path, monkeypatch, capsys
     code, said = music(analysed, "candidates", "t0001", capsys=capsys)
     assert code == 0, said
     assert not [e for e in load_registry(analysed).entries if e.origin == "source"]
+
+
+def test_a_confirmed_edit_left_out_by_the_rules_is_counted(analysed, tmp_path, monkeypatch,
+                                                           capsys):  # fmt: skip
+    with_cues(analysed, cue(10, 30, 0), cue(30.5, 50, 5))
+    use(monkeypatch, tmp_path, "music-seconds=60,music-align=left-out")
+    code, said = music(analysed, "candidates", "t0001", capsys=capsys)
+    assert code == 0, said
+    assert "1 edit(s) found, 1 confirmed, 0 ambiguous, 1 confirmed left out by the rules" in said
+
+
+def test_a_track_without_an_analysis_is_said_once_whatever_the_sources(work, tmp_path, monkeypatch,
+                                                                      capsys):  # fmt: skip
+    other = replace(EPISODE, source="serie-s2")
+    monkeypatch.setattr(
+        media_source, "episodes",
+        lambda project, source=None: [e for e in (EPISODE, other) if source in (None, e.source)],
+    )  # fmt: skip
+    use(monkeypatch, tmp_path)
+    code, said = music(work, "candidates", "t0001", capsys=capsys)
+    assert code == 0, said
+    assert said.count("t0001: no analysis of its decoding in place") == 1
 
 
 def test_a_track_without_an_analysis_is_skipped_with_the_command(work, tmp_path, monkeypatch,

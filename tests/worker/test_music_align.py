@@ -161,6 +161,8 @@ def test_the_op_gives_a_candidate_once_per_file_and_keeps_the_common_rules(tmp_p
     assert a["confirmed"] and [c["origin"] for c in a["candidates"]] == ["source"]
     assert a["to_sample"] - a["from_sample"] == 15 * S
     assert said["b"]["data"]["confirmed"] and not said["b"]["data"]["candidates"]
-    assert not said["c"]["data"]["candidates"]  # no articulation near its points
+    assert a["candidates"][0]["on_articulation"] is True
+    (off,) = said["c"]["data"]["candidates"]  # no articulation near its points: proposed, said
+    assert off["on_articulation"] is False
     assert said["d"]["code"] == "stale_input" and said["e"]["code"] == "bad_request"
     assert sorted(asked) == [("e01.rest.flac", M), ("t0001.flac", M)]

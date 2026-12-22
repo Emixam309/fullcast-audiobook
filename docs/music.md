@@ -1386,9 +1386,13 @@ episode proves it: after the change it sounds more like the track at its arrival
 track going on, by 0.08 at least, and the other way round before (an entry: the track there
 after, not before). Aligned but not proven is reported `ambiguous` (a repeated section taken
 for a jump). A confirmed edit is written as the other candidates are (5 ms cut, arrival 12 ms
-before its attack, the length played kept; an entry with its 30 ms fade-in) and passes the same
-rules; one edit seen in several episodes, its points within 1 s, is offered once. Nothing is
-kept between runs: every edit is measured again, and the register leaves out what it holds.
+before its attack, the length played kept; an entry with its 30 ms fade-in). It keeps the rules
+that protect the register and your choices (forbidden arrivals, a track that only goes forward,
+kept loops, what the register already holds), not the rules of the form: it is proposed as the
+source made it, and whether its points fall on an articulation is a fact shown when you listen.
+A confirmed edit those rules leave out is counted on the source's line. One edit seen in several
+episodes, its points within 1 s, is offered once. Nothing is kept between runs: every edit is
+measured again, and the register leaves out what it holds.
 
 What a confirmation is worth: the source does play the track up to about the departure, then
 from about the arrival; the edit exists in the source, it is not a false match of the

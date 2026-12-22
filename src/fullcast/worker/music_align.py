@@ -183,7 +183,8 @@ def music_align(
     read_pcm: Callable[[Path], np.ndarray] = music_io.read_pcm16,
 ) -> None:
     """Measure each edit; a confirmed one gives its candidate when the common rules keep it
-    (``music_candidates.admissible``). Each file is read once per request."""
+    (``music_candidates.admissible``: those of the form do not apply to an edit of a source).
+    Each file is read once per request."""
     total = len(params.items)
     spectra: dict[str, np.ndarray] = {}
     decoded: dict[str, np.ndarray] = {}
@@ -241,9 +242,12 @@ def music_align(
                 and music_candidates._fits(candidate, len(samples))
                 and music_candidates.admissible(candidate, analysis, track)
             ):
-                # the common rules keep only points on an articulation
+                # whether its points fall on an articulation is a fact, shown when heard
+                depart, arrive = music_candidates._musical(candidate)
+                on = all(music_candidates._articulated(analysis, p, candidate.origin)
+                         for p in (depart, arrive) if p is not None)  # fmt: skip
                 grid = analysis["analyzer"]["mode"]
-                found = (replace(candidate, grid=grid, on_articulation=True),)
+                found = (replace(candidate, grid=grid, on_articulation=on),)
         ctx.result(item.id, MusicAligned(
             measured.confirmed, measured.score_a, measured.score_b, from_sample, to_sample,
             measured.ambiguous, found, measured.quality, measured.at_s,

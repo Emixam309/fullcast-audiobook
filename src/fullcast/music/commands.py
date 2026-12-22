@@ -766,10 +766,11 @@ def _run_candidates(args: argparse.Namespace) -> int:
     from fullcast.music.candidates import propose_for, propose_from_sources
 
     project = _project(args)
+    said: set[str] = set()  # tracks without an analysis, named once
     added = propose_for(project, sessions.default_session(), args.tracks, again=args.again,
-                        out=print)  # fmt: skip
+                        out=print, said=said)  # fmt: skip
     from_sources = propose_from_sources(project, sessions.default_session(), args.tracks,
-                                        out=print)  # fmt: skip
+                                        out=print, said=said)  # fmt: skip
     for track, count in from_sources.items():
         added[track] = added.get(track, 0) + count
     for track, count in added.items():
