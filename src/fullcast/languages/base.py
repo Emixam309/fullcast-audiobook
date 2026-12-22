@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 # Target speech duration of one take. French: 220 characters was the longest chunk before the
@@ -233,6 +234,11 @@ class Language:
     def whisper_code(self) -> str:
         """Language code given to Whisper (the same ISO 639-1 code for all 30 languages)."""
         return self.code
+
+    def is_word(self, word: str, words: Collection[str]) -> bool:
+        """Whether ``word`` (lower case) is a word of the language, ``words`` being a list of
+        them; by default only the listed ones. A language may add their derived forms."""
+        return word in words
 
     # --- tokens ---------------------------------------------------------------------------------
 

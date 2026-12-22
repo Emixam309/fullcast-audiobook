@@ -119,6 +119,7 @@ codes are fixed by the engine.
    | `Language._after_leading` | the start of the line, once dangling punctuation is removed |
    | `Language._needs_final_stop` | which marks end a line without a full stop being added |
    | `Language.syllables` | the syllable count, when the script's rough count is not enough |
+   | `Language.is_word` | the words of a list the owner gives `fullcast lexicon census`: French also admits their conjugated or derived forms (by default only the listed words) |
    | `Language.quote_tags` | speech tags set inside a quote, for the draft |
    | `Language.speech_tags` | a `SpeechTagRules` (`parse`, `agreements`, `strip_article`, `is_relative`) for the attribution checks |
    | `Language.elision_rules` | an `ElisionRules` (`fault`) for the lexicon checks |
@@ -156,6 +157,9 @@ pair, and a pair is one data file, no code:
 `lexicon.tsv`, but applied once, left to right: at each position of the word the first rule
 that matches there is used, lookarounds seeing the original letters (the file's header says
 it in full). Add common words that show each rule to `tests/text/test_respell.py`.
+
+A source language is that pair file plus one shape in `registry.py` (`WORD_SHAPES`: the form of
+one part of a word), by which `fullcast lexicon census` finds its words in a book.
 
 ## 5. Testing it
 
