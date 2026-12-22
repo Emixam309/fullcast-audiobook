@@ -7,9 +7,9 @@
 // its variants as players under neutral names (A, B, C... in the server's order), the choices
 // the item allows, the defects heard in each variant and a remark; a transition item is kept
 // or refused (transition.js, k and r); a choice item has its facts as a small table and its
-// options side by
-// side, "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then
-// the requests answered or closed, folded, each read-only once opened, with the key beside the
+// sounds, when it has some, as players named by their labels, and its options side by side,
+// "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then the
+// requests answered or closed, folded, each read-only once opened, with the key beside the
 // answer of a blind item. Requests about volumes past the owner's reading are only counted.
 //
 // Drafts. Each answer is kept in the page and saved through one write path, save(): a choice
@@ -267,16 +267,18 @@ function buildItem(block, item) {
   const group = `${block.id}-${item.id}`;
   const kind = item.select === "several" ? "checkbox" : "radio";
 
+  // a choice (it has options) may have sounds too: only played, under their labels
+  const choice = Boolean(item.options);
   if (item.variants) {
     const list = element("div", "variants");
     const players = [];
     item.variants.forEach((variant, index) => {
-      const name = letter(index);
+      const name = choice ? variant.label : letter(index);
       const row = element("div", "variant");
       const player = createPlayer({ url: variant.url, name, label: t("requests.variant", { name }) });
       players.push(player);
       row.append(element("span", "variant-name", name), player.element);
-      if (item.select !== "none") {
+      if (!choice && item.select !== "none") {
         const input = checkbox(kind, group);
         input.value = variant.media;
         input.addEventListener("change", () => edit(block, item.id,
@@ -304,11 +306,12 @@ function buildItem(block, item) {
     });
     markGroup(list, players);
     box.append(list);
-  } else {
+  }
+  if (choice) {
     const options = element("div", "options");
     options.setAttribute("role", "group");
     options.setAttribute("aria-label", t("requests.choices"));
-    for (const option of item.options ?? []) {
+    for (const option of item.options) {
       const input = checkbox(kind, group);
       input.value = option.id;
       input.addEventListener("change", () => edit(block, item.id,
@@ -628,13 +631,13 @@ function answeredView(request) {
       const list = element("ul", "variants");
       const players = [];
       item.variants.forEach((variant, index) => {
-        const name = letter(index);
+        const name = item.options ? variant.label : letter(index); // a choice is never blind
         const row = element("li", "variant");
         const player = createPlayer({ url: variant.url, name, label: t("requests.variant", { name }) });
         players.push(player);
         const tracks = request.kind === "transition" && item.tracks?.length
           ? item.tracks.map(trackText).join(t("music.transition.arrow")) : null;
-        const said = [tracks ?? (variant.label === undefined ? name
+        const said = [tracks ?? (item.options || variant.label === undefined ? name
           : t("requests.answer.key", { name, label: variant.label }))];
         if (entry?.chosen?.includes(variant.media)) said.push(t("requests.answer.chosen"));
         const heard = entry?.defects?.[variant.media] ?? [];
@@ -649,7 +652,8 @@ function answeredView(request) {
       if (request.kind === "transition" && decided) {
         section.append(element("p", null, t(`music.transition.answer.${decided}`)));
       }
-    } else {
+    }
+    if (item.options) {
       const list = element("ul", "options-said");
       for (const option of item.options ?? []) {
         const chosen = entry?.chosen?.includes(option.id);

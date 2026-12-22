@@ -26,6 +26,9 @@ Read first:
   is the owner's: rewrite it only if the skill names that chapter as one to plan again, on
   the owner's word, and then start from it; else keep it as it is.
 
+The computed hints on tracks (`build/music/hints/`, `build/music/vocals/`, `fullcast music
+show`) are for the owner to check by ear: never read them.
+
 Read large files (a long dossier, the digest) in parts, with the offset and limit of the
 file-reading tool, until the end: one read may not return the whole file.
 

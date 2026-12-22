@@ -106,6 +106,34 @@ def choice_spec(volume: str | None = "vol01") -> dict[str, Any]:
     return spec
 
 
+def choice_sounds_spec(root: Path, volume: str | None = "vol01") -> dict[str, Any]:
+    """A choice on two tracks heard side by side: options to pick, sounds only played."""
+    for name in ("t0001", "t0002"):
+        write_wav(root / "build" / "extracts" / f"{name}.wav")
+    spec: dict[str, Any] = {
+        "kind": "choice",
+        "title": "Same melody?",
+        "items": [
+            {
+                "id": "t0001-t0002",
+                "question": "Do these two play the same theme?",
+                "other": False,
+                "variants": [
+                    {"label": name, "audio": f"build/extracts/{name}.wav"}
+                    for name in ("t0001", "t0002")
+                ],
+                "options": [
+                    {"id": "same_theme", "text": "Same theme"},
+                    {"id": "different", "text": "Different"},
+                ],
+            }
+        ],
+    }
+    if volume is not None:
+        spec["volume"] = volume
+    return spec
+
+
 def voice_spec(volume: str = "vol01") -> dict[str, Any]:
     return {
         "kind": "voice",

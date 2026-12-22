@@ -49,7 +49,8 @@ Files of one volume (`vol03`, chapter `07`):
 | `music/pins.json` | `fullcast music pin` | your own choices of a track for a scene: the plan must lay that track on that segment: see [music](music.md) |
 | `build/chapters/vol03/07.mix.flac`, `07.mix.json` | `fullcast music render`, or the music step of `fullcast produce` | a chapter with its music, and what it was made from: see [music](music.md) |
 | `build/music/sources/<source>/<episode>.cues.json` | `fullcast music recognize` | the tracks heard in an episode, and when: numbers and track ids only: see [music](music.md) |
-| `build/music/vocals/<track>.json` | `fullcast music analyze --vocals` | a proposal: whether a track is sung, and its passages without singing: see [music](music.md) |
+| `build/music/vocals/<track>.json` | `fullcast music analyze --vocals` | a proposal: whether a track is sung, its passages without singing, and how many words a sung one has: see [music](music.md) |
+| `build/music/hints/<track>.json` | `fullcast music analyze` | leads to check by ear: how strong a track is, whether it is probably sung, which tracks may have its melody; numbers and track ids only: see [music](music.md) |
 | `music/usage/<track>.json` | the plugin's `cue-describer` agent (no command) | the uses of a track seen in a video source, each tied to the volume of its episode, with what the agent says of the scene; never shown: see [music](music.md) |
 | `build/private/music/sources/<source>/<episode>.md` | `fullcast music recognize` | the context of each use of an episode, with the subtitle lines around it, for the `cue-describer` agent: see [music](music.md) |
 | `music/scenes.json` | `fullcast music brief` | the uses of a video source linked to segments of the book, with proposed anchors: proposals, never shown: see [music](music.md) |
@@ -648,7 +649,7 @@ An item:
 | `question` | all | the question shown above the item, at most 10,000 characters |
 | `select` | all | `one` (the default), `several`, or `none` (nothing to choose: defects and a remark only; not for `choice`) |
 | `facts` | all, optional | rows shown as a small table: `[{"label": ..., "value": ...}]`, each text at most 10,000 characters |
-| `variants` | `listen`, `transition` | at least one sound (exactly one for `transition`): `[{"label": ..., "audio": ...}]`, labels unique in the item, at most 200 characters |
+| `variants` | `listen`, `transition`; `choice`, optional | at least one sound (exactly one for `transition`): `[{"label": ..., "audio": ...}]`, labels unique in the item, at most 200 characters |
 | `defects` | `listen`, `transition`, optional | labels the owner may tick on each variant, such as `"noise"`, each at most 200 characters |
 | `options` | `choice` | at least one: `[{"id": ..., "text": ...}]`, ids written like item ids, texts at most 10,000 characters |
 | `other` | `choice`, optional | `true` (the default): the owner may answer with a text of their own instead |
@@ -714,6 +715,34 @@ A `choice` request:
 }
 ```
 
+A `choice` item may carry sounds (`variants`, checked and copied as those of `listen`). They
+are only played, each under its label, shown from the start (a choice is never blind): the
+answer is still one of the `options` (or `other`), with no defects and no key.
+
+```json
+{
+  "kind": "choice",
+  "title": "Same melody?",
+  "anonymous": true,
+  "items": [
+    {
+      "id": "t0012-t0031",
+      "question": "Do these two play the same theme?",
+      "other": false,
+      "variants": [
+        {"label": "t0012", "audio": "build/music/listen/t0012-0-1440000.flac"},
+        {"label": "t0031", "audio": "build/music/listen/t0031-0-1440000.flac"}
+      ],
+      "options": [
+        {"id": "same_theme", "text": "Same theme"},
+        {"id": "same_recording", "text": "Same recording"},
+        {"id": "different", "text": "Different"}
+      ]
+    }
+  ]
+}
+```
+
 A `voice` request (answered by the approval or refusal made in the Voices tab):
 
 ```json
@@ -770,7 +799,8 @@ Per item: `skipped`; `chosen`, the opaque names of the variants or the ids of th
 chosen (`one`: exactly one, or `other` alone; `several`: at least one; `none`: nothing);
 `other`, the owner's own text (a `choice` item that allows it), at most 10,000 characters;
 `defects`, the labels ticked per variant; `remark` (may be empty), at most 10,000 characters. A `transition` item's
-`chosen` is `["keep"]` or `["refuse"]`, and so is its `chosen_labels`. For an item with variants, `chosen_labels` and
+`chosen` is `["keep"]` or `["refuse"]`, and so is its `chosen_labels`. A `choice` item with
+sounds is answered as one without. For an item of another kind with variants, `chosen_labels` and
 `defects_by_label` give the same by label, and `key` maps each opaque name to its label, its
 source (relative to the work's folder when inside it) and its place in the order the page
 gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"refused"`.

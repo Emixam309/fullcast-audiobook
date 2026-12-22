@@ -55,6 +55,7 @@ def test_analyze_decodes_measures_then_writes_the_analysis(work, tmp_path, monke
         "music_structure",
         "music_beats",
         "music_analyze",
+        "music_hints",
     ]
     (item,) = fake.requests("music_analyze")[0]["params"]["items"]
     assert item["beats"] == "build/music/beats/t0001.json" and item["grid"] == []
@@ -100,7 +101,7 @@ def test_an_unchanged_track_is_not_analysed_twice_and_a_change_analyses_it_again
     library.write_text(json.dumps(data), "utf-8")
     fake = use(monkeypatch, tmp_path / "fifth")
     music(work, "analyze", "t0001", capsys=capsys)
-    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_structure", "music_analyze", "music_hints"]
     assert load_analysis(work, "t0001").pcm_sha256 == "e" * 64
 
 
@@ -108,7 +109,7 @@ def test_no_gpu_analyses_degraded_without_the_gpu(work, tmp_path, monkeypatch, c
     fake = use(monkeypatch, tmp_path)
     code, said = music(work, "analyze", "t0001", "--no-gpu", capsys=capsys)
     assert code == 0, said
-    assert [r["op"] for r in fake.requests()] == ["music_decode", "music_analyze"]
+    assert [r["op"] for r in fake.requests()] == ["music_decode", "music_analyze", "music_hints"]
     assert "t0001: analysed (degraded)" in said and "unreliable" in said
     assert "gpu_acquired" not in kinds(work)
 
@@ -251,7 +252,7 @@ def test_with_the_structure_layer_the_analysis_takes_its_grid_and_its_segments(
     code, said = music(work, "analyze", "t0001", capsys=capsys)
     assert code == 0, said
     assert [r["op"] for r in fake.requests()] == ["music_decode", "music_structure",
-                                                  "music_analyze"]  # fmt: skip
+                                                  "music_analyze", "music_hints"]  # fmt: skip
     found = load_analysis(work, "t0001")
     assert found.analyzer.mode == "full" and found.bpm == 100.0
     assert found.downbeats[:3] == (0, 115200, 230400)

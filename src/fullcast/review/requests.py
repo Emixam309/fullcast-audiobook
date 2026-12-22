@@ -432,6 +432,27 @@ def _item_with_variants(
     for key in ("options", "other"):
         if key in item:
             check.add(f"{where}.{key}", "only for kind choice")
+    _check_sounds(check, item, where, out, sources, blind)
+    defects = item.get("defects", [])
+    if not isinstance(defects, list) or not all(
+        isinstance(d, str) and d.strip() and len(d) <= 200 for d in defects
+    ):
+        check.add(f"{where}.defects", f"expected a list of labels, got {_short(defects)}")
+        defects = []
+    elif len(set(defects)) != len(defects):
+        check.add(f"{where}.defects", "a label is given twice")
+    out["defects"] = defects
+
+
+def _check_sounds(
+    check: _Checker,
+    item: dict[str, Any],
+    where: str,
+    out: dict[str, Any],
+    sources: list[Path | None],
+    blind: bool,
+) -> None:
+    """The sounds of an item: ``[{"label", "audio"}]``."""
     variants = item.get("variants")
     if not isinstance(variants, list) or not variants:
         check.add(f"{where}.variants", "expected a non-empty list of sounds")
@@ -460,15 +481,6 @@ def _item_with_variants(
             f"a blind item needs one sound format, got {', '.join(sorted(formats))}: "
             "the page would hear which is which",
         )
-    defects = item.get("defects", [])
-    if not isinstance(defects, list) or not all(
-        isinstance(d, str) and d.strip() and len(d) <= 200 for d in defects
-    ):
-        check.add(f"{where}.defects", f"expected a list of labels, got {_short(defects)}")
-        defects = []
-    elif len(set(defects)) != len(defects):
-        check.add(f"{where}.defects", "a label is given twice")
-    out["defects"] = defects
 
 
 def _item_choice(
@@ -479,12 +491,14 @@ def _item_choice(
     sources: list[Path | None],
     blind: bool,
 ) -> None:
-    """Kind choice: options to pick, and maybe a text of the owner's own."""
+    """Kind choice: options to pick, maybe a text of the owner's own, and maybe sounds that
+    are only played (never blind, no defects: the answer is still an option)."""
     if out["select"] == "none":
         check.add(f"{where}.select", "a choice item takes one or several options, not none")
-    for key in ("variants", "defects"):
-        if key in item:
-            check.add(f"{where}.{key}", "only for kinds listen and voice")
+    if "defects" in item:
+        check.add(f"{where}.defects", "only for kinds listen and voice")
+    if "variants" in item:  # left out, the stored item has none either
+        _check_sounds(check, item, where, out, sources, blind)
     options = item.get("options")
     if not isinstance(options, list) or not options:
         check.add(f"{where}.options", "expected a non-empty list of options")
@@ -956,11 +970,12 @@ class RequestStore:
             "select": item.select,
             "facts": [{"label": label, "value": value} for label, value in item.facts],
         }
-        if request.kind in VARIANT_KINDS:
+        if request.kind in VARIANT_KINDS or item.has_variants:  # a choice may have sounds
             out["variants"] = [
                 {"media": v.media} if request.blind else {"media": v.media, "label": v.label}
                 for v in item.variants
             ]
+        if request.kind in VARIANT_KINDS:
             out["defects"] = list(item.defects)
         else:
             out["options"] = [{"id": o.id, "text": o.text} for o in item.options]
@@ -1098,8 +1113,8 @@ class RequestStore:
             raise ReviewError("answer refused: {count} problem(s)", problems, count=len(problems))
         key: dict[str, dict[str, Any]] = {}
         for item in request.items:
-            if not item.has_variants:
-                continue
+            if not item.has_variants or request.kind == "choice":
+                continue  # the sounds of a choice are only played: its answer is its options
             labels = {v.media: v.label for v in item.variants}
             key[item.id] = {
                 v.media: {"label": v.label, "source": v.source, "position": n}

@@ -88,6 +88,15 @@ def onset_beats(path: Path) -> list[float]:
     return [float(t) for t in np.atleast_1d(beats)]
 
 
+def onset_times(path: Path) -> list[float]:
+    """The attacks of ``path`` in seconds, by librosa's onset detection."""
+    import librosa
+
+    signal, rate = librosa.load(str(path), sr=ONSET_RATE, mono=True)
+    found = librosa.onset.onset_detect(y=signal, sr=rate, units="time")
+    return [float(t) for t in np.atleast_1d(found)]
+
+
 def read_mono(path: Path, rate: int = 11025, seconds: float | None = None) -> np.ndarray:
     """The first audio stream of ``path`` (any file ffmpeg reads, a video too) as mono float32
     at ``rate``, without going through the canonical decoding; only its first ``seconds`` when

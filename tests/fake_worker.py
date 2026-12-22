@@ -42,6 +42,7 @@ from fullcast.worker.protocol import (
     Encoded,
     TakeOutput,
     Transcript,
+    Word,
     to_dict,
 )
 
@@ -126,6 +127,8 @@ def main() -> None:
             key = spec.key(item)
             if scenario.get("item-error") == key:
                 ctx.item_error(key, "failed", f"could not do {key} {secret}")
+            elif spec.name == "transcribe" and item.endswith(".voice.flac"):
+                ctx.result(key, fake_voice_words(scenario))
             else:
                 ctx.result(key, make_result(ctx, spec.name, item, "large" in scenario))
             results += 1
@@ -146,6 +149,14 @@ def main() -> None:
     handlers["probe"] = worker_main.probe
     handlers.update(fake_music_handlers(scenario, state, launch))
     worker_main.main(rest, handlers)
+
+
+def fake_voice_words(scenario: dict[str, str]) -> Transcript:
+    """What is heard on a track's separated voice: ``music-words=N`` sure words and two
+    unsure ones."""
+    sure = int(scenario.get("music-words", "0"))
+    words = tuple(Word("Marigold", 0.0, 1.0, p) for p in [0.9] * sure + [0.4, 0.1])
+    return Transcript(" ".join(w.text for w in words), "en", words)
 
 
 def make_result(ctx, op: str, item, large: bool):
@@ -223,7 +234,9 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     is marked ``tolerant``, lies at 60 s (away from the strict one) and ``music-weak=N`` says N
     hints were left out for their votes. ``music_vocals`` gives the share
     ``music-voice-share=F`` (0 by default), and the track's first 8 s as vocal free when it is
-    sung; ``music_excerpt`` writes a few bytes at ``output``."""
+    sung; ``music_excerpt`` writes a few bytes at ``output``. ``music_hints`` gives -18 LUFS and
+    2 attacks per second, and for an item with a chroma the other track of
+    ``music-twins=A+B`` when its chroma is given."""
     current: dict = {}  # the params of the request being answered
     import hashlib
 
@@ -302,6 +315,15 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             share = float(scenario.get("music-voice-share", "0"))
             free = (MusicSpan(0.0, 8.0),) if share else (MusicSpan(0.0, seconds),)
             return MusicVocals(seconds, share, free)
+        if op == "music_hints":
+            from fullcast.worker.protocol import MusicHinted
+
+            params = current["params"]
+            given = {k.id for k in params.known} | {i.id for i in params.items if i.chroma}
+            pair = scenario.get("music-twins", "").split("+")
+            found = [o for o in pair if item.id in pair and o != item.id and o in given]
+            close = tuple(MusicChromaMatch(o, 0.95) for o in found) if item.chroma else None
+            return MusicHinted(2.0, -18.0, close)
         if op == "music_excerpt":
             from fullcast.worker.protocol import MusicExcerpt
 

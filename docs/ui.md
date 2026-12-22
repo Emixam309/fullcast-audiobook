@@ -109,8 +109,9 @@ page updates. Inside, what the AI asks in its own words:
   sound, a remark. In a **blind** listening the names say nothing: the order is drawn when the
   request is made and is the same on every page; what each sound was shows beside your answer
   once you submit.
-- **Choice:** the facts the AI gives as a small table, the options side by side, "other" with
-  your own text, a remark.
+- **Choice:** the facts the AI gives as a small table, the sounds to play when it has some,
+  each under its label from the start (two tracks to compare, say), the options side by side,
+  "other" with your own text, a remark.
 - **Voice:** a button opens the voice in the Voices tab, where you approve or refuse it (that
   answers the request; the Requests tab takes no decision for it).
 - **Transition** (music): one folder per track, its head always shown: the track's name (by

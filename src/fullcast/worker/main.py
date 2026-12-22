@@ -793,6 +793,15 @@ def music_align(ctx: RequestContext, params: Any) -> None:
 MUSIC_HANDLERS["music_align"] = music_align
 
 
+def music_hints(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_hints as hints
+
+    hints.music_hints(ctx, params)
+
+
+MUSIC_HANDLERS["music_hints"] = music_hints
+
+
 # -- media ops (lot V) --
 
 
