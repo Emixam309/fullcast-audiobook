@@ -20,8 +20,9 @@ from music_builder import cue, plan_data, write_decoded, write_plan, write_setti
 
 # one witness word per thing that must not leak
 TITLES = {"t0001": "Quokkatitle", "t0002": "Wombattitle"}
-COLLECTION = "wallabycoll"  # the [[tracks]] entry both tracks sit under: shown with all titles
-HIDDEN = ["numbatfile", "bilbyfolder", "dingopath", "emusheet", "possumnote", "kiwiwhy",
+ENTRY = "wallabycoll"  # the [[tracks]] entry above the folder of both tracks: never shown
+COLLECTION = "bilbyfolder"  # that folder: shown when both titles are
+HIDDEN = ["numbatfile", ENTRY, "dingopath", "emusheet", "possumnote", "kiwiwhy",
           "dugongalbum"]  # fmt: skip
 
 
@@ -31,14 +32,14 @@ def write_library(project) -> None:
         tracks.append({
             "id": track_id, "name": f"numbatfile{number}.flac", "folder": "bilbyfolder",
             "title": title, "album": "dugongalbum",
-            "files": [{"path": f"D:/dingopath/{COLLECTION}/bilbyfolder/numbatfile{number}.flac",
+            "files": [{"path": f"D:/dingopath/{ENTRY}/{COLLECTION}/numbatfile{number}.flac",
                        "sha256": f"{number}" * 64, "size": 10}],
             "seconds": 60.0,
             "decoded": {"rate": 48000, "channels": 2, "bits": 16, "samples": 48000,
                         "pcm_sha256": "d" * 64},
         })  # fmt: skip
     settings = paths.settings_path(project)
-    entry = f'\n[[tracks]]\npath = "D:/dingopath/{COLLECTION}"\n'
+    entry = f'\n[[tracks]]\npath = "D:/dingopath/{ENTRY}"\n'
     settings.write_text(settings.read_text("utf-8") + entry, "utf-8")
     path = paths.library_path(project)
     path.write_text(json.dumps({"format": 1, "next": 3, "tracks": tracks}), encoding="utf-8")
@@ -88,6 +89,55 @@ def test_nothing_of_a_track_leaks_but_what_the_titles_rule_allows(server, projec
     assert (COLLECTION in text) is named, shown
     assert [t["collection"] for t in library["tracks"]] == [1, 1]
     assert library["collections"] == [{"number": 1, "label": COLLECTION if named else None}]
+
+
+# a collection is a folder that directly holds files: the declared entries in their order, the
+# folders of one by name in natural order; a track is listed once, under its first file there
+FOLDERS = {
+    "t0001": ["D:/racks/shelf/Album 10/one.flac"],
+    "t0002": ["D:/racks/shelf/Album 2/two.flac"],
+    "t0003": ["D:/racks/shelf/Box set/Disc 2/three.flac", "D:/racks/shelf/Album 2/three.flac"],
+    "t0004": ["D:/racks/shelf/four.flac"],
+    "t0005": ["D:/loose/five.flac", "D:/racks/Crate/Album 2/five.flac"],
+    "t0006": ["D:/loose/six.flac"],
+    "t0007": ["D:/RACKS/Shelf/album 2/seven.flac"],
+}
+
+
+@pytest.mark.parametrize("shown", ['"all"', '["t0001", "t0002", "t0003", "t0004"]'])
+def test_a_collection_is_a_folder_that_holds_files(server, project, shown):
+    write_settings(project, DEFAULT_SETTINGS.replace("shown = []", f"shown = {shown}"))
+    tracks = [
+        {"id": track_id, "name": "a.flac", "folder": "f", "title": "", "album": "",
+         "files": [{"path": path, "sha256": f"{number}{index}" * 32, "size": 10}
+                   for index, path in enumerate(files)],
+         "seconds": 60.0}
+        for number, (track_id, files) in enumerate(FOLDERS.items(), 1)
+    ]  # fmt: skip
+    settings = paths.settings_path(project)
+    entries = "".join(f'\n[[tracks]]\npath = "D:/racks/{n}"\n' for n in ("shelf", "Crate"))
+    settings.write_text(settings.read_text("utf-8") + entries, "utf-8")
+    library = {"format": 1, "next": 8, "tracks": tracks}
+    paths.library_path(project).write_text(json.dumps(library), encoding="utf-8")
+
+    reply = call(server, "/api/music/library")
+    seen = reply.json()
+    assert reply.status == 200, seen
+
+    names = ["Album 2", "Album 10", "Box set / Disc 2", "shelf", "Album 2"]
+    if shown != '"all"':  # t0005 and t0007 keep their folders unnamed
+        names[0] = names[4] = None
+    assert seen["collections"] == [{"number": n, "label": name} for n, name in enumerate(names, 1)]
+    assert {t["id"]: t["collection"] for t in seen["tracks"]} == {
+        "t0001": 2,
+        "t0002": 1,
+        "t0003": 3,
+        "t0004": 4,
+        "t0005": 5,
+        "t0006": 0,
+        "t0007": 1,
+    }
+    assert [t["id"] for t in seen["tracks"]] == list(FOLDERS)
 
 
 def test_a_transition_request_past_the_boundary_is_left_out(server, project, monkeypatch):
