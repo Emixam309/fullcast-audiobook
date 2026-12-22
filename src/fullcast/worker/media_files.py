@@ -1,11 +1,13 @@
 """The media ops on files (no GPU, no model): ``media_probe``, ``media_extract``,
 ``media_assemble``.
 
-- ``media_probe``: the tracks of each file, read with ffprobe. Only what ``MediaProbe`` holds
-  comes out: never the file's own title, its tags or its chapter names.
+- ``media_probe``: the tracks of each file, read with ffprobe, and the times of its chapters.
+  Only what ``MediaProbe`` holds comes out: never the file's own title, its tags or its chapter
+  names.
 - ``media_extract``: one track of a file, with ffmpeg: an audio track as FLAC at its own rate
   and channels, a subtitle track copied in its own format (a conversion would lose the
-  speaker field). The format of a subtitle file is the one its output's suffix names.
+  speaker field). The format of a subtitle file is the one its output's suffix names. An
+  audio track may be cut to a window; it is written without the file's tags and chapters.
 - ``media_assemble``: slices of one recording joined into one FLAC file, with a linear
   crossfade where two overlap (``media_math.crossfade_join``), and its levels. Slices the
   crossfade cannot join cleanly (``media_math.join_faults``: end to end, apart, contained in
@@ -79,14 +81,19 @@ def write_flac(path: Path, array: Any, rate: int) -> None:
 
 def probe_args(path: str) -> list[str]:
     return [FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
-            path]  # fmt: skip
+            "-show_chapters", path]  # fmt: skip
 
 
 def extract_args(item: ExtractItem, source: str, output: str) -> list[str]:
-    args = [FFMPEG, "-hide_banner", "-nostdin", "-nostats", "-v", "error", "-y", "-i", source,
-            "-map", f"0:{item.stream}"]  # fmt: skip
+    window = []
+    if item.kind == "audio" and item.start is not None and item.end is not None:
+        window = ["-ss", f"{item.start:.3f}", "-t", f"{item.end - item.start:.3f}"]
+    args = [FFMPEG, "-hide_banner", "-nostdin", "-nostats", "-v", "error", "-y", *window, "-i",
+            source, "-map", f"0:{item.stream}"]  # fmt: skip
     if item.kind == "audio":
-        return args + ["-vn", "-sn", "-c:a", "flac", "-f", "flac", output]
+        # FLAC would keep the file's tags and chapter titles: none of them is copied
+        return args + ["-vn", "-sn", "-map_metadata", "-1", "-map_chapters", "-1",
+                       "-c:a", "flac", "-f", "flac", output]  # fmt: skip
     return args + ["-c:s", "copy", output]
 
 
@@ -143,7 +150,13 @@ def parse_probe(answer: bytes) -> MediaProbe:
     total = _number(container.get("duration"))
     if total is None:
         total = max((t[6] for t in tracks if t[6] is not None), default=0.0)
+    chapters = []
+    for chapter in data.get("chapters") or []:
+        times = [_number(chapter.get(key)) for key in ("start_time", "end_time")]
+        if None not in times:  # nothing but the two times is read: never the title
+            chapters.append(tuple(round(t, 3) for t in times))
     return MediaProbe(
+        chapters=tuple(chapters),
         seconds=round(total, 3),
         tracks=tuple(
             MediaTrack(*track[:6], round(total if track[6] is None else track[6], 3))

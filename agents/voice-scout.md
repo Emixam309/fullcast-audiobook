@@ -66,7 +66,8 @@ The full rules are section 2 of the annotation guide.
 2. `fullcast scout candidates <voice> --volume <vol>` lists its clean clips (`--all` adds the
    flagged ones; `--key <key>` sorts for a key; `--level low|mid|high` keeps one register).
    Past the boundary the listing is written to the file the command names: read that file
-   only. Each clip has its `path`, its numbers, its flags and its texts.
+   only. Each clip has its `path`, its numbers, its flags and its texts. Take the parts of one
+   recording only (the `recording` column): never pass `--recording` unless the owner chose one.
 3. **Where the proposal goes.** Compare your volume with `read_up_to` in `project.toml`. For a
    volume read, the voice's references go to the common part of `cast.json`, so that the
    following volumes find the same voice: run `fullcast scout draft <voice>`, without

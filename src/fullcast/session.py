@@ -1468,6 +1468,40 @@ class WorkerSession:
                                                       far_from_centre, centre_drop)  # fmt: skip
             yield from self._run("media_voices", params, sources)
 
+    def media_recordings(
+        self,
+        items: Iterable[media_protocol.RecordingsItem],
+        *,
+        parts: int,
+        min_part_seconds: float,
+        link_db: float,
+        floor_weight: float,
+        join_db: float,
+        join_floor_db: float,
+    ) -> Iterator[ItemResult]:
+        """Voice tracks measured by parts, or the measured episodes of a source grouped by
+        recording (results carry ``RecordingsDone``), without the GPU. Every file is inside the
+        project."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            episodes = tuple(
+                dataclasses.replace(e, spectrum=self._path_for_worker(e.spectrum, writable=True))
+                for e in item.episodes
+            )
+            converted.append(dataclasses.replace(
+                item,
+                output=self._path_for_worker(item.output, writable=True),
+                audio=self._path_for_worker(item.audio, writable=True) if item.audio else "",
+                episodes=episodes,
+            ))  # fmt: skip
+        if converted:
+            params = media_protocol.MediaRecordingsParams(
+                tuple(converted), parts, min_part_seconds, link_db, floor_weight, join_db,
+                join_floor_db,
+            )  # fmt: skip
+            yield from self._run("media_recordings", params, sources)
+
     def media_join(self, items: Iterable[media_protocol.JoinItem]) -> Iterator[ItemResult]:
         """The parts of composite references joined with their gaps into files inside the
         project (results carry ``CutAudio``), without the GPU. Parts may be outside the

@@ -313,14 +313,21 @@ def _pairwise(vectors: np.ndarray) -> np.ndarray:
 
 
 def agglomerate(vectors: np.ndarray, link: float) -> np.ndarray:
-    """Labels of an average-linkage hierarchical clustering on the cosine distance: the two
-    closest groups merge while their mean distance is under ``link``. Labels are numbered from
-    0 in the order of each group's first row, so the partition, not the input order, decides
-    them. One row: one label; no row: no label."""
-    count = len(vectors)
+    """``average_linkage`` on the cosine distance of the rows of ``vectors``."""
+    if len(vectors) == 0:
+        return np.zeros(0, dtype=int)
+    return average_linkage(_pairwise(vectors), link)
+
+
+def average_linkage(distances: np.ndarray, link: float) -> np.ndarray:
+    """Labels of an average-linkage hierarchical clustering of the rows of a square matrix of
+    distances: the two closest groups merge while their mean distance is under ``link``. Labels
+    are numbered from 0 in the order of each group's first row, so the partition, not the input
+    order, decides them. One row: one label; no row: no label."""
+    count = len(distances)
     if count == 0:
         return np.zeros(0, dtype=int)
-    between = _pairwise(vectors)
+    between = np.array(distances, dtype=np.float64)
     np.fill_diagonal(between, np.inf)
     members: list[list[int]] = [[k] for k in range(count)]
     alive = np.ones(count, dtype=bool)

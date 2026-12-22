@@ -1038,23 +1038,27 @@ class MediaTrack:
 
 @dataclass(frozen=True)
 class MediaProbe:
-    """The tracks of a media file and its length. Never the file's own title, tags or
-    chapter names: there is no field for them."""
+    """The tracks of a media file, its length, and the start and end of each of its chapters in
+    seconds. Never the file's own title, tags or chapter names: there is no field for them."""
 
     seconds: float
     tracks: tuple[MediaTrack, ...]
+    chapters: tuple[tuple[float, ...], ...] = ()
 
 
 @dataclass(frozen=True)
 class ExtractItem:
     """Track ``stream`` of ``source`` written to ``output`` (inside the project): an audio
-    track as FLAC at its own rate, a subtitle track (``kind`` ``subtitle``) in its own format."""
+    track as FLAC at its own rate, a subtitle track (``kind`` ``subtitle``) in its own format.
+    With ``start`` and ``end`` (seconds), only that window of an audio track is written."""
 
     id: str
     source: str
     stream: int
     kind: str
     output: str
+    start: float | None = None
+    end: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1352,6 +1356,58 @@ class VoicesDone:
 
 _VOICES = OpSpec("media_voices", MediaVoicesParams, VoicesDone, "items", _by_id, gpu=False)
 OPS.update({"media_voices": _VOICES})
+
+
+@dataclass(frozen=True)
+class RecordingEpisode:
+    """One measured episode: ``episode`` is ``<source>:<code>``, ``spectrum`` its
+    ``spectrum.json``."""
+
+    episode: str
+    spectrum: str
+
+
+@dataclass(frozen=True)
+class RecordingsItem:
+    """Mode ``measure``: the voice track ``audio`` of one episode measured into ``output``
+    (``spectrum.json``), ``digest`` naming that track. Mode ``group``: the measured
+    ``episodes`` of one source grouped into ``output`` (``recordings.json``), ``digest`` naming
+    what the grouping was made from."""
+
+    id: str
+    mode: str
+    output: str
+    audio: str = ""
+    digest: str = ""
+    episodes: tuple[RecordingEpisode, ...] = ()
+
+
+@dataclass(frozen=True)
+class MediaRecordingsParams:
+    """No defaults: the host fills them from ``[recordings]`` (``worker.media_recordings``)."""
+
+    items: tuple[RecordingsItem, ...]
+    parts: int
+    min_part_seconds: float
+    link_db: float
+    floor_weight: float
+    join_db: float
+    join_floor_db: float
+
+
+@dataclass(frozen=True)
+class RecordingsDone:
+    """What was written, how many parts it holds and, in mode ``group``, how many recordings."""
+
+    output: str
+    parts: int
+    recordings: int = 0
+
+
+_RECORDINGS = OpSpec(
+    "media_recordings", MediaRecordingsParams, RecordingsDone, "items", _by_id, gpu=False
+)
+OPS.update({"media_recordings": _RECORDINGS})
 
 
 @dataclass(frozen=True)

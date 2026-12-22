@@ -435,7 +435,7 @@ def test_provisional_values_name_every_setting_but_keep_mix():
     assert values["reference.target_seconds"] == [8.0, 20.0]
     assert values["emotion.keys"] == {"anger": "ang", "joy": "hap", "sadness": "sad", "calm": "neu"}
     assert values["lora.learning_rate"] == 1e-4
-    assert len(values) == 11 - 1 + 22 + 12 + 12 + 1 + 21
+    assert len(values) == 11 - 1 + 22 + 12 + 12 + 6 + 1 + 21
 
 
 # -- queries and changes ----------------------------------------------------------------------

@@ -29,6 +29,7 @@ from fullcast.scout import candidates, census, clips, groups, proposals, rows, s
 from fullcast.scout import dataset as scout_dataset
 from fullcast.scout import draft as scout_draft
 from fullcast.scout import emotion as scout_emotion
+from fullcast.scout import recordings as scout_recordings
 from fullcast.scout import table as scout_table
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import (
@@ -365,6 +366,20 @@ def _run_emotion(args: argparse.Namespace) -> int:
     return 1 if outcome.errors else 0
 
 
+# -- recordings --------------------------------------------------------------------------------
+
+
+def _run_recordings(args: argparse.Namespace) -> int:
+    """Ids, codes and numbers only, hidden episodes included, as ``media status``."""
+    project, config = start(args)
+    outcome = scout_recordings.run_recordings(
+        project, config, args.source, session=prepare.default_session()
+    )
+    for line in scout_recordings.render(args.source, outcome):
+        print(line)
+    return 1 if outcome.errors else 0
+
+
 # -- candidates --------------------------------------------------------------------------------
 
 
@@ -381,16 +396,21 @@ def _run_candidates(args: argparse.Namespace) -> int:
     table = load_table(project)
     listing = candidates.candidates(
         project, config, table, args.voice, volume=volume, key=args.key, level=args.level,
-        show_all=args.all,
+        show_all=args.all, recording=args.recording,
     )  # fmt: skip
+    aside = listing.selection.aside_line()
     counts = f"{len(listing.items)} of {listing.total} clip(s)"
     path = candidates.write_listing(project, listing, args.voice, volume)
     if path is not None:
         print(f"{counts} for {volume}{_hidden_text(listing)}: {path}")
+        if aside:
+            print(aside)
         return 0
     for line in candidates.render(listing):
         print(line)
     print(f"{counts}{_hidden_text(listing)}")
+    if aside:
+        print(aside)
     return 0
 
 
@@ -467,8 +487,10 @@ def _run_draft(args: argparse.Namespace) -> int:
     volume = _volume(args.volume)
     done = scout_draft.draft(
         project, config, load_table(project), args.voice, key=args.key, volume=volume,
-        replace=args.replace, target=target,
+        replace=args.replace, target=target, recording=args.recording,
     )  # fmt: skip
+    if done.selection is not None and done.selection.aside_line():
+        print(done.selection.aside_line())
     gap = config.reference.gap
     low, high = target or config.reference.target_seconds
     if done.unmeasured:
@@ -499,13 +521,17 @@ def _run_dataset(args: argparse.Namespace) -> int:
     project, config = start(args)
     volume = _volume(args.volume)
     done = scout_dataset.build_dataset(project, config, load_table(project), args.voice,
-                                       volume=volume)  # fmt: skip
+                                       volume=volume, recording=args.recording)  # fmt: skip
     total = done.train + done.validation
     seconds = done.train_seconds + done.validation_seconds
     print(f"training set: {total} clips, {seconds:.1f} s (train {done.train}, "
           f"{done.train_seconds:.1f} s; validation {done.validation}, "
           f"{done.validation_seconds:.1f} s)")  # fmt: skip
     print(f"training set: {done.path}")
+    if done.recording:
+        given = scout_recordings.holds(done.recordings) or "none"
+        print(f"recording {done.recording}; seconds each recording would give: {given} "
+              "(--recording SOURCE:rN takes another)")  # fmt: skip
     hidden = volume is not None and project.is_restricted(volume)
     command = f"fullcast cast train {'<voice>' if hidden else args.voice}"
     if volume is not None:
@@ -560,6 +586,10 @@ def register(subparsers: Any) -> None:
     )
     scoring.add_argument("--project", help="project folder (default: search upwards from here)")
     scoring.set_defaults(handler=_run_emotion)
+    sound = steps.add_parser("recordings", help="find which parts of a source share a recording")
+    sound.add_argument("source", help="the source of media/media.toml")
+    sound.add_argument("--project", help="project folder (default: search upwards from here)")
+    sound.set_defaults(handler=_run_recordings)
     listing = steps.add_parser(
         "candidates", help="list the candidate clips of a voice for its reference"
     )
@@ -568,6 +598,10 @@ def register(subparsers: Any) -> None:
     listing.add_argument("--level", choices=candidates.LEVELS, help="keep one register")
     listing.add_argument("--all", action="store_true", help="list the flagged clips too")
     listing.add_argument("--volume", help="search for this volume (default: the common part)")
+    listing.add_argument(
+        "--recording", metavar="SOURCE:rN",
+        help="keep to this recording, or all (default: the main one)",
+    )  # fmt: skip
     listing.add_argument("--project", help="project folder (default: search upwards from here)")
     listing.set_defaults(handler=_run_candidates)
     drafting = steps.add_parser(
@@ -582,6 +616,9 @@ def register(subparsers: Any) -> None:
         "--replace", action="store_true", help="draft the key again when already proposed"
     )
     drafting.add_argument(
+        "--recording", metavar="SOURCE:rN", help="draft from this recording (default: the main one)"
+    )
+    drafting.add_argument(
         "--target-seconds",
         metavar="MIN-MAX",
         help="the length aimed at by this draft only (default: [reference] target_seconds)",
@@ -593,6 +630,9 @@ def register(subparsers: Any) -> None:
     )
     training.add_argument("voice", help="the voice of cast.json")
     training.add_argument("--volume", help="the set for this volume (default: the common part)")
+    training.add_argument(
+        "--recording", metavar="SOURCE:rN", help="train on this recording (default: the main one)"
+    )
     training.add_argument("--project", help="project folder (default: search upwards from here)")
     training.set_defaults(handler=_run_dataset)
     table = steps.add_parser("table", help="check a proposal and write the table of its references")

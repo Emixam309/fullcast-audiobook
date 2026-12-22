@@ -11,16 +11,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.casting.prepare import file_sha, slug
+from fullcast.media import guard
 from fullcast.media.boundary import is_admitted
 from fullcast.scout.candidates import BLOCKING, clips_of_row, is_clean, voice_is_timbre_only
 from fullcast.scout.clips import ClipText, clip_path, read_texts
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.proposals import find_proposal, load_proposal
+from fullcast.scout.recordings import holds, select
 from fullcast.scout.rows import RowClip
 from fullcast.scout.speakers import Table
 from fullcast.spoilers import atomic_write_text
@@ -47,6 +49,8 @@ class DatasetInfo:
     train_seconds: float
     validation_seconds: float
     digest: str
+    recording: str = ""  # the one the set keeps to; empty when nothing is measured
+    recordings: dict[str, float] = field(default_factory=dict)  # seconds each would give
 
 
 def lora_dir(project: Project, voice: str, volume: str | None) -> Path:
@@ -75,6 +79,8 @@ def read_dataset(folder: Path) -> DatasetInfo:
         train_seconds=data["train_seconds"],
         validation_seconds=data["validation_seconds"],
         digest=data["digest"],
+        recording=data.get("recording", ""),
+        recordings=data.get("recordings", {}),
     )
 
 
@@ -104,10 +110,17 @@ def _jsonl(project: Project, items: list[tuple[RowClip, str]]) -> str:
 
 
 def build_dataset(
-    project: Project, config: MediaConfig, table: Table, voice: str, *, volume: str | None = None
+    project: Project,
+    config: MediaConfig,
+    table: Table,
+    voice: str,
+    *,
+    volume: str | None = None,
+    recording: str | None = None,
 ) -> DatasetInfo:
     """The clean clips with a text of the voice's lines, of one dub group (the proposal's for
-    this destination), from the episodes admitted for ``volume`` (None: the common part)."""
+    this destination) and one recording (``recordings.select``), from the episodes admitted for
+    ``volume`` (None: the common part)."""
     settings = config.lora
     lines = [r for r in table.of_voice(voice, volume) if r.use == "yes"]
     if not lines:
@@ -138,28 +151,40 @@ def build_dataset(
     texts: dict[str, ClipText] = {}
     for ref in dict.fromkeys(c.ref for c in seen.values()):
         texts.update(read_texts(project, ref))
-    items = []
-    for ident in sorted(seen):
-        found = seen[ident]
-        text = _text(texts, ident)
-        if (
+
+    def usable(found: RowClip) -> bool:
+        return (
             is_clean(found.flags)
-            and text
+            and bool(_text(texts, found.clip.id))
             and found.clip.seconds >= settings.min_clip_seconds
-            and clip_path(project, ident).is_file()
-        ):
-            items.append((found, text))
+            and clip_path(project, found.clip.id).is_file()
+        )
+
+    selection = select(project, config, [seen[i] for i in sorted(seen)], recording, usable)
+    if selection.empty:
+        raise selection.refusal(project)
+    items = [(found, _text(texts, found.clip.id)) for found in selection.clips if usable(found)]
     seconds = sum(found.clip.seconds for found, _ in items)
     if len(items) < settings.min_clips or seconds < settings.min_seconds:
+        kept_to = bool(selection.recording)
         raise ScoutError(
             "too little for a training set: {count} clean clips, {seconds} s; at least "
             "{min_clips} clips and {min_seconds} s are needed ([lora] min_clips, min_seconds)",
+            {"recording": selection.recording, "seconds": holds(selection.seconds)}
+            if kept_to
+            else None,
             code="dataset_too_small",
+            volume=guard.NO_EPISODE_VOLUME if kept_to else None,
+            project=project if kept_to else None,
             count=len(items),
             seconds=round(seconds, 1),
             min_clips=settings.min_clips,
             min_seconds=settings.min_seconds,
         )
+    given = {name: value for name, value in selection.seconds.items() if name}
+    measured = (
+        {"recording": selection.recording, "recordings": given} if selection.recording else {}
+    )
     every = max(1, round(1 / settings.validation_share)) if settings.validation_share else 0
     validation = [x for i, x in enumerate(items) if every and i % every == 0]
     train = [x for i, x in enumerate(items) if not (every and i % every == 0)]
@@ -173,6 +198,7 @@ def build_dataset(
         "dub": dub,
         **({"volume": volume} if volume is not None else {}),
         "rows": [r.id for r in used],
+        **measured,
         "train": len(train),
         "validation": len(validation),
         "train_seconds": train_seconds,
@@ -192,5 +218,5 @@ def build_dataset(
     atomic_write_text(folder / INFO_NAME, json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     return DatasetInfo(
         folder, voice, dub, volume, len(train), len(validation), train_seconds,
-        validation_seconds, digest,
+        validation_seconds, digest, selection.recording, given,
     )  # fmt: skip

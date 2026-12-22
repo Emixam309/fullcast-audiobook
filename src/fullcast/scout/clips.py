@@ -386,7 +386,7 @@ def _key(unit: Unit, a: float, b: float) -> str:
     return f"{unit.id}@{round(a * 100)}-{round(b * 100)}"
 
 
-def _track_digest(project: Project, ref: EpisodeRef) -> str | None:
+def track_digest(project: Project, ref: EpisodeRef) -> str | None:
     """The digest of the voice track the clips are cut from; None when not prepared."""
     state = read_state(project, ref)
     if state.step("assemble").state not in FINISHED:
@@ -410,7 +410,7 @@ class _Plan:
 def _plan(
     project: Project, config: MediaConfig, table: Table, rows: list[Row], ref: EpisodeRef
 ) -> _Plan | None:
-    digest = _track_digest(project, ref)
+    digest = track_digest(project, ref)
     if digest is None:
         return None
     selected = {row.id for row in rows}
@@ -580,7 +580,7 @@ def make_unit_clips(
             continue
         if mode not in (heard.UNNAMED_CUES, heard.HEARD):
             continue
-        digest = _track_digest(project, ref)
+        digest = track_digest(project, ref)
         if digest is None:
             continue
         units = units_of(project, config, ref)

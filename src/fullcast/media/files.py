@@ -4,7 +4,7 @@ The name of an episode's file often carries its title: it is never written in
 ``media/media.toml``. An episode is known there by its fingerprint (its size and a hash of the
 first and the last MiB; not its date, which a copy changes); the map from each code to its
 file is kept in ``build/private/media/sources/<source>/files.json`` and is made again by
-reading the folder.
+reading the folder. The chapters of one file (an audiobook) share its fingerprint.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.media import paths
-from fullcast.media.config import Episode, EpisodeRef, MediaConfig
+from fullcast.media.config import Episode, EpisodeRef, MediaConfig, Source
 from fullcast.spoilers import atomic_write_text
 
 if TYPE_CHECKING:
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 FILES_FORMAT = 1
 FILES_NAME = "files.json"
+# the files of an audiobook (case ignored); a video source takes whatever its pattern keeps
+AUDIO_EXTENSIONS = ("m4b", "m4a", "mp3", "aac", "flac", "wav", "ogg", "opus", "mka")
 _MIB = 1024 * 1024  # how much of each end of a file the fingerprint reads
 _SEASON_EPISODE = re.compile(r"(?<![a-z0-9])s(\d{1,3})[ ._-]?e(\d{1,4})(?![0-9])", re.IGNORECASE)
 _NUMBER = re.compile(r"\d+")
@@ -44,14 +46,26 @@ def fingerprint(path: Path) -> str:
     return f"{size}:{hashlib.sha256(head + tail).hexdigest()[:32]}"
 
 
-def scan(folder: Path, pattern: str | None) -> list[Path]:
-    """The files of ``folder`` (not its sub-folders) that match ``pattern``, sorted by name."""
+def is_audio(path: Path) -> bool:
+    return path.suffix[1:].lower() in AUDIO_EXTENSIONS
+
+
+def scan(folder: Path, pattern: str | None, *, audio_only: bool = False) -> list[Path]:
+    """The files of ``folder`` (not its sub-folders) that match ``pattern``, sorted by name;
+    with ``audio_only``, only those of an audio extension."""
     found = [
         path
         for path in folder.iterdir()
-        if path.is_file() and (pattern is None or fnmatch.fnmatch(path.name, pattern))
+        if path.is_file()
+        and (pattern is None or fnmatch.fnmatch(path.name, pattern))
+        and (not audio_only or is_audio(path))
     ]
     return sorted(found, key=lambda path: path.name)
+
+
+def scan_source(source: Source) -> list[Path]:
+    """The files of the source's folder that its episodes may be."""
+    return scan(source.folder, source.pattern, audio_only=source.kind == "audiobook")
 
 
 def natural_order(name: str) -> list[object]:
@@ -162,7 +176,7 @@ def locate(project: Project, config: MediaConfig, ref: EpisodeRef) -> Path | Non
     if entry is not None and _matches(source.folder / entry.name, wanted):
         return source.folder / entry.name
     try:
-        candidates = scan(source.folder, source.pattern)
+        candidates = scan_source(source)
     except OSError:
         return None
     for path in candidates:
@@ -178,12 +192,15 @@ def refresh(
 ) -> tuple[MediaConfig, list[str], list[str]]:
     """Read the folder of ``source`` again: return the config with a new episode (no volume)
     for each new file, the new codes, and the codes whose file has gone (their episodes are
-    kept). ``files.json`` is written again; the config is the caller's to save.
+    kept). ``files.json`` is written again; the config is the caller's to save. An audiobook
+    holds the files declared and never grows: no new episode, only the map.
 
     A fingerprint that cannot be computed raises the episode's error (``guard``)."""
     from fullcast.media import guard
 
     found = config.source(source)
+    if found.kind == "audiobook":
+        return config, [], _map_declared(project, found)
     files = scan(found.folder, found.pattern)
     named = episode_codes([path.name for path in files])
     known = {episode.fingerprint: episode.code for episode in found.episodes}
@@ -209,6 +226,23 @@ def refresh(
     gone = [e.code for e in found.episodes if e.code not in entries]
     save_files(project, source, entries)
     return config, new, gone
+
+
+def _map_declared(project: Project, source: Source) -> list[str]:
+    """Write ``files.json`` of an audiobook: each episode with the file of its fingerprint
+    (several chapters, one file); the codes whose file has gone."""
+    wanted = {episode.fingerprint for episode in source.episodes}
+    present: dict[str, FileEntry] = {}
+    for path in scan_source(source):
+        try:
+            print_, size = fingerprint(path), path.stat().st_size
+        except OSError:
+            continue  # the episodes of a file that cannot be read are told missing
+        if print_ in wanted:
+            present.setdefault(print_, FileEntry(path.name, size, print_))
+    entries = {e.code: present[e.fingerprint] for e in source.episodes if e.fingerprint in present}
+    save_files(project, source.name, entries)
+    return [e.code for e in source.episodes if e.code not in entries]
 
 
 def _free_code(taken: set[str]) -> str:

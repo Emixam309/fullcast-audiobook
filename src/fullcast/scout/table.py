@@ -31,6 +31,7 @@ from fullcast.scout.proposals import (
     proposals_dir,
     stored_proposals,
 )
+from fullcast.scout.recordings import Lookup
 from fullcast.scout.speakers import Table
 from fullcast.spoilers import atomic_write_text
 
@@ -140,6 +141,8 @@ def check_proposal(
     language = get_language(project.language)
     settings = config.reference
     texts: dict[Any, dict[str, ClipText]] = {}
+    lookup = Lookup(project, config)
+    used: set[str] = set()  # the recording of each reference that keeps to one
     for key, ref in proposal.refs.items():
         if not ref.parts:
             error(Finding("bad_part", f"{key}: no part"))
@@ -148,6 +151,7 @@ def check_proposal(
             warn(Finding("single_part", f"{key}: one part only; a base reference is made of "
                          "several varied clips"))  # fmt: skip
         seconds, last_level, low = 0.0, "", False
+        own: set[str] = set()
         for rank, part in enumerate(ref.parts, start=1):
             where = f"{key}, part {rank}"
             last = rank == len(ref.parts)
@@ -170,6 +174,8 @@ def check_proposal(
                               "for the destination"))  # fmt: skip
                 continue
             clip = next(c for c in read_clips(project, episode) if c.id == clip_id)
+            if found := lookup.of(episode, clip):
+                own.add(found)
             start = 0.0 if part.start is None else part.start
             end = clip.seconds if part.end is None else part.end
             if not 0.0 <= start < end <= clip.seconds + 0.001:
@@ -201,12 +207,18 @@ def check_proposal(
                 "part": str(rank), "gap": "" if last else f"{gap:g}",
                 "timbre_only": "yes" if proposal.timbre_only else "no", TEXT: text,
             })  # fmt: skip
+        if len(own) > 1:
+            error(Finding("two_recordings", f"{key}: its parts come from two recordings"))
+        else:
+            used |= own
         if low and last_level == "high":
             warn(Finding("mixed_levels", f"{key}: a low part in a reference that ends high"))
         low_s, high_s = settings.target_seconds
         if seconds and not low_s <= seconds <= high_s:
             warn(Finding("length_out_of_range", f"{key}: {seconds:.1f} s joined, outside "
                          f"{low_s:g}-{high_s:g} s"))  # fmt: skip
+    if len(used) > 1:
+        warn(Finding("other_recording", "its references come from different recordings"))
     return check
 
 
