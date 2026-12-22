@@ -207,6 +207,7 @@ def default_handlers() -> dict[str, Handler]:
         "encode_m4b": encode_m4b,
         "probe": probe,
         "force_words": force_words,
+        "phonemes": phonemes,
         **MUSIC_HANDLERS,
         **MEDIA_HANDLERS,
     }
@@ -894,5 +895,16 @@ def force_words(ctx: RequestContext, params: Any) -> None:
     checks.force_words(ctx, params)
 
 
+def phonemes(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import checks
+
+    checks.phonemes(ctx, params)
+
+
 if __name__ == "__main__":
-    main()
+    # Started with "-m", this file runs as the module "__main__", a second copy of
+    # "fullcast.worker.main": the loop would not catch the "OpError" the op modules import from
+    # the latter, and their refusals would lose their code. Run the loop of the imported module.
+    from fullcast.worker import main as worker_main
+
+    worker_main.main()

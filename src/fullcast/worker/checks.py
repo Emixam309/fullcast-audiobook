@@ -1,4 +1,5 @@
-"""Worker ops for the take checks: ``transcribe`` and ``embed`` files.
+"""Worker ops for the take checks: ``transcribe`` and ``embed`` files; ``force_words`` and
+``phonemes``.
 
 Both use the worker's shared model engine (``shared_models``), which synthesis also uses to
 judge each take (``fullcast.quality.judge``). A missing file fails its own item
@@ -11,10 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from fullcast.worker import models
+from fullcast.worker.main import OpError
 from fullcast.worker.models import LocalModels, ModelEngine, ModelError
-from fullcast.worker.protocol import Embedding
+from fullcast.worker.protocol import Embedding, PhonemesHeard
 
 ENGINE_NAME = "check-models"
+PHONEMES_REBUILD = (
+    "this engine image cannot hear phonemes: rebuild the engine image (docs/install.md, section 4)"
+)
 
 Reader = Callable[[Path], Any]
 
@@ -136,4 +142,53 @@ def force_words(
         ctx.result(item.id, ForcedWords(tuple(
             ForcedText(text, tuple(ForcedToken(w, float(p)) for w, p in words))
             for text, words in zip(item.readings, found, strict=True))))  # fmt: skip
+    ctx.progress(total, total)
+
+
+def _phoneme_model_cached() -> None:
+    """The phoneme model in the model cache, downloaded now if it is not; the registry's
+    refusals as the request's error."""
+    try:
+        models.model_dir("phonemes")
+    except KeyError:
+        raise OpError("not_implemented", PHONEMES_REBUILD) from None
+    except models.ModelError as error:
+        raise OpError("model_unavailable", str(error)) from None
+
+
+def phonemes(
+    ctx: Any, params: Any, *, reader: Reader = read_sound, factory: Callable[[], Any] = LocalModels
+) -> None:
+    """The phonemes heard in each sound (``PhonemeParams`` -> ``PhonemesHeard``), item by item
+    as ``_each_file``."""
+    total = len(params.items)
+    if total:
+        ctx.progress(0, total, "loading")  # the first run downloads the model here
+        _phoneme_model_cached()
+    engine: ModelEngine | None = None
+    for done, item in enumerate(params.items):
+        if ctx.cancelled:
+            return
+        path = ctx.resolve(item.audio)
+        if not path.is_file():
+            ctx.item_error(item.id, "missing_file", f"{item.audio} does not exist")
+            continue
+        if engine is None or not engine.alive:
+            ctx.progress(done, total, "loading")
+            engine = shared_models(ctx.worker, factory)
+        # the child loads this model on its first call, whatever else it has already loaded
+        loaded = engine.usage().seconds("phonemes") > 0
+        ctx.progress(done, total, "working" if loaded else "loading")
+        try:
+            sound = reader(path)
+        except Exception as exc:  # noqa: BLE001 - one unreadable file
+            ctx.item_error(item.id, "failed", f"cannot read {item.audio}: {type(exc).__name__}")
+            continue
+        try:
+            found = engine.phonemes(sound)
+        except ModelError as exc:  # this file only; a dead engine is replaced for the next
+            ctx.item_error(item.id, "failed", f"{item.audio}: {exc}")
+            engine = None
+            continue
+        ctx.result(item.id, PhonemesHeard(tuple(found)))
     ctx.progress(total, total)

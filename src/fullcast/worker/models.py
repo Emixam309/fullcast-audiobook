@@ -1,4 +1,5 @@
-"""Whisper and ECAPA for the take checks, in a child process of the worker (an "engine").
+"""Whisper and ECAPA for the take checks, and the phoneme model, in a child process of the worker
+(an "engine").
 
 The worker's own process never touches the GPU, so that ``release`` frees all its memory:
 ``ModelEngine`` starts a child process holding the models and answers the same calls as
@@ -21,6 +22,8 @@ keeps its revisions); otherwise it is downloaded once.
 
 from __future__ import annotations
 
+import json
+import math
 import multiprocessing
 import ssl
 import sys
@@ -34,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fullcast.quality.phonemes import Phoneme, decode
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
 from fullcast.worker.log import say
 
@@ -93,6 +97,7 @@ _REQUIRED = {
         "wav2vec2.ckpt",
     ),
     "emotion_encoder": ("config.json", "preprocessor_config.json", "pytorch_model.bin"),
+    "phonemes": ("config.json", "preprocessor_config.json", "vocab.json", "model.safetensors"),
     "beats": ("final0.ckpt",),
     "structure": (
         "harmonix-fold0-0vra4ys2.pth",
@@ -134,8 +139,8 @@ def _pins() -> Any:
 
 def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
     """Local folder of pinned entry ``name`` (``voxcpm2``, ``whisper``, ``ecapa``,
-    ``separator``, ``emotion``, ``emotion_encoder``, ``beats``, ``separator_roformer``,
-    ``structure``), each of
+    ``separator``, ``emotion``, ``emotion_encoder``, ``phonemes``, ``beats``,
+    ``separator_roformer``, ``structure``), each of
     its files pinned by a checksum checked against it before the folder is returned, at each call
     (a small file is read again, a large one when its witness no longer matches).
 
@@ -289,6 +294,7 @@ class LocalModels:
         self.cache = cache
         self._whisper: Any = None
         self._ecapa: Any = None
+        self._phonemes: Any = None
 
     @staticmethod
     def _to_16k(samples: Any, rate: int) -> Any:
@@ -320,6 +326,38 @@ class LocalModels:
                 overrides={"pretrained_path": folder},
             )
         return self._ecapa
+
+    def _phoneme_model(self) -> tuple[Any, Any, dict[int, str], float]:
+        """The feature extractor, the model, its symbols by index and the seconds of a frame."""
+        if self._phonemes is None:
+            # never the tokenizer of this model: it needs espeak, which the image does not have
+            from transformers import Wav2Vec2FeatureExtractor, Wav2Vec2ForCTC
+
+            folder = model_dir("phonemes", self.cache)
+            vocabulary = json.loads((Path(folder) / "vocab.json").read_text(encoding="utf-8"))
+            extractor = Wav2Vec2FeatureExtractor.from_pretrained(folder, local_files_only=True)
+            model = Wav2Vec2ForCTC.from_pretrained(
+                folder,
+                local_files_only=True,
+                use_safetensors=True,  # never a pickle
+            )
+            model = model.cuda().eval()
+            # samples of the sound between two frames of the model: 320 at 16 kHz (0.02 s)
+            stride = math.prod(model.config.conv_stride)
+            symbols = {index: symbol for symbol, index in vocabulary.items()}
+            self._phonemes = (extractor, model, symbols, stride / extractor.sampling_rate)
+        return self._phonemes
+
+    def phonemes(self, sound: Any) -> tuple[Phoneme, ...]:
+        """The phonemes heard in ``sound``, with their times (``quality.phonemes``)."""
+        import torch
+
+        extractor, model, symbols, frame_seconds = self._phoneme_model()
+        audio = self._to_16k(sound.samples, sound.rate)
+        values = extractor(audio, sampling_rate=16000, return_tensors="pt").input_values.cuda()
+        with torch.no_grad():
+            best = model(values).logits.argmax(-1)[0].tolist()
+        return decode(best, symbols, frame_seconds)
 
     def preload(self) -> None:
         """Load both models now (ECAPA first: a voice's first verdict embeds its references
@@ -614,6 +652,9 @@ class ModelEngine:
         self, sound: Any, language: str, texts: Sequence[str]
     ) -> list[list[tuple[str, float]]]:
         return self._call("force", sound, language, list(texts))
+
+    def phonemes(self, sound: Any) -> tuple[Phoneme, ...]:
+        return self._call("phonemes", sound)
 
     def embed(self, clips: Sequence[Any], rate: int, *, batched: bool = False) -> list[Any]:
         # off: the call exactly as before the option existed

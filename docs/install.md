@@ -13,7 +13,7 @@ the plugin's skills read; this page does not repeat them.
 | GPU | an NVIDIA GPU with a recent driver; the engine peaked at 15.6 GB of video memory on a 16 GB card, with the desktop holding about 1 GB | RTX 4080 16 GB only |
 | System | Windows 11 with Docker Desktop (WSL 2 back end, GPU support on); Linux with Docker and the NVIDIA Container Toolkit | Windows 11 only. **Linux has not been tested** on real hardware |
 | Docker | the server must answer `docker version`, and containers must see the GPU (`--gpus all`) | Docker Desktop on Windows |
-| Disk | about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (about 0.9 GB for the four added for separation, emotion scores and beats; the three others were not measured) | |
+| Disk | about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (about 0.9 GB for the four added for separation, emotion scores and beats; the three others were not measured); plus 1.3 GB, only once `fullcast lexicon try` measures | |
 | git | any recent git today; the repository will switch to SHA-256 object names before publication, and git 2.30 or newer is needed from then (older git cannot read them) | nothing has been tried from a SHA-256 clone yet |
 | uv | the Python package manager from Astral; it brings its own Python (3.11 or newer) | |
 | ffmpeg | none on the host: the audio tools run in the engine image | |
@@ -139,6 +139,7 @@ without the network: most from Hugging Face, at the exact revision pinned in
 | `adefossez/HTDemucs` | voice and music separation | 84 MB | see below |
 | `speechbrain/emotion-recognition-wav2vec2-IEMOCAP` | emotion scores | 378 MB | Apache-2.0 |
 | `facebook/wav2vec2-base` | the encoder that model loads | 380 MB | Apache-2.0 |
+| `facebook/wav2vec2-xlsr-53-espeak-cv-ft` | phonemes of a tried word | 1263 MB | Apache-2.0 |
 | `beat_this final0` | beats and downbeats | 81 MB | MIT |
 | `TRvlvr/model_repo: model_bs_roformer_ep_317_sdr_12.9755.ckpt` | optional second separator | 639 MB | none found |
 | `taejunkim/allinone: harmonix-fold0 to harmonix-fold7` | optional structure model | 11 MB | not settled: see below |
@@ -156,7 +157,8 @@ package that loads them (github.com/openmirlab/all-in-one-infer, its main branch
 CC-BY-NC-SA-4.0 (attribution, non-commercial, share-alike) in its checkpoint manifest
 (src/allin1_infer/config/checkpoints.toml) and its README; the 3.1.0 package the layer
 installs carries neither that manifest nor that mention. Until that contradiction is settled, take the stricter terms:
-the layer is off by default, and turning it on is your own decision.
+the layer is off by default, and turning it on is your own decision. The phoneme model is under
+Apache-2.0; it was trained on Common Voice, whose own terms were not examined.
 
 **How the added models are checked.** Every file of the four models added for separation,
 emotion scores and beats is checked against its pinned checksum before its first use, whether
@@ -173,7 +175,10 @@ are loaded. The three files of the optional separator are checked the same way, 
 its SHA-256 checksum; files you already have can be copied into its folder in the model cache,
 and are checked before they are used. The eight files of the optional structure model are
 pinned by the revision of their repository and checked the same way, each against its SHA-256
-checksum; once they are in the model cache, the structure model reaches no network.
+checksum; once they are in the model cache, the structure model reaches no network. The four
+files of the phoneme model are pinned by the revision and checked against their SHA-256 checksums
+like the others; its weights are a pickle file, loaded without running code from it. An engine
+image knows this model only once rebuilt (section 4): the list of models is inside it.
 
 They go into the Docker volume `fullcast-models` by default. To keep them in a folder of
 yours instead, set `model_cache` under `[gpu]` in `project.toml` (a path relative to the
@@ -216,6 +221,7 @@ Said plainly, so that nobody takes them for working:
 - everything the image gained for separation, beats, emotion scores and LoRA training: it is
   locked and pinned from the public records of the packages and models, but the image has not
   been rebuilt with it, none of it has run, and none of its models has been downloaded;
+- the phoneme model: it has never been run nor downloaded yet;
 - the optional BS-Roformer layer: its packages are locked and its three files pinned, but no
   image has been built with it;
 - the optional structure-model layer: its packages are locked and its eight files pinned, but

@@ -173,6 +173,38 @@ MODELS: dict[str, PinnedModel | PinnedFile | PinnedBundle] = {
             ),
         ),
     ),
+    # Phonemes heard in a sound, to measure a respelling tried with "lexicon try". The weights are
+    # the safetensors file of the conversion the hub's bot proposed for this repository (a revision
+    # pinned by its commit), so no pickle is read.
+    "phonemes": PinnedModel(
+        "facebook/wav2vec2-xlsr-53-espeak-cv-ft",
+        "3e836924cfd3b858a0bbdbc1f7ef412105d00446",
+        "Apache-2.0",
+        allow_patterns=(
+            "config.json",
+            "preprocessor_config.json",
+            "vocab.json",
+            "model.safetensors",
+        ),
+        digests=(
+            (
+                "config.json",
+                "sha256:4609fb49b7e1d28aecb2840da1926c40bd915bc6f1120a940afacf7159bbfb13",
+            ),
+            (
+                "preprocessor_config.json",
+                "sha256:a2254a5b58f72cd4de3632f8eee64f3f098b7c1402128d2f419e7d00ae13e335",
+            ),
+            (
+                "vocab.json",
+                "sha256:d732ab2456c0c017930001dc9af0b41b3b93d25b2eb9740bf9d925508d7d87d0",
+            ),
+            (
+                "model.safetensors",
+                "sha256:cd23ca5a57a252ee44abfea3b06d28020285015b83b8bb0e59293193ef8c2bd4",
+            ),
+        ),
+    ),
     # Beat and downbeat tracking (beat_this); SHA-1 is the only checksum its host publishes.
     "beats": PinnedFile(
         "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",

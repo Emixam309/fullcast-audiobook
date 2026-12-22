@@ -116,7 +116,7 @@ def trial(pins, monkeypatch):
 # -- the registry ---------------------------------------------------------------------------
 
 
-def test_the_registry_has_exactly_its_nine_names(pins):
+def test_the_registry_has_exactly_its_ten_names(pins):
     assert set(pins.MODELS) == {
         "voxcpm2",
         "whisper",
@@ -127,6 +127,7 @@ def test_the_registry_has_exactly_its_nine_names(pins):
         "beats",
         "separator_roformer",
         "structure",
+        "phonemes",
     }
 
 
@@ -204,6 +205,23 @@ def test_the_new_entries_have_exactly_their_pins(pins):
         "Apache-2.0",
         allow_patterns=tuple(f for f, _ in encoder),
         digests=tuple((f, "sha256:" + h) for f, h in encoder),
+    )
+    phonemes = (
+        ("config.json", "4609fb49b7e1d28aecb2840da1926c40bd915bc6f1120a940afacf7159bbfb13"),
+        (
+            "preprocessor_config.json",
+            "a2254a5b58f72cd4de3632f8eee64f3f098b7c1402128d2f419e7d00ae13e335",
+        ),
+        ("vocab.json", "d732ab2456c0c017930001dc9af0b41b3b93d25b2eb9740bf9d925508d7d87d0"),
+        ("model.safetensors", "cd23ca5a57a252ee44abfea3b06d28020285015b83b8bb0e59293193ef8c2bd4"),
+    )
+    assert not [f for f in pins.MODELS["phonemes"].allow_patterns if f.endswith(".bin")]
+    assert pins.MODELS["phonemes"] == pins.PinnedModel(
+        "facebook/wav2vec2-xlsr-53-espeak-cv-ft",
+        "3e836924cfd3b858a0bbdbc1f7ef412105d00446",
+        "Apache-2.0",
+        allow_patterns=tuple(f for f, _ in phonemes),
+        digests=tuple((f, "sha256:" + h) for f, h in phonemes),
     )
     assert pins.MODELS["beats"] == pins.PinnedFile(
         "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",

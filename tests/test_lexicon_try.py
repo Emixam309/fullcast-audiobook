@@ -11,6 +11,7 @@ from fullcast import cli
 from fullcast.container import ProcessLauncher
 from fullcast.review.requests import RequestStore, check_answer
 from fullcast.session import WorkerSession
+from fullcast.text import lexicon_try
 from fullcast.text.lexicon_try import LexiconTryError, run_try
 from plan_builder import english_work
 from session_builder import FAST, gpu_lock
@@ -59,6 +60,144 @@ def test_each_spelling_is_sent_as_given_and_heard_blind(tmp_path):
     none = {"items": {item.id: {"skipped": True, "remark": "every take says it wrong"}}}
     for answer in (two, none):
         assert check_answer(request, answer, complete=True)[1] == []
+
+
+SPELLINGS = ["garden", "gar-den", "gahden"]
+SAID = {"garden": "tʃ i", "gar-den": "ʃ iː", "gahden": "ɡ ɑ"}
+
+
+def measuring(tmp_path, said=SAID, **more):
+    engine = Engine(tmp_path)
+    # the word of the sentence is heard from 0.4 s to 0.48 s by the fake judge
+    backend = {"words": True, "phonemes": {"at": 0.4, "said": said, **more}}
+    (engine.state / "backend.json").write_text(json.dumps(backend), encoding="utf-8")
+    return engine
+
+
+def table(folder):
+    lines = (folder / "phonemes.tsv").read_text(encoding="utf-8").splitlines()
+    head = lines[0].split("\t")
+    return [dict(zip(head, line.split("\t"), strict=True)) for line in lines[1:]]
+
+
+def test_each_take_is_measured_over_the_word(tmp_path):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path)
+    result = run_try(project, SENTENCE, "garden", SPELLINGS[1:], session=engine.session)
+    rows = table(result.folder)
+    assert len(rows) == 6
+    assert {(r["spelling"], r["phonemes"]) for r in rows} == set(SAID.items())
+    first = rows[0]
+    assert first["file"] == "1-garden.take1.wav" and first["take"] == "1"
+    assert (first["start"], first["end"], first["expected"]) == ("0.380", "0.500", "")
+    assert first["whole_take"] == SAID["garden"]
+    text = "\n".join(lexicon_try.report(project, result))
+    assert "1-garden.take1.wav  garden, take 1  [tʃ i]" in text
+    assert "expected:" not in text and "before the owner's answer" in text
+
+
+def test_expect_marks_the_takes_that_say_it(tmp_path, capsys, monkeypatch):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path)
+    monkeypatch.setattr(lexicon_try, "default_session", lambda: engine.session)
+    code = cli.main(["lexicon", "try", SENTENCE, *SPELLINGS, "--expect", "ʃ i",
+                     "--project", str(project.root)])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "gar-den, take 1  [ʃ iː]  expected: yes" in out
+    assert "garden, take 1  [tʃ i]  expected: no" in out  # not heard in tʃ
+    assert "gahden, take 2  [ɡ ɑ]  expected: no" in out
+    rows = table(project.root / "build" / "lexicon" / "try" / "1")
+    assert {r["spelling"]: r["expected"] for r in rows} == {
+        "garden": "no", "gar-den": "yes", "gahden": "no"}  # fmt: skip
+
+
+def test_an_empty_expectation_is_refused_before_any_take(tmp_path):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path)
+    with pytest.raises(LexiconTryError) as caught:
+        run_try(project, SENTENCE, "garden", ["gahden"], expect=" ˈ ", session=engine.session)
+    assert caught.value.code == "expect"
+    assert not (engine.state / "generated.jsonl").exists()
+
+
+def test_the_request_is_the_same_with_and_without_a_measure(tmp_path, monkeypatch):
+    specs, shown = [], []
+    create = RequestStore.create
+
+    def keep(self, spec):
+        specs.append(json.dumps(spec).replace(json.dumps(str(self.project.root))[1:-1], ""))
+        request = create(self, spec)
+        shown.append((self.base / request / "request.json").read_text(encoding="utf-8"))
+        return request
+
+    monkeypatch.setattr(RequestStore, "create", keep)
+    for name, measured in (("with", True), ("without", False)):
+        folder = tmp_path / name
+        folder.mkdir()
+        project = english_work(folder)
+        engine = measuring(folder) if measured else Engine(folder)
+        result = run_try(project, SENTENCE, "garden", SPELLINGS[1:], expect="ʃ i",
+                         session=engine.session)  # fmt: skip
+        assert (result.folder / "phonemes.tsv").exists() is measured
+    assert specs[0] == specs[1]
+    for stored in shown:
+        assert "ʃ" not in stored and "phonem" not in stored and "expected" not in stored
+
+
+def test_an_engine_without_the_model_leaves_the_measure_out(tmp_path, capsys, monkeypatch):
+    project = english_work(tmp_path)
+    engine = Engine(tmp_path)
+    monkeypatch.setattr(lexicon_try, "default_session", lambda: engine.session)
+    code = cli.main(["lexicon", "try", SENTENCE, "garden", "gahden", "--expect", "ʃ",
+                     "--project", str(project.root)])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0
+    left = [x for x in out.splitlines() if "measure left out" in x]
+    assert len(left) == 1 and "not_implemented" in left[0] and "rebuild" in left[0]
+    assert "expected:" not in out and "request " in out
+    assert not (project.root / "build" / "lexicon" / "try" / "1" / "phonemes.tsv").exists()
+    assert len(RequestStore(project).ids()) == 1
+
+
+def test_a_take_that_fails_alone_has_no_measure(tmp_path):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path, fail="gahden")
+    result = run_try(project, SENTENCE, "garden", SPELLINGS[1:], expect="ʃ",
+                     session=engine.session)  # fmt: skip
+    rows = {r["spelling"]: r for r in table(result.folder)}
+    assert rows["gahden"]["phonemes"] == "" and rows["gahden"]["expected"] == ""
+    assert rows["gar-den"]["expected"] == "yes"
+    text = "\n".join(lexicon_try.report(project, result))
+    assert "gahden, take 1  not measured: failed: no phonemes for this take\n" in text
+
+
+def test_no_take_measured_leaves_the_measure_out_and_says_why(tmp_path, capsys, monkeypatch):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path, fail="*")
+    monkeypatch.setattr(lexicon_try, "default_session", lambda: engine.session)
+    code = cli.main(["lexicon", "try", SENTENCE, "garden", "gahden", "--expect", "\u0283",
+                     "--project", str(project.root)])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "phoneme measure left out: failed: no phonemes for this take\n" in out
+    assert "phonemes heard" not in out and "not measured" not in out and "expected:" not in out
+    assert not (project.root / "build" / "lexicon" / "try" / "1" / "phonemes.tsv").exists()
+
+
+def test_a_take_whose_neighbours_are_not_heard_is_measured_whole(tmp_path):
+    project = english_work(tmp_path)
+    engine = measuring(tmp_path)
+    backend = json.loads((engine.state / "backend.json").read_text(encoding="utf-8"))
+    backend["heard"] = {SENTENCE.replace("{}", "gahden"): "Nothing of the kind"}
+    (engine.state / "backend.json").write_text(json.dumps(backend), encoding="utf-8")
+    result = run_try(project, SENTENCE, "garden", SPELLINGS[1:], expect="ɡ",
+                     session=engine.session)  # fmt: skip
+    rows = {r["spelling"]: r for r in table(result.folder)}
+    assert (rows["gahden"]["start"], rows["gahden"]["end"]) == ("whole take", "")
+    assert rows["gahden"]["expected"] == "yes"
+    assert "[ɡ ɑ] (whole take)  expected: yes" in "\n".join(
+        lexicon_try.report(project, result))  # fmt: skip
 
 
 def test_a_volume_past_read_up_to_is_refused(tmp_path, capsys):

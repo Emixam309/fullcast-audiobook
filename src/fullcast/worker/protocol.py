@@ -74,6 +74,7 @@ from dataclasses import dataclass
 from typing import Any
 
 # Defined with the checks (host-safe, standard library only) and sent as they are.
+from fullcast.quality.phonemes import Phoneme
 from fullcast.quality.transcript import Transcript, Word
 from fullcast.quality.verdict import Verdict
 
@@ -1617,3 +1618,29 @@ class ForcedWords:
 
 
 OPS.update({"force_words": OpSpec("force_words", ForceParams, ForcedWords, "items", _by_id)})
+
+
+# -- the phonemes heard --
+
+
+@dataclass(frozen=True)
+class PhonemeItem:
+    """A sound (``audio``) to hear the phonemes of."""
+
+    id: str
+    audio: str
+
+
+@dataclass(frozen=True)
+class PhonemeParams:
+    items: tuple[PhonemeItem, ...]
+
+
+@dataclass(frozen=True)
+class PhonemesHeard:
+    """The phonemes heard in the sound of a ``PhonemeItem``, in order (``quality.phonemes``)."""
+
+    phonemes: tuple[Phoneme, ...] = ()
+
+
+OPS.update({"phonemes": OpSpec("phonemes", PhonemeParams, PhonemesHeard, "items", _by_id)})
