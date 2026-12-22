@@ -14,7 +14,8 @@ episode past the reading boundary.
 
 Two passes. The strict pass (the default) keeps, in each window, the track that stands out:
 its passages are uses. The tolerant pass (``tolerant``) keeps every track that holds two
-windows at one offset, for a track kept low under the dialogue or covered by another; on the
+windows at one offset, for a track kept low under the dialogue or covered by another; a passage
+of it with too few votes, or on a moment a strict passage of the episode covers, is left out; on the
 episode's whole track (``full_mix``) it also hears sung tracks that the removal of the voices
 wipes out. Its passages are hints only: ``ask_confirmations`` has the owner hear each one
 (the episode's passage and the track's), ``record_confirmations`` files the answers, and only
@@ -199,15 +200,35 @@ def recognize(
                 out(f"{result.item}: failed ({result.error_code})")
                 fresh.unlink(missing_ok=True)
                 continue
-            new = json.loads(fresh.read_text(encoding="utf-8")).get("cues", [])
+            document = json.loads(fresh.read_text(encoding="utf-8"))
+            new = document.get("cues", [])
             fresh.unlink(missing_ok=True)
-            cues = merge_cues(load_cues(project, source, result.item), new, pass_, band)
+            old = load_cues(project, source, result.item)
+            left_out = ""
+            if tolerant:
+                unexplained = _off_strict(new, old)
+                left_out = (f"; left out: {len(new) - len(unexplained)} on a strict passage, "
+                            f"{document.get('left_out_votes', 0)} with too few votes")  # fmt: skip
+                new = unexplained
+            cues = merge_cues(old, new, pass_, band)
             write_cues(project, source, result.item, cues)
             write_context(project, source, result.item)
             counts[result.item] = len(new)
             minutes = sum(float(c["end"]) - float(c["start"]) for c in new) / 60
-            out(f"{result.item}: {len(new)} passage(s), {minutes:.1f} min")
+            out(f"{result.item}: {len(new)} passage(s), {minutes:.1f} min{left_out}")
     return counts
+
+
+def _off_strict(new: list[dict], cues: list[dict]) -> list[dict]:
+    """The tolerant passages of ``new`` on no moment of a strict passage of ``cues``: the strict
+    pass explains that moment. One that only partly overlaps goes whole: the tolerant pass has no
+    shortest duration to keep the part outside by."""
+    strict = [(float(c["start"]), float(c["end"])) for c in cues if c.get("pass") == "strict"]
+
+    def covered(cue: dict) -> bool:
+        return any(float(cue["start"]) < b and a < float(cue["end"]) for a, b in strict)
+
+    return [c for c in new if not covered(c)]
 
 
 def _fresh_path(project: Project, source: str, episode: str) -> Path:

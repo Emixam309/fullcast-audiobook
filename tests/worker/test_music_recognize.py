@@ -136,3 +136,25 @@ def test_the_tolerant_pass_also_hears_a_track_kept_low_under_another():
     assert abs(under["track_offset"] - 10.0) < 0.5
     quiet = noise(30.0, 0.05, seed=3, rate=RATE)
     assert mr.recognize(quiet, prints(TRACKS), RATE, tolerant=True) == []
+
+
+def test_the_op_leaves_out_the_tolerant_passages_with_too_few_votes(tmp_path, monkeypatch):
+    def hint(start: float, votes: int) -> dict:
+        return {"start": start, "end": start + 10.0, "track": "t0001", "track_offset": 0.0,
+                "votes": votes, "pass": "tolerant"}  # fmt: skip
+
+    hints = [hint(0.0, 12), hint(20.0, 7), hint(40.0, 10), hint(60.0, 9)]
+    monkeypatch.setattr(mr, "recognize", lambda *args, **kwargs: hints)
+    (tmp_path / "rest.flac").write_bytes(b"")
+    output = "build/music/sources/s1/e01.cues.json"
+    items = (MusicRecognizeItem("e01", "rest.flac", output),)
+    sink = Sink()
+    worker = Worker(Channel(io.BytesIO(), sink), {}, root=tmp_path)
+    mr.music_recognize(
+        RequestContext(worker, "r1"), MusicRecognizeParams(items, (), True), read=lambda p: None
+    )
+    written = json.loads((tmp_path / output).read_text(encoding="utf-8"))
+    assert [c["votes"] for c in written["cues"]] == [12, 10]
+    assert written["left_out_votes"] == 2
+    (result,) = [m for m in sink.messages() if m["type"] == "result"]
+    assert from_dict(MusicRecognized, result["data"]) == MusicRecognized(output, 2)

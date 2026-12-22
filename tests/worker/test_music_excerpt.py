@@ -57,7 +57,7 @@ def test_the_vocals_op_gives_the_share_and_the_runs_without_singing(tmp_path):
     rate = mv.LEVEL_RATE
     t = np.arange(10 * rate) / rate
     mix = (0.5 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
-    voice = mix * (t >= 4)  # sung from 4 s
+    voice = mix * (t >= 4.25)  # sung from 4.25 s: the share is counted on frames
 
     def read(path, at_rate):
         return voice if path.name.endswith("voice.flac") else mix
@@ -66,5 +66,5 @@ def test_the_vocals_op_gives_the_share_and_the_runs_without_singing(tmp_path):
     mv.music_vocals(ctx, MusicVocalsParams((MusicVocalsItem("t1", "t1.flac", "t1.voice.flac"),)),
                     read=read)  # fmt: skip
     done = ctx.results["t1"]
-    assert done.voice_share == 0.6
-    assert [(r.start, r.end) for r in done.vocal_free] == [(0.0, 4.0)]
+    assert done.seconds == 10.0 and done.voice_share == 0.575  # 23 of 40 frames
+    assert [(r.start, r.end) for r in done.vocal_free] == [(0.0, 4.25)]

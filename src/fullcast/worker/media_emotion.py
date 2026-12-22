@@ -85,6 +85,13 @@ def scores_of(out_prob: Any, index: Any, text_lab: Any) -> tuple[float, ...]:
     return tuple(row)
 
 
+def classify_clip(model: Any, path: str) -> tuple[float, ...]:
+    """The four scores of the clip at ``path``: ``classify_file`` of the model gives four
+    values, the second (the best score) unused."""
+    out_prob, _score, index, text_lab = model.classify_file(path)
+    return scores_of(out_prob, index, text_lab)
+
+
 def _first(value: Any) -> Any:
     if hasattr(value, "tolist"):
         value = value.tolist()
@@ -143,7 +150,7 @@ def _emotion_child(conn: Any, folder: str, encoder: str) -> None:
             conn.send(("error", traceback.format_exc()))
             return
         conn.send(("ready", None))
-        media_separate._serve(conn, lambda path: scores_of(*model.classify_file(path)))
+        media_separate._serve(conn, lambda path: classify_clip(model, path))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

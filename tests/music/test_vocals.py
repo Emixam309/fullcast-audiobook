@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from recognize_builder import PLANTED, project_with_episodes
 
 from fullcast.music import paths
@@ -39,6 +40,14 @@ def test_a_track_without_a_voice_is_not_sung(tmp_path):
     factory = FakeSessions(tmp_path, "music-seconds=60")
     assert propose(project, factory, ["t0002"], out=lambda line: None) == {"t0002": False}
     assert load_proposal(project, "t0002")["vocal_free"] == [[0.0, 60.0]]
+
+
+@pytest.mark.parametrize(("seconds", "passages"), [(1.75, []), (2.25, [[0.0, 2.25]])])
+def test_a_passage_without_singing_lasts_two_seconds_or_more(tmp_path, seconds, passages):
+    project = project_with_episodes(tmp_path)
+    factory = FakeSessions(tmp_path, f"music-seconds={seconds}")  # no voice: one run, the track
+    propose(project, factory, ["t0002"], out=lambda line: None)
+    assert load_proposal(project, "t0002")["vocal_free"] == passages
 
 
 def test_rule_vocals_proposal_unread(tmp_path):

@@ -2,9 +2,9 @@
 
 The track's decoding is separated whole, in one item, by ``separate`` (on the GPU); its
 voice goes under ``build/music/vocals/tmp/``. The worker's ``music_vocals`` then measures,
-second by second, whether the voice stands close to the track; the share of such seconds
+frame by frame (0.25 s), whether the voice stands close to the track; the share of such frames
 (``voice_share``) makes the track proposed sung above ``SUNG_SHARE``, and the runs of
-seconds without it, of ``VOCAL_FREE_MIN_S`` or more, are its passages without singing
+frames without it, of ``VOCAL_FREE_MIN_S`` or more, are its passages without singing
 (``vocal_free``). The separated sounds are removed at the end.
 
 No transcription follows (the old method had one): a proposal the owner decides on does not
@@ -28,9 +28,10 @@ from fullcast.music.sessions import NO_VOLUME, SessionFactory
 from fullcast.project import Project
 from fullcast.spoilers import atomic_write_text
 
-SLICE_S = 1.0  # the voice is measured second by second (the worker's blocks)
-SUNG_SHARE = 0.05  # proposed sung above this share of sung seconds
-VOCAL_FREE_MIN_S = 4.0  # a passage without singing shorter than this is not given
+# Proposed sung above this share of sung frames. Set with the older rule (blocks of 1 s, voice
+# within 8 dB of the track): provisional.
+SUNG_SHARE = 0.05
+VOCAL_FREE_MIN_S = 2.0  # a passage without singing shorter than this is not given
 SEPARATOR = "htdemucs"
 FORMAT = 1
 
