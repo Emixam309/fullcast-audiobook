@@ -150,6 +150,13 @@ only, never a name or a term of a work. A line enters once the owner has heard t
 respelling and chosen it, never on an agent's guess. A language without the file has an
 empty table.
 
+**Words of another language.** `fullcast lexicon respell` respells them by the rules of a
+pair, and a pair is one data file, no code:
+`src/fullcast/languages/<source>_to_<target>.tsv` (`ja_to_fr.tsv`). One rule per line, as in
+`lexicon.tsv`, but applied once, left to right: at each position of the word the first rule
+that matches there is used, lookarounds seeing the original letters (the file's header says
+it in full). Add common words that show each rule to `tests/text/test_respell.py`.
+
 ## 5. Testing it
 
 Tests run without a GPU (`uv run pytest`):

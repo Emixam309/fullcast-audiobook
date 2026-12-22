@@ -34,6 +34,7 @@ from fullcast.annotation.model import NARRATOR, Annotation, Segment
 from fullcast.casting.characters import Characters
 from fullcast.casting.prepare import slug
 from fullcast.spoilers import FullcastError
+from fullcast.text import respell
 from fullcast.text.lexicon import Lexicon
 
 NO_VOLUME = "vol00"  # the settings and cast of no volume (as ``casting.prepare``)
@@ -236,7 +237,7 @@ def _run(args: Any) -> int:
 
 
 def register(subparsers: Any) -> None:
-    """Register ``fullcast lexicon try``."""
+    """Register ``fullcast lexicon`` and its steps."""
     parser = subparsers.add_parser("lexicon", help="respellings of the voice")
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
     tried = steps.add_parser(
@@ -251,3 +252,4 @@ def register(subparsers: Any) -> None:
     tried.add_argument("--volume", help="use this volume's cast (none by default)")
     tried.add_argument("--project", help="project folder (default: search upwards from here)")
     tried.set_defaults(handler=_run)
+    respell.add_step(steps)

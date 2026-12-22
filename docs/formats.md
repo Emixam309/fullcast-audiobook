@@ -19,6 +19,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `characters.json`, `cast.json`, `nuances.tsv` | you | who speaks, which recordings carry each voice: see [casting](casting.md) |
 | `lexicon.tsv` | you | respellings for the voice, applied just before synthesis: see [checks](checks.md) |
 | `src/fullcast/languages/<code>_respellings.tsv` | the tool's repository, a line only once the owner chose it by ear | respellings of common dictionary words of a language, in the format of `lexicon.tsv`, applied right after the project's `lexicon.tsv` and before the language rules; never a name or a term of a work. A faulty line is reported like one of `lexicon.tsv`, with its number. A new line changes the text sent, so the takes, only of the lines holding a word it matches. French has a table with no line yet |
+| `src/fullcast/languages/<source>_to_<target>.tsv` | the tool's repository | rules that respell words of one language for a voice reading another: `<regular expression><TAB><replacement>[<TAB><note>]`, applied once, left to right (not in file order over the whole text); read only by `fullcast lexicon respell`, which prints `lexicon.tsv` lines |
 | `checks_accepted.tsv` | you | warnings of `fullcast check` you have settled: see [checks](checks.md) |
 | `build/chapters/vol03/07.wav`, `07.timeline.json` | `fullcast assemble` | the chapter, and where each take is in it (section 9) |
 | `build/relisten/vol03/07/` | `fullcast assemble` | short extracts to hear again (section 10) |

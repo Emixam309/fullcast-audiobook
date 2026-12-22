@@ -101,6 +101,15 @@ after the owner's answer, the agent adds the chosen spelling to `lexicon.tsv`, o
 `src/fullcast/languages/<code>_respellings.tsv` for a dictionary word. A phoneme measure of
 the takes may be added later.
 
+For a word of another language written in the book's alphabet,
+`fullcast lexicon respell --from <code> <word>...` proposes a respelling by rule (`--from`
+its language, the target the project's `language`; rules in
+`src/fullcast/languages/<source>_to_<target>.tsv`, today Japanese read by a French voice). It
+prints `lexicon.tsv` lines, longest word first, a lower-case word also in its capitalised
+form, and writes no file. An argument of several words (quoted) makes one line, each word
+respelt. The respelling is made by rule, not heard: hear it with `fullcast lexicon try`
+before adding a line.
+
 The lexicon checks read each chapter's lines (ignored ones left out):
 
 - `variant`: a form a rule catches when case and accents are ignored, but not as written.
