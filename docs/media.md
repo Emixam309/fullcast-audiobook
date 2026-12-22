@@ -1080,8 +1080,8 @@ after the owner listened and said yes for one point, `fullcast cast set-lora`. E
 described in [casting](casting.md), "Training a LoRA", "Comparing with and without a LoRA"
 and "Adopting a LoRA".
 
-Limits: the training has not been tried on the engine image yet; the `[lora]` values are
-provisional (see "Provisional values"); a point trained here is adopted only once a
+Limits: the `[lora]` values are provisional (see "Provisional values"); a point trained here is
+adopted only once a
 comparison holds its current weights; for a volume past `read_up_to` the path stops at the
 measures, and nothing is adopted until the owner has read that volume.
 

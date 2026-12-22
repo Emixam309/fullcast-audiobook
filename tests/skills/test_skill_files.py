@@ -560,3 +560,19 @@ def test_listening_feedback_never_retakes_blindly_a_take_made_again_since_its_re
     text = flat(section(body("listening-feedback"), "Applying"))
     assert "the take was made again since this remark" in text
     assert re.search(r"Never retake it blindly: ask the owner", text)
+
+
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [
+        ("score-volume", "music bookends"),
+        ("score-volume", "music status"),
+        ("score-volume", "music clean"),
+        ("prepare-music", "music import"),
+        ("find-voices", "scout emotion"),
+        ("find-voices", "media clean"),
+        ("cast-voices", "cast check <vol> --similar"),
+    ],
+)
+def test_a_skill_names_the_command(name, command):
+    assert f"`fullcast {command}" in flat(body(name))

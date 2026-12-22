@@ -1,6 +1,6 @@
 ---
 name: score-volume
-description: Use when a volume should get its music (its chapters laid with tracks of the work's music library), when the music plans of a volume must be written or written again, or when a volume is to be produced with its music.
+description: Use when a volume should get its music (its chapters laid with tracks of the work's music library), when the music plans of a volume must be written or written again, when a volume is to be produced with its music, or when it should open or close on a theme.
 ---
 
 # Score a volume
@@ -81,11 +81,26 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
    that chapter (the owner's words, when they make a rule of the work, in `listening.md`),
    then step 4 and step 6 again.
 
+`fullcast music status <vol>` says in numbers which chapters have a plan and a fresh mix.
+`fullcast music clean <vol>` lists what can be made again: show the owner that list; only they
+decide to remove it, with `--yes`.
+
 ## Pinned choices
 
 When the owner wants one track on one scene, pin it before the brief:
 `fullcast music pin --volume <vol> --chapter <CC> --segment <id> --track <track>`. A plan
 that does not carry it is refused by the check; the agent never moves it.
+
+## Opening and ending on a theme
+
+When the owner wants the volume to open on a theme with an announcement, or to end on one with
+the credits: they say which tracks and which words (the tool never chooses a track), and you
+write that in `music/bookends.toml` (`${CLAUDE_PLUGIN_ROOT}/docs/music.md`, "Bookends").
+Then `fullcast music bookends <vol>`, before step 4 and before the voices are generated: it
+writes each bookend as a chapter (text and annotation) and the volume's bookends plan; it
+stops, with the line to put there, when a bookend is missing from `[engine] unmerged_chapters`
+of `project.toml`. `fullcast music check` then guards the plan: run the command again when it
+says stale. `--force` writes over a bookend retouched by hand: only on the owner's word.
 
 ## Where the user decides
 
@@ -94,6 +109,7 @@ that does not carry it is refused by the check; the agent never moves it.
 - Every fade used as an end: the agent names it, and the owner accepts it or asks for another
   end (a kept stop, a jump to the true ending, through `prepare-music`).
 - Every reserved track laid: the agent names it with its use, and the owner agrees or not.
+- The opening and the ending of a volume: the owner says their tracks and their words.
 - A choice of a track for a scene: the owner pins it with `fullcast music pin`; no plan moves
   it.
 - What a plan misses (its `needs`) goes back to `prepare-music` for those tracks only; the

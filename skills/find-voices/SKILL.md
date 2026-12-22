@@ -94,6 +94,10 @@ never stop the other program, and never change the guard on the owner's behalf.
    in parallel. Read each final message: the table's path, its destination, the keys that found no clip, a
    proposal of timbre only. Timbre only (a character who never speaks the dub's language):
    confirm it yourself for a minor voice; for a main voice, the owner decides.
+   When references by emotion are wanted, run `fullcast scout emotion <dub>` before the agents
+   read `scout candidates` (it takes the card: alone, as in step 3). Its scores only sort the
+   clips (`--key`), never filter or decide: the model is often wrong on a dubbed voice, and the
+   owner's ear decides the emotion (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "Emotion scores").
 7. **References.** `fullcast cast add-many <table>` makes the references from each table, one
    at a time (it takes the card), for the destination of its proposal, which the agent's final
    message gives. For a volume read (up to `read_up_to`), the proposal is for the common part
@@ -153,6 +157,11 @@ and 5 change, the rest stays.
   them, and never move a name to another voice in silence.
 - **Clips.** Then `fullcast scout clips <dub> --voice <voice>` (step 5) takes a named group as it
   takes any line, and the steps go on from step 6.
+
+To free room once the episodes are done with, `fullcast media clean <source> [episodes]`
+removes their `mix.flac` (more with `--rest` or `--all`) at once, with no dry listing and no
+`--yes`: first show the owner the rooms of `fullcast media status <source>` and what would go,
+and run it only if they decide so.
 
 ## No silent fallback
 
