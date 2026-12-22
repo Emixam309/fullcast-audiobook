@@ -98,11 +98,14 @@ decision rules. Never change the machine guard on the owner's behalf.
    or answer it), so `request new` refuses it unless it is: make it anonymous, with nothing
    in it that tells the story past the boundary, or ask without the page. A `voice` request
    names its volume and has no items.
-2. Run `fullcast request new <file.json>` and keep its id. Tell the owner where to look.
-   Wait for their word or use `fullcast request wait <id> --timeout 60`. Exit 3 means the
-   wait expired. Exit 1 can mean the request closed unanswered. Exit 4 means the page hides
-   that request (made before `read_up_to` moved): ask in chat, then close it. None grants
-   consent.
+2. Run `fullcast request new <file.json>` and keep its id. Tell the owner where to look. Right
+   after, run `fullcast request wait <id>` as a background command, without `--timeout`: the
+   harness tells you when it ends, the moment the owner submits. Go on with work that does not
+   depend on the answer, or end your turn saying a request waits in the page. Never poll in a
+   loop. Where no command can run in the background: wait for their word or use `--timeout 60`,
+   where exit 3 means the wait expired. Exit 1 can mean the request closed unanswered. Exit 4
+   means the page hides that request (made before `read_up_to` moved): ask in chat, then close
+   it. None grants consent.
 3. Read `fullcast request show <id> --json`. Use only the submitted answer. Match items
    by id, apply explicit choices once and leave skips unresolved. Record what you applied
    before `fullcast request close <id>`. The page itself writes voice approvals.

@@ -129,7 +129,10 @@ page updates. Inside, what the AI asks in its own words:
 Any item can be skipped. Your answers are saved as a draft as you give them (a choice at once,
 a text when you leave the field or within a few seconds): a reload, or another page on the same
 request, finds them. **Submit** asks you to confirm on the page, then the request is read-only
-and moves to the folded list of answered and closed requests below.
+and moves to the folded list of answered and closed requests below. Under the open requests,
+**Send all the answers (N)** sends, one after the other and without asking again, the N answered
+requests: nothing waits in their folder and their own button would send them now. The line beside
+it says how many stay; the folder of a request that fails is opened, its error inside.
 
 The players fetch a sound only when you play it, and play one sound at a time on the whole
 page. The volume slider in the page's header sets the volume of every player in every tab,

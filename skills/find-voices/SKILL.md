@@ -200,9 +200,13 @@ options. Never put another voice or another emotion in its place on your own.
 When the owner uses the page, listening and approval go through its Voices tab: the owner hears
 each reference and its example line there, approves or refuses with a remark, and the tab
 records the approval. Make the requests as the `cast-voices` skill says, following the request
-procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>`, then
-`fullcast request wait <id> --timeout 60` or the owner's word that they submitted; read
-`fullcast request show <id> --json` before acting. Route pending `fullcast remarks list` entries
+procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after
+`fullcast request new <file.json>`, run `fullcast request wait <id>` as a background command,
+without `--timeout`: the harness tells you when it ends, the moment the owner submits. Go on
+with work that does not depend on the answer, or end your turn saying a request waits in the
+page; when told, read `fullcast request show <id> --json` before acting. Never poll in a loop.
+Where no command can run in the background: `--timeout 60`, or the owner's word.
+Route pending `fullcast remarks list` entries
 through `listening-feedback`. A refusal's remark goes to the `voice-scout` of that voice.
 Without the page, keep the same stops and ask in chat: give the paths of the files to hear (the
 audition's folder, or a clip's `path` from the candidates) and wait for the owner's answer.

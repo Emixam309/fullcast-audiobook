@@ -69,6 +69,13 @@ def test_optional_page_workflow(name):
     assert "listening-feedback" in text
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_waits_for_the_answer_in_the_background(name):
+    text = flat(body(name))
+    assert "request wait" in text
+    assert re.search(r"`fullcast request wait <id>` as a background command", text, re.I)
+
+
 def test_reviewers_share_one_volume_request():
     for role in ("chapter", "volume"):
         text = flat((ROOT / "agents" / f"{role}-reviewer.md").read_text(encoding="utf-8"))

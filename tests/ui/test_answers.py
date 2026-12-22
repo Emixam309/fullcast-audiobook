@@ -123,7 +123,8 @@ def test_the_pages_answers_are_what_the_store_takes(tmp_path, project):
 
 PROTO_DRIVER = r"""
 import { readFileSync } from "node:fs";
-import { entriesFrom, payloadOf, problemOf, choose, withEntry, markDefect } from "./answers.mjs";
+import { entriesFrom, payloadOf, problemOf, problemsOf, choose, withEntry,
+  markDefect } from "./answers.mjs";
 
 const { items, draft } = JSON.parse(readFileSync("items.json", "utf-8"));
 const seen = {};
@@ -133,6 +134,8 @@ for (const item of items) {
   entries = withEntry(entries, item.id, choose(item, entries[item.id], item.options[1].id, true));
 }
 seen.problems = items.map((item) => problemOf(item, entries[item.id]));
+seen.lacking = [Object.keys(problemsOf(items, entriesFrom(items, null))),
+  Object.keys(problemsOf(items, entries))];
 seen.payload = JSON.stringify(payloadOf(items, entries));
 seen.prototypeUntouched = Object.getPrototypeOf({}) === Object.prototype && !("keep" in {});
 const marked = markDefect({ defects: {} }, "__proto__", "noise", true);
@@ -161,6 +164,7 @@ def test_an_item_named_like_an_objects_own_keys_is_answered_like_any_other(tmp_p
     seen = json.loads(result.stdout)
     assert seen["fromDraft"] == [["keep"], ["keep"]]
     assert seen["problems"] == [None, None]
+    assert seen["lacking"] == [["__proto__", "constructor"], []]
     assert seen["prototypeUntouched"] is True and seen["defect"] == ["__proto__"]
     payload = json.loads(seen["payload"])
     assert set(payload["items"]) == {"__proto__", "constructor"}

@@ -162,8 +162,12 @@ first copied to `build/private/vault/edited/`.
 ## Local page
 
 With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
-Use `fullcast request new <file.json>`, then `fullcast request wait <id> --timeout 60` or
-the owner's word that they submitted. Read `fullcast request show <id> --json` before acting.
+Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
+background command, without `--timeout`: the harness tells you when it ends, the moment the
+owner submits. Go on with work that does not depend on the answer, or end your turn saying a
+request waits in the page; when told, read `fullcast request show <id> --json` before acting.
+Never poll in a loop. Where no command can run in the background: `--timeout 60`, or the
+owner's word.
 Exit 4 from `request wait`: the page hides that request (made before `read_up_to` moved): ask in chat, then close it.
 The findings of volumes read go in one `choice` request; write each answer under its question.
 Route pending `fullcast remarks list` entries through `listening-feedback`.

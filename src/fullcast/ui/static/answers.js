@@ -125,6 +125,17 @@ export function problemOf(item, entry) {
   return given > 1 ? "one_only" : null;
 }
 
+// What keeps a request from being sent: item id -> problem, for the items that lack something.
+// Empty: it can be sent.
+export function problemsOf(items, entries) {
+  const out = table();
+  for (const item of items ?? []) {
+    const problem = problemOf(item, own(entries, item.id));
+    if (problem) out[item.id] = problem;
+  }
+  return out;
+}
+
 // A choice made: with select one, it replaces the others (and "other"); with several, it is
 // added or removed.
 export function choose(item, entry, name, on) {

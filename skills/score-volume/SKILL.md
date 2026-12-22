@@ -81,6 +81,8 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
    that chapter (the owner's words, when they make a rule of the work, in `listening.md`),
    then step 4 and step 6 again.
 
+## Housekeeping
+
 `fullcast music status <vol>` says in numbers which chapters have a plan and a fresh mix.
 `fullcast music clean <vol>` lists what can be made again: show the owner that list; only they
 decide to remove it, with `--yes`.
@@ -122,9 +124,13 @@ says stale. `--force` writes over a bookend retouched by hand: only on the owner
 The transitions a plan needs are heard in the page, through the `transition` requests of the
 `prepare-music` skill. A question of this skill (a fade used as an end, a reserved track)
 can go through a `choice` request: follow the request procedure in
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>`, then
-`fullcast request wait <id> --timeout 60` or the owner's word that they submitted, and
-`fullcast request show <id> --json` before acting on the answer. Exit 4 from `request wait`:
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after `fullcast request new <file.json>`, run
+`fullcast request wait <id>` as a background command, without `--timeout`: the harness tells
+you when it ends, the moment the owner submits. Go on with work that does not depend on the
+answer, or end your turn saying a request waits in the page; when told, read
+`fullcast request show <id> --json` before acting on the answer. Never poll in a loop. Where no
+command can run in the background: `--timeout 60`, or the owner's word.
+Exit 4 from `request wait`:
 the page hides that request (made before `read_up_to` moved): ask in chat, then close it.
 Never answer a request for the owner. Past `read_up_to`, or with no volume while it is set, a
 request must be `anonymous`. Route pending `fullcast remarks list` entries through
