@@ -1057,7 +1057,7 @@ def _run_brief(args: argparse.Namespace) -> int:
     from fullcast.spoilers import public_path
 
     project = _project(args)
-    linked = link(project, args.volume) if media_source.available(project) else None
+    linked = link(project, args.volume, out=print) if media_source.available(project) else None
     report = write_brief(project, args.volume, args.chapters or None)
     print(f"{public_path(project, report.folder)}: {len(report.chapters)} chapter dossier(s), "
           f"{report.tracks} track(s) in the digest, {len(report.batches)} batch(es)")  # fmt: skip

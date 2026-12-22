@@ -978,6 +978,11 @@ in each chapter; in the chapter where the lines resemble best, the paragraphs fo
 15 of their median) make the scene, from the first segment of the first to the last segment
 of the last. Its `confidence` is the share of all the words said that those paragraphs hold:
 no scene is kept under `LINK_MIN` = 0.5, a provisional value to measure on a real work.
+Nor is a use linked when fewer than `WORDS_MIN` = 6 distinct compared words are said around it
+(none at all included): on a handful of words the likeness is high by chance. This value is
+provisional too: on one real episode, 11 of the 21 uses that reached 0.5 were compared on 1 to 3
+words, and the chapters found were scattered over the volume. The brief prints how many uses were
+left without a scene for that reason.
 Then, as the tool this one replaces did, each line gets the closest paragraph among the
 scene's and 15 around them, kept from a likeness of 0.34: an anchor, the instant of the track
 played then (`track_from` + the line's start - the use's start) and the first segment of that
@@ -990,11 +995,15 @@ paragraph.
 
 Linking again replaces the tool's scenes of that volume only: a scene of another volume is
 never removed, and an entry holding a key the tool does not write (yours: a note, a choice)
-is kept as it is and stands for that use. The digest `tracks.md` cites the scenes of `<vol>`
+is kept as it is. Such a scene of yours, whatever its volume, stands for every use of the same
+`source` and `episode` whose time span overlaps its own (`start` to `end`) and whose track is
+its `track` or another copy of the same recording (`same_as`, the sheets included): no scene is
+proposed for such a use. An entry of yours without `start`, `end` or `track` stands only for the
+use of the same source, episode, start, track and volume. The digest `tracks.md` cites the scenes of `<vol>`
 under their track, as `[source] follow` says: `never` none, `key_scenes` those of a
 `confidence` of 0.75 or more (provisional too), `always` all; never a later volume's. No
-command prints the file's content (the brief prints how many scenes were linked) and no page
-shows it.
+command prints the file's content (the brief prints how many scenes were linked, and how many
+uses had too few words) and no page shows it.
 
 ## Transition requests
 

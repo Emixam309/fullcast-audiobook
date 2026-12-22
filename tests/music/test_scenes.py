@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from fullcast import cli
 from fullcast.annotation.model import Annotation, Segment, annotation_to_json
-from fullcast.music import media_source
+from fullcast.music import brief, media_source, paths
 from fullcast.music.recognize import write_cues
 from fullcast.music.scenes import LINK_MIN, link, load_scenes, scenes_path, similarity, spoken_text
 from media_builder import add_source, media_project
-from music_builder import write_settings
+from music_builder import write_settings, write_tracks
 
 HIDDEN = "Quillmarrow"  # said in e02, an episode of vol02 (past the boundary)
 SCENE = {  # paragraph -> its text; the scene is told in paragraphs 42 to 50
@@ -118,11 +121,116 @@ def test_relinking_doubles_nothing_and_keeps_others_and_the_owners(tmp_path, mon
 def test_nothing_is_linked_under_link_min(tmp_path, monkeypatch):
     def unlike(project, episode, *, for_volume):
         return [media_source.Line(100.0, 104.0, ("Ann",), "Lantern pickles marmalade "
-                                  "trombone saxophone", "dub_text")]  # fmt: skip
+                                  "trombone saxophone clarinet", "dub_text")]  # fmt: skip
 
     project = work(tmp_path, monkeypatch, said=unlike)
     assert link(project, "vol01") == 0
     assert load_scenes(project) == []
+
+
+def owners_scene(project, **fields):
+    """The owner's table holds one scene of the use of e01 (98-150, t0001), with other times."""
+    entry = {"source": "serie-s1", "episode": "e01", "start": 140.0, "end": 170.0,
+             "track": "t0001", "volume": "vol01", "keep": True, **fields}  # fmt: skip
+    scenes_path(project).parent.mkdir(parents=True, exist_ok=True)
+    scenes_path(project).write_text(json.dumps({"format": 1, "scenes": [entry]}), "utf-8")
+    return entry
+
+
+def copies(project, **same_as):
+    write_tracks(project, ("t0001", 10.0, None), ("t0002", 10.0, None))
+    path = paths.library_path(project)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for track in data["tracks"]:
+        if track["id"] in same_as:
+            track["same_as"] = same_as[track["id"]]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("volume", ["vol01", "vol05"])
+def test_an_owners_scene_overlapping_a_use_stands_for_it(tmp_path, monkeypatch, volume):
+    project = work(tmp_path, monkeypatch)
+    assert link(project, "vol01") == 1  # a proposal, then the owner's table is imported
+    (proposal,) = load_scenes(project)
+    entry = owners_scene(project, volume=volume)
+    scenes_path(project).write_text(json.dumps({"format": 1, "scenes": [proposal, entry]}), "utf-8")
+    assert link(project, "vol01") == 0
+    assert load_scenes(project) == [entry]
+
+
+@pytest.mark.parametrize("linked", [{"t0002": "t0001"}, {"t0001": "t0002"}])
+def test_an_owners_scene_of_another_copy_of_the_recording_stands_for_it(
+    tmp_path, monkeypatch, linked
+):
+    project = work(tmp_path, monkeypatch)
+    copies(project, **linked)
+    owners_scene(project, track="t0002")
+    assert link(project, "vol01") == 0
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"track": "t0002"},  # another recording
+        {"track": "t0009"},  # a track the catalogue does not know
+        {"start": 150.0},  # no overlap
+        {"start": 10.0, "end": 98.0},
+        {"end": None},
+        {"track": None},
+        {"episode": "e02"},
+        {"source": "serie-other"},
+    ],
+)
+def test_a_use_an_owners_scene_does_not_cover_is_proposed(tmp_path, monkeypatch, fields):
+    project = work(tmp_path, monkeypatch)
+    copies(project)
+    entry = owners_scene(project, **fields)
+    if None in fields.values():  # the owner's entry lacks the field
+        entry = {k: v for k, v in entry.items() if v is not None}
+        scenes_path(project).write_text(json.dumps({"format": 1, "scenes": [entry]}), "utf-8")
+    assert link(project, "vol01") == 1
+    assert entry in load_scenes(project)
+
+
+def saying(text):
+    def lines(project, episode, *, for_volume):
+        return [media_source.Line(100.0, 104.0, ("Ann",), text, "dub_text")] if text else []
+
+    return lines
+
+
+FIVE = "Lantern burning frozen harbour boats. Boats, lantern!"
+
+
+@pytest.mark.parametrize("text", [FIVE, ""])
+def test_a_use_with_under_six_words_said_is_not_linked_and_counted(tmp_path, monkeypatch, text):
+    project = work(tmp_path, monkeypatch, said=saying(text))
+    told: list[str] = []
+    assert link(project, "vol01", out=told.append) == 0
+    assert load_scenes(project) == []
+    assert told == ["1 use(s) of a source not linked: under 6 words said around them"]
+    owners_scene(project)  # a covered use is not counted
+    told.clear()
+    link(project, "vol01", out=told.append)
+    assert told == []
+
+
+def test_a_use_with_six_words_said_is_linked(tmp_path, monkeypatch):
+    project = work(tmp_path, monkeypatch, said=saying(FIVE + " Waited."))
+    told: list[str] = []
+    assert link(project, "vol01", out=told.append) == 1
+    assert told == []
+
+
+def test_brief_prints_the_uses_left_out(tmp_path, monkeypatch, capsys):
+    project = work(tmp_path, monkeypatch, said=saying(FIVE))
+    monkeypatch.setattr(media_source, "available", lambda project: True)
+    report = brief.BriefReport(project.root / "build", ["03"], 0, [])
+    monkeypatch.setattr(brief, "write_brief", lambda *a: report)
+    assert cli.main(["music", "brief", "vol01", "--project", str(project.root)]) == 0
+    out = capsys.readouterr().out
+    assert "1 use(s) of a source not linked: under 6 words said" in out
+    assert "Lantern" not in out
 
 
 def test_link_writes_under_the_music_lock(project, monkeypatch):
