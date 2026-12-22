@@ -20,6 +20,12 @@ Once per work, then at each new batch of tracks.
 
 ## Steps
 
+**Naming a track to the owner** (the labels, question and `facts` of a request, or chat): its
+title, then its id, as `Title of the track (t0001)`. The title is the `title:` line under
+`detail:` of `fullcast music show <track>`. Without that line, the id alone: the catalogue has no
+title, or it is closed (while `read_up_to` is set, a track not in `[titles] shown`, see Spoiler
+boundary): never take it from the private file, and never edit `[titles]`.
+
 1. `fullcast music init`: makes `music/` and `music/music.toml`. Ask the owner where their
    tracks are, and remind them to use only music they have the rights to; write each folder
    or file as a `[[tracks]]` table (`path`, outside the project) of `music/music.toml`.
@@ -30,18 +36,23 @@ Once per work, then at each new batch of tracks.
    structure only when the engine image has its optional structure layer; without it the
    candidates are much poorer: say so once in one sentence, and send the owner to
    `${CLAUDE_PLUGIN_ROOT}/docs/install.md`, section 4. Never install or build it yourself.
-   Optional second pass, on the GPU and longer: `fullcast music analyze --all --vocals`, for
-   the hint of which tracks are sung.
+   Optional second passes, on the GPU and longer: `fullcast music analyze --all --vocals`, for
+   the hint of which tracks are sung, and `fullcast music analyze --all --instruments` (a large
+   model), for the instruments heard and the tracks that sound close. Without the GPU,
+   `fullcast music analyze --all --variants` seeks the same melody in other tracks (another
+   key, other instruments, another moment). With usages of a video source, run an analyze pass
+   again once `fullcast music brief` has linked the scenes: the tracks' mood is learned from them.
 4. **What each track is.** The owner describes their tracks after hearing them; ask for them
    in batches (about ten tracks), one `listen` request per batch, one track per item. For
    each track, `fullcast music extract <track> --from <s> --to <s>` makes a passage of about
    30 s (pick it from `fullcast music show <track>`: its key moment, or its first loud
-   section) and prints its path: the item's one variant, labelled with the track id, with
+   section) and prints its path: the item's one variant, labelled with the track's name (above), with
    `"select": "none"` and a question such as "What is this track, and what is it for?". The
    owner's remark is the description. The owner may also hear the whole track in the page.
    When you describe a track to them (the item's `facts`, or chat), you may cite the computed
    hints of `fullcast music show` as what the tool measures, to be confirmed by ear ("the tool
-   hears: loud, probably sung").
+   hears: piano, strings; close to t0031"). A close track is a lead for replacing or
+   describing a track, never a question to ask.
 5. **The sheets, on the owner's word.** Write `music/sheets/<track>.json` (`format` `1`) from
    what the owner said: `description` in their words, and only the fields they gave or
    plainly meant (mood, energy, vocals, the theme of whom, reserved for what, use for, avoid
@@ -50,13 +61,22 @@ Once per work, then at each new batch of tracks.
    hints, not from a guess of yours. A track the owner set aside keeps no sheet (no
    description; their answer to a question below is still written). `fullcast music check` then reads every sheet; fix what it reports with the owner.
    **What the hints ask.** A likeness is a candidate to hear, never a finding:
-   - an open twin (`twins` of `fullcast music show`) is one item of a `choice` request, once
-     per pair: two `variants`, the first 30 s of each track, or all of a shorter one
-     (`fullcast music extract`; the likeness is measured on the first minute), labelled with
-     the track ids, `"other": false`, options `same_theme`, `same_recording`, `different`;
+   - an open twin, or a variant marked `to ask` (`twins`, `same melody` of
+     `fullcast music show`), is one item of a `choice` request, once per pair: one item per pair of
+     recordings, whatever the measure that found it (a pair both twin and variant is one
+     question; the copies of a recording, `same_as`, show the same pair: ask it once). A
+     variant not marked is never asked: tell the owner that `fullcast music show` lists
+     them, for whoever wants to hear them. When `show` counts others `to ask` past the five
+     it lists, run it again once the answers are written. Two `variants` (`fullcast music extract`),
+     each labelled with its track's name, `"other": false`, options `same_theme`, `same_recording`,
+     `different`. For a variant, so that the melody is heard: 30 s from `at_s` and from
+     `other_at_s` (in the hints; `show` says them), or up to the track's end, and the
+     transposition in the item's `facts`. For a twin only: the first 30 s of each track, or all
+     of a shorter one (the likeness is measured on the first minute);
    - a track heard as probably sung, or as a voice with few words, of whose `vocals` the owner
      said nothing: a `choice` item too, options `none`, `sung`, `choir`, `"other": false`, one
-     extract where the voice is (outside the passages `without singing`);
+     extract where the voice is (outside the passages `without singing`), labelled with the track's
+     name;
    - before asking, `fullcast request list`: never ask again what a request not closed holds;
    - only their submitted answer changes a sheet: `same_theme` -> `same_theme_as`,
      `same_recording` -> `same_as`, `different` -> `distinct_from` (kept as refused, never
@@ -122,7 +142,8 @@ and paths only, its id first (`t0012`). `fullcast` already does so (`fullcast mu
 writes the rest under `build/private/` and gives the path); never repeat a title, a file name
 or a sheet's text of such a track in chat, in a request or a file outside `build/private/`.
 The `listen` and `choice` requests of steps 4 and 5 carry no volume: with `read_up_to` set
-they must be `anonymous`, with track ids as labels and no word of the story. When the owner
+they must be `anonymous`, with no word of the story, and a track not in `[titles] shown` labelled by
+its id alone. When the owner
 finds an id hard to follow, tell them they can list it in `[titles] shown` themselves.
 
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan

@@ -37,7 +37,7 @@ from typing import Any
 
 from fullcast import spoilers
 from fullcast.engine.plan import chapter_annotation
-from fullcast.music import paths, placing
+from fullcast.music import moods, paths, placing
 from fullcast.music.jobs import chain_of, cited, grouped, played_as, tracks_of, transition_of
 from fullcast.music.library import Library, Track, load_library
 from fullcast.music.paths import MusicError
@@ -48,6 +48,7 @@ from fullcast.project import Project
 from fullcast.text.chapters import volume_chapters
 
 _TRACK_RE = re.compile(r"t\d+")
+_HINT = "computed hint, to be heard:"
 RULES: dict[str, str] = {
     "plan_invalid": "error",
     "track_unknown": "error",
@@ -115,6 +116,7 @@ RULES: dict[str, str] = {
     "bookend_track_unknown": "error",
     "bookend_line_overflow": "error",
     "early_start_impossible": "warning",
+    "mood_opposed": "warning",
 }
 # library warnings said once per code, their track ids listed under build/music/check/
 LISTED = {
@@ -135,6 +137,7 @@ TIMED = frozenset(
         "sung_outside_voice",
         "cover_to_short",
         "bookend_line_overflow",
+        "mood_opposed",
     )  # fmt: skip
 )
 
@@ -759,7 +762,8 @@ def _id(ident: str) -> str:
 
 def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: Settings,
            library: Library, registry: Registry, voice: placing.Voice, voice_estimated: bool,
-           project: Project, sheets: dict[str, Any]) -> None:  # fmt: skip
+           project: Project, sheets: dict[str, Any],
+           spoken: Sequence[Any]) -> None:  # fmt: skip
     """Place the chains whose cues all passed, and say what the placing says."""
     chains, placed_at, estimated = [], [], voice_estimated
     placed_groups: list[list[int]] = []
@@ -825,6 +829,11 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
         state.add(note.code, index, cues[index], texts[note.code].format(_seconds(note.samples)),
                   estimated)  # fmt: skip
     _placed_rules(state, cues, chains, placed_groups, placement, voice, sheets, estimated)
+    learned = moods.load_moods(project)
+    if learned is not None:
+        for index, track, run in moods.opposed(learned, spoken, voice, chains, placed_groups,
+                                               placement):  # fmt: skip
+            state.add("mood_opposed", index, cues[index], _mood_text(track, run), estimated)
     if len(chains) == len(grouped(cues)):
         share = placing.coverage(voice, placement)
         low, high = rules.coverage_target
@@ -833,6 +842,12 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
                       f"music under {share:.0%} of the voice; the target is {low:.0%} to "
                       f"{high:.0%} (coverage_warn_below {rules.coverage_warn_below:.0%})",
                       estimated)  # fmt: skip
+
+
+def _mood_text(track: str, run: dict[str, Any]) -> str:
+    return (f"{_HINT} {track} from {run['from_s']:.0f} s to {run['to_s']:.0f} s of the chapter "
+            f"(from {run['track_from_s']:.0f} s to {run['track_to_s']:.0f} s of the track): the "
+            f"track sounds {run['music']}, the text is {run['text']}")  # fmt: skip
 
 
 def _placed_rules(state: _Chapter, cues: Sequence[Cue], chains: Sequence[placing.Chain],
@@ -904,7 +919,7 @@ def check_chapter(project: Project, volume: str, chapter: str) -> list[Finding]:
     if plan.cues:
         voice, estimated = _voice(project, volume, chapter, spoken)
         _timed(state, plan.cues, passing, settings, library, registry, voice, estimated,
-               project, sheets)  # fmt: skip
+               project, sheets, spoken)  # fmt: skip
     return _shown(project, volume, state, hidden)
 
 
@@ -1054,6 +1069,8 @@ def _shown(project: Project, volume: str, state: _Chapter, hidden: bool,
         text = finding.text
         if finding.code == "plan_invalid":
             text = f"{problems} problem(s)"
+        elif finding.code == "mood_opposed":  # neither the text's emotion nor where
+            text = f"{_HINT} one waits for this cue"
         elif finding.code == "segment_unknown":  # the segment named may be any text
             text = f"{text.split(':')[0]}: a segment not in the chapter's annotation or voice"
         cue = None if index is None else f"#{index + 1}"

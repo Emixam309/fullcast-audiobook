@@ -1015,6 +1015,119 @@ _HINTS = OpSpec("music_hints", MusicHintsParams, MusicHinted, "items", _by_id, g
 OPS.update({"music_hints": _HINTS})
 
 
+@dataclass(frozen=True)
+class MusicInstrumentsItem:
+    """A track the instruments model hears: ``source`` its decoding, whose samples must still
+    have ``pcm_sha256``; ``output`` the file to write (``build/music/prints/<id>.json``) and
+    ``prints`` that of its windows' prints (``.npy``). All in the project."""
+
+    id: str
+    source: str
+    pcm_sha256: str
+    output: str
+    prints: str
+
+
+@dataclass(frozen=True)
+class MusicInstrumentsParams:
+    items: tuple[MusicInstrumentsItem, ...]
+
+
+@dataclass(frozen=True)
+class MusicInstrumented:
+    """The number of windows of the track that were heard (0: silent or too short)."""
+
+    windows: int
+
+
+_INSTRUMENTS = OpSpec(
+    "music_instruments", MusicInstrumentsParams, MusicInstrumented, "items", _by_id
+)
+OPS.update({"music_instruments": _INSTRUMENTS})
+
+
+@dataclass(frozen=True)
+class MusicVariantsItem:
+    """A track whose melody is sought in others: ``source`` its decoding, whose samples must
+    still have ``pcm_sha256`` when it is read; ``melody`` the file that keeps its melody
+    (``build/music/melody/<id>.npy``). Both in the project; ``id`` is the track."""
+
+    id: str
+    source: str
+    pcm_sha256: str
+    melody: str
+
+
+@dataclass(frozen=True)
+class MusicVariantsParams:
+    """``known``: the melodies already kept of the other tracks."""
+
+    items: tuple[MusicVariantsItem, ...]
+    known: tuple[MusicKnown, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicVariant:
+    """Track ``other`` holds the melody: ``score`` the share of the less covered of the two
+    tracks, ``transposition`` how many semitones (-5 to 6) ``other`` is above this one,
+    ``at_s`` and ``other_at_s`` where the longest common passage starts in each."""
+
+    other: str
+    score: float
+    transposition: int
+    at_s: float
+    other_at_s: float
+
+
+@dataclass(frozen=True)
+class MusicVaried:
+    matches: tuple[MusicVariant, ...] = ()
+
+
+_VARIANTS = OpSpec("music_variants", MusicVariantsParams, MusicVaried, "items", _by_id, gpu=False)
+OPS.update({"music_variants": _VARIANTS})
+
+
+@dataclass(frozen=True)
+class MusicMoodRef:
+    """Window ``window`` (from 0) of ``track``, heard under a scene of the source: the weight
+    of each group of emotions."""
+
+    track: str
+    window: int
+    weights: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class MusicMoodsItem:
+    """A track whose windows are judged: ``prints`` the ``.npy`` of their prints, in the
+    project; ``id`` is the track."""
+
+    id: str
+    prints: str
+
+
+@dataclass(frozen=True)
+class MusicMoodsParams:
+    """``known``: the prints of every track, the items' too: they are centred together, and
+    hold the ``references``."""
+
+    items: tuple[MusicMoodsItem, ...]
+    known: tuple[MusicKnown, ...]
+    references: tuple[MusicMoodRef, ...]
+
+
+@dataclass(frozen=True)
+class MusicMooded:
+    """The weights of the groups of emotions for each window of the track."""
+
+    weights: tuple[tuple[float, ...], ...]
+
+
+_MOODS = OpSpec("music_moods", MusicMoodsParams, MusicMooded, "items", _by_id, gpu=False)
+OPS.update({"music_moods": _MOODS})
+
+
 # -- media ops (lot V) --
 
 

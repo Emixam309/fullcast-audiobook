@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fullcast.music import budget, hints, paths, sessions
+from fullcast.music import budget, hints, paths, placing, sessions
 from fullcast.music.budget import size_text as _size
 from fullcast.music.labels import detail_open, track_label
 from fullcast.music.library import (
@@ -533,6 +533,9 @@ def _run_recognize(args: argparse.Namespace) -> int:
 def _run_analyze(args: argparse.Namespace) -> int:
     from fullcast.music.analysis import analyze_tracks
 
+    if args.instruments and args.no_gpu:
+        print("--instruments needs the GPU: run it without --no-gpu")
+        return 1
     project = _project(args)
     paths.require_music(project)
     library = load_library(project)
@@ -542,20 +545,35 @@ def _run_analyze(args: argparse.Namespace) -> int:
         return 1
     for track in tracks:
         library.get(track)  # refuses an unknown id before anything runs
+    if args.variants:
+        from fullcast.music.decoding import ensure_decoded
+
+        ensure_decoded(project, sessions.default_session(), tracks, out=print)
     if args.vocals:
         from fullcast.music.vocals import propose
 
         sung = propose(project, sessions.default_session(), tracks, out=print)
         print(f"{len(sung)} proposal(s) made ({sum(sung.values())} sung), "
               f"{len(set(tracks)) - len(sung)} up to date or not measured")  # fmt: skip
-    else:
+    code = 0
+    if args.instruments:
+        from fullcast.music.instruments import measure_instruments
+
+        if not measure_instruments(project, sessions.default_session(), tracks, out=print):
+            code = 1
+    if not (args.vocals or args.instruments or args.variants):
         modes = analyze_tracks(project, sessions.default_session(), tracks, gpu=not args.no_gpu,
                                out=print)  # fmt: skip
         degraded = sum(mode == "degraded" for mode in modes.values())
         print(f"{len(modes)} track(s) analysed ({degraded} degraded), "
               f"{len(set(tracks)) - len(modes)} up to date or not analysed")  # fmt: skip
     hints.measure(project, sessions.default_session(), tracks, out=print)
-    return 0
+    if args.variants:  # after the hints, which hold what it finds
+        hints.measure_variants(project, sessions.default_session(), tracks, out=print)
+    from fullcast.music import moods
+
+    moods.learn(project, sessions.default_session(), out=print)  # after the prints of any pass
+    return code
 
 
 def _seconds(sample: int) -> str:
@@ -652,6 +670,74 @@ def _sung_line(sung: dict) -> str:
     return f"  sung: {said}"
 
 
+def _show_instruments(project: Project, track: str) -> list[str]:
+    """What the AudioSet model hears, and the tracks that sound close."""
+    from fullcast.music.instruments import load_prints, neighbours
+
+    found = load_prints(project, track)
+    if found is None:
+        return ["  instruments and close tracks: not measured (fullcast music analyze "
+                f"{track} --instruments)"]  # fmt: skip
+    # "; " between instruments: a class name of AudioSet may hold a comma
+    heard = "; ".join(f"{name} {p:.0%}" for name, p in found["instruments"])
+    close = ", ".join(f"{n['track']} ({n['cosine']:.2f})" for n in neighbours(project, track))
+    return [f"  instruments: {heard or 'none heard'}", f"  sounds close to: {close or 'none'}"]
+
+
+def _transposed(semitones: int) -> str:
+    if semitones == 0:
+        return "same key"
+    steps = f"{abs(semitones)} semitone" + ("" if abs(semitones) == 1 else "s")
+    return f"{steps} {'higher' if semitones > 0 else 'lower'}"
+
+
+SHOWN_PAIRS = 5
+
+
+def _listed(found: list, measure: str, say: Any) -> str:
+    """The first ``SHOWN_PAIRS`` pairs of ``found`` (best first), then how many others there are,
+    from which measure, and how many of them are to ask."""
+    if not found:
+        return "none"
+    said = ", ".join(say(entry) for entry in found[:SHOWN_PAIRS])
+    others = found[SHOWN_PAIRS:]
+    if others:
+        said += f", and {len(others)} more from {others[-1][measure]:.2f}"
+        asked = sum(entry["ask"] for entry in others)
+        said += f" ({asked} to ask)" if asked else ""
+    return said
+
+
+def _show_variants(project: Project, track: str, found: dict | None) -> str:
+    """The tracks holding the melody, and where the longest common passage starts."""
+    if found is None or found.get("variants") is None:
+        return f"  same melody: not measured (fullcast music analyze {track} --variants)"
+
+    def say(v: dict) -> str:
+        return (
+            f"{v['track']} ({v['score']:.2f}, {_transposed(v['transposition'])}, "
+            f"at {v['at_s']:g} s here and {v['other_at_s']:g} s there"
+            f"{', to ask' if v['ask'] else ''})"
+        )
+
+    return f"  same melody: {_listed(hints.variants(project, track), 'score', say)}"
+
+
+def _show_mood(project: Project, track: Any) -> list[str]:
+    """The mood learned from the source's usages; nothing without it."""
+    from fullcast.music import moods
+
+    found = moods.load_moods(project)
+    entry = None if found is None else found["tracks"].get(track.id)
+    if entry is None:
+        return []
+    length = track.decoded.samples / placing.RATE
+    heard = ", ".join(f"{group} {a:g}-{b:g} s" for group, a, b in moods.spans(entry, length))
+    count = found["passages"]
+    said = f"{count} passage" + ("" if count == 1 else "s")
+    return [f"  mood: {heard} (learned from {said} of the source)"]
+
+
 def _show_hints(project: Project, track: Any, sheet: Any) -> list[str]:
     """What the tool measures of a track, leads to hear: ids and numbers only. Once the sheet
     says ``vocals``, the owner's word stands and the sung line is left out; the passages without
@@ -679,10 +765,12 @@ def _show_hints(project: Project, track: Any, sheet: Any) -> list[str]:
         if found["twins"] is None:
             lines.append("  twins: not known (no chroma yet)")
         else:
-            close = ", ".join(f"{t['track']} ({t['correlation']:.2f})"
-                              for t in hints.twins(project, track.id))  # fmt: skip
-            lines.append(f"  twins: {close or 'none'}")
-    return lines
+            close = _listed(hints.twins(project, track.id), "correlation",
+                            lambda t: f"{t['track']} ({t['correlation']:.2f})")  # fmt: skip
+            lines.append(f"  twins: {close}")
+    lines.append(_show_variants(project, track.id, found))
+    lines += _show_instruments(project, track.id)
+    return lines + _show_mood(project, track)
 
 
 def _run_show(args: argparse.Namespace) -> int:
@@ -873,6 +961,10 @@ def register(subparsers: Any) -> None:
                          help="without the beats model (degraded bars)")  # fmt: skip
     analyze.add_argument("--vocals", action="store_true",
                          help="propose sung or not, from the voice separated (GPU)")  # fmt: skip
+    analyze.add_argument("--instruments", action="store_true",
+                         help="instruments heard and close tracks (large model, GPU)")  # fmt: skip
+    analyze.add_argument("--variants", action="store_true",
+                         help="the same melody in other tracks (no GPU)")  # fmt: skip
     analyze.set_defaults(handler=_run_analyze)
     show = steps.add_parser("show", help="one track: catalogue, sheet and form")
     show.add_argument("track", help="a track id, e.g. t0012")

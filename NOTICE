@@ -25,6 +25,7 @@ beat model, from a fixed address (docker/pinned_models.py):
 - facebook/wav2vec2-xlsr-53-espeak-cv-ft: Apache License 2.0
 - beat_this final0 (https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt):
   MIT License
+- MIT/ast-finetuned-audioset-10-10-0.4593: BSD 3-Clause License
 The emotion model runs Python code that comes with its weights (custom_interface.py, and the
 constructors named in hyperparams.yaml); both files are pinned by the revision and checked
 against their SHA-256 checksums.

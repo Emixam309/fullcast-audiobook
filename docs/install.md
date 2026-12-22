@@ -141,6 +141,7 @@ without the network: most from Hugging Face, at the exact revision pinned in
 | `facebook/wav2vec2-base` | the encoder that model loads | 380 MB | Apache-2.0 |
 | `facebook/wav2vec2-xlsr-53-espeak-cv-ft` | phonemes of a tried word | 1263 MB | Apache-2.0 |
 | `beat_this final0` | beats and downbeats | 81 MB | MIT |
+| `MIT/ast-finetuned-audioset-10-10-0.4593` | instruments heard and close tracks | 346 MB | BSD-3-Clause |
 | `TRvlvr/model_repo: model_bs_roformer_ep_317_sdr_12.9755.ckpt` | optional second separator | 639 MB | none found |
 | `taejunkim/allinone: harmonix-fold0 to harmonix-fold7` | optional structure model | 11 MB | not settled: see below |
 
@@ -159,6 +160,10 @@ CC-BY-NC-SA-4.0 (attribution, non-commercial, share-alike) in its checkpoint man
 installs carries neither that manifest nor that mention. Until that contradiction is settled, take the stricter terms:
 the layer is off by default, and turning it on is your own decision. The phoneme model is under
 Apache-2.0; it was trained on Common Voice, whose own terms were not examined.
+
+The instruments model is downloaded only if you ask for `fullcast music analyze
+--instruments`; its three files are pinned by the revision and checked against their SHA-256
+checksums in the same way.
 
 **How the added models are checked.** Every file of the four models added for separation,
 emotion scores and beats is checked against its pinned checksum before its first use, whether

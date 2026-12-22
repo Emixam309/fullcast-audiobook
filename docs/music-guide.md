@@ -233,8 +233,10 @@ errors you will meet most: `plan_invalid`, `segment_unknown`, `why_empty`, `cue_
 `backward_on_forward_only`, `pin_missing`, `overlap`, `past_outro`, `sung_outside_voice`.
 Judge the warnings (`coverage_low`, `gap_short`, `moved`, `relaunch_soon`, `cover_to_short`,
 `repeated_in_volume`…): change the plan when the warning shows a real fault, else say why it
-stays. A finding marked `(estimated)` is made on guessed instants: it is only a warning
-until the chapter is assembled, then the same fault is an error that stops the mix. Treat an
-estimated `overlap` or `past_outro` as an error, and leave a margin of a few seconds at the
-end of a chapter. The skill runs the check again once the voices are assembled, before the
-mixes; its errors then come back to you for the chapters concerned.
+stays. `mood_opposed` is not judged: it is a computed hint for the owner to hear, from the mood
+learned from a video source. Leave the plan as it is and only count it in your report. A finding
+marked `(estimated)` is made on guessed instants: it is only a warning until the chapter is
+assembled, then the same fault is an error that stops the mix. Treat an estimated `overlap` or
+`past_outro` as an error, and leave a margin of a few seconds at the end of a chapter. The skill
+runs the check again once the voices are assembled, before the mixes; its errors then come back
+to you for the chapters concerned.

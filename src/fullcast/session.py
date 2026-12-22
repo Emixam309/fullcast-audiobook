@@ -108,7 +108,12 @@ from fullcast.worker.protocol import (
     MusicFingerprintParams,
     MusicHintsItem,
     MusicHintsParams,
+    MusicInstrumentsItem,
+    MusicInstrumentsParams,
     MusicKnown,
+    MusicMoodRef,
+    MusicMoodsItem,
+    MusicMoodsParams,
     MusicProbeItem,
     MusicProbeParams,
     MusicRecognizeItem,
@@ -119,6 +124,8 @@ from fullcast.worker.protocol import (
     MusicSpliceParams,
     MusicStructureItem,
     MusicStructureParams,
+    MusicVariantsItem,
+    MusicVariantsParams,
     OpSpec,
     ProbeOutput,
     ProbeParams,
@@ -1289,6 +1296,52 @@ class WorkerSession:
         if items:
             sources = {i.id: i for i in items}
             yield from self._run("music_hints", MusicHintsParams(tuple(items), known), sources)
+
+    def music_instruments(self, items: Iterable[MusicInstrumentsItem]) -> Iterator[ItemResult]:
+        """Instruments and prints of track decodings by the AudioSet model, written inside the
+        project (results carry ``MusicInstrumented``), with the GPU."""
+        items = [dataclasses.replace(
+            i, source=self._path_for_worker(i.source, writable=True),
+            output=self._path_for_worker(i.output, writable=True),
+            prints=self._path_for_worker(i.prints, writable=True)) for i in items]  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            params = MusicInstrumentsParams(tuple(items))
+            yield from self._run("music_instruments", params, sources)
+
+    def music_variants(
+        self, items: Iterable[MusicVariantsItem], known: Iterable[MusicKnown]
+    ) -> Iterator[ItemResult]:
+        """The tracks holding the melody of each item (results carry ``MusicVaried``), without
+        the GPU. Every path is in the project; a ``known`` track may be an item too, and counts
+        once it is done (a request sent again after a pause holds the pending items only)."""
+        items = [dataclasses.replace(
+            i, source=self._path_for_worker(i.source, writable=True),
+            melody=self._path_for_worker(i.melody, writable=True)) for i in items]  # fmt: skip
+        known = tuple(dataclasses.replace(k, path=self._path_for_worker(k.path, writable=True))
+                      for k in known)  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            params = MusicVariantsParams(tuple(items), known)
+            yield from self._run("music_variants", params, sources)
+
+    def music_moods(
+        self,
+        items: Iterable[MusicMoodsItem],
+        known: Iterable[MusicKnown],
+        references: Iterable[MusicMoodRef],
+    ) -> Iterator[ItemResult]:
+        """The mood of each window of each item (results carry ``MusicMooded``), from the
+        prints ``known`` and the windows of ``references``, without the GPU. Every path is in
+        the project."""
+        items = [dataclasses.replace(
+            i, prints=self._path_for_worker(i.prints, writable=True)) for i in items]  # fmt: skip
+        known = tuple(dataclasses.replace(k, path=self._path_for_worker(k.path, writable=True))
+                      for k in known)  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            params = MusicMoodsParams(tuple(items), known, tuple(references))
+            yield from self._run("music_moods", params, sources)
 
     def music_excerpt(
         self, items: Iterable[media_protocol.MusicExcerptItem]

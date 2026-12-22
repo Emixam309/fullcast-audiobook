@@ -49,7 +49,9 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
    would stop the chain of `produce`. Its errors go back to the agent, for the chapters
    concerned only; run the check again until it reports no error. An error on a plan kept
    from before (step 2) is put to the owner first: it goes to the agent on their word only.
-   Report its warnings in numbers. Before the voices are assembled its timed findings are estimated, and marked so:
+   Report its warnings in numbers. `mood_opposed` warnings are computed hints, not faults: give
+   them to the owner as leads to hear; a plan changes for one only on their word (their pin or
+   their sheet). Before the voices are assembled its timed findings are estimated, and marked so:
    an estimated `overlap` or `past_outro` becomes an error once the chapter is assembled, so
    send it back to the agent too. An estimate stays a few seconds off: step 6 checks the
    plans again on the true instants before the mixes.

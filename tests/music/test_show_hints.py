@@ -7,7 +7,7 @@ import json
 import pytest
 from test_show_command import S, music, shown_track
 
-from fullcast.music import brief, hints, paths, vocals
+from fullcast.music import brief, hints, instruments, paths, vocals
 from music_builder import write_tracks
 
 PCM = "d" * 64
@@ -95,9 +95,13 @@ def test_twins_not_known_and_a_silent_track(unknown, capsys):
     assert "twins: not known (no chroma yet)" in said
 
 
+NEVER = "not measured (fullcast music analyze t0001 --instruments)"
+
+
 def test_without_hints_one_line_and_a_proposal_still_shows(unknown, capsys):
     said = block(unknown, capsys)
-    assert said.strip() == "none computed (fullcast music analyze t0001)"
+    assert "none computed (fullcast music analyze t0001)" in said and NEVER in said
+    assert "analyze t0001 --variants" in said and len(said.strip().splitlines()) == 3
     proposal(unknown, words=9)
     said = block(unknown, capsys)
     assert "probably sung" in said and "none computed" in said
@@ -106,7 +110,9 @@ def test_without_hints_one_line_and_a_proposal_still_shows(unknown, capsys):
 def test_measures_of_another_decoding_are_not_shown(unknown, capsys):
     proposal(unknown, words=9, pcm="e" * 64)
     measured(unknown, pcm="e" * 64)
-    assert block(unknown, capsys).strip() == "none computed (fullcast music analyze t0001)"
+    said = block(unknown, capsys)
+    assert "none computed (fullcast music analyze t0001)" in said
+    assert "energy" not in said and "without singing" not in said
 
 
 def test_past_the_boundary_the_hints_show_without_a_title(unknown, capsys):
@@ -132,4 +138,10 @@ def test_the_brief_holds_no_hint(project):
     without = written()
     proposal(project, words=37)
     measured(project, twins=[("t0002", 0.95)])
+    for track in ("t0001", "t0002"):
+        put(instruments.prints_path(project, track), {
+            "format": 1, "track": track, "pcm_sha256": PCM,
+            "model": {"name": "instruments", "revision": instruments.REVISION},
+            "instruments": [["Harp", 0.4]], "print": [1.0, 0.0], "starts": [0.0],
+        })  # fmt: skip
     assert written() == without and "tracks.md" in without

@@ -70,7 +70,8 @@ def test_analyze_ends_with_the_hints_and_writes_nothing_under_music(
     pcm = load_library(work).get("t0001").decoded.pcm_sha256
     assert load_hints(work, "t0001") == {
         "format": 1, "track": "t0001", "pcm_sha256": pcm,
-        "energy": {"lufs": -18.0, "attacks_per_s": 2.0}, "sung": None,
+        "energy": {"lufs": -18.0, "attacks_per_s": 2.0}, "sung": None, "instruments": None,
+        "variants": None,
         "twins": [{"track": "t0002", "correlation": 0.95}],
     }  # fmt: skip
     (request,) = fake.requests("music_hints")

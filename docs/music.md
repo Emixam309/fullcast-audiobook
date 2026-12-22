@@ -183,6 +183,8 @@ and paths only, so it says nothing of a volume past the reading boundary.
 | Voice chapter | `build/chapters/<vol>/` | 0.69 GB per hour (mono float WAV) | never removed |
 | Mix of a chapter | `build/chapters/<vol>/<CC>.mix.flac` | about 0.45 GB per hour (estimate) | `mixes` |
 | Decoding of a track | `build/music/decoded/` | about 6 MB per minute | `decoded` |
+| Prints of a track (`--instruments`) | `build/music/prints/` | about 200 KB per track | never removed |
+| Melody of a track (`--variants`) | `build/music/melody/` | about 6 KB per minute | never removed |
 | Sounds heard in the page | `review/requests/<id>/media/` | about 2 MB per transition | `listened`: never removed |
 | Listening sounds waiting | `build/music/listen/` | the same | `pending` |
 | Passing copies | `build/music/sources/` | a batch of at most 1 GB | `copies` |
@@ -473,6 +475,7 @@ will place them, on the chapter's voice.
 | `sung_outside_voice` | error | a sung track more than half of whose length played falls outside the voice (before its first sentence or after its last): a song is never an interlude |
 | `coverage_low` | warning | music under less than `coverage_warn_below` of the voice (the target is recalled); judged when every cue of the plan could be placed |
 | `cover_to_short` | warning | the music of a cue's chain ends before its `cover_to` (with the seconds missing) |
+| `mood_opposed` | warning | a computed hint to be heard, never an error: the music as placed sounds bright where the text is dark, or the reverse, for 20 s or more (see [Mood from the source](#mood-from-the-source)) |
 
 The volume pass, after the chapters (`fullcast music render` asks it only of the chapters it
 mixes):
@@ -1141,6 +1144,8 @@ fullcast music analyze t0012 t0013     # these tracks
 fullcast music analyze --all           # every track of the catalogue
 fullcast music analyze --all --no-gpu  # without the beats model
 fullcast music analyze --all --vocals  # sung or not: proposals only
+fullcast music analyze --all --instruments  # instruments heard, close tracks
+fullcast music analyze --all --variants  # the same melody in other tracks
 ```
 
 With `--vocals` the command proposes, for each track, whether it is sung. The track's decoding
@@ -1165,6 +1170,36 @@ under `build/music/vocals/tmp/` and are removed after. It is a
 `fullcast music check` warns `vocals_proposal_unread` while a sheet
 says `vocals: unknown` (or there is no sheet) and a proposal waits; `fullcast music show`
 gives it among the computed hints.
+
+With `--instruments` the command hears each track with a model trained on AudioSet (`MIT/ast-finetuned-audioset-10-10-0.4593`,
+with the GPU; 346 MB, downloaded at its first use: see [install](install.md), section 5). The
+decoding is read at 16 kHz mono in windows of 10 seconds every 5 seconds (a window under 3
+seconds or silent is left out; a shorter track has one window). Each window gives a print (the
+mean of the model's last hidden states) and a probability for each AudioSet class. Written under
+`build/music/prints/`: `<track>.npy`, the windows' prints, and `<track>.json` (`{"format": 1,
+"track", "pcm_sha256", "model": {"name", "revision"}, "instruments": [[class, mean
+probability]...], "print": [768 numbers], "starts": [s...]}`): the three instruments of highest
+mean probability, from 0.05 (fewer if fewer), and the mean print. A silent track has none of
+either. A track is heard again only when its decoding or the model changes. It cannot run with
+`--no-gpu`, and an image built before the model says to rebuild it. `--vocals` and
+`--instruments` together run both passes. Like `--vocals`, this pass replaces the form's: run
+`analyze` without them for the form.
+
+With `--variants` the command seeks the same melody in two tracks: another arrangement (other
+key, other instruments, another moment of the track), which the fingerprints and the twins
+miss. It runs in the worker without any model or GPU, so also with `--no-gpu`. The melody of a
+track is its chroma (CENS, two frames a second), centred on the track's own mean: what is left
+is how the harmony moves, not the chords many tracks share. For each of the 12 transpositions,
+only passages of 8 seconds or more that follow each other in both tracks count (cosine over
+0.7); the score of a pair is the smaller of the shares of the two tracks so covered, in its
+best transposition, and a pair is kept from 0.3 (`VARIANT_MIN`; on the music it was set on, a
+true pair measured 0.46 and unrelated ones 0.16 at most). Each melody is kept in
+`build/music/melody/<track>.npy`, with `<track>.json` naming its decoding, so a track is read
+once; each track asked is compared with the tracks already sought and the others asked, each
+pair once, and written as soon as it is done: a stopped run goes on where it was. Comparing
+takes about 7 ms per pair of 4-minute tracks: about 5 minutes for a library of 300, besides
+reading each track once. It combines with `--vocals` and `--instruments`, and like them it
+replaces the form's pass.
 
 For each track it decodes it first if needed (see Decoding), then measures its beats and
 downbeats with the beats model of the engine image, in the worker, with the GPU (it waits for a
@@ -1231,16 +1266,19 @@ random amount, as its package does by default.
 
 ### The hints of a track
 
-`fullcast music analyze`, with or without `--vocals`, ends with what can be measured of the
-tracks asked without any other model, written to `build/music/hints/<track>.json`, then one line
-of counts. They are leads to check by ear, never findings: nothing is written under `music/`, and
-no sheet is made or changed.
+`fullcast music analyze`, with or without `--vocals`, `--instruments` or `--variants`, ends with
+what can be measured of the tracks asked without any other model, written to
+`build/music/hints/<track>.json`, then one line of counts. They are leads to check by ear, never
+findings: nothing is written under `music/`, and no sheet is made or changed.
 
 ```json
 {"format": 1, "track": "t0012", "pcm_sha256": "...",
  "energy": {"lufs": -17.4, "attacks_per_s": 2.3},
  "sung": {"probable": true, "voice_share": 0.41, "words": 37, "language": "en"},
- "twins": [{"track": "t0031", "correlation": 0.93}]}
+ "instruments": [["Piano", 0.41], ["Violin, fiddle", 0.22]],
+ "twins": [{"track": "t0031", "correlation": 0.93}],
+ "variants": [{"track": "t0031", "score": 0.46, "transposition": 3, "at_s": 12.0,
+               "other_at_s": 40.0}]}
 ```
 
 - **`energy`**: how strong the track is: its integrated loudness in LUFS (ITU-R BS.1770; null
@@ -1249,26 +1287,76 @@ no sheet is made or changed.
   `probable` is true for a track proposed sung on whose voice 5 words or more are heard (a
   provisional threshold: a few words are invented on music alone), false for one not proposed
   sung or with fewer words, and null while the words of a sung one are not counted.
+- **`instruments`**: from the prints of `--instruments` for the same decoding, null without them.
 - **`twins`**: the tracks whose first minute has a chroma correlating at 0.9 or more, whatever
   their lengths: perhaps the same melody. Null while the track has no chroma (`music add` makes
-  it). The pair is written on both sides. The file keeps the raw measures; a pair you already
-  spoke of in either sheet (`same_theme_as`, `same_as`, `excerpt_of`, `distinct_from`), or of
-  one group of the same recording, is no longer to hear.
+  it). The pair is written on both sides.
+- **`variants`**: the tracks holding the same melody, from `--variants`; null until then, and
+  again after a new decoding of the track. `transposition` is how many semitones, from -5 to 6,
+  the other track is above this one; `at_s` and `other_at_s` are where the longest common
+  passage starts in this track and in the other, in seconds. The pair is written on both sides.
+
+**The open pairs.** The file keeps the raw measures; what is still to hear is composed from them
+when read, for twins and variants alike:
+
+- A pair is between recordings: the tracks of one recording (`same_as`, in the library or in a
+  sheet) count once, with the best score (correlation for twins), the smallest id on a tie. The
+  track's own recording is never listed.
+- A pair you already spoke of in either sheet (`same_theme_as`, `same_as`, `excerpt_of`,
+  `distinct_from`), about any copy on either side, is closed for all of them.
+- `fullcast music show` lists the five best, then says how many others there are and from which
+  measure (`and 23 more from 0.30`), and how many of those are to ask.
+- Every twin is to ask. A variant is to ask only from a score of 0.6 (`VARIANT_ASK`, a
+  provisional value), and `show` marks it `to ask`; under it, it is a lead to read, never asked
+  one by one.
 
 A track is measured again (in the worker, without the GPU) only when it has no hints, its
-decoding changed, or its chroma was made since; `sung` is composed again at each run. A track
-that is not decoded is skipped: the hints alone decode nothing. A track that cannot be measured
-is said, and its analysis stays.
+decoding changed, or its chroma was made since; `sung` and `instruments` are composed again at
+each run. A track that is not decoded is skipped: the hints alone decode nothing. A track that
+cannot be measured is said, and its analysis stays.
+
+**Close tracks.** Once tracks are heard with `--instruments`, `fullcast music show` gives the
+five whose print is closest (cosine), computed when read: each print is first centred on the
+mean of all the stored ones, without which everything looks alike. Only prints of the current
+decoding and model count, under three of them there is no neighbour, and tracks of the same
+recording group or pairs a sheet calls `distinct_from` are left out. A close track is a lead
+for replacing a track or describing it, never a question to answer.
+
+#### Mood from the source
+
+Where `music/scenes.json` says in which scenes of a video source your tracks play, `analyze`
+(any pass) learns the mood of tracks from the text of those scenes, for every track that
+`--instruments` has heard. The scenes are linked by `fullcast music brief`: run an analyze pass again after it.
+
+- The annotation's families make seven groups: joy, tenderness, calm, solemn, sadness, fear
+  (with worry), tension (with anger); surprise counts for none. The emotion of a passage is the
+  length of each spoken segment's text in its group, calm (the narration's default) counting
+  0.3.
+- A scene's emotion goes to the 10 s windows of its track whose centre lies in the passage
+  played. Every window then takes the mean of its 15 nearest such windows, by the prints of
+  `--instruments`, so that a track no scene holds gets the mood of what it sounds like.
+- Joy and tenderness count as bright, sadness, fear and tension as dark, calm and solemn as
+  neither. `fullcast music check` looks at the music of a plan every 5 s, returns included,
+  against the text spoken within 15 s around, and warns `mood_opposed` when they oppose each
+  other for 20 s or more.
+
+Only scenes of volumes read are learned from. The result, `build/music/moods.json` (numbers and
+track ids), is made again only when the scenes used, their annotation or the prints changed,
+and removed when nothing is left to learn from. Without scenes or without prints there is no
+mood and no warning. It is a lead: the plan changes only on your word, by a pin or your sheet.
+Past the reading boundary the warning says only that one waits for the cue; the detail is in
+`build/private/`.
 
 **Who sees them.** The hints are for you: `fullcast music show` gives them, and the
 `prepare-music` skill may cite them as what the tool measures, to be confirmed by ear.
 `fullcast music brief` holds none, and the `music-planner` agent is told not to read them: a
 plan stands on your words.
 
-**Deciding a pair.** For an open twin the skill makes one item of a `choice` request
-([formats](formats.md), section 13): the first 30 s of each track, and the answer `same_theme`,
-`same_recording` or `different`. Only your submitted answer is written in a sheet, by the
-agent: `same_theme_as`, `same_as`, or `distinct_from`, which keeps a refused pair: it is no
+**Deciding a pair.** For an open twin or variant the skill makes one item of a `choice` request
+([formats](formats.md), section 13), one per pair whatever the measure: 30 s of each track (for
+a variant from where the common passage starts, else the first ones), and the answer
+`same_theme`, `same_recording` or `different`. Only your submitted answer is written in a sheet,
+by the agent: `same_theme_as`, `same_as`, or `distinct_from`, which keeps a refused pair: it is no
 longer open, and never asked again. It goes in one sheet of the pair: the one that exists, else
 a new one for the first track, holding only `format` and that answer, even for a track you set
 aside without a description. A skipped item writes nothing. The same goes for `vocals`:
@@ -1320,11 +1408,18 @@ analysis was made without the structure model.
 
 After the form comes a block headed `computed hints, to be heard:` (see [The hints of a
 track](#the-hints-of-a-track)), ids and numbers only, so shown past the reading boundary too:
-the energy (loudness, attacks per second); whether it is sung (`probably sung`, `a voice but
-few words (a choir?)`, `not sung`, or a voice whose words are not counted, with the share of
-voice, the number of words and the language), left out once the sheet says `vocals`; its
-passages without singing, shown whatever the sheet says (bookends need them); and its open
-twins, each with its likeness, or `none`. What a proposal of `--vocals` says shows even for a
+the energy (loudness, attacks per second); whether it is sung (`probably sung`, `a voice but few
+words (a choir?)`, `not sung`, or a voice whose words are not counted, with the share of voice,
+the number of words and the language), left out once the sheet says `vocals`; its passages
+without singing, shown whatever the sheet says (bookends need them); and its open twins, each
+with its likeness, or `none`; then `same melody: t0031 (0.72, 3 semitones higher, at 12 s here
+and 40 s there, to ask), ...` (or `none`, or how to measure it), both as [the open
+pairs](#the-hints-of-a-track); then what `--instruments` heard
+(`instruments: Piano 41%; Violin, fiddle 22%`, or `none heard`) and the close tracks (`sounds
+close to: t0031 (0.82), ...`, or `none`), or one line naming `fullcast music analyze <track>
+--instruments` for a track never heard; then, when a mood was learned (see [Mood from the
+source](#mood-from-the-source)), `mood: joy 0-45 s, tension 45-120 s (learned from 3 passages of
+the source)`, the strongest group in time. What a proposal of `--vocals` says shows even for a
 track without hints; a measure of another decoding is not shown. Without hints, a line names
 `fullcast music analyze <track>`. Last come its transitions.
 

@@ -242,9 +242,13 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     is marked ``tolerant``, lies at 60 s (away from the strict one) and ``music-weak=N`` says N
     hints were left out for their votes. ``music_vocals`` gives the share
     ``music-voice-share=F`` (0 by default), and the track's first 8 s as vocal free when it is
-    sung; ``music_excerpt`` writes a few bytes at ``output``. ``music_hints`` gives -18 LUFS and
-    2 attacks per second, and for an item with a chroma the other track of
-    ``music-twins=A+B`` when its chroma is given."""
+    sung; ``music_excerpt`` writes a few bytes at ``output``. ``music_instruments`` writes the
+    prints file of a track heard as a piano and a violin (``no-instruments``: an image without
+    the model). ``music_hints`` gives -18 LUFS and 2 attacks per second, and for an item with a
+    chroma the other track of ``music-twins=A+B`` when its chroma is given. ``music_variants``
+    keeps each melody and, for ``music-variants=A+B``, finds the pair on the second of the two
+    it compares: 0.46, B 3 semitones above A, the passage at 12 s in A and 40 s in B.
+    ``music_moods`` is the real op."""
     current: dict = {}  # the params of the request being answered
     import hashlib
 
@@ -332,6 +336,23 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             found = [o for o in pair if item.id in pair and o != item.id and o in given]
             close = tuple(MusicChromaMatch(o, 0.95) for o in found) if item.chroma else None
             return MusicHinted(2.0, -18.0, close)
+        if op == "music_variants":
+            return fake_variants(ctx, current["params"], scenario, item)
+        if op == "music_instruments":
+            from fullcast.music.instruments import MODEL, REVISION
+            from fullcast.worker.protocol import MusicInstrumented
+
+            path = ctx.resolve(item.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.resolve(item.prints).write_bytes(b"\x93NUMPY")
+            document = {
+                "format": 1, "track": item.id, "pcm_sha256": item.pcm_sha256,
+                "model": {"name": MODEL, "revision": REVISION},
+                "instruments": [["Piano", 0.41], ["Violin, fiddle", 0.22]],
+                "print": [1.0, 0.0], "starts": [0.0],
+            }  # fmt: skip
+            path.write_text(json.dumps(document), encoding="utf-8")
+            return MusicInstrumented(1)
         if op == "music_excerpt":
             from fullcast.worker.protocol import MusicExcerpt
 
@@ -355,6 +376,10 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
                 raise worker_main.OpError("not_implemented", REBUILD)
             if op == "music_beats" and "beats-error" in scenario:
                 raise worker_main.OpError("failed", scenario["beats-error"])
+            if op == "music_instruments" and "no-instruments" in scenario:
+                from fullcast.worker.music_instruments import REBUILD as NO_INSTRUMENTS
+
+                raise worker_main.OpError("not_implemented", NO_INSTRUMENTS)
             if op == "music_structure" and "structure" not in scenario:
                 raise worker_main.OpError("not_implemented", STRUCTURE_LAYER_LINE)
             root = Path(ctx.worker.root).resolve()
@@ -378,7 +403,36 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
 
         return handler
 
-    return {op: handler_for(op) for op in OPS if op.startswith("music_")}
+    def moods(ctx, params) -> None:  # the real op: numpy only, on the prints a test plants
+        from fullcast.worker import music_moods
+
+        record(state / "requests.jsonl", {"launch": launch, "op": "music_moods",
+                                          "params": to_dict(params)})  # fmt: skip
+        music_moods.music_moods(ctx, params)
+
+    handlers = {op: handler_for(op) for op in OPS if op.startswith("music_")}
+    return handlers | {"music_moods": moods}
+
+
+def fake_variants(ctx, params, scenario: dict, item):
+    """As the real op, ``item`` is compared with the known tracks that are not asked and with
+    the items before it."""
+    from fullcast.worker.protocol import MusicVariant, MusicVaried
+
+    path = ctx.resolve(item.melody)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x93NUMPY")
+    path.with_suffix(".json").write_text(json.dumps({"pcm_sha256": item.pcm_sha256}), "utf-8")
+    asked = [i.id for i in params.items]
+    given = {k.id for k in params.known if k.id not in asked} | set(asked[: asked.index(item.id)])
+    pair = str(scenario.get("music-variants", "")).split("+")
+    if item.id not in pair:
+        return MusicVaried(())
+    a, b = pair
+    seen = {a: (b, 3, 12.0, 40.0), b: (a, -3, 40.0, 12.0)}
+    other, semitones, at_s, other_at_s = seen[item.id]
+    found = (MusicVariant(other, 0.46, semitones, at_s, other_at_s),)
+    return MusicVaried(found if other in given else ())
 
 
 def fake_align(item, scenario: dict):
