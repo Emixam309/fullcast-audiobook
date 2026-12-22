@@ -76,6 +76,21 @@ INSTALL_PHRASES = [
     ),
 ]
 
+# What the phoneme model added, word for word too.
+INSTALL_PHRASES += [
+    "plus 1.3 GB, only once `fullcast lexicon try` measures",
+    (
+        "The phoneme model is under Apache-2.0; it was trained on Common Voice, whose own terms "
+        "were not examined."
+    ),
+    (
+        "The four files of the phoneme model are pinned by the revision and checked against "
+        "their SHA-256 checksums like the others; its weights are a pickle file, loaded without "
+        "running code from it."
+    ),
+    "the phoneme model: it has never been run nor downloaded yet;",
+]
+
 # Forms this work made false or incomplete: none is left on the install page.
 INSTALL_GONE = [
     "size not measured",
@@ -145,6 +160,11 @@ ADDED_ROWS = {
     "adefossez/HTDemucs": ("voice and music separation", "84 MB", "see below"),
     "speechbrain/emotion-recognition-wav2vec2-IEMOCAP": ("emotion scores", "378 MB", "Apache-2.0"),
     "facebook/wav2vec2-base": ("the encoder that model loads", "380 MB", "Apache-2.0"),
+    "facebook/wav2vec2-xlsr-53-espeak-cv-ft": (
+        "phonemes of a tried word",
+        "1263 MB",
+        "Apache-2.0",
+    ),
     "beat_this final0": ("beats and downbeats", "81 MB", "MIT"),
 }
 

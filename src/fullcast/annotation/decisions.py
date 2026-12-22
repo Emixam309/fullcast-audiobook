@@ -14,6 +14,7 @@ Blank lines and lines starting with ``#`` are ignored. Trailing empty fields may
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +24,8 @@ OPERATIONS = ("split", "merge", "tag")
 TAG_KINDS = ("quote", "narr", "tag")
 # Flags that describe the whole narration run when given on a narration line.
 RUN_FLAGS = ("ref", "pov", *REGISTERS)
+# A pronounce= side between double quotes, a double quote inside being doubled.
+QUOTED_SIDE = r'"(?:[^"]|"")*"'
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,21 @@ class Decisions:
     refused_ids: set[str] = field(default_factory=set)
 
 
+def _side(text: str) -> str:
+    """One side of ``pronounce=``: between double quotes it is read exactly, else stripped."""
+    text = text.strip()
+    return text[1:-1].replace('""', '"') if re.fullmatch(QUOTED_SIDE, text) else text
+
+
+def _pronounce(value: str) -> tuple[str, str] | None:
+    """``<written>><spoken>``, or ``None`` without a ``>`` or a written side."""
+    quoted = re.match(rf"\s*{QUOTED_SIDE}\s*(?=>)", value)  # a ">" between the quotes is text
+    cut = quoted.end() if quoted else value.find(">")
+    if cut < 0 or not _side(value[:cut]).strip():
+        return None
+    return _side(value[:cut]), _side(value[cut + 1 :])
+
+
 def _flags(raw: list[str], number: int, ident: str, problems: list[Problem]) -> Flags:
     values: dict[str, Any] = {}
     pronounce: list[tuple[str, str]] = []
@@ -141,9 +159,8 @@ def _flags(raw: list[str], number: int, ident: str, problems: list[Problem]) -> 
                     Problem(number, ident, "bad_flag", "pause must be a number of seconds, 0 to 10")
                 )
             values["pause"] = seconds
-        elif name == "pronounce" and ">" in value and value.partition(">")[0].strip():
-            written, _, spoken = value.partition(">")
-            pronounce.append((written.strip(), spoken.strip()))
+        elif name == "pronounce" and (pair := _pronounce(value)):
+            pronounce.append(pair)
         else:
             problems.append(Problem(number, ident, "bad_flag", "unknown or malformed flag", flag))
     return Flags(**values, pronounce=tuple(pronounce), run_flags=tuple(run))

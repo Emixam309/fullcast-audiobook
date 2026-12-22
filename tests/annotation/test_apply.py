@@ -5,7 +5,8 @@ import pytest
 from fullcast.annotation.apply import apply_decisions
 from fullcast.annotation.decisions import DecisionError
 from fullcast.annotation.draft import draft_for_language, render_listing
-from fullcast.annotation.model import join_segments
+from fullcast.annotation.model import annotation_from_json, annotation_to_json, join_segments
+from fullcast.engine.speech import apply_pronounce
 
 TEXT = """\
 Chapitre 1
@@ -220,6 +221,60 @@ def test_flags_one_segment_and_run_flags():
     assert corvin.pronounce == (("Corvin", "Corvine"),)
     assert corvin.voice == "narrator"
     assert by_text(annotation, "« La route").ignore is False
+
+
+def pronounce_flag(written, spoken):
+    """The flag as docs/formats.md says to write it."""
+
+    def side(text, separator=None):
+        plain = text == text.strip() and not text.startswith('"')
+        if plain and not (separator and separator in text):
+            return text
+        return '"' + text.replace('"', '""') + '"'
+
+    return f"pronounce={side(written, '>')}>{side(spoken)}"
+
+
+def read_pronounce(*flags):
+    line = "0007\t\t\t\t\t" + "\t".join(flags) + "\n"
+    annotation = apply_decisions(draft(), GOOD + line)
+    again = annotation_from_json(annotation_to_json(annotation))
+    return by_text(again, "Corvin baissa").pronounce
+
+
+def test_pronounce_quoted_sides_keep_the_spaces_at_their_ends():
+    pairs = read_pronounce('pronounce=" (">", "')
+    assert pairs == ((" (", ", "),)
+    assert apply_pronounce("Deux (trois", pairs) == "Deux, trois"
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [
+        (" (", ", "),
+        (" leading", " too"),
+        ("trailing ", "too "),
+        ("in side", "in  side"),
+        ('a " quote', 'say "this"'),
+        ('"quoted"', '""'),
+        (' " ', ""),
+        ("a > b", " a > b "),
+    ],
+)
+def test_pronounce_round_trip(pair):
+    assert read_pronounce(pronounce_flag(*pair)) == (pair,)
+
+
+def test_pronounce_unquoted_sides_read_as_before():
+    flags = ("pronounce= (>, ", 'pronounce=a "b" > c>d', 'pronounce="x>"y')
+    assert read_pronounce(*flags) == (("(", ","), ('a "b"', "c>d"), ('"x', '"y'))
+
+
+@pytest.mark.parametrize("flag", ['pronounce="">x', 'pronounce=" ">x', "pronounce=>x"])
+def test_pronounce_without_a_written_side_is_refused(flag):
+    with pytest.raises(DecisionError) as caught:
+        read_pronounce(flag)
+    assert caught.value.problems[0].code == "bad_flag"
 
 
 def test_run_flag_on_a_continuation_line_is_refused():

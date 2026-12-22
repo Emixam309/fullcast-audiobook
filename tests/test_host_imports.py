@@ -72,7 +72,8 @@ def test_host_never_imports_gpu_libraries():
 def test_host_modules_include_the_host_safe_checks_only():
     names = host_modules()
     for name in ("fullcast.quality.transcript", "fullcast.quality.verdict",
-                 "fullcast.quality.text_check", "fullcast.quality.report"):  # fmt: skip
+                 "fullcast.quality.text_check", "fullcast.quality.report",
+                 "fullcast.quality.phonemes"):  # fmt: skip
         assert name in names
     assert not set(AUDIO_MODULES) & set(names)
 

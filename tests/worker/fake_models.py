@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from fullcast.quality.phonemes import Phoneme
 from fullcast.quality.transcript import LanguageProbability, Transcript
 
 
@@ -16,6 +17,9 @@ class FakeModels:
 
     def embed(self, clips, rate):
         return [np.array([len(c), rate], dtype=np.float32) for c in clips]
+
+    def phonemes(self, sound):
+        return (Phoneme(str(len(sound.samples)), 0.0, 0.02),)
 
 
 def make() -> FakeModels:
@@ -35,6 +39,21 @@ class DyingModels(FakeModels):
 
 def dying() -> DyingModels:
     return DyingModels()
+
+
+class DyingPhonemes(FakeModels):
+    """The process ends on the phonemes of an empty sound."""
+
+    def phonemes(self, sound):
+        import os
+
+        if len(sound.samples) == 0:
+            os._exit(3)
+        return super().phonemes(sound)
+
+
+def dying_phonemes() -> DyingPhonemes:
+    return DyingPhonemes()
 
 
 class GatedModels(FakeModels):

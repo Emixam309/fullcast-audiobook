@@ -285,6 +285,10 @@ Lines may come in any order; they apply in the order of the segments. One line p
 Register flags, `ref` and `pov` describe a run: on a flags-only line they are refused (give a
 full narration line instead). All other flags concern their own segment only.
 
+A side of `pronounce=` that starts or ends with a space, or starts with a double quote (and a
+`<written>` side holding a `>`), is written between double quotes, a double quote inside doubled
+(`pronounce=" (">", "`).
+
 `pronounce=` is looked for first in the text as it is said, after the lexicon and the
 language rules (what you heard while listening: `pronounce=Euh>Hem`), and replaced there,
 last, as it always was. A form the text as said does not hold, because the lexicon or the

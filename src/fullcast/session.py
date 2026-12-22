@@ -1574,6 +1574,22 @@ class WorkerSession:
             params = media_protocol.ForceParams(tuple(converted), language)
             yield from self._run("force_words", params, sources)
 
+    def phonemes(self, items: Iterable[media_protocol.PhonemeItem]) -> Iterator[ItemResult]:
+        """The phonemes heard in each sound (results carry ``PhonemesHeard``;
+        ``quality.phonemes``), on the GPU."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, audio=audio))
+        if converted:
+            params = media_protocol.PhonemeParams(tuple(converted))
+            yield from self._run("phonemes", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

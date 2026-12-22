@@ -644,3 +644,21 @@ def test_the_diagnostic_never_takes_its_own_containers_for_a_holder():
     holder = Holder(target)
     found = _owners([target], time.monotonic(), 5.0, time.monotonic, [scratch])
     assert found.get(id(target)) is holder
+
+
+def test_a_refusal_of_an_op_module_keeps_its_code_as_the_container_launches_the_worker(
+    tmp_path, monkeypatch
+):
+    registry = tmp_path / "image"
+    registry.mkdir()
+    (registry / "pinned_models.py").write_text("MODELS = {}\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(registry))
+    pipe = Pipe(tmp_path)
+    try:
+        pipe.until("ready")
+        params = {"items": [{"id": "x", "audio": "a.wav"}]}
+        pipe.send("request", id="r1", op="phonemes", params=params)
+        error, _ = pipe.until("error")
+        assert (error["id"], error["code"]) == ("r1", "not_implemented")
+    finally:
+        pipe.close()

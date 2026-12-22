@@ -27,7 +27,7 @@ from fullcast.session import (
     WorkerSession,
     WorkerStartError,
 )
-from fullcast.worker.protocol import AlignItem, Take, TakeOutput, Transcript
+from fullcast.worker.protocol import AlignItem, PhonemeItem, Take, TakeOutput, Transcript
 
 FAKE = Path(__file__).resolve().parent / "fake_worker.py"
 FAST = Timings(
@@ -1273,3 +1273,39 @@ def test_a_run_says_once_that_the_machine_settings_cannot_be_read_and_stays_guar
     assert err.count("cannot be read") == 1 and str(path) in err
     assert "the guard is on with its default rule" in err
     assert "guard_settings_unreadable" in [e["kind"] for e in read_events(project)]
+
+
+# -- the phonemes heard ---------------------------------------------------------------------
+
+
+def test_phonemes_come_back_by_id_and_a_missing_file_fails_alone(harness, project, tmp_path):
+    (project.root / "a.wav").write_bytes(b"RIFF")
+    with harness.session() as session:
+        items = [PhonemeItem("x", "a.wav"), PhonemeItem("y", str(tmp_path / "gone.wav"))]
+        results = list(session.phonemes(items))
+    by_id = {r.item: r for r in results}
+    assert [p.symbol for p in by_id["x"].data.phonemes] == ["a", "b"]
+    assert not by_id["y"].ok
+    assert [r["op"] for r in harness.requests()] == ["phonemes"]
+
+
+@pytest.mark.parametrize(
+    "chosen, expected",
+    [("k o", (["k", "o"], ["k", "o"])), ('{"x": "s a", "*": "z"}', (["s", "a"], ["z"]))],
+)
+def test_the_fake_gives_the_phonemes_a_test_chooses(
+    harness, project, monkeypatch, chosen, expected
+):
+    monkeypatch.setenv("FULLCAST_FAKE_PHONEMES", chosen)
+    (project.root / "a.wav").write_bytes(b"RIFF")
+    with harness.session() as session:
+        results = list(session.phonemes([PhonemeItem("x", "a.wav"), PhonemeItem("y", "a.wav")]))
+    assert tuple([p.symbol for p in r.data.phonemes] for r in results) == expected
+
+
+def test_the_fake_can_refuse_phonemes_as_an_old_image_does(harness, project):
+    (project.root / "a.wav").write_bytes(b"RIFF")
+    with harness.session("no-phonemes") as session:
+        with pytest.raises(WorkerRequestError) as caught:
+            list(session.phonemes([PhonemeItem("x", "a.wav")]))
+    assert caught.value.code == "not_implemented"

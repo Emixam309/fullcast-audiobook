@@ -98,8 +98,20 @@ with a remark); the spelling of each sound is told only once the answer is submi
 anonymous while `read_up_to` is set: write a sentence that holds no name or term past it.
 `--volume` past `read_up_to` is refused (`past_read_up_to`). The command writes no rule:
 after the owner's answer, the agent adds the chosen spelling to `lexicon.tsv`, or to
-`src/fullcast/languages/<code>_respellings.tsv` for a dictionary word. A phoneme measure of
-the takes may be added later.
+`src/fullcast/languages/<code>_respellings.tsv` for a dictionary word.
+
+Once the request is made, `lexicon try` also measures the phonemes of each take. The word's
+place is found from the words Whisper heard: between the word of the sentence before it and the
+one after it. When one of those two was not heard, the phonemes of the whole take are given and
+the list says `whole take`. `--expect "n a ʃ i"` (symbols separated by spaces, as the table shows
+them) marks each take `expected: yes` or `no`: the symbols are searched in a row over the place
+widened by 0.1 s on each side, one symbol never matching a part of another (`ʃ` is not heard in
+`tʃ`), length and stress marks ignored. The result is printed and written to
+`build/lexicon/try/<n>/phonemes.tsv`. It needs the engine image's phoneme model
+([install](install.md)); without it the try works as before, and one line says the measure was
+left out and why. A measure is a hint, never the choice: the owner answers blind and is not told
+of it before. The sentence needs no particular form to find the place, but one with no other
+sound like the one examined leaves no doubt.
 
 For a word of another language written in the book's alphabet,
 `fullcast lexicon respell --from <code> <word>...` proposes a respelling by rule (`--from`

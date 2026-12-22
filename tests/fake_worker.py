@@ -109,6 +109,10 @@ def main() -> None:
         )
         if "request-error" in scenario:
             raise worker_main.OpError("failed", f"request failed: {secret}")
+        if spec.name == "phonemes" and "no-phonemes" in scenario:
+            from fullcast.worker.checks import PHONEMES_REBUILD
+
+            raise worker_main.OpError("not_implemented", PHONEMES_REBUILD)
         ctx.progress(0, len(items), "loading")
         if "load-seconds" in scenario:
             time.sleep(float(scenario["load-seconds"]))
@@ -182,6 +186,10 @@ def make_result(ctx, op: str, item, large: bool):
         from fake_forced import fake_force_words
 
         return fake_force_words(item)
+    if op == "phonemes":
+        from fake_phonemes import fake_phonemes
+
+        return fake_phonemes(item)
     if op == "embed":
         from fake_embeddings import fake_embedding
 

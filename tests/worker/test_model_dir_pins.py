@@ -15,7 +15,7 @@ from fullcast.worker import models
 from fullcast.worker.models import ModelError
 
 DOCKER = Path(__file__).resolve().parents[2] / "docker"
-CHECKED = ("separator", "emotion", "emotion_encoder")
+CHECKED = ("separator", "emotion", "emotion_encoder", "phonemes")
 
 
 @pytest.fixture(scope="module")
