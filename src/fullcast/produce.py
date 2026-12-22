@@ -1,4 +1,5 @@
 """``fullcast produce <vol>``: a volume from its checked annotations to its m4b, resumable.
+Several volumes named: ``produce_queue`` runs this command once for each, in a child process.
 
 Steps, in order (``STEPS``), each the code of the command that does it alone:
 
@@ -1192,6 +1193,14 @@ def _ask_retakes(ctx: _Run) -> None:
     ctx.progress.retakes_asked = True
 
 
+def check_options(options: Options) -> None:
+    """Refuse the options that do not go together, whatever the volume."""
+    if options.until is not None and options.until not in STEPS:
+        raise ProduceError("unknown step for --until; the steps are: " + ", ".join(STEPS))
+    if options.no_music and options.until == "music":
+        raise ProduceError("--no-music leaves the music step out: it cannot be --until")
+
+
 def produce(
     project: Project,
     volume: str,
@@ -1209,10 +1218,7 @@ def produce(
     options = options or Options()
     progress = progress if progress is not None else Progress()
     project.volume_settings(volume)  # checks the name
-    if options.until is not None and options.until not in STEPS:
-        raise ProduceError("unknown step for --until; the steps are: " + ", ".join(STEPS))
-    if options.no_music and options.until == "music":
-        raise ProduceError("--no-music leaves the music step out: it cannot be --until")
+    check_options(options)
     ctx = _Run(project, volume, options, open_session=session or _default_session(), out=out,
                clock=clock, sleep=sleep, progress=progress)  # fmt: skip
     ctx.chapter_subset()
@@ -1445,7 +1451,8 @@ def _default_session() -> SessionFactory:
 def resume_command(args: argparse.Namespace, *, retakes: bool = False) -> str:
     """The command that resumes this run: the same without --dry-run, and without --retake
     once they were asked (``retakes`` False)."""
-    parts = ["fullcast", "produce", args.volume]
+    volumes = [args.volume] if isinstance(args.volume, str) else args.volume
+    parts = ["fullcast", "produce", *volumes]
     if args.chapters:
         parts += ["--chapters", args.chapters]
     if args.voices:
@@ -1474,9 +1481,13 @@ def _run(args: argparse.Namespace) -> int:
                       dry_run=args.dry_run,
                       auto_retakes=not args.no_auto_retakes,
                       no_music=args.no_music)  # fmt: skip
+    if len(args.volume) > 1:
+        from fullcast import produce_queue
+
+        return produce_queue.run(project, args, options)
     progress = Progress()
     try:
-        produce(project, args.volume, options, progress=progress)
+        produce(project, args.volume[0], options, progress=progress)
     except BaseException as error:
         step = progress.step or "start"
         again = resume_command(args, retakes=not progress.retakes_asked)
@@ -1492,9 +1503,11 @@ def _run(args: argparse.Namespace) -> int:
 def register(subparsers: Any) -> None:
     """Register ``fullcast produce``."""
     parser = subparsers.add_parser(
-        "produce", help="a volume from its checked annotations to its m4b (resumable)"
+        "produce", help="volumes from their checked annotations to their m4b (resumable)"
     )
-    parser.add_argument("volume", help="volume name, e.g. vol03")
+    parser.add_argument("volume", nargs="+",
+                        help="volume name, e.g. vol03; several: one after the other, the next "
+                        "generating while the one before is finished")  # fmt: skip
     parser.add_argument("--project", help="project folder (default: found from here)")
     parser.add_argument("--chapters", help="only these chapters, comma-separated (no m4b)")
     parser.add_argument("--voices", help="only these voices, comma-separated (no assembly)")

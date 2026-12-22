@@ -1,13 +1,14 @@
 # `fullcast produce`: a volume from its annotations to its m4b
 
 ```
-fullcast produce vol03 [--chapters 1,2] [--voices A,B] [--retake 07/0042] [--no-auto-retakes]
+fullcast produce vol03 [vol04 ...] [--chapters 1,2] [--voices A,B] [--retake 07/0042] [--no-auto-retakes]
                        [--no-music] [--until STEP] [--dry-run] [--project FOLDER]
 ```
 
 One command takes a volume whose annotations are written and whose voices are cast and
 approved, and makes its audiobook. Every step is a command you can also run alone; `produce`
 chains them, skips what is already done, and can be stopped and run again at any time.
+It takes [several volumes in a row](#several-volumes-in-a-row) too.
 
 ## Steps
 
@@ -128,6 +129,34 @@ a command killed in the middle is shown as no longer running (and a stop it left
 was given to another program since (after a restart of the machine). Where the start of a
 process cannot be read (a system other than Windows and Linux, a refusal, or a status
 written by an older version), a live process number is taken as the writer, as before.
+
+## Several volumes in a row
+
+`fullcast produce vol07 vol08 vol09` makes the volumes in the order given, each in a process of
+its own, as `fullcast produce <vol>` would. The GPU is not left idle: the next volume starts as
+soon as the one before needs the card no more (its retake pass is done), so it generates while
+that one is assembled, mixed, encoded and copied. At most two volumes are in flight: a third
+waits for one of them to end. Every line is printed behind its volume (`vol08: ...`).
+
+- **A volume that fails** is said at once (`vol08: failed (exit code 1)`), and the queue goes
+  on with the next.
+- **The end** is one line per volume (`finished`, `failed`, `stopped`, `not started`), then,
+  unless all finished, the command that resumes the queue. The command succeeds only when every
+  volume finished.
+- **Stop and pause** (`build/control.json`) act on every volume in flight. After a stop, the
+  queue starts no other. Ctrl+C does the same: the volumes in flight have 90 s to end, then
+  they are killed.
+- **Resuming**: run the same command again. Each volume skips what is done; the queue keeps
+  nothing of its own on disk. A queue killed outright leaves its volumes in flight to go on,
+  possibly until their next printed line; while one still runs, running the command again
+  refuses that volume (its lock) and goes on with the others.
+- **Options**: `--until`, `--no-music`, `--no-auto-retakes`, `--project` and `--dry-run` (each
+  volume's in turn) apply to every volume. `--chapters`, `--voices` and `--retake` name a part
+  of one volume and are refused with several, as is a volume named twice.
+- `fullcast status` shows the step of the volume that wrote the status last.
+
+To shut the computer down afterwards, chain the system's own command:
+`fullcast produce vol07 vol08; shutdown /s /t 60` in PowerShell, `; shutdown -h now` on Linux.
 
 ## The GPU guard: a game pauses the work
 

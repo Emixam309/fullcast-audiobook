@@ -81,7 +81,10 @@ Each block offers only the actions that apply to the state the production report
   started from the page or from a terminal), the page offers no start for another one, says
   which volume is at work and why, and refuses such a start (and a retake or an audition of
   another volume) with that sentence. A volume without a block can be started from the section
-  under the blocks once nothing is at work.
+  under the blocks once nothing is at work. From the page it is still one volume at a time: a
+  [queue of several volumes](produce.md#several-volumes-in-a-row) is started from the command
+  line, and while one runs, the page shows the volume that wrote the status last, and Stop or
+  Pause there acts on every volume in flight.
 - **The journal** tells the course of each production (steps, the GPU taken and released,
   pauses and why, errors, the end), the tries of the takes folded into one line per stretch
   ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest
