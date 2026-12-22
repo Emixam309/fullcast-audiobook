@@ -91,10 +91,13 @@ To choose a respelling by ear, run
 each spelling sent exactly as given (neither `lexicon.tsv` nor the language's table is
 applied; the language rules are), `respelling_takes` times (`[engine]` in `project.toml`, 2
 by default), in the narrator's calm voice (`--voice` a voice of `cast.json`, `--emotion`
-another reference). The takes go to `build/lexicon/try/<n>/` and into one blind `listen`
-request of the [local page](ui.md): one item whose sounds are all the takes, in a drawn
-order, where the owner ticks every sound that says the word right (none right: skip the item
-with a remark); the spelling of each sound is told only once the answer is submitted. With no `--volume` the request is
+another reference). The takes go to `build/lexicon/try/<n>/`, those of one spelling also joined
+into one sound (0.8 s of silence between two), and the [local page](ui.md) gets one `choice`
+request: one item with one sound and one option per spelling, named by the spelling (the word
+as written first, marked `(as written)`), plus `None is said right`. The owner ticks every
+spelling that says the word right in each of its takes: several takes are made because the voice
+does not say a spelling the same way each time. A spelling with no take made is left out. The
+command prints which spelling each option id (`s1`, `s2`...) is. With no `--volume` the request is
 anonymous while `read_up_to` is set: write a sentence that holds no name or term past it.
 `--volume` past `read_up_to` is refused (`past_read_up_to`). The command writes no rule:
 after the owner's answer, the agent adds the chosen spelling to `lexicon.tsv`, or to
@@ -109,8 +112,8 @@ widened by 0.1 s on each side, one symbol never matching a part of another (`ʃ`
 `tʃ`), length and stress marks ignored. The result is printed and written to
 `build/lexicon/try/<n>/phonemes.tsv`. It needs the engine image's phoneme model
 ([install](install.md)); without it the try works as before, and one line says the measure was
-left out and why. A measure is a hint, never the choice: the owner answers blind and is not told
-of it before. The sentence needs no particular form to find the place, but one with no other
+left out and why. A measure is a hint, never the choice: the owner is not told of it before
+answering. The sentence needs no particular form to find the place, but one with no other
 sound like the one examined leaves no doubt.
 
 For a word of another language written in the book's alphabet,
