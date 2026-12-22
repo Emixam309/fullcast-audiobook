@@ -1,0 +1,18 @@
+# Japanese words written in romaji, respelt for a French voice (fullcast lexicon respell).
+# File name: <source language>_to_<language of the book>.tsv
+# A rule: <regular expression><TAB><replacement>[<TAB><note>], Python re syntax.
+# NOT applied as lexicon.tsv is: the word is read once, left to right. At each position the
+# first rule that matches there gives the replacement and consumes its match; with no rule
+# the letter is kept. Expressions see the original word in lower case, so a lookbehind or a
+# lookahead reads original letters, never replaced ones. The replacement takes a capital
+# when the first letter it replaces had one.
+ei	é	one vowel
+sh	sh	respelt ch, it was read tch
+ch	tch	as in tchèque
+ts	ts	said as written
+j	dj	not the French j
+g(?=[eéi])	gu	hard g
+u	ou	French u differs
+e	é	never mute
+(?<=[aeiouéy])s(?=[aeiouéy])	ss	never z
+(?<=[aeiouéy])n(?=[^aeiouéyn'’])	nn	no nasal vowel
