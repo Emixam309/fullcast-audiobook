@@ -12,7 +12,7 @@ import pytest
 
 from fullcast.worker import media_emotion, media_separate, models
 from fullcast.worker.main import Channel, RequestContext, Worker, default_handlers
-from fullcast.worker.media_emotion import LABELS, scores_of
+from fullcast.worker.media_emotion import LABELS, classify_clip, scores_of
 from fullcast.worker.protocol import (
     OPS,
     EmotionItem,
@@ -74,6 +74,28 @@ def test_scores_of_gives_the_row_and_refuses_a_label_out_of_place():
     assert scores_of([[0.1, 0.2, 0.3, 0.4]], [2], ["hap"]) == (0.1, 0.2, 0.3, 0.4)
     with pytest.raises(ValueError):
         scores_of([[0.1, 0.2, 0.3, 0.4]], [2], ["sad"])
+
+
+class Classifier:
+    """``classify_file`` of the model, which answers ``answer``."""
+
+    def __init__(self, *answer):
+        self.answer = answer
+
+    def classify_file(self, path):
+        return self.answer
+
+
+def test_a_clip_gives_the_row_of_out_prob_from_the_four_values_of_the_model():
+    out_prob, score, index, text_lab = [[0.1, 0.2, 0.3, 0.4]], [0.4], [3], ["sad"]
+    model = Classifier(out_prob, score, index, text_lab)
+    assert classify_clip(model, "a.wav") == (0.1, 0.2, 0.3, 0.4)
+
+
+def test_a_model_that_gives_three_values_fails():
+    model = Classifier([[0.1, 0.2, 0.3, 0.4]], [3], ["sad"])
+    with pytest.raises(ValueError):
+        classify_clip(model, "a.wav")
 
 
 # -- the answers of model_dir, without an engine ---------------------------------------------------

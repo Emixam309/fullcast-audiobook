@@ -896,6 +896,10 @@ searches the episode's whole track (voices and effects included) instead of the 
 without voices, for sung tracks that the removal of the voices wipes out; an episode whose
 whole track was not kept by `fullcast media prepare` is skipped, with the command to run.
 
+A tolerant passage that overlaps in time a strict passage already found in the episode, even
+partly, is left out whatever its track, so run the strict pass first. One with fewer than 10
+votes is left out too, and the line of each episode says how many went for each reason.
+
 A tolerant passage is a **hint, never a use**: two tracks that share a few chords can agree by
 chance. `fullcast music recognize series-s1 --confirm` first files the answers already given,
 then makes one `listen` request per episode (see [the page](ui.md)) whose tolerant
@@ -1141,10 +1145,11 @@ fullcast music analyze --all --vocals  # sung or not: proposals only
 
 With `--vocals` the command proposes, for each track, whether it is sung. The track's decoding
 is split whole into a voice and a rest by the separator of the engine image (with the GPU),
-then the worker compares, second by second, the level of the voice with the track's: a second
-is sung when the voice is within 8 dB of the track and within 30 dB of the track's loudest
-second. A track is proposed sung when more than 5 % of its seconds are (`SUNG_SHARE`); the
-runs of 4 seconds or more without singing are its passages without singing. The proposal is
+then the worker compares the level of the voice with the track's on frames of 0.25 s: a frame is
+sung when the voice is within 12 dB of the track on that frame and within 30 dB of the track's
+loudest frame. A track is proposed sung when more than 5 % of its frames are (`SUNG_SHARE`, a
+provisional threshold), and the runs of 2 seconds or more without singing, on that 0.25 s grid,
+are its passages without singing. The proposal is
 `build/music/vocals/<track>.json` (`{"format": 1, "track", "pcm_sha256", "sung", "voice_share",
 "vocal_free": [[from_s, to_s], ...]}`), made again only when the decoding changes; the
 separated sounds go under `build/music/vocals/tmp/` and are removed after. It is a

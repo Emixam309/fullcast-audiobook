@@ -220,9 +220,10 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
     is not well formed. ``music_candidates`` gives a fixed loop (from 20 s back to 10 s,
     origin ``sections``; its fade ``candidates-fade=N``, 240 by default); ``candidates-mixed``:
     also a stop at 30 s, origin ``silence``. With ``tolerant``, ``music_recognize``'s passage
-    is marked ``tolerant``. ``music_vocals`` gives the share ``music-voice-share=F`` (0 by
-    default), and the track's first 8 s as vocal free when it is sung; ``music_excerpt``
-    writes a few bytes at ``output``."""
+    is marked ``tolerant``, lies at 60 s (away from the strict one) and ``music-weak=N`` says N
+    hints were left out for their votes. ``music_vocals`` gives the share
+    ``music-voice-share=F`` (0 by default), and the track's first 8 s as vocal free when it is
+    sung; ``music_excerpt`` writes a few bytes at ``output``."""
     current: dict = {}  # the params of the request being answered
     import hashlib
 
@@ -274,9 +275,11 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             cue = {"start": 12.0, "end": 40.0, "track": "t0001", "track_offset": 5.0, "votes": 30,
                    "pass": "strict", "confirmed": None}  # fmt: skip
             if getattr(current.get("params"), "tolerant", False):
-                cue["pass"] = "tolerant"
+                cue |= {"start": 60.0, "end": 88.0, "pass": "tolerant"}
             document = {"format": 1, "source": Path(item.output).parent.name,
                         "episode": item.id, "cues": [cue]}  # fmt: skip
+            if cue["pass"] == "tolerant":
+                document["left_out_votes"] = int(scenario.get("music-weak", "0"))
             path.write_text(json.dumps(document), encoding="utf-8")
             return MusicRecognized(item.output, 1)
         if op == "music_candidates":

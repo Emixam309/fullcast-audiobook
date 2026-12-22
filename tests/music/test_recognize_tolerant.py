@@ -13,6 +13,7 @@ from fullcast.music.recognize import (
     recognize,
     record_confirmations,
     usages,
+    write_cues,
 )
 from fullcast.review.requests import RequestStore
 from music_builder import FakeSessions
@@ -89,3 +90,35 @@ def test_confirmations_by_ear_and_no_pass_loses_them(tmp_path):
     found = [c["confirmed"] for c in load_cues(project, "serie-s1", "e01")]
     assert sorted(found, key=str) == [None, True]
     assert all(store.folder(r).is_dir() for r in made)
+
+
+def strict_cue(start: float, end: float) -> dict:
+    return {"start": start, "end": end, "track": "t0002", "track_offset": 0.0, "votes": 40,
+            "pass": "strict", "band": "rest", "confirmed": None}  # fmt: skip
+
+
+def test_no_hint_where_the_strict_pass_found_something_and_the_counts_are_said(tmp_path):
+    project = project_with_episodes(tmp_path)
+    factory = FakeSessions(tmp_path, "music-seconds=10,music-weak=3")
+    # the fake worker's hint is 60-88 s: inside a strict passage in e01, away from it in e02
+    write_cues(project, "serie-s1", "e01", [strict_cue(50.0, 100.0)])
+    write_cues(project, "serie-s1", "e02", [strict_cue(10.0, 60.0)])  # touching is not overlap
+    said: list[str] = []
+    counts = recognize(project, factory, "serie-s1", tolerant=True, out=said.append)
+    assert counts == {"e01": 0, "e02": 1}
+    assert [c["pass"] for c in load_cues(project, "serie-s1", "e01")] == ["strict"]
+    left = "left out: {} on a strict passage, 3 with too few votes"
+    assert f"e01: 0 passage(s), 0.0 min; {left.format(1)}" in said
+    assert f"e02: 1 passage(s), 0.5 min; {left.format(0)}" in said
+
+    (request_id,) = ask_confirmations(project, factory, "serie-s1", out=quiet)  # the kept one
+    assert RequestStore(project).load(request_id).volume == "vol02"
+
+
+def test_a_hint_that_half_overlaps_a_strict_passage_is_left_out_whole(tmp_path):
+    project = project_with_episodes(tmp_path)
+    write_cues(project, "serie-s1", "e01", [strict_cue(40.0, 70.0)])
+    counts = recognize(project, FakeSessions(tmp_path), "serie-s1", ["e01"], tolerant=True,
+                       out=quiet)  # fmt: skip
+    assert counts == {"e01": 0}  # the tolerant pass has no shortest duration to keep a part by
+    assert [c["pass"] for c in load_cues(project, "serie-s1", "e01")] == ["strict"]

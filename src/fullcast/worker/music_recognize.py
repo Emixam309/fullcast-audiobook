@@ -17,7 +17,9 @@ the dialogue, or covered by another. In each window it keeps every track with at
 same track comes back at the same offset in a following window, and only a passage that holds
 at least ``TOLERANT_WINDOWS_MIN`` windows is kept (chance does not keep one offset from a
 window to the next). Its bounds are refined as the strict pass's. Its passages are marked
-``tolerant``: they are hints, to be confirmed by ear.
+``tolerant``: they are hints, to be confirmed by ear. The op leaves out those under
+``TOLERANT_MIN_VOTES`` votes and counts them (``left_out_votes`` in the cues file); those on a
+strict passage are left out by ``fullcast.music.recognize``, which holds the episode's.
 """
 
 from __future__ import annotations
@@ -41,6 +43,9 @@ OFFSET_FRAMES = 4  # offsets are counted in bins of 4 frames (about 0.1 s)
 SAME_OFFSET_S = 1.0  # two windows of one track within this offset are one passage
 TOLERANT_VOTES_MIN = 6  # tolerant pass: hits of one (track, offset) in a window to keep it
 TOLERANT_WINDOWS_MIN = 2  # tolerant pass: windows a passage must hold to be kept
+# tolerant pass: votes a hint needs. Provisional, from one real episode where wrong hints had a
+# median of 7 votes and right ones 14 or more.
+TOLERANT_MIN_VOTES = 10
 CUES_FORMAT = 1
 
 
@@ -240,12 +245,18 @@ def music_recognize(
                 item.id, "failed", f"cannot recognize {item.source}: {type(exc).__name__}: {exc}"
             )
             continue
+        left_out = {}
+        if params.tolerant:
+            strong = [p for p in passages if p["votes"] >= TOLERANT_MIN_VOTES]
+            left_out = {"left_out_votes": len(passages) - len(strong)}
+            passages = strong
         cues = [{**p, "confirmed": None} for p in passages]
         document = {
             "format": CUES_FORMAT,
             "source": Path(item.output).parent.name,
             "episode": item.id,
             "cues": cues,
+            **left_out,
         }
         _write_json(ctx.resolve(item.output), document)
         ctx.result(item.id, MusicRecognized(item.output, len(cues)))
