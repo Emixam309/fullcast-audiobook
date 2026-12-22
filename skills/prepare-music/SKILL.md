@@ -104,6 +104,17 @@ boundary): never take it from the private file, and never edit `[titles]`.
    The owner may hear a decided one again with `fullcast music reopen <transition>`.
 8. Done when `fullcast music check` reports no error and every transition asked is answered.
 
+## Transitions decided elsewhere
+
+When the owner already has loops or crossings decided with another tool or in an earlier
+project, bring them in from a table rather than asking again:
+`fullcast music import <table> --dry-run` first, then, on the owner's agreement with its counts,
+`fullcast music import <table>` (the table's columns: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`,
+"Importing transitions decided elsewhere"). Each row carries the owner's own state, written as
+it is; never set one yourself. A kept row is not yet verified: with its sound heard,
+`fullcast music check --sounds` judges it by tolerance only, and a failed one is heard again;
+without that sound, it stays to verify.
+
 ## Where the user decides
 
 - Where the tracks are: the owner says which folders the `[[tracks]]` tables name, and uses

@@ -70,6 +70,11 @@ Docker, the GPU and the engine image.
    must settle (below). Never edit a reference's `.txt` by hand: `cast check` then warns
    (`transcript_changed_since_add`) and gives the `cast add` that verifies it again against
    the audio; run it from the project folder.
+   After new voices were added, before a generation, `fullcast cast check <vol> --similar` also
+   warns of voices a listener may take for one another (it takes the card: one GPU job at a
+   time). It is a hint to hear, never a reason to change a voice without the owner: tell them
+   the pairs (past the boundary, hidden ones are only counted) and let them listen
+   (`${CLAUDE_PLUGIN_ROOT}/docs/casting.md`, section 5).
 6. `fullcast audition <vol>`: one folder per voice under `build/audition/<vol>/`, a reference
    file and an example line per key, and `listen.txt`. Tell the owner which files to hear;
    say which examples are marked under the quality threshold, and which read a line of
