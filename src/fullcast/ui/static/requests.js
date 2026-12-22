@@ -11,6 +11,8 @@
 // "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then the
 // requests answered or closed, folded, each read-only once opened, with the key beside the
 // answer of a blind item. Requests about volumes past the owner's reading are only counted.
+// Under the open folders, one button sends every answered open request its own button would
+// send; the folder of one that fails is opened.
 //
 // Drafts. Each answer is kept in the page and saved through one write path, save(): a choice
 // at once, a text when the field is left, and the text typed meanwhile in the next turn of the
@@ -20,7 +22,7 @@
 // answered elsewhere turns read-only.
 
 import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefect, payloadOf,
-  problemOf, remoteEntries, withEntry } from "./answers.js";
+  problemOf, problemsOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn } from "./strings.js";
@@ -36,6 +38,7 @@ const doneRows = new Map(); // id -> the folded row of a request answered or clo
 const shownAfter = new Map(); // id -> its full view once no longer open (fetched once)
 let view = null; // the panel's fixed parts
 let folderOpened = false; // the first request waiting was opened once: never again by itself
+let sendingAll = false; // "send all" is at work
 
 // -- the data ------------------------------------------------------------------------------
 
@@ -131,8 +134,8 @@ function checkbox(type, name) {
 function buildBlock(request) {
   const block = { id: request.id, request, entries: entriesFrom(request.items, request.draft),
     remoteKey: draftKey(request.draft), savedAt: request.draft?.saved_at ?? null, dirty: false,
-    saving: false, again: false, editSeq: 0, writes: 0, locked: false, items: new Map(),
-    controls: [] };
+    saving: false, again: false, editSeq: 0, writes: 0, locked: false, sending: false,
+    items: new Map(), controls: [] };
   const root = element("article", "request-block");
   block.root = root;
   // a folder, closed until opened (render opens the first one waiting, once); a transition
@@ -413,6 +416,9 @@ function edit(block, itemId, change, now) {
   showDraftState(block);
   countFolder(block);
   showTransitionsLine();
+  view.sendSaid.textContent = ""; // the last "send all" is past
+  view.sendSaid.hidden = true;
+  showSendAll();
   if (now) save(block);
 }
 
@@ -431,6 +437,7 @@ function lock(block) {
   for (const control of block.controls) control.disabled = true;
   block.error.textContent = t("requests.locked");
   block.error.hidden = false;
+  showSendAll();
 }
 
 // The one write path of a draft: one request at a time per block, the last state wins.
@@ -541,9 +548,10 @@ function installTransitionKeys() {
 // -- submitting ---------------------------------------------------------------------------
 
 function askToSubmit(block) {
+  const problems = problemsOf(block.request.items, block.entries);
   let first = null;
   for (const [itemId, parts] of block.items) {
-    const problem = problemOf(parts.item, block.entries[itemId]);
+    const problem = problems[itemId];
     parts.problem.hidden = !problem;
     if (problem) {
       parts.problem.textContent = t(`requests.problem.${problem}`);
@@ -568,8 +576,11 @@ function closeConfirm(block, focus) {
   if (focus) block.submit.focus();
 }
 
-async function submit(block) {
-  block.yes.disabled = block.no.disabled = true;
+// The one way a request is sent, by its own button or with all the others: the row of the
+// answered request, or null when it failed (the error is then in the request's footer).
+async function send(block) {
+  block.sending = true;
+  block.submit.disabled = block.yes.disabled = block.no.disabled = true;
   block.status.textContent = t("requests.submitting");
   try {
     const answered = await api.post(`/api/requests/${block.id}/submit`,
@@ -582,16 +593,74 @@ async function submit(block) {
     view.doneList.prepend(row.root);
     view.done.hidden = false;
     view.done.open = true; // the answer and its key, shown at once
-    row.summary.focus();
+    showSendAll();
+    return row;
   } catch (error) {
-    block.yes.disabled = block.no.disabled = false;
+    block.sending = false;
+    block.submit.disabled = block.yes.disabled = block.no.disabled = false;
     closeConfirm(block, false);
     block.error.textContent = errorText(error);
     block.error.hidden = false;
     if (error instanceof ApiError && (error.status === 409 || error.status === 404)) lock(block);
     showDraftState(block);
-    block.submit.focus();
+    return null;
   }
+}
+
+async function submit(block) {
+  const row = await send(block);
+  if (row) row.summary.focus();
+  else block.submit.focus();
+}
+
+// -- sending all the answers ----------------------------------------------------------------
+
+// Whether "send all" takes a request: nothing waits in it, and its own button would send it
+// now without a complaint.
+function ready(block) {
+  return Boolean(block.submit) && !block.locked && block.request.answerable && !waitingIn(block)
+    && !Object.keys(problemsOf(block.request.items, block.entries)).length;
+}
+
+// Under the open folders: the button with how many requests it sends, and how many stay.
+function showSendAll() {
+  if (!view) return;
+  const count = [...blocks.values()].filter(ready).length;
+  const left = blocks.size - count;
+  const label = tn("requests.send_all", count);
+  if (view.sendButton.textContent !== label) view.sendButton.textContent = label;
+  view.sendButton.hidden = !blocks.size;
+  view.sendButton.disabled = sendingAll || !count;
+  const stay = blocks.size && left ? tn("requests.send_all.left", left) : "";
+  if (view.sendLeft.textContent !== stay) view.sendLeft.textContent = stay;
+  view.sendLeft.hidden = !stay;
+}
+
+// Every ready request, one after the other; one that fails does not stop the others.
+async function sendAll() {
+  const queue = [...blocks.values()].filter(ready);
+  sendingAll = true;
+  view.sendSaid.hidden = true;
+  showSendAll();
+  let sent = 0;
+  let failed = 0;
+  for (const block of queue) {
+    // sent, closed or changed since the click, or being sent by its own button
+    if (blocks.get(block.id) !== block || block.sending || !ready(block)) continue;
+    if (await send(block)) sent += 1;
+    else {
+      failed += 1;
+      block.folder.root.open = true; // its error is seen
+    }
+  }
+  sendingAll = false;
+  const sentText = tn("count.answers_sent", sent);
+  view.sendSaid.textContent = failed
+    ? t("requests.send_all.failed", { sent_text: sentText,
+      failed_text: tn("count.answers_failed", failed) })
+    : sentText;
+  view.sendSaid.hidden = false;
+  showSendAll();
 }
 
 // -- read-only: an answered or closed request ---------------------------------------------
@@ -746,12 +815,23 @@ function buildView(panel) {
   parts.transitions = element("p", "folders-line");
   parts.transitions.hidden = true;
   parts.openList = element("div", "request-list");
+  const sendRow = element("div", "send-all");
+  parts.sendButton = element("button", "action action-submit");
+  parts.sendButton.type = "button";
+  parts.sendButton.hidden = true;
+  parts.sendButton.addEventListener("click", sendAll);
+  parts.sendLeft = element("p", "hint");
+  parts.sendLeft.hidden = true;
+  parts.sendSaid = element("p", "hint");
+  parts.sendSaid.setAttribute("role", "status");
+  parts.sendSaid.hidden = true;
+  sendRow.append(parts.sendButton, parts.sendLeft, parts.sendSaid);
   parts.done = element("details", "done");
   parts.doneSummary = element("summary");
   parts.doneList = element("ul", "done-list");
   parts.done.append(parts.doneSummary, parts.doneList);
   panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.transitions,
-    parts.openList,
+    parts.openList, sendRow,
     transitionHelp(shortcutHelp()), parts.done);
   return parts;
 }
@@ -808,6 +888,7 @@ function render(panel, state) {
   }
   view.openNone.hidden = data.open.length > 0;
   showTransitionsLine();
+  showSendAll();
   // at the first showing only: the first request with items still waiting opens by itself
   if (!folderOpened && blocks.size) {
     folderOpened = true;

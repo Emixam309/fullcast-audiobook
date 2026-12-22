@@ -135,10 +135,14 @@ The descriptions go through `listen` requests (step 4), what the hints ask throu
 requests (step 5); the transitions through the `transition`
 requests that `fullcast music ask` makes, answered in the Requests tab (the
 Music tab once the page has it). With the page, follow the request procedure in
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>` for a `listen`
-request, then `fullcast request wait <id> --timeout 60` or the owner's word that they
-submitted, and `fullcast request show <id> --json` before writing any sheet. Exit 4 from
-`request wait`: the page hides that request (made before `read_up_to` moved): ask in chat,
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after `fullcast request new <file.json>` for a
+`listen` request, run `fullcast request wait <id>` as a background command, without
+`--timeout`: the harness tells you when it ends, the moment the owner submits. Go on with work
+that does not depend on the answer, or end your turn saying a request waits in the page; when
+told, read `fullcast request show <id> --json` before writing any sheet. Never poll in a loop.
+Where no command can run in the background: `--timeout 60`, or the owner's word.
+Exit 4 from `request wait`:
+the page hides that request (made before `read_up_to` moved): ask in chat,
 then close it. Never answer a request for the owner. Route pending `fullcast remarks list`
 entries through `listening-feedback`. Without the page, keep the same stops: give the
 extracts' paths in chat and ask for the description of each track there; a transition is

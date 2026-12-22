@@ -111,6 +111,7 @@ globalThis.location = { origin: "http://127.0.0.1:1", hash: "", pathname: "/", s
 const listing = JSON.parse(readFileSync("listing.json", "utf-8"));
 const calls = [];
 let refuseDraftsOf = null;
+let refuseSubmitOf = null;
 let holdPuts = false;
 let heldPut = null; // a save the server takes only after the next read (a stale read)
 globalThis.fetch = async (url, options) => {
@@ -139,6 +140,9 @@ globalThis.fetch = async (url, options) => {
   } else {
     const id = path.split("/")[3];
     const view = listing.open.find((r) => r.id === id);
+    if (id === refuseSubmitOf) {
+      return { ok: false, status: 400, json: async () => ({ error: "bad_answer" }) };
+    }
     data = { ...view, state: "answered", answerable: false, draft: null,
       items: view.items.map((item) => ({ ...item, variants: item.variants?.map((v, n) => ({
         ...v, label: `label of ${n}` })) })),
@@ -347,3 +351,107 @@ def test_a_choice_with_sounds_has_players_then_options(tmp_path, server, project
     # the label alone, no "A was: ..." (the stand-in server renames the sounds once answered)
     assert seen["done"]["said"] == ["label of 0", "label of 1"]
     assert seen["done"]["chosen"] and "Different" in seen["done"]["chosen"][0]
+
+
+# "send all": the ready requests only, each as its own button would send it
+SEND_ALL_STEPS = r"""
+const [listen, first, voice, second] = listing.open;
+const [, firstBlock, , secondBlock] = panel.all().filter((n) => n.tagName === "ARTICLE");
+const box = panel.all().find((n) => n.className === "send-all");
+const [button, left, said] = box.children;
+const shown = () => ({ label: button.textContent, disabled: button.disabled,
+  hidden: button.hidden, left: left.hidden ? "" : left.textContent,
+  said: said.hidden ? "" : said.textContent });
+const answer = async (block, value) => {
+  const radio = block.all().find((n) => n.tagName === "INPUT" && n.value === value);
+  radio.checked = true; radio.fire("change");
+  await settle();
+};
+const posts = () => calls.filter((c) => c.method === "POST");
+seen.before = shown();
+await answer(firstBlock, "translate");
+seen.one = shown();
+await answer(secondBlock, "translate");
+seen.two = shown();
+refuseSubmitOf = second.id;
+const folded = () => secondBlock.all().find((n) => n.tagName === "DETAILS").open;
+seen.foldedBefore = !folded();
+button.fire("click");
+await settle();
+seen.after = shown();
+seen.posted = posts().map((c) => [c.path.split("/")[3], c.body.items["term-1"].chosen]);
+seen.kept = [panel.contains(firstBlock), panel.contains(secondBlock)];
+seen.opened = folded();
+seen.error = secondBlock.all().filter((n) => n.attributes.role === "alert" && !n.hidden)
+  .map((n) => n.textContent);
+refuseSubmitOf = null;
+button.fire("click");
+await settle();
+seen.last = shown();
+seen.lastPosts = posts().length;
+seen.ids = [first.id, second.id];
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Requests tab")
+def test_send_all_sends_the_finished_requests_and_leaves_the_others(tmp_path, server, project):
+    store = RequestStore(project)
+    for spec in (listen_spec(project.root), choice_spec(), voice_spec(), choice_spec()):
+        store.create(spec)
+    listing = call(server, "/api/requests").json()
+    driver = DRIVER.split("const [listen, choice, voice]")[0]
+    driver = driver.split("const articles =")[0] + SEND_ALL_STEPS
+    english = 'Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });\n'
+    driver = driver.replace("const tabs = await", english + "const tabs = await")
+    seen = run_tab(tmp_path, listing, driver)
+    assert seen["before"] == {"label": "Send all the answers (0)", "disabled": True,
+                              "hidden": False, "left": "4 requests not finished stay here",
+                              "said": ""}  # fmt: skip
+    assert seen["one"]["label"] == "Send all the answers (1)" and not seen["one"]["disabled"]
+    assert seen["two"]["left"] == "2 requests not finished stay here"
+    first, second = seen["ids"]
+    assert seen["posted"] == [[first, ["translate"]], [second, ["translate"]]]
+    assert seen["kept"] == [False, True] and seen["error"]
+    assert seen["foldedBefore"] is True and seen["opened"] is True
+    assert seen["after"]["said"] == "1 sent, 1 failed"
+    assert seen["after"]["label"] == "Send all the answers (1)" and not seen["after"]["disabled"]
+    assert seen["last"]["said"] == "1 sent" and seen["last"]["disabled"] is True
+    assert seen["last"]["left"] == "2 requests not finished stay here"
+    assert seen["lastPosts"] == 3
+
+
+# an item without choices asks for nothing to be submitted, yet waits until something is entered
+UNANSWERED_STEPS = r"""
+const [article] = panel.all().filter((n) => n.tagName === "ARTICLE");
+const box = panel.all().find((n) => n.className === "send-all");
+const [button, left] = box.children;
+const shown = () => ({ label: button.textContent, disabled: button.disabled,
+  left: left.hidden ? "" : left.textContent });
+seen.before = shown();
+button.fire("click");
+await settle();
+seen.posts = calls.filter((c) => c.method === "POST").length;
+const [remark] = article.all().filter((n) => n.tagName === "TEXTAREA");
+remark.value = "too fast"; remark.fire("input");
+await settle();
+seen.after = shown();
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Requests tab")
+def test_send_all_leaves_a_request_nothing_was_entered_in(tmp_path, server, project):
+    spec = listen_spec(project.root)
+    spec["items"] = [dict(spec["items"][0], select="none")]
+    RequestStore(project).create(spec)
+    listing = call(server, "/api/requests").json()
+    driver = DRIVER.split("const [listen, choice, voice]")[0]
+    driver = driver.split("const articles =")[0] + UNANSWERED_STEPS
+    english = 'Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });\n'
+    driver = driver.replace("const tabs = await", english + "const tabs = await")
+    seen = run_tab(tmp_path, listing, driver)
+    assert seen["before"] == {"label": "Send all the answers (0)", "disabled": True,
+                              "left": "1 request not finished stays here"}  # fmt: skip
+    assert seen["posts"] == 0
+    assert seen["after"] == {"label": "Send all the answers (1)", "disabled": False, "left": ""}
