@@ -15,10 +15,12 @@ speaker who always shouts is ``mid``). Two files, each through a ``.part`` renam
 Flags only: no clip is dropped. The result carries numbers and the output's path. A missing
 prints file fails its item alone.
 
-Mode ``groups`` (voices nobody is named for): the clips of each episode clustered by likeness
-(``media_math.agglomerate`` under ``link``), the groups of all episodes brought together by
-their centres (``media_math.merge_across``), each ``loose`` clip attached to the closest group
-under ``link`` or left out, and each group's ``NEAREST_KEPT`` closest centres of ``known``
+Mode ``groups`` (voices nobody is named for): the clips of each episode clustered by
+likeness (``media_math.agglomerate`` under ``link``), the groups of all episodes brought
+together by their centres (``media_math.merge_across`` under ``centre_link``), the groups of
+fewer than ``min_group_units`` clips dissolved, each ``loose`` clip and each clip of a
+dissolved group attached to the closest group under ``loose_link`` or left out (no group
+left: an empty list), and each group's ``NEAREST_KEPT`` closest centres of ``known``
 (``{"<group id>": [centre...]}``; empty path: none). A group is a candidate the owner confirms:
 nothing is named here. ``output`` (``groups.json``)::
 
@@ -161,8 +163,7 @@ def _groups(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
     known = _known(ctx, item)
     files: dict[str, dict] = {}
     vectors = np.stack(_prints(ctx, item.clips, load, files)[0])
-    loose = _prints(ctx, item.loose, load, files)[0]
-    loose = np.stack(loose) if loose else np.zeros((0, vectors.shape[1]))
+    short = _prints(ctx, item.loose, load, files)[0]
     episodes = [clip.episode for clip in item.clips]
     local = np.empty(len(item.clips), dtype=int)  # each clip's group among all episodes' groups
     centres = []
@@ -173,12 +174,22 @@ def _groups(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
         for label in sorted(found):
             local[rows[labels == label]] = len(centres)
             centres.append(found[label])
-    across = media_math.merge_across(np.stack(centres), item.link)[local]
+    across = media_math.merge_across(np.stack(centres), item.centre_link)[local]
     members = sorted((np.flatnonzero(across == g) for g in np.unique(across)),
                      key=lambda rows: (-len(rows), rows[0]))  # fmt: skip
     found = media_math.centres_by(vectors, across.tolist())
+    # a group too small is dissolved: its clips are loose ones like the short ones
+    dissolved = sorted(int(row) for rows in members if len(rows) < item.min_group_units
+                       for row in rows)  # fmt: skip
+    members = [rows for rows in members if len(rows) >= item.min_group_units]
     groups = [found[int(across[rows[0]])] for rows in members]
-    attached = media_math.attach_loose(loose, np.stack(groups), item.link)
+    loose_clips = [*item.loose, *(item.clips[row] for row in dissolved)]
+    loose = [*short, *(vectors[row] for row in dissolved)]
+    attached = (
+        media_math.attach_loose(np.stack(loose), np.stack(groups), item.loose_link)
+        if loose and groups
+        else [-1] * len(loose)
+    )
     clusters = []
     for rank, (rows, centre) in enumerate(zip(members, groups, strict=True)):
         distances = media_math.cosine_distances(vectors[rows], centre)
@@ -189,7 +200,7 @@ def _groups(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
             "centre": [round(float(v), 6) for v in centre],
             "clips": [item.clips[row].id for row in rows],
             "distances": [round(float(d), 6) for d in distances],
-            "loose": [c.id for c, g in zip(item.loose, attached, strict=True) if g == rank],
+            "loose": [c.id for c, g in zip(loose_clips, attached, strict=True) if g == rank],
             "episodes": counts,
             "nearest": [[name, round(d, 6)]
                         for name, d in media_math.nearest(centre, known, NEAREST_KEPT)],
@@ -212,6 +223,12 @@ def _refusal(ctx: Any, item: Any) -> str:
             return "groups need clips"
         if not item.link > 0:
             return "groups need a link over 0"
+        if not item.loose_link > 0:
+            return "groups need a loose_link over 0"
+        if item.min_group_units < 1:
+            return "groups need min_group_units of 1 at least"
+        if not item.centre_link > 0:
+            return "groups need a centre_link over 0"
         if not _inside(ctx, ctx.resolve(item.output)):
             return "files to be written outside the project"
         return ""

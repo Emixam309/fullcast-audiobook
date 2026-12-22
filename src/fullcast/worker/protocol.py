@@ -1278,8 +1278,9 @@ class VoicesItem:
     """``mode``: ``row`` (served) or ``groups`` (refused ``bad_request`` for now). In mode
     ``row``: the clips of one row, measured against their centre; the table is
     written to ``output`` (``row.tsv``) and the centres to ``centre`` (``centre.json``).
-    ``known``, ``link`` and ``loose`` serve mode ``groups`` only; ``link`` 0.0 means "not
-    used", never a default threshold."""
+    ``known``, ``link``, ``loose``, ``loose_link``, ``min_group_units`` and ``centre_link``
+    serve mode ``groups`` only; a ``link``, ``loose_link``, ``min_group_units`` or
+    ``centre_link`` of 0 means "not used", never a default threshold."""
 
     id: str
     mode: str
@@ -1289,6 +1290,9 @@ class VoicesItem:
     known: str = ""
     link: float = 0.0
     loose: tuple[VoiceClip, ...] = ()
+    loose_link: float = 0.0
+    min_group_units: int = 0
+    centre_link: float = 0.0
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,9 @@
 names").
 
 Each unit of the episodes whose units name nobody is cut once (``clips.make_unit_clips``);
-the worker groups their clips by likeness (``media_voices``, mode ``groups``). A group keeps its
+the worker groups their clips by likeness (``media_voices``, mode ``groups``); a unit too short
+to found a group, or of a group too small, is attached to a group or left out: counted, never
+listed, and given no line. A group keeps its
 identity from one run to the next: a group found takes the number of the group of the run
 before with which it shares most of its clips, else of the known centre closest to it when
 that one is under ``attach`` and the second is further by ``doubt`` at least; else it takes a
@@ -80,6 +82,7 @@ class GroupsOutcome:
     kept: int
     doubtful: int
     split: int
+    left_out: int = 0  # units in no group
 
 
 # -- the files ---------------------------------------------------------------------------------
@@ -465,7 +468,7 @@ def run_groups(
     make_unit_clips(project, config, dub, refs, session=factory)
     grouped, loose, seconds = _voice_clips(project, config, refs)
     if not grouped:
-        return GroupsOutcome(0, 0, 0, 0, 0)
+        return GroupsOutcome(0, 0, 0, 0, 0, len(loose))
     readable = _readable_set(project, config, dub)
     hidden = any(c.episode not in readable for c in (*grouped, *loose))
     previous = read_groups(project, dub)
@@ -493,7 +496,8 @@ def run_groups(
             item = VoicesItem(
                 id="groups", mode="groups", clips=tuple(grouped), loose=tuple(loose),
                 output=str(work / GROUPS_NAME), known=_write_known(work / "known.json", known),
-                link=settings.link,
+                link=settings.link, loose_link=settings.loose_link,
+                min_group_units=settings.min_group_units, centre_link=settings.centre_link,
             )  # fmt: skip
             clusters = _ask(project, config, worker, [item], hidden)["groups"]
             matches = identify(clusters, known, previous, decided - in_pieces, settings)
@@ -513,6 +517,9 @@ def run_groups(
                         output=str(work / f"{ident}.json"),
                         known=_write_known(work / "known-split.json", rest),
                         link=settings.link * settings.split_tighten,
+                        loose_link=settings.loose_link,
+                        min_group_units=settings.min_group_units,
+                        centre_link=settings.centre_link * settings.split_tighten,
                     )  # fmt: skip
                     for ident, cluster in again
                 ]
@@ -530,6 +537,10 @@ def run_groups(
     except WorkerError as exc:
         refs_seen = sorted({parse_clip_id(c.id)[0] for c in (*grouped, *loose)}, key=str)
         raise guard.batch_error(project, config, refs_seen, exc) from None
+    placed = set().union(*(_members(c) for _, c, _ in found))
+    for ident, cluster in again:
+        if not pieces[ident]:  # nothing to replace it: its units stay with it
+            placed |= _members(cluster)
     # a split group first, with all its clips: its pieces, after it, hold its units
     groups = [_group(i, c, seconds, readable, settings.representatives) for i, c in again]
     split_into: dict[str, list[str]] = {}
@@ -563,7 +574,8 @@ def run_groups(
     shown = [g for g in groups if g.id not in split_ids]
     _listen(project, dub, shown)
     _measure_named(project, config, table, dub, factory)
-    return GroupsOutcome(len(shown), new, kept, len(doubtful), len(split_into))
+    left_out = sum(c.id not in placed for c in (*grouped, *loose))
+    return GroupsOutcome(len(shown), new, kept, len(doubtful), len(split_into), left_out)
 
 
 def named_rows(table: Table, dub: str) -> list[Row]:

@@ -389,6 +389,38 @@ def test_a_setting_of_the_wrong_type_is_refused(tmp_path, extra):
     config_error(project)
 
 
+def test_the_settings_of_the_grouping_are_read(tmp_path):
+    project = media_project(tmp_path)
+    assert (load_config(project).groups.min_unit_seconds, load_config(project).groups.link) == (
+        2.0,
+        0.55,
+    )
+    write(
+        project,
+        minimal(tmp_path, "[groups]\nloose_link = 0.8\nmin_group_units = 5\ncentre_link = 0.3\n"),
+    )
+    found = load_config(project).groups
+    assert (found.loose_link, found.min_group_units, found.centre_link) == (0.8, 5, 0.3)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "link = 0",
+        "centre_link = 0",
+        "loose_link = 0.0",
+        "loose_link = -0.2",
+        'loose_link = "far"',
+        "min_group_units = 0",
+        "min_group_units = 2.5",
+    ],
+)
+def test_a_setting_of_the_grouping_out_of_range_is_refused(tmp_path, line):
+    project = media_project(tmp_path)
+    write(project, minimal(tmp_path, f"[groups]\n{line}\n"))
+    assert "[groups]" in problems(config_error(project))
+
+
 def test_the_emotion_label_of_the_defaults():
     assert EmotionSettings().label("anger") == "ang"
     assert EmotionSettings().label("calm") == "neu"
@@ -403,7 +435,7 @@ def test_provisional_values_name_every_setting_but_keep_mix():
     assert values["reference.target_seconds"] == [8.0, 20.0]
     assert values["emotion.keys"] == {"anger": "ang", "joy": "hap", "sadness": "sad", "calm": "neu"}
     assert values["lora.learning_rate"] == 1e-4
-    assert len(values) == 11 - 1 + 22 + 9 + 12 + 1 + 21
+    assert len(values) == 11 - 1 + 22 + 12 + 12 + 1 + 21
 
 
 # -- queries and changes ----------------------------------------------------------------------

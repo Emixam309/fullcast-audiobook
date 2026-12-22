@@ -201,10 +201,14 @@ class ClipSettings:
 @dataclass(frozen=True)
 class GroupSettings:
     min_sentence_seconds: float = 0.8
-    min_unit_seconds: float = 1.0
     pause_seconds: float = 0.6
     max_unit_seconds: float = 15.0
-    link: float = 0.45
+    # these five: provisional, set from one real episode
+    min_unit_seconds: float = 2.0  # a shorter unit never founds a group
+    link: float = 0.55
+    loose_link: float = 0.70  # a unit that founds no group is attached under this, else left out
+    min_group_units: int = 3  # a group of fewer units is dissolved
+    centre_link: float = 0.25  # two groups are one voice when their centres are closer
     attach: float = 0.35
     doubt: float = 0.10
     split_tighten: float = 0.7
@@ -413,6 +417,9 @@ def _config_error(project: Project, path: Path, problems: list[str]) -> MediaErr
 
 
 # -- reading --------------------------------------------------------------------------------
+
+# the settings of [groups] the worker refuses at 0 or under
+_OVER_ZERO = ("link", "loose_link", "min_group_units", "centre_link")
 
 
 def _short(value: object) -> str:
@@ -648,6 +655,9 @@ class _Reader:
                     self.bad(spot, f"expected an integer, got {_short(raw)}")
             else:
                 read = self.number(raw, spot)
+            if read is not None and cls is GroupSettings and key in _OVER_ZERO and not read > 0:
+                self.bad(spot, f"expected a number over 0, got {_short(raw)}")
+                read = None
             if read is not None:
                 values[key] = read
         return cls(**values)

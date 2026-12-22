@@ -346,8 +346,9 @@ def agglomerate(vectors: np.ndarray, link: float) -> np.ndarray:
 
 
 def merge_across(centres: np.ndarray, link: float) -> np.ndarray:
-    """The rule of ``agglomerate`` on the centres of the groups of each episode: groups of
-    different episodes with the same label are taken for one voice."""
+    """The rule of ``agglomerate`` on the centres of the groups of each episode: groups with
+    the same label are taken for one voice. ``link`` is one for centres, tighter than the one
+    for clips: centres are closer than clips are."""
     return agglomerate(centres, link)
 
 
