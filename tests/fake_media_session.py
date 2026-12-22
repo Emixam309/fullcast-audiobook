@@ -447,7 +447,8 @@ class FakeMediaSession(FakeSession):
         return self.voice_vectors[longest[2]]
 
     def _groups(self, item) -> VoicesDone:
-        """Mode ``groups``: first-fit groups under ``link``, in the worker's file format."""
+        """Mode ``groups``: first-fit groups under ``link``, those under ``min_group_units``
+        dissolved, loose clips under ``loose_link``, in the worker's file format."""
         members: list[list] = []  # [first print, [(clip, print)...]]
         for clip in item.clips:
             vector = self._vector(clip)
@@ -458,6 +459,9 @@ class FakeMediaSession(FakeSession):
             else:
                 members.append([vector, [(clip, vector)]])
         members.sort(key=lambda g: -len(g[1]))
+        dissolved = [c for _, found in members if len(found) < item.min_group_units
+                     for c, _ in found]  # fmt: skip
+        members = [g for g in members if len(g[1]) >= item.min_group_units]
         known = json.loads(self._path(item.known).read_text(encoding="utf-8")) if item.known else {}
         clusters = []
         for first, found in members:
@@ -472,10 +476,10 @@ class FakeMediaSession(FakeSession):
                 "distances": [_cosine_distance(v, centre) for v in vectors], "loose": [],
                 "episodes": episodes, "nearest": [[k, d] for d, k in near],
             })  # fmt: skip
-        for clip in item.loose:
+        for clip in (*item.loose, *dissolved):
             vector = self._vector(clip)
             for (first, _), cluster in zip(members, clusters, strict=True):
-                if _cosine_distance(first, vector) < item.link:
+                if _cosine_distance(first, vector) < item.loose_link:
                     cluster["loose"].append(clip.id)
                     break
         self._write(item.output, {"format": 1, "clusters": clusters})

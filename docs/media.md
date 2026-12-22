@@ -587,10 +587,23 @@ words always give the same units. Their voices are grouped by
 
 `fullcast scout groups <dub>` groups the voices of the episodes whose units name nobody (the
 last two rows of the table above). Each unit is cut once, as `scout clips` cuts a line, its
-window bounded by the units next to it; the voice prints of the units of at least
-`min_unit_seconds` are grouped by likeness within each episode (under `link`), the groups of
-all episodes brought together by their centres, and each shorter unit attached to the closest
-group. A source declared `speaker` is never grouped: all its sentences are its label's.
+window bounded by the units next to it. A source declared `speaker` is never grouped: all its
+sentences are its label's.
+
+Short clips give unreliable voice prints, so they found no group:
+
+1. the voice prints of the units of at least `min_unit_seconds` are grouped by likeness within
+   each episode (under `link`); groups are then joined across episodes (and pieces of one voice
+   inside an episode) by their centres under `centre_link`, tighter than `link` because centres
+   are closer than clips;
+2. a group of fewer than `min_group_units` units, counted over all episodes, is dissolved;
+3. each shorter unit, and each unit of a dissolved group, is attached to the group whose centre
+   is closest when its distance to it is under `loose_link`, else it is **left out**.
+
+A unit left out belongs to no line: it gets none in `media/speakers.tsv`, and `scout clips` and
+`scout candidates` take nothing of it. The screen only counts them ("N unit(s) too short or too
+far from every group: left out"). The five values (`min_unit_seconds`, `link`, `loose_link`,
+`min_group_units`, `centre_link`) are provisional, set from one real episode.
 
 Each group gets a line `group-NNNN` in `media/speakers.tsv`, and
 `build/media/dubs/<dub>/groups.json` keeps, per group, its centre, its clips, its count per
@@ -609,7 +622,7 @@ of the kept centre closest to it when that one is under `attach` and the next is
 |---|---|---|
 | name it | `label`, and `voice` when you chose a voice of the book | the group is a line like any other: `scout clips` and `scout candidates` take it |
 | join it to another | `same_as` on the group absorbed | its units count for the line it names |
-| flag two voices mixed | `split = yes` | at the next run its units alone are grouped again, tighter (`link` × `split_tighten`); the pieces take new numbers; the old line stays, `use = no`, its note naming the groups that replace it |
+| flag two voices mixed | `split = yes` | at the next run its units alone are grouped again, tighter (`link` and `centre_link` × `split_tighten`, the other values as above); the pieces take new numbers; the old line stays, `use = no`, its note naming the groups that replace it |
 
 **To listen to again.** A group that carries a decision and that the next run finds nowhere, or
 finds twice (two groups near its centre), gets `recheck = yes`: its line and its label stay as
@@ -1048,10 +1061,13 @@ in the table and under the key its name gives.
 | `clips.edge_db` | `-35.0` |
 | `clips.rematch` | `0.8` |
 | `groups.min_sentence_seconds` | `0.8` |
-| `groups.min_unit_seconds` | `1.0` |
+| `groups.min_unit_seconds` | `2.0` |
 | `groups.pause_seconds` | `0.6` |
 | `groups.max_unit_seconds` | `15.0` |
-| `groups.link` | `0.45` |
+| `groups.link` | `0.55` |
+| `groups.loose_link` | `0.7` |
+| `groups.min_group_units` | `3` |
+| `groups.centre_link` | `0.25` |
 | `groups.attach` | `0.35` |
 | `groups.doubt` | `0.1` |
 | `groups.split_tighten` | `0.7` |

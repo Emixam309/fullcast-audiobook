@@ -318,6 +318,8 @@ def _run_groups(args: argparse.Namespace) -> int:
         f"{dub}: {outcome.groups} group(s): {outcome.new} new, {outcome.kept} kept, "
         f"{outcome.doubtful} to listen again, {outcome.split} split"
     )
+    if outcome.left_out:
+        print(f"{outcome.left_out} unit(s) too short or too far from every group: left out")
     hidden = 0
     for group in found:
         if not any(episode in readable for episode in group.episodes):

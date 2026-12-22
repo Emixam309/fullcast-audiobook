@@ -3,11 +3,13 @@ nothing of itself, and its centre waits in the hidden store."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from fake_media_session import install
 from fullcast import cli
-from fullcast.media.config import load_config
+from fullcast.media.config import load_config, save_config
 from fullcast.media.errors import MediaError
 from fullcast.scout import groups
 from fullcast.scout.errors import ScoutError
@@ -16,6 +18,7 @@ from scout_builder import SOURCE, heard_episode, move_boundary, scout_project
 
 PRINTS = {"A": (1.0, 0.0, 0.0), "B": (0.0, 1.0, 0.0), "C": (0.0, 0.0, 1.0)}
 PLANTED = "zanzibar"
+LONG = "we ride at dawn and we ride again at night."  # over min_unit_seconds
 
 
 def run(project, capsys, *words):
@@ -27,8 +30,11 @@ def run(project, capsys, *words):
 def two_episodes(tmp_path):
     """e01 (read): A and B; e02 (vol02, not read): A and C, saying the planted word."""
     project = scout_project(tmp_path, read_up_to="vol01")
-    heard_episode(project, "e01", ["A", "B", "A"])
-    heard_episode(project, "e02", ["C", "A", "C"], said=f"{PLANTED} rides at dawn.")
+    config = load_config(project)
+    every_group = dataclasses.replace(config.groups, min_group_units=1)
+    save_config(project, dataclasses.replace(config, groups=every_group))
+    heard_episode(project, "e01", ["A", "B", "A"], said=LONG)
+    heard_episode(project, "e02", ["C", "A", "C"], said=f"{PLANTED} rides at dawn and {LONG}")
     return project
 
 
