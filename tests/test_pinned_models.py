@@ -116,7 +116,7 @@ def trial(pins, monkeypatch):
 # -- the registry ---------------------------------------------------------------------------
 
 
-def test_the_registry_has_exactly_its_ten_names(pins):
+def test_the_registry_has_exactly_its_eleven_names(pins):
     assert set(pins.MODELS) == {
         "voxcpm2",
         "whisper",
@@ -128,6 +128,7 @@ def test_the_registry_has_exactly_its_ten_names(pins):
         "separator_roformer",
         "structure",
         "phonemes",
+        "instruments",
     }
 
 
@@ -229,6 +230,21 @@ def test_the_new_entries_have_exactly_their_pins(pins):
         81058141,
         "sha1:e1506282faf66ca10e8ab50ee26bd542b7b9ff0a",
         "MIT",
+    )
+    ast_files = (
+        ("config.json", "a93d525511d77e8ecc933d09674b85099815bbbb417c228a4edd655e252fb9ff"),
+        (
+            "preprocessor_config.json",
+            "8d04ba5a9c6fca5d39d0de2b1fd05ecf79deb589fbba279728bbebac39934231",
+        ),
+        ("model.safetensors", "ae0c1e2ad4e1381d851fa9bf298ba13ebc9c5a914cdee2dbe427a6583869924d"),
+    )
+    assert pins.MODELS["instruments"] == pins.PinnedModel(
+        "MIT/ast-finetuned-audioset-10-10-0.4593",
+        "f826b80d28226b62986cc218e5cec390b1096902",
+        "BSD-3-Clause",
+        allow_patterns=tuple(f for f, _ in ast_files),
+        digests=tuple((f, "sha256:" + h) for f, h in ast_files),
     )
 
 

@@ -86,6 +86,16 @@ class OutsideRoot(ValueError):
     """A path of a music job that is not under the project root (an item's ``bad_request``)."""
 
 
+def write_atomic(path: Path, save: Callable[[Any], None]) -> None:
+    """Write ``path`` by ``save`` (given the open binary file) through a partial file, so that
+    it is never read half written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{path.name}.part")
+    with partial.open("wb") as file:
+        save(file)
+    os.replace(partial, path)
+
+
 def confined(ctx: Any, path: str) -> Path:
     """``path`` (POSIX, relative to the project root) in the worker's file system, resolved.
     ``OutsideRoot`` unless it lies under the root: refused are an empty path, the root itself,

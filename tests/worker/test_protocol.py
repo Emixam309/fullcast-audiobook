@@ -108,6 +108,9 @@ MUSIC_OPS = {
     "music_excerpt",
     "music_align",
     "music_hints",
+    "music_instruments",
+    "music_variants",
+    "music_moods",
 }
 MUSIC_NO_GPU = {
     "music_probe",
@@ -122,6 +125,8 @@ MUSIC_NO_GPU = {
     "music_excerpt",
     "music_align",
     "music_hints",
+    "music_variants",
+    "music_moods",
 }
 
 

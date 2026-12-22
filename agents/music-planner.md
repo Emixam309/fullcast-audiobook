@@ -26,8 +26,9 @@ Read first:
   is the owner's: rewrite it only if the skill names that chapter as one to plan again, on
   the owner's word, and then start from it; else keep it as it is.
 
-The computed hints on tracks (`build/music/hints/`, `build/music/vocals/`, `fullcast music
-show`) are for the owner to check by ear: never read them.
+The computed hints on tracks (`build/music/hints/`, `build/music/vocals/`,
+`build/music/prints/`, `build/music/melody/`, `fullcast music show`) are for the owner to check
+by ear: never read them. Nor the moods learned from a video source (`build/music/moods.json`).
 
 Read large files (a long dossier, the digest) in parts, with the offset and limit of the
 file-reading tool, until the end: one read may not return the whole file.
@@ -40,8 +41,10 @@ file-reading tool, until the end: one read may not return the whole file.
    `cues` empty. A chapter with a pinned choice carries it. A chapter whose plan exists and
    was not named to plan again keeps its plan untouched.
 2. Run `fullcast music check --volume <vol>`. Fix every error of your chapters; judge each
-   warning (guide, section 8). Run it again until your chapters have no error. An error on a
-   chapter whose plan you were not allowed to rewrite goes in your final message, unfixed.
+   warning (guide, section 8). `mood_opposed` is a computed hint for the owner to hear: leave
+   the plan as it is for it, and only count it in your report. Run it again until your chapters
+   have no error. An error on a chapter whose plan you were not allowed to rewrite goes in your
+   final message, unfixed.
 3. Touch nothing else: never a plan of a chapter outside your batch, a sheet, the register
    (`music/transitions.json`), the pins, `music/music.toml`, a text or an annotation. No
    command chooses for you, and no command writes a plan.

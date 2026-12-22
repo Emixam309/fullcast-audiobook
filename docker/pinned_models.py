@@ -294,6 +294,28 @@ MODELS: dict[str, PinnedModel | PinnedFile | PinnedBundle] = {
             ),
         ),
     ),
+    # Instruments heard in a track and likeness of tracks (Audio Spectrogram Transformer,
+    # AudioSet).
+    "instruments": PinnedModel(
+        "MIT/ast-finetuned-audioset-10-10-0.4593",
+        "f826b80d28226b62986cc218e5cec390b1096902",
+        "BSD-3-Clause",
+        allow_patterns=("config.json", "preprocessor_config.json", "model.safetensors"),
+        digests=(
+            (
+                "config.json",
+                "sha256:a93d525511d77e8ecc933d09674b85099815bbbb417c228a4edd655e252fb9ff",
+            ),
+            (
+                "preprocessor_config.json",
+                "sha256:8d04ba5a9c6fca5d39d0de2b1fd05ecf79deb589fbba279728bbebac39934231",
+            ),
+            (
+                "model.safetensors",
+                "sha256:ae0c1e2ad4e1381d851fa9bf298ba13ebc9c5a914cdee2dbe427a6583869924d",
+            ),
+        ),
+    ),
 }
 
 # A model named here is served only by an image built with this argument; the folder is where the

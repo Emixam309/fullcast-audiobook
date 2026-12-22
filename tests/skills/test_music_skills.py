@@ -61,6 +61,13 @@ def test_the_hints_are_leads_to_be_heard():
     assert "families" in section("Where the user decides")
 
 
+def test_the_instruments_pass_is_optional_and_a_near_track_is_only_a_lead():
+    text = flat(body())
+    assert ("music", "analyze", "--all", "--instruments") in {tuple(w) for w in commands_in(body())}
+    assert re.search(r"the tool hears: piano, strings; close to t0031", text)
+    assert re.search(r"[Aa] close track is a lead[^.]*never a question", text)
+
+
 def test_an_open_twin_is_asked_once_and_only_the_answer_changes_a_sheet():
     text = flat(body())
     assert re.search(r"`choice` request[^.]*once per pair", text)
@@ -74,9 +81,46 @@ def test_an_open_twin_is_asked_once_and_only_the_answer_changes_a_sheet():
     assert "fullcast request list" in text
 
 
+def test_an_open_variant_is_asked_like_a_twin_at_its_passage():
+    text = flat(body())
+    assert ("music", "analyze", "--all", "--variants") in {tuple(w) for w in commands_in(body())}
+    assert re.search(r"one item per pair of recordings, whatever the measure", text)
+    assert re.search(r"a variant marked `to ask`", text)
+    assert re.search(r"not marked is never asked[^.]*`fullcast music show` lists them", text)
+    assert re.search(r"copies of a recording[^.]*ask it once", text)
+    assert re.search(r"counts others `to ask`[^.]*run it again", text)
+    assert re.search(r"a pair both twin and variant is one question", text)
+    assert re.search(r"30 s from `at_s` and from `other_at_s`", text)
+    assert re.search(r"transposition[^.]*`facts`", text)
+
+
 def test_the_planning_agent_is_told_not_to_read_the_hints():
     text = flat(PLANNER.read_text(encoding="utf-8"))
     assert re.search(r"`build/music/hints/`[^.]*for the owner[^.]*never read them", text)
+    assert re.search(r"`build/music/prints/`[^.]*for the owner", text)
+    assert re.search(r"`build/music/melody/`[^.]*for the owner", text)
+
+
+def test_a_track_is_named_to_the_owner_by_its_title_then_its_id():
+    text = flat(body())
+    rule = re.search(r"\*\*Naming a track to the owner\*\*.*?(?=1\. `fullcast music init`)", text)
+    assert rule and "`Title of the track (t0001)`" in rule[0]
+    assert re.search(r"`title:` line[^.]*`fullcast music show <track>`", rule[0])
+    # both items of the hints, and the description's, label their sounds that way
+    assert "labelled with the track's name (above)" in text
+    assert "each labelled with its track's name" in text
+    assert re.search(r"without singing`\), labelled with the track's name", text)
+
+
+def test_a_closed_title_stays_an_id_in_an_anonymous_request():
+    text = flat(body())
+    assert re.search(
+        r"the id alone[^.]*no title, or it is closed[^.]*not in `\[titles\] shown`", text
+    )
+    assert "never take it from the private file, and never edit `[titles]`" in text
+    boundary = section("Spoiler boundary")
+    assert re.search(r"must be `anonymous`[^.]*not in `\[titles\] shown` labelled by its id alone",
+                     boundary)  # fmt: skip
 
 
 def test_candidates_only_for_the_tracks_a_plan_needs():

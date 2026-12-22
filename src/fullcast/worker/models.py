@@ -99,6 +99,7 @@ _REQUIRED = {
     "emotion_encoder": ("config.json", "preprocessor_config.json", "pytorch_model.bin"),
     "phonemes": ("config.json", "preprocessor_config.json", "vocab.json", "model.safetensors"),
     "beats": ("final0.ckpt",),
+    "instruments": ("config.json", "preprocessor_config.json", "model.safetensors"),
     "structure": (
         "harmonix-fold0-0vra4ys2.pth",
         "harmonix-fold1-3ozjhtsj.pth",
@@ -140,7 +141,7 @@ def _pins() -> Any:
 def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
     """Local folder of pinned entry ``name`` (``voxcpm2``, ``whisper``, ``ecapa``,
     ``separator``, ``emotion``, ``emotion_encoder``, ``phonemes``, ``beats``,
-    ``separator_roformer``, ``structure``), each of
+    ``separator_roformer``, ``structure``, ``instruments``), each of
     its files pinned by a checksum checked against it before the folder is returned, at each call
     (a small file is read again, a large one when its witness no longer matches).
 

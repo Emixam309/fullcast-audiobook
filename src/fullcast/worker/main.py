@@ -803,6 +803,33 @@ def music_hints(ctx: RequestContext, params: Any) -> None:
 MUSIC_HANDLERS["music_hints"] = music_hints
 
 
+def music_instruments(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_instruments as heard
+
+    heard.music_instruments(ctx, params)
+
+
+MUSIC_HANDLERS["music_instruments"] = music_instruments
+
+
+def music_variants(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_variants as variants
+
+    variants.music_variants(ctx, params)
+
+
+MUSIC_HANDLERS["music_variants"] = music_variants
+
+
+def music_moods(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import music_moods as moods
+
+    moods.music_moods(ctx, params)
+
+
+MUSIC_HANDLERS["music_moods"] = music_moods
+
+
 # -- media ops (lot V) --
 
 

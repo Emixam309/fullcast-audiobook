@@ -97,6 +97,17 @@ def onset_times(path: Path) -> list[float]:
     return [float(t) for t in np.atleast_1d(found)]
 
 
+CENS_HOP = 11025  # samples at ONSET_RATE between two frames of the CENS chroma
+
+
+def chroma_cens(path: Path) -> np.ndarray:
+    """librosa's CENS chroma of ``path`` (12 rows), two frames a second."""
+    import librosa
+
+    signal, rate = librosa.load(str(path), sr=ONSET_RATE, mono=True)
+    return np.asarray(librosa.feature.chroma_cens(y=signal, sr=rate, hop_length=CENS_HOP))
+
+
 def read_mono(path: Path, rate: int = 11025, seconds: float | None = None) -> np.ndarray:
     """The first audio stream of ``path`` (any file ffmpeg reads, a video too) as mono float32
     at ``rate``, without going through the canonical decoding; only its first ``seconds`` when

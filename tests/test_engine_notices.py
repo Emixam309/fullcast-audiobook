@@ -166,6 +166,11 @@ ADDED_ROWS = {
         "Apache-2.0",
     ),
     "beat_this final0": ("beats and downbeats", "81 MB", "MIT"),
+    "MIT/ast-finetuned-audioset-10-10-0.4593": (
+        "instruments heard and close tracks",
+        "346 MB",
+        "BSD-3-Clause",
+    ),
 }
 
 
