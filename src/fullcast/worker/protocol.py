@@ -980,6 +980,40 @@ OPS.update(
 )
 
 
+@dataclass(frozen=True)
+class MusicHintsItem:
+    """A track to measure: ``source`` its decoding, whose samples must still have
+    ``pcm_sha256``; ``chroma`` that of its first minute, "" without one. Both are inside the
+    project; ``id`` is the track."""
+
+    id: str
+    source: str
+    pcm_sha256: str
+    chroma: str = ""
+
+
+@dataclass(frozen=True)
+class MusicHintsParams:
+    """``known``: the chromas of the other tracks, to compare with."""
+
+    items: tuple[MusicHintsItem, ...]
+    known: tuple[MusicKnown, ...] = ()
+
+
+@dataclass(frozen=True)
+class MusicHinted:
+    """The integrated loudness (``lufs``, None for silence), the attacks per second, and the
+    tracks whose chroma is close (``twins``, None when the track has no chroma)."""
+
+    attacks_per_s: float
+    lufs: float | None = None
+    twins: tuple[MusicChromaMatch, ...] | None = None
+
+
+_HINTS = OpSpec("music_hints", MusicHintsParams, MusicHinted, "items", _by_id, gpu=False)
+OPS.update({"music_hints": _HINTS})
+
+
 # -- media ops (lot V) --
 
 

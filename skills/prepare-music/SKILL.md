@@ -30,6 +30,8 @@ Once per work, then at each new batch of tracks.
    structure only when the engine image has its optional structure layer; without it the
    candidates are much poorer: say so once in one sentence, and send the owner to
    `${CLAUDE_PLUGIN_ROOT}/docs/install.md`, section 4. Never install or build it yourself.
+   Optional second pass, on the GPU and longer: `fullcast music analyze --all --vocals`, for
+   the hint of which tracks are sung.
 4. **What each track is.** The owner describes their tracks after hearing them; ask for them
    in batches (about ten tracks), one `listen` request per batch, one track per item. For
    each track, `fullcast music extract <track> --from <s> --to <s>` makes a passage of about
@@ -37,13 +39,31 @@ Once per work, then at each new batch of tracks.
    section) and prints its path: the item's one variant, labelled with the track id, with
    `"select": "none"` and a question such as "What is this track, and what is it for?". The
    owner's remark is the description. The owner may also hear the whole track in the page.
+   When you describe a track to them (the item's `facts`, or chat), you may cite the computed
+   hints of `fullcast music show` as what the tool measures, to be confirmed by ear ("the tool
+   hears: loud, probably sung").
 5. **The sheets, on the owner's word.** Write `music/sheets/<track>.json` (`format` `1`) from
    what the owner said: `description` in their words, and only the fields they gave or
    plainly meant (mood, energy, vocals, the theme of whom, reserved for what, use for, avoid
    for, same theme as). Ask in chat when a field is unclear. Never fill a sheet from an
-   automatic label: not from a file's tags, title or folder, not from the analysis, not from
-   a guess of yours. A track the owner set aside keeps no sheet. `fullcast music check` then
-   reads every sheet; fix what it reports with the owner.
+   automatic label: not from a file's tags, title or folder, not from the analysis or its
+   hints, not from a guess of yours. A track the owner set aside keeps no sheet (no
+   description; their answer to a question below is still written). `fullcast music check` then reads every sheet; fix what it reports with the owner.
+   **What the hints ask.** A likeness is a candidate to hear, never a finding:
+   - an open twin (`twins` of `fullcast music show`) is one item of a `choice` request, once
+     per pair: two `variants`, the first 30 s of each track, or all of a shorter one
+     (`fullcast music extract`; the likeness is measured on the first minute), labelled with
+     the track ids, `"other": false`, options `same_theme`, `same_recording`, `different`;
+   - a track heard as probably sung, or as a voice with few words, of whose `vocals` the owner
+     said nothing: a `choice` item too, options `none`, `sung`, `choir`, `"other": false`, one
+     extract where the voice is (outside the passages `without singing`);
+   - before asking, `fullcast request list`: never ask again what a request not closed holds;
+   - only their submitted answer changes a sheet: `same_theme` -> `same_theme_as`,
+     `same_recording` -> `same_as`, `different` -> `distinct_from` (kept as refused, never
+     asked again), the vocals word -> `vocals`. Add to the sheet, never replace its other
+     fields. Of a pair, one sheet only: the one that exists, else a new sheet for the first
+     track of the pair, holding only `format` and that answer (likewise for `vocals` without a
+     sheet). Skipped, nothing is written. Then `fullcast request close`.
 6. **Transitions, only for the tracks a plan needs.** A plan of a volume lays a track and
    says what is missing (a longer return to hold a scene, an entry, a stop): candidates and a
    listening are made for those tracks only, and for the tracks the owner names. Never ask
@@ -70,6 +90,8 @@ Once per work, then at each new batch of tracks.
   only music they have the rights to.
 - What each track is (its description, the theme of whom, reserved for what, sung or not):
   the owner says it; a sheet holds only their word.
+- The families of tracks (same theme, same recording, or different): the owner hears the two
+  and says; a computed likeness decides nothing.
 - Which tracks get candidates and a listening: only those a plan needs, or those the owner
   names; the owner decides any other.
 - Each transition: the owner keeps or refuses it in the page; nothing else decides, not the
@@ -78,8 +100,9 @@ Once per work, then at each new batch of tracks.
 
 ## Local page
 
-The descriptions go through `listen` requests (step 4); the transitions through the
-`transition` requests that `fullcast music ask` makes, answered in the Requests tab (the
+The descriptions go through `listen` requests (step 4), what the hints ask through `choice`
+requests (step 5); the transitions through the `transition`
+requests that `fullcast music ask` makes, answered in the Requests tab (the
 Music tab once the page has it). With the page, follow the request procedure in
 `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: `fullcast request new <file.json>` for a `listen`
 request, then `fullcast request wait <id> --timeout 60` or the owner's word that they
@@ -98,9 +121,9 @@ volume, but its title, file name, folder, path and the text of its sheet count a
 and paths only, its id first (`t0012`). `fullcast` already does so (`fullcast music show`
 writes the rest under `build/private/` and gives the path); never repeat a title, a file name
 or a sheet's text of such a track in chat, in a request or a file outside `build/private/`.
-The `listen` requests of step 4 carry no volume: with `read_up_to` set they must be
-`anonymous`, with track ids as labels. When the owner finds an id hard to follow, tell them
-they can list it in `[titles] shown` themselves.
+The `listen` and `choice` requests of steps 4 and 5 carry no volume: with `read_up_to` set
+they must be `anonymous`, with track ids as labels and no word of the story. When the owner
+finds an id hard to follow, tell them they can list it in `[titles] shown` themselves.
 
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
 and no track already laid in a volume read gives that permission.

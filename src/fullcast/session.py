@@ -106,6 +106,8 @@ from fullcast.worker.protocol import (
     MusicDecodeParams,
     MusicFingerprintItem,
     MusicFingerprintParams,
+    MusicHintsItem,
+    MusicHintsParams,
     MusicKnown,
     MusicProbeItem,
     MusicProbeParams,
@@ -1272,6 +1274,21 @@ class WorkerSession:
             sources = {i.id: i for i in items}
             params = media_protocol.MusicVocalsParams(tuple(items))
             yield from self._run("music_vocals", params, sources)
+
+    def music_hints(
+        self, items: Iterable[MusicHintsItem], known: Iterable[MusicKnown]
+    ) -> Iterator[ItemResult]:
+        """What can be measured of each track, from its decoding and the chromas (results carry
+        ``MusicHinted``), without the GPU. Every path is in the project."""
+        items = [dataclasses.replace(
+            i, source=self._path_for_worker(i.source, writable=True),
+            chroma=self._path_for_worker(i.chroma, writable=True) if i.chroma else "")
+            for i in items]  # fmt: skip
+        known = tuple(dataclasses.replace(k, path=self._path_for_worker(k.path, writable=True))
+                      for k in known)  # fmt: skip
+        if items:
+            sources = {i.id: i for i in items}
+            yield from self._run("music_hints", MusicHintsParams(tuple(items), known), sources)
 
     def music_excerpt(
         self, items: Iterable[media_protocol.MusicExcerptItem]

@@ -5,10 +5,13 @@ voice goes under ``build/music/vocals/tmp/``. The worker's ``music_vocals`` then
 frame by frame (0.25 s), whether the voice stands close to the track; the share of such frames
 (``voice_share``) makes the track proposed sung above ``SUNG_SHARE``, and the runs of
 frames without it, of ``VOCAL_FREE_MIN_S`` or more, are its passages without singing
-(``vocal_free``). The separated sounds are removed at the end.
+(``vocal_free``).
 
-No transcription follows (the old method had one): a proposal the owner decides on does not
-need to know whether there are words, and it would take the GPU a second time per track.
+The voice of each track proposed sung is then transcribed, in the same session, to count the
+words heard on it (``words``: how many Whisper is half sure of or more, and the language it
+detected): a choir or an instrument that passes for a voice has next to none. The words
+themselves are never written nor printed: only their number is asked for, and they may be those
+of a song of the work. The separated sounds are removed at the end.
 
 These are proposals: ``build/music/vocals/<track>.json``. Nothing is written in a sheet nor in
 ``bookends.toml``; the owner copies what they keep. What is printed holds ids and numbers only.
@@ -33,6 +36,7 @@ from fullcast.spoilers import atomic_write_text
 SUNG_SHARE = 0.05
 VOCAL_FREE_MIN_S = 2.0  # a passage without singing shorter than this is not given
 SEPARATOR = "htdemucs"
+WORD_MIN_PROBABILITY = 0.5  # a word counted: Whisper gives it at least this
 FORMAT = 1
 
 
@@ -59,7 +63,8 @@ def propose(
     out: Callable[[str], Any],
 ) -> dict[str, bool]:
     """Propose sung or not for ``tracks`` (module docstring); a track whose proposal is of its
-    current decoding is left as it is. Returns, by track measured, whether it is sung."""
+    current decoding is left as it is (a sung one without ``words`` is measured again).
+    Returns, by track measured, whether it is sung."""
     from fullcast.music.decoding import ensure_decoded
     from fullcast.worker.protocol import MusicVocalsItem, SeparateItem
 
@@ -72,9 +77,14 @@ def propose(
         if track not in decoded:
             continue
         known = load_proposal(project, track)
-        if known is None or known.get("pcm_sha256") != decoded[track].pcm_sha256:
+        if (
+            known is None
+            or known.get("pcm_sha256") != decoded[track].pcm_sha256
+            or (known["sung"] and "words" not in known)
+        ):
             todo.append(track)
     result: dict[str, bool] = {}
+    proposals: dict[str, dict] = {}
     if not todo:
         return result
     tmp = _tmp_dir(project)
@@ -109,12 +119,35 @@ def propose(
                 proposal = {"format": FORMAT, "track": done.item,
                             "pcm_sha256": decoded[done.item].pcm_sha256, "sung": sung,
                             "voice_share": done.data.voice_share, "vocal_free": free}  # fmt: skip
-                path = proposal_path(project, done.item)
-                atomic_write_text(path, json.dumps(proposal, indent=1) + "\n")
+                _write(project, proposal)  # before the words: a stop then loses only them
+                proposals[done.item] = proposal
                 result[done.item] = sung
                 said = "sung" if sung else "not sung"
                 out(f"{done.item}: {said} (voice {done.data.voice_share:.0%}), "
                     f"{len(free)} passage(s) without singing")  # fmt: skip
+            _count_words(project, session, {voice(t): p for t, p in proposals.items()
+                                            if p["sung"]}, out)  # fmt: skip
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return result
+
+
+def _write(project: Project, proposal: dict) -> None:
+    path = proposal_path(project, proposal["track"])
+    atomic_write_text(path, json.dumps(proposal, indent=1) + "\n")
+
+
+def _count_words(
+    project: Project, session: Any, sung: dict[Path, dict], out: Callable[[str], Any]
+) -> None:
+    """Add ``words`` to the proposals of ``sung`` (by their separated voice); a transcript is
+    counted then dropped."""
+    if not sung:
+        return
+    for done in session.transcribe(list(sung)):
+        proposal = sung[done.source]
+        if not done.ok:
+            out(f"{proposal['track']}: words not measured ({done.error_code})")
+            continue
+        count = sum(w.probability >= WORD_MIN_PROBABILITY for w in done.data.words)
+        _write(project, {**proposal, "words": {"count": count, "language": done.data.language}})

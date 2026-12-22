@@ -92,16 +92,9 @@ def _item_fits(kind: str, item: object) -> bool:
     if item.get("select", "one") not in SELECTS or not _texts(item.get("facts", []),
                                                                ("label", "value")):  # fmt: skip
         return False
+    if not _sounds_fit(item.get("variants", [])):  # a choice may have sounds too
+        return False
     if kind in VARIANT_KINDS:
-        variants = item.get("variants", [])
-        if not _texts(variants, ("media", "file", "label", "source")):
-            return False
-        for variant in variants:
-            stem, dot, ext = variant["file"].partition(".")
-            if not _MEDIA.fullmatch(variant["media"]) or stem != variant["media"]:
-                return False
-            if not dot or f".{ext}" not in AUDIO_FORMATS:
-                return False
         defects = item.get("defects", [])
         if not (isinstance(defects, list) and all(isinstance(d, str) for d in defects)):
             return False
@@ -111,6 +104,18 @@ def _item_fits(kind: str, item: object) -> bool:
     return _texts(item.get("options", []), ("id", "text")) and isinstance(
         item.get("other", False), bool
     )
+
+
+def _sounds_fit(variants: object) -> bool:
+    if not _texts(variants, ("media", "file", "label", "source")):
+        return False
+    for variant in variants:
+        stem, dot, ext = variant["file"].partition(".")
+        if not _MEDIA.fullmatch(variant["media"]) or stem != variant["media"]:
+            return False
+        if not dot or f".{ext}" not in AUDIO_FORMATS:
+            return False
+    return True
 
 
 def _transition_fits(item: dict[str, Any]) -> bool:
@@ -228,7 +233,7 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
             continue
         if request.kind == "transition":  # keep or refuse, its label as it stands
             allowed = list(TRANSITION_CHOICES)
-        elif item.has_variants:
+        elif request.kind in VARIANT_KINDS:
             allowed = [v.media for v in item.variants]
         else:
             allowed = [o.id for o in item.options]
@@ -244,7 +249,7 @@ def _answer(store: RequestStore, request: Request) -> dict[str, Any]:
         if item.other and isinstance(other, str):
             shown["other"] = other
         defects = entry.get("defects")
-        if item.has_variants:
+        if request.kind in VARIANT_KINDS and item.has_variants:
             shown["defects"] = {
                 media: [d for d in labels if isinstance(d, str) and d in item.defects]
                 for media, labels in (defects.items() if isinstance(defects, dict) else ())

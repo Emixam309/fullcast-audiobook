@@ -23,7 +23,7 @@ from fullcast.review.requests import RequestStore
 from fullcast.ui.server import static_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review"))
-from request_builder import choice_spec, listen_spec, voice_spec  # noqa: E402
+from request_builder import choice_sounds_spec, choice_spec, listen_spec, voice_spec  # noqa: E402
 
 DRIVER = r"""
 import { readFileSync } from "node:fs";
@@ -255,6 +255,20 @@ console.log(JSON.stringify(seen));
 """
 
 
+def run_tab(tmp_path: Path, listing: dict, driver: str) -> dict:
+    """The page's modules and ``driver`` run under node on ``listing``; what it saw."""
+    (tmp_path / "listing.json").write_text(json.dumps(listing), encoding="utf-8")
+    for name, data in static_files().items():
+        if name.endswith(".js"):
+            text = re.sub(r'from "\./([a-z_-]+)\.js"', r'from "./\1.mjs"', data.decode("utf-8"))
+            (tmp_path / f"{name[:-3]}.mjs").write_text(text, encoding="utf-8")
+    (tmp_path / "driver.mjs").write_text(driver, encoding="utf-8")
+    result = subprocess.run(["node", "driver.mjs"], cwd=tmp_path, capture_output=True,
+                            text=True, encoding="utf-8", timeout=60)  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Requests tab")
 def test_the_requests_tab_saves_submits_and_shows_the_key(tmp_path, server, project):
     store = RequestStore(project)
@@ -263,16 +277,7 @@ def test_the_requests_tab_saves_submits_and_shows_the_key(tmp_path, server, proj
     voice = store.create(voice_spec())
     listing = call(server, "/api/requests").json()
     assert [r["id"] for r in listing["open"]] == [listen, choice, voice]
-    (tmp_path / "listing.json").write_text(json.dumps(listing), encoding="utf-8")
-    for name, data in static_files().items():
-        if name.endswith(".js"):
-            text = re.sub(r'from "\./([a-z_-]+)\.js"', r'from "./\1.mjs"', data.decode("utf-8"))
-            (tmp_path / f"{name[:-3]}.mjs").write_text(text, encoding="utf-8")
-    (tmp_path / "driver.mjs").write_text(DRIVER, encoding="utf-8")
-    result = subprocess.run(["node", "driver.mjs"], cwd=tmp_path, capture_output=True,
-                            text=True, encoding="utf-8", timeout=60)  # fmt: skip
-    assert result.returncode == 0, result.stderr
-    seen = json.loads(result.stdout)
+    seen = run_tab(tmp_path, listing, DRIVER)
     view = listing["open"][0]
     media = [v["media"] for v in view["items"][0]["variants"]]
     assert seen["badge"] == 3 and seen["articles"] == 3
@@ -300,3 +305,45 @@ def test_the_requests_tab_saves_submits_and_shows_the_key(tmp_path, server, proj
     assert seen["locked"] is True and seen["lockedText"]
     assert seen["opened"] == {"name": "voices", "focus": {"voice": "Ferryman", "volume": "vol01",
                                                           "request": voice}}  # fmt: skip
+
+
+# a choice with sounds: players named by their labels, then the options; answered, likewise
+SOUNDS_STEPS = r"""
+const [article] = panel.all().filter((n) => n.tagName === "ARTICLE");
+const named = () => ({
+  names: panel.all().filter((n) => n.className === "variant-name").map((n) => n.textContent),
+  players: panel.all().filter((n) => n.tagName === "AUDIO").length });
+seen.open = named();
+seen.inputs = article.all().filter((n) => n.tagName === "INPUT" && n.type !== "range")
+  .map((n) => n.value);
+const [radio] = article.all().filter((n) => n.tagName === "INPUT" && n.value === "different");
+radio.checked = true; radio.fire("change");
+await settle();
+seen.saved = calls.at(-1).body.items;
+article.all().find((n) => n.className === "action action-submit").fire("click");
+article.all().find((n) => n.className === "confirm").children[1].fire("click");
+await settle();
+const done = panel.all().find((n) => n.className === "done");
+seen.done = { players: done.all().filter((n) => n.tagName === "AUDIO").length,
+  said: done.all().filter((n) => n.className === "variant-said").map((n) => n.textContent),
+  chosen: done.all().filter((n) => n.className === "chosen").map((n) => n.textContent) };
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Requests tab")
+def test_a_choice_with_sounds_has_players_then_options(tmp_path, server, project):
+    RequestStore(project).create(choice_sounds_spec(project.root))
+    listing = call(server, "/api/requests").json()
+    driver = DRIVER.split("const [listen, choice, voice]")[0]
+    driver = driver.split("const articles =")[0] + SOUNDS_STEPS
+    seen = run_tab(tmp_path, listing, driver)
+    assert seen["open"] == {"names": ["t0001", "t0002"], "players": 2}
+    # the options and "skip": no radio on a sound, no "other"
+    assert seen["inputs"] == ["same_theme", "different", ""]
+    assert seen["saved"]["t0001-t0002"] == {"skipped": False, "chosen": ["different"],
+                                            "defects": {}, "remark": ""}  # fmt: skip
+    assert seen["done"]["players"] == 2
+    # the label alone, no "A was: ..." (the stand-in server renames the sounds once answered)
+    assert seen["done"]["said"] == ["label of 0", "label of 1"]
+    assert seen["done"]["chosen"] and "Different" in seen["done"]["chosen"][0]

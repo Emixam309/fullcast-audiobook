@@ -1151,14 +1151,20 @@ loudest frame. A track is proposed sung when more than 5 % of its frames are (`S
 provisional threshold), and the runs of 2 seconds or more without singing, on that 0.25 s grid,
 are its passages without singing. The proposal is
 `build/music/vocals/<track>.json` (`{"format": 1, "track", "pcm_sha256", "sung", "voice_share",
-"vocal_free": [[from_s, to_s], ...]}`), made again only when the decoding changes; the
-separated sounds go under `build/music/vocals/tmp/` and are removed after. It is a
+"vocal_free": [[from_s, to_s], ...], "words": {"count", "language"}}`), made again only when the
+decoding changes.
+
+The separated voice of each track proposed sung is then transcribed, to count the words heard on
+it (`words`: the number Whisper gives a probability of 0.5 or more, and the language it
+detected). Only the number is kept: the words are never written nor printed. A track whose
+transcription fails keeps its proposal without `words`, which the next `--vocals` measures
+again, as it does a sung proposal made before the words were counted. The separated sounds go
+under `build/music/vocals/tmp/` and are removed after. It is a
 **proposal**: nothing is written in a sheet nor in `bookends.toml`; you copy what you keep
-(`vocals` in the sheet, `opening_vocal_free`/`ending_vocal_free` in `bookends.toml`). No
-transcription follows: deciding sung or not does not need the words, and it would take the GPU
-a second time per track. `fullcast music check` warns `vocals_proposal_unread` while a sheet
+(`vocals` in the sheet, `opening_vocal_free`/`ending_vocal_free` in `bookends.toml`).
+`fullcast music check` warns `vocals_proposal_unread` while a sheet
 says `vocals: unknown` (or there is no sheet) and a proposal waits; `fullcast music show`
-prints the proposal.
+gives it among the computed hints.
 
 For each track it decodes it first if needed (see Decoding), then measures its beats and
 downbeats with the beats model of the engine image, in the worker, with the GPU (it waits for a
@@ -1223,6 +1229,52 @@ without segments; an image without it answers at once. Two passes of the structu
 the same track may differ very slightly: the separation it starts with shifts the sound by a
 random amount, as its package does by default.
 
+### The hints of a track
+
+`fullcast music analyze`, with or without `--vocals`, ends with what can be measured of the
+tracks asked without any other model, written to `build/music/hints/<track>.json`, then one line
+of counts. They are leads to check by ear, never findings: nothing is written under `music/`, and
+no sheet is made or changed.
+
+```json
+{"format": 1, "track": "t0012", "pcm_sha256": "...",
+ "energy": {"lufs": -17.4, "attacks_per_s": 2.3},
+ "sung": {"probable": true, "voice_share": 0.41, "words": 37, "language": "en"},
+ "twins": [{"track": "t0031", "correlation": 0.93}]}
+```
+
+- **`energy`**: how strong the track is: its integrated loudness in LUFS (ITU-R BS.1770; null
+  for silence) and its attacks per second.
+- **`sung`**: from the proposal of `--vocals` for the same decoding, null without one.
+  `probable` is true for a track proposed sung on whose voice 5 words or more are heard (a
+  provisional threshold: a few words are invented on music alone), false for one not proposed
+  sung or with fewer words, and null while the words of a sung one are not counted.
+- **`twins`**: the tracks whose first minute has a chroma correlating at 0.9 or more, whatever
+  their lengths: perhaps the same melody. Null while the track has no chroma (`music add` makes
+  it). The pair is written on both sides. The file keeps the raw measures; a pair you already
+  spoke of in either sheet (`same_theme_as`, `same_as`, `excerpt_of`, `distinct_from`), or of
+  one group of the same recording, is no longer to hear.
+
+A track is measured again (in the worker, without the GPU) only when it has no hints, its
+decoding changed, or its chroma was made since; `sung` is composed again at each run. A track
+that is not decoded is skipped: the hints alone decode nothing. A track that cannot be measured
+is said, and its analysis stays.
+
+**Who sees them.** The hints are for you: `fullcast music show` gives them, and the
+`prepare-music` skill may cite them as what the tool measures, to be confirmed by ear.
+`fullcast music brief` holds none, and the `music-planner` agent is told not to read them: a
+plan stands on your words.
+
+**Deciding a pair.** For an open twin the skill makes one item of a `choice` request
+([formats](formats.md), section 13): the first 30 s of each track, and the answer `same_theme`,
+`same_recording` or `different`. Only your submitted answer is written in a sheet, by the
+agent: `same_theme_as`, `same_as`, or `distinct_from`, which keeps a refused pair: it is no
+longer open, and never asked again. It goes in one sheet of the pair: the one that exists, else
+a new one for the first track, holding only `format` and that answer, even for a track you set
+aside without a description. A skipped item writes nothing. The same goes for `vocals`:
+for a track heard as sung whose sheet says nothing of it, you answer `none`, `sung` or `choir`.
+No command writes a sheet.
+
 ### `music/analysis/<track>.json`
 
 Every instant is in samples of the track's canonical decoding (48 kHz).
@@ -1265,6 +1317,16 @@ Titles and the reading boundary); otherwise they are written to `build/private/`
 command gives that file's path. Last, the segments of the structure model, each with its start
 and end and their bars, its length in seconds and its label; without them, a line says the
 analysis was made without the structure model.
+
+After the form comes a block headed `computed hints, to be heard:` (see [The hints of a
+track](#the-hints-of-a-track)), ids and numbers only, so shown past the reading boundary too:
+the energy (loudness, attacks per second); whether it is sung (`probably sung`, `a voice but
+few words (a choir?)`, `not sung`, or a voice whose words are not counted, with the share of
+voice, the number of words and the language), left out once the sheet says `vocals`; its
+passages without singing, shown whatever the sheet says (bookends need them); and its open
+twins, each with its likeness, or `none`. What a proposal of `--vocals` says shows even for a
+track without hints; a measure of another decoding is not shown. Without hints, a line names
+`fullcast music analyze <track>`. Last come its transitions.
 
 ## The transitions register
 

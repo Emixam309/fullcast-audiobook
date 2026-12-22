@@ -115,13 +115,14 @@ def show_data(store: RequestStore, request: Request) -> dict[str, Any]:
             "select": item.select,
             "facts": [{"label": label, "value": value} for label, value in item.facts],
         }
-        if request.kind in VARIANT_KINDS:
+        if request.kind in VARIANT_KINDS or item.has_variants:  # a choice may have sounds
             out["variants"] = [
                 {"media": v.media, "label": v.label, "source": v.source}
                 if reveal
                 else {"media": v.media}
                 for v in item.variants
             ]
+        if request.kind in VARIANT_KINDS:
             out["defects"] = list(item.defects)
         else:
             out["options"] = [{"id": o.id, "text": o.text} for o in item.options]
@@ -174,7 +175,7 @@ def format_show(data: dict[str, Any]) -> str:
             if "variants" in item:
                 names = [v.get("label", v["media"]) for v in item["variants"]]
                 lines.append(f"  variants: {', '.join(names)}")
-            else:
+            if "options" in item:
                 lines.append(
                     "  options: " + ", ".join(f"{o['id']} ({o['text']})" for o in item["options"])
                 )

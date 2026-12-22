@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from request_builder import (
+    choice_sounds_spec,
     choice_spec,
     listen_spec,
     made_before_the_boundary,
@@ -555,12 +556,13 @@ def test_the_doc_tables_name_exactly_the_fields_the_code_accepts():
 
 def test_every_example_request_of_the_doc_is_accepted(store, project):
     examples = re.findall(r"```json\n(.*?)```", doc_section("13.1"), re.S)
-    assert len(examples) == 3
+    assert len(examples) == 4
     for text in examples:
         spec = json.loads(text)
         for item in spec.get("items", []):
             for variant in item.get("variants", []):
-                write_wav(project.root / variant["audio"])
+                write = write_flac if variant["audio"].endswith(".flac") else write_wav
+                write(project.root / variant["audio"])
         rid = store.create({**spec, "volume": "vol01"})
         assert store.load(rid).kind == spec["kind"]
 
@@ -729,3 +731,62 @@ def test_a_voice_request_needs_its_volume_and_takes_no_sounds(project):
     # past the boundary the Voices tab refuses every decision, anonymous or not
     _, _, problems = check_spec(project, {**voice_spec(volume="vol03"), "anonymous": True})
     assert any(p.startswith("volume") and "Voices" in p for p in problems), problems
+
+
+# -- a choice with sounds ----------------------------------------------------------------------
+
+
+def test_a_choice_may_carry_sounds_that_are_only_played(store, project):
+    rid = store.create(choice_sounds_spec(project.root))
+    (item,) = store.page_view(rid)["items"]
+    assert [v["label"] for v in item["variants"]] == ["t0001", "t0002"]
+    assert [o["id"] for o in item["options"]] == ["same_theme", "different"]
+    assert "defects" not in item and "build/extracts" not in dumped(item)
+    for media in media_names(store.page_view(rid)):
+        assert store.media_path(rid, media).is_file()
+    store.submit(rid, {"items": {"t0001-t0002": {"chosen": ["different"]}}})
+    answer = store.answer(rid)
+    assert answer["items"]["t0001-t0002"]["chosen"] == ["different"]
+    assert answer["key"] == {}  # nothing is blind: the answer is the option alone
+
+
+@pytest.mark.parametrize(
+    ("entry", "needle"),
+    [
+        (lambda media: {"chosen": [media]}, "option"),
+        (lambda media: {"chosen": ["different"], "defects": {media: ["noise"]}}, "defects"),
+    ],
+    ids=["a sound", "a defect"],
+)
+def test_the_sounds_of_a_choice_are_not_an_answer(store, project, entry, needle):
+    rid = store.create(choice_sounds_spec(project.root))
+    media = media_names(store.page_view(rid))[0]
+    with pytest.raises(ReviewError) as caught:
+        store.submit(rid, {"items": {"t0001-t0002": entry(media)}})
+    assert needle in "\n".join(caught.value.problems)
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        (lambda s: s["items"][0].update(variants=[]), "variants"),
+        (lambda s: s["items"][0]["variants"][0].update(audio="no.wav"), "not found"),
+        (lambda s: s["items"][0]["variants"][1].update(label="t0001"), "another variant"),
+        (lambda s: s["items"][0].update(defects=["noise"]), "defects"),
+        (lambda s: s.update(blind=True), "blind"),
+    ],
+)
+def test_the_sounds_of_a_choice_are_checked(store, project, change, needle):
+    spec = choice_sounds_spec(project.root)
+    change(spec)
+    with pytest.raises(ReviewError) as caught:
+        store.create(spec)
+    assert needle in "\n".join(caught.value.problems)
+
+
+def test_a_choice_without_sounds_is_stored_and_viewed_as_before(store):
+    rid = store.create(choice_spec())
+    assert "variants" not in store.load(rid).raw["items"][0]
+    assert set(store.page_view(rid)["items"][0]) == {
+        "id", "question", "select", "facts", "options", "other",
+    }  # fmt: skip

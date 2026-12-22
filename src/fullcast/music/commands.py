@@ -20,7 +20,8 @@ the volume lock of ``produce``: it is refused while a ``produce`` of the volume 
 (``fullcast.music.recognize``): one line of numbers per episode; ``--tolerant`` for hints,
 ``--confirm`` to have them heard.
 
-``analyze`` writes the form of tracks to ``music/analysis/`` (``fullcast.music.analysis``);
+``analyze`` writes the form of tracks to ``music/analysis/`` (``fullcast.music.analysis``), and
+ends with the hints of the tracks asked (``fullcast.music.hints``);
 ``show`` gives one track: catalogue, sheet and form, its title, files and sheet text written to
 ``build/private/`` when the titles rule closes them.
 
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fullcast.music import budget, paths, sessions
+from fullcast.music import budget, hints, paths, sessions
 from fullcast.music.budget import size_text as _size
 from fullcast.music.labels import detail_open, track_label
 from fullcast.music.library import (
@@ -547,12 +548,13 @@ def _run_analyze(args: argparse.Namespace) -> int:
         sung = propose(project, sessions.default_session(), tracks, out=print)
         print(f"{len(sung)} proposal(s) made ({sum(sung.values())} sung), "
               f"{len(set(tracks)) - len(sung)} up to date or not measured")  # fmt: skip
-        return 0
-    modes = analyze_tracks(project, sessions.default_session(), tracks, gpu=not args.no_gpu,
-                           out=print)  # fmt: skip
-    degraded = sum(mode == "degraded" for mode in modes.values())
-    print(f"{len(modes)} track(s) analysed ({degraded} degraded), "
-          f"{len(set(tracks)) - len(modes)} up to date or not analysed")  # fmt: skip
+    else:
+        modes = analyze_tracks(project, sessions.default_session(), tracks, gpu=not args.no_gpu,
+                               out=print)  # fmt: skip
+        degraded = sum(mode == "degraded" for mode in modes.values())
+        print(f"{len(modes)} track(s) analysed ({degraded} degraded), "
+              f"{len(set(tracks)) - len(modes)} up to date or not analysed")  # fmt: skip
+    hints.measure(project, sessions.default_session(), tracks, out=print)
     return 0
 
 
@@ -633,6 +635,56 @@ def _show_form(project: Project, track: Any) -> list[str]:
     return lines
 
 
+def _sung_line(sung: dict) -> str:
+    """The sung hint in words; a voice with next to no words may be a choir or an instrument."""
+    words = sung["words"]
+    if sung["probable"]:
+        said = "probably sung"
+    elif sung["probable"] is None:
+        said = "a voice, words not counted"
+    else:
+        said = "not sung" if words is None else "a voice but few words (a choir?)"
+    said += f"; voice {sung['voice_share']:.0%}"
+    if words is not None:
+        said += f", {words} words"
+    if sung["language"]:
+        said += f", language {sung['language']}"
+    return f"  sung: {said}"
+
+
+def _show_hints(project: Project, track: Any, sheet: Any) -> list[str]:
+    """What the tool measures of a track, leads to hear: ids and numbers only. Once the sheet
+    says ``vocals``, the owner's word stands and the sung line is left out; the passages without
+    singing stay (bookends need them)."""
+    from fullcast.music.vocals import load_proposal
+
+    found = hints.load_hints(project, track.id)
+    lines = ["computed hints, to be heard:"]
+    if found is None:
+        lines.append(f"  none computed (fullcast music analyze {track.id})")
+    else:
+        energy = found["energy"]
+        loud = "silence" if energy["lufs"] is None else f"{energy['lufs']:g} LUFS"
+        lines.append(f"  energy: {loud}, {energy['attacks_per_s']:g} attacks per second")
+    # from the proposal itself, not the hints file: it shows for a track without hints too
+    pcm = track.decoded.pcm_sha256 if track.decoded else None
+    sung = None if pcm is None else hints.sung_hint(project, track.id, pcm)
+    if sung is not None:
+        if sheet.vocals == "unknown":
+            lines.append(_sung_line(sung))
+        spans = load_proposal(project, track.id)["vocal_free"]
+        free = ", ".join(f"{a:g}-{b:g} s" for a, b in spans) or "none"
+        lines.append(f"  without singing: {free}")
+    if found is not None:
+        if found["twins"] is None:
+            lines.append("  twins: not known (no chroma yet)")
+        else:
+            close = ", ".join(f"{t['track']} ({t['correlation']:.2f})"
+                              for t in hints.twins(project, track.id))  # fmt: skip
+            lines.append(f"  twins: {close or 'none'}")
+    return lines
+
+
 def _run_show(args: argparse.Namespace) -> int:
     from fullcast.music.sheets import load_sheet
     from fullcast.spoilers import write_private
@@ -674,13 +726,7 @@ def _run_show(args: argparse.Namespace) -> int:
         where = write_private(project, None, {"music_track": track.id, **detail})
         lines.append(f"detail (title, files, sheet text): {where}")
     lines += _show_form(project, track)
-    from fullcast.music.vocals import load_proposal
-
-    proposal = load_proposal(project, track.id)
-    if proposal is not None:
-        free = ", ".join(f"{a:g}-{b:g} s" for a, b in proposal["vocal_free"]) or "none"
-        lines.append(f"proposed: {'sung' if proposal['sung'] else 'not sung'} (voice "
-                     f"{proposal['voice_share']:.0%}), without singing: {free}")  # fmt: skip
+    lines += _show_hints(project, track, sheet)
     lines += _show_transitions(project, track.id)
     print("\n".join(lines))
     return 0

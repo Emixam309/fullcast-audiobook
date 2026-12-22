@@ -53,6 +53,32 @@ def test_a_sheet_is_written_on_the_owners_word_only():
     assert re.search(r"remark is the description", text)
 
 
+def test_the_hints_are_leads_to_be_heard():
+    text = flat(body())
+    assert ("music", "analyze", "--all", "--vocals") in {tuple(w) for w in commands_in(body())}
+    assert re.search(r"what the tool measures, to be confirmed by ear", text)
+    assert re.search(r"[Nn]ever fill a sheet from an automatic label[^.]*hints", text)
+    assert "families" in section("Where the user decides")
+
+
+def test_an_open_twin_is_asked_once_and_only_the_answer_changes_a_sheet():
+    text = flat(body())
+    assert re.search(r"`choice` request[^.]*once per pair", text)
+    for option in ("same_theme", "same_recording", "different"):
+        assert f"`{option}`" in text
+    assert re.search(r"[Oo]nly their submitted answer changes a sheet", text)
+    assert re.search(r"`different` -> `distinct_from`[^;.]*never asked again", text)
+    assert re.search(r"[Ss]kipped[^.]*nothing is written", text)
+    # without a sheet on either side the answer is still kept, or the pair is asked again
+    assert "else a new sheet for the first track of the pair, holding only `format`" in text
+    assert "fullcast request list" in text
+
+
+def test_the_planning_agent_is_told_not_to_read_the_hints():
+    text = flat(PLANNER.read_text(encoding="utf-8"))
+    assert re.search(r"`build/music/hints/`[^.]*for the owner[^.]*never read them", text)
+
+
 def test_candidates_only_for_the_tracks_a_plan_needs():
     text = flat(body())
     assert re.search(r"[Oo]nly for the tracks a plan needs", text)

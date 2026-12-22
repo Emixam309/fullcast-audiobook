@@ -27,6 +27,7 @@ from fullcast.ui.routing import ROUTER
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review"))
 from request_builder import (  # noqa: E402
+    choice_sounds_spec,
     choice_spec,
     listen_spec,
     made_before_the_boundary,
@@ -406,6 +407,28 @@ def test_a_choice_request_is_answered_with_another_text(server, project):
     answer = post_json(server, f"/api/requests/{rid}/submit", body)
     assert answer.status == 200, answer.body
     assert answer.json()["answer"]["items"]["term-1"]["other"] == "Velm River"
+
+
+def test_a_choice_with_sounds_is_played_and_answered_by_an_option(server, project):
+    rid = make(project, choice_sounds_spec(project.root))
+    (item,) = one(server, rid)["items"]
+    assert [v["label"] for v in item["variants"]] == ["t0001", "t0002"]
+    for variant in item["variants"]:
+        assert call(server, variant["url"]).status == 200
+    media = item["variants"][0]["media"]
+    path = f"/api/requests/{rid}/submit"
+    for entry in ({"chosen": [media]}, {"chosen": ["different"], "defects": {media: ["x"]}}):
+        assert post_json(server, path, {"items": {item["id"]: entry}}).status == 400
+    draft = {"items": {item["id"]: {"chosen": ["different"]}}}
+    assert put_json(server, f"/api/requests/{rid}/draft", draft).status == 200
+    answer = post_json(server, path, draft)
+    assert answer.status == 200, answer.body[:300]
+    done = answer.json()
+    assert done["answer"]["items"][item["id"]] == {
+        "skipped": False, "chosen": ["different"], "remark": "",
+    }  # fmt: skip
+    assert [v["label"] for v in done["items"][0]["variants"]] == ["t0001", "t0002"]
+    assert done["items"][0]["variants"][0]["url"]
 
 
 def test_a_voice_request_is_answered_in_the_voices_tab_only(server, project):
