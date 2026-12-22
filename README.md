@@ -26,7 +26,7 @@ From an EPUB to an m4b, one volume at a time:
    making again what exists.
 5. **Book.** `fullcast assemble` puts each chapter together, `fullcast audit` finds the
    words said wrong, and `fullcast produce` chains all of it up to the m4b, with chapters,
-   tags and cover.
+   tags and cover, for one volume or several in a row.
 
 The book's language can be any of the 30 languages the speech model speaks. Only French has
 rules of its own, learned by ear; English went through the chain with none. Japanese reached

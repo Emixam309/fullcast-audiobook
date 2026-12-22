@@ -502,6 +502,21 @@ def test_produce_volume_says_a_kept_answer_needs_no_command():
     assert re.search(r"tied to no `proposed` row[^.]*needs no command", step)
 
 
+def test_produce_volume_launches_several_ready_volumes_together():
+    steps = steps_of(body("produce-volume"))
+    (step,) = [s for s in steps if "Generation to m4b." in s]
+    assert re.search(r"[Ss]everal volumes[^.]*ready", step)
+    assert "`fullcast produce <vol> <next vol> ... --dry-run`" in step
+    assert re.search(r"yes on the whole list[^.]*`fullcast produce <vol> <next vol> \.\.\.`", step)
+    assert re.search(r"[Nn]ever add a volume the owner did not name", step)
+    assert re.search(r"fails is named[^.]*others go on", step)
+    assert re.search(r"same command resumes", step)
+    assert re.search(r"stop acts on every volume in flight", step)
+    assert re.search(r"each volume as in step 7", step)
+    resume = section(body("produce-volume"), "Resuming after a cut")
+    assert re.search(r"same command, all its volumes", resume)
+
+
 def test_produce_volume_reports_the_speech_tags_spoken_alone_even_zero():
     steps = steps_of(body("produce-volume"))
     (step,) = [s for s in steps if "Report." in s]

@@ -1,6 +1,6 @@
 ---
 name: produce-volume
-description: Use when the owner wants a volume of a fullcast work made into an audiobook (summaries, annotation, review, checks, generation, m4b), or to finish or resume a volume after a cut, a crash, a reboot or an earlier session that stopped in the middle.
+description: Use when the owner wants a volume of a fullcast work made into an audiobook (summaries, annotation, review, checks, generation, m4b), or several volumes in a row, or to finish or resume a volume after a cut, a crash, a reboot or an earlier session that stopped in the middle.
 ---
 
 # Produce a volume
@@ -45,7 +45,8 @@ resumes at step 3.)
    live run, or one written on another machine), ask the owner.
 4. Generation cut in the middle: run the same `fullcast produce <vol>` again. Takes already
    made are kept, steps whose inputs did not change are skipped, and the retake pass never
-   asks a line twice.
+   asks a line twice. For a queue of several volumes (step 6), the same command, all its
+   volumes.
 
 ## Steps
 
@@ -89,6 +90,14 @@ run in parallel: launch them all in one message.
    background: it runs for hours and holds the GPU. Follow it with
    `fullcast status --project <folder> <vol>`; on an error it prints the step and the command
    to resume (see the previous section). See `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`.
+
+   You still lead one volume at a time up to its checks and voices. When several volumes are
+   ready (annotations reviewed, `fullcast check` and `fullcast cast check` clean, voices
+   approved), launch them together: `fullcast produce <vol> <next vol> ... --dry-run` for the
+   estimate of each, the owner's yes on the whole list, then
+   `fullcast produce <vol> <next vol> ...` in the background. Never add a volume the owner did
+   not name. A volume that fails is named in the recap and the others go on; the same command
+   resumes; a stop acts on every volume in flight; report each volume as in step 7.
 7. **Report.** From the report at the end of `produce`, not from the lines of its steps
    (each counts something else: `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`, "The report"): the
    m4b path (and the copy in `output_dir`), each step's time, the takes kept under the
