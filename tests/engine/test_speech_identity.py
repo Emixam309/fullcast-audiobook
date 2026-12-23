@@ -1,4 +1,4 @@
-"""``speak`` against the algorithm it replaced (``07bf3f5``): a take whose text changes is made
+"""``speak`` against the algorithm it replaced: a take whose text changes is made
 again, so the text sent to the engine may differ in two announced cases only:
 
 1. a ``pronounce=`` override that had no effect there (its written form was not in the text
@@ -22,7 +22,7 @@ FRENCH = get_language("fr")
 LANGUAGES = [FRENCH, get_language("en"), get_language("de")]  # en and de have no module
 
 
-def apply_pronounce_07bf3f5(text, pronounce):
+def apply_pronounce_before(text, pronounce):
     for written, spoken in pronounce:
         if not written:
             continue
@@ -33,22 +33,22 @@ def apply_pronounce_07bf3f5(text, pronounce):
     return text
 
 
-def speak_07bf3f5(text, lexicon, language, pronounce=()):
-    """``engine.speech.speak`` at 07bf3f5, as it was."""
+def speak_before(text, lexicon, language, pronounce=()):
+    """``engine.speech.speak`` as it was before the change."""
     said = language.prepare(lexicon.apply(text))
     if not said:
         return ""
-    said = apply_pronounce_07bf3f5(said, pronounce).strip()
+    said = apply_pronounce_before(said, pronounce).strip()
     return said if language.tokens(said) else ""
 
 
-def without_effect_07bf3f5(text, lexicon, language, pronounce):
-    """Whether an override found nothing to replace in the text as said at 07bf3f5."""
+def without_effect_before(text, lexicon, language, pronounce):
+    """Whether an override found nothing to replace in the text as said before the change."""
     said = language.prepare(lexicon.apply(text))
     for written, spoken in pronounce:
         if not written:
             continue
-        after = apply_pronounce_07bf3f5(said, [(written, spoken)])
+        after = apply_pronounce_before(said, [(written, spoken)])
         found = (
             re.search(rf"\b{re.escape(written)}\b", said) if written.isalnum() else written in said
         )
@@ -69,13 +69,13 @@ def own_characters(text):
 
 def check(text, lexicon, language, pronounce):
     new = speak(text, lexicon, language, pronounce)
-    old = speak_07bf3f5(text, lexicon, language, pronounce)
+    old = speak_before(text, lexicon, language, pronounce)
     stand_ins = own_characters(new) - own_characters(
         text + "".join(w + s for w, s in pronounce) + lexicon.apply(text)
     )
     assert not stand_ins, (text, pronounce, new)
     if new != old:
-        assert without_effect_07bf3f5(text, lexicon, language, pronounce) or (
+        assert without_effect_before(text, lexicon, language, pronounce) or (
             stutter_respelling(text, lexicon, language)
         ), (language.code, text, pronounce, old, new)
     return new

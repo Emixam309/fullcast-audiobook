@@ -103,7 +103,7 @@ def test_the_command_writes_the_plan_with_its_parts(project):
 
 
 def test_a_file_without_the_new_keys_gives_the_same_bytes_as_before(project):
-    """Values computed before ``closing_lines`` and the other keys existed (3ee349a)."""
+    """Values computed before ``closing_lines`` and the other keys existed."""
     project = volume(project)
     assert run(project) == 0
     assert plan_file(project)["from_sha256"] == (
