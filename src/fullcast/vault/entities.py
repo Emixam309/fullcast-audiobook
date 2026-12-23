@@ -90,6 +90,9 @@ class Added:
 
 @dataclass
 class _Record:
+    """An entity being built up. It changes only through the methods below ``entity``: each
+    forgets the entity built, which ``entity`` otherwise keeps from one reading to the next."""
+
     handle: str
     type: str
     kind: str | None
@@ -100,11 +103,17 @@ class _Record:
     aliases: list[tuple[str, str, str, int]]
     facts: list[tuple[tuple[int, int], DatedFact]] = field(default_factory=list)
     mentions: list[tuple[int, tuple[str, str]]] = field(default_factory=list)
+    _built: Entity | None = None
 
     def alias_names(self) -> set[str]:
         return {alias for alias, *_ in self.aliases}
 
     def entity(self) -> Entity:
+        if self._built is None:
+            self._built = self._build()
+        return self._built
+
+    def _build(self) -> Entity:
         return Entity(
             self.handle,
             self.type,
@@ -116,6 +125,41 @@ class _Record:
             tuple(fact for _, fact in sorted(self.facts, key=lambda item: item[0])),
             tuple(dict.fromkeys(m for _, m in sorted(self.mentions, key=lambda item: item[0]))),
         )
+
+    def mention(self, added: int, chapter: tuple[str, str]) -> None:
+        self.mentions.append((added, chapter))
+        self._built = None
+
+    def set_kind(self, kind: str) -> None:
+        self.kind = kind
+        self._built = None
+
+    def add_alias(self, alias: str, volume: str, chapter: str, line: int) -> None:
+        self.aliases.append((alias, volume, chapter, line))
+        self._built = None
+
+    def add_fact(self, order: tuple[int, int], fact: DatedFact) -> None:
+        self.facts.append((order, fact))
+        self._built = None
+
+    def rename(self, name: str, volume: str, chapter: str, line: int) -> None:
+        self.name = name
+        self.names.append((name, volume, chapter, line))
+        self._built = None
+
+    def absorb(self, old: _Record, at: tuple[str, str, int]) -> None:
+        """Take what ``old`` holds (a same): its name becomes an alias dated ``at``."""
+        known = self.alias_names()
+        for alias in [(old.name, *at), *old.aliases]:
+            if alias[0] not in known and alias[0] != self.name:
+                self.aliases.append(alias)
+                known.add(alias[0])
+        self.facts += old.facts
+        self.mentions += old.mentions
+        if old.order < self.order:
+            self.order, self.first = old.order, old.first
+        self.kind = self.kind or old.kind
+        self._built = None
 
 
 def _without_accents(token: str) -> str:
@@ -147,6 +191,7 @@ class Registry:
         self._address: dict[tuple[str, str], tuple[tuple[int, int], tuple[str, ...]]] = {}
         self._times: list[DatedFact] = []
         self._added = 0
+        self._bare: dict[str, tuple[str, ...]] = {}  # name -> its words without accents
 
     # --- reading --------------------------------------------------------------------------------
 
@@ -159,6 +204,14 @@ class Registry:
         """The entity that bears ``name`` now, else the one that bore it."""
         handle = self._current.get(name) or self._former.get(name)
         return None if handle is None else self._resolve(handle)
+
+    def _bare_words(self, name: str) -> tuple[str, ...]:
+        """The words of a name without their accents, split once per name."""
+        bare = self._bare.get(name)
+        if bare is None:
+            bare = tuple(_without_accents(word) for word in words(self._language, name))
+            self._bare[name] = bare
+        return bare
 
     def entities(self) -> list[Entity]:
         """The entities, in the order of first appearance; one absorbed by a same is left out."""
@@ -229,16 +282,7 @@ class Registry:
         self._absorbed[gone] = kept
         self._current.pop(old.name, None)
         self._former[old.name] = gone
-        known = new.alias_names()
-        for alias in [(old.name, *at), *old.aliases]:
-            if alias[0] not in known and alias[0] != new.name:
-                new.aliases.append(alias)
-                known.add(alias[0])
-        new.facts += old.facts
-        new.mentions += old.mentions
-        if old.order < new.order:
-            new.order, new.first = old.order, old.first
-        new.kind = new.kind or old.kind
+        new.absorb(old, at)
         for (source, target), latest in list(self._address.items()):
             pair = (self._resolve(source), self._resolve(target))
             if pair != (source, target):
@@ -338,7 +382,7 @@ class _Chapter:
                 self.introduced.append(Introduced(section.line, name, section.type, "title"))
             self.designated[name] = handle
             record = r._records[handle]
-            record.mentions.append((r._added, (volume, chapter)))
+            record.mention(r._added, (volume, chapter))
             if not created or created[-1] is not section:
                 self.check_type(record, section)
         for section in created:
@@ -352,7 +396,8 @@ class _Chapter:
         elif section.kind and record.kind and section.kind != record.kind:
             self.problem(section.line, "type_conflict")
         elif section.kind and not record.kind:
-            record.kind = section.kind  # an absent kind is inherited; the first explicit one holds
+            # an absent kind is inherited; the first explicit one holds
+            record.set_kind(section.kind)
 
     def possible_duplicate(self, title: str) -> bool:
         if title in self.aliases_before:
@@ -364,8 +409,8 @@ class _Chapter:
         if one.casefold() == other.casefold():
             return True
         language = self.r._language
-        bare = tuple(_without_accents(w) for w in words(language, one))
-        if bare and bare == tuple(_without_accents(w) for w in words(language, other)):
+        bare = self.r._bare_words(one)
+        if bare and bare == self.r._bare_words(other):
             return True
         rules = language.speech_tags
         return rules is not None and rules.strip_article(one) == rules.strip_article(other)
@@ -411,7 +456,7 @@ class _Chapter:
                     shared = True
                 if alias == record.name or alias in record.alias_names():
                     continue
-                record.aliases.append((alias, *self.date(section.aliases_line)))
+                record.add_alias(alias, *self.date(section.aliases_line))
                 r._aliases.setdefault(alias, []).append(handle)
                 if owner is None:  # a name already borne was introduced by its own chapter
                     self.introduced.append(
@@ -439,7 +484,7 @@ class _Chapter:
             record = r._records[handle]
             for fact in section.facts:
                 dated = self.dated(fact, handle)
-                record.facts.append(((r._added, fact.line), dated))
+                record.add_fact((r._added, fact.line), dated)
                 if fact.facet == "address" and dated.target is not None:
                     self.address(dated)
         r._times += [self.dated(fact, "") for fact in self.extract.times]
@@ -476,9 +521,8 @@ class _Chapter:
             r._former.pop(name, None)
             r._current[name] = record.handle
             if old not in record.alias_names():
-                record.aliases.append((old, *self.date(ident.line)))
-            record.name = name
-            record.names.append((name, *self.date(ident.line)))
+                record.add_alias(old, *self.date(ident.line))
+            record.rename(name, *self.date(ident.line))
             if not borne:
                 self.introduced.append(Introduced(ident.line, name, record.type, "rename"))
 
