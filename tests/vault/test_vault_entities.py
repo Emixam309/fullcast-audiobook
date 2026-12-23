@@ -989,3 +989,93 @@ def test_no_problem_holds_a_word_of_the_extracts():
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.__name__)
 def test_every_case_replays_the_same(case):
     assert [found(a) for a in case().added] == [found(a) for a in case().added]
+
+
+# --- the entity kept from one reading to the next -----------------------------------------------
+
+# (body of the next extract, what it changes): each way a record changes
+CHANGES = {
+    "mention": "## Zqann | character\n",
+    "fact": "## Zqann | character\n- age: zqten\n",
+    "alias": "## Zqann | character\naliases: Zqannie\n",
+    "kind": "## Zqann | character group\n",
+    "rename": "## Zqanna | character\n\n## @identity\n- rename: [[Zqann]] > [[Zqanna]]\n",
+    "same": "## Zqann | character\n\n## @identity\n- same: [[Zqbert]] = [[Zqann]]\n",
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_entity_read_before_a_change_is_read_again_as_it_stands(change):
+    first = "## Zqbert | character\n- fact: zqold\n\n## Zqann | character\n- fact: zqone\n"
+    read, fresh = Book(), Book()
+    for book in (read, fresh):
+        book.add("vol01", "01", first)
+    before = read.registry.entities()
+    handle = read.registry.find("Zqann").handle
+    for book in (read, fresh):
+        book.add("vol01", "02", CHANGES[change])
+    after = read.registry.get(handle)
+    assert after not in before
+    assert after == fresh.registry.get(handle)
+    assert read.registry.entities() == fresh.registry.entities()
+
+
+def _record(name: str, chapter: int) -> entities_module._Record:
+    at = ("vol01", f"{chapter:02d}", 7)
+    return entities_module._Record(
+        f"handle{chapter}", "character", None, at, (chapter, 0), name, [(name, *at)], []
+    )
+
+
+FACT = DatedFact("vol01", "02", 9, "handle2", "age", None, False, "zqten", ())
+RECORD_CHANGES = {  # each method that changes a record, alone
+    "mention": lambda r: r.mention(2, ("vol01", "02")),
+    "set_kind": lambda r: r.set_kind("group"),
+    "add_alias": lambda r: r.add_alias("Zqannie", "vol01", "02", 8),
+    "add_fact": lambda r: r.add_fact((2, 9), FACT),
+    "rename": lambda r: r.rename("Zqanna", "vol01", "02", 8),
+    "absorb": lambda r: r.absorb(_record("Zqbert", 1), ("vol01", "02", 8)),
+}
+
+
+@pytest.mark.parametrize("change", RECORD_CHANGES)
+def test_each_change_of_a_record_forgets_the_entity_kept(change):
+    read, fresh = _record("Zqann", 2), _record("Zqann", 2)
+    before = read.entity()
+    RECORD_CHANGES[change](read)
+    RECORD_CHANGES[change](fresh)
+    assert read.entity() != before
+    assert read.entity() == fresh.entity()
+
+
+def test_an_entity_read_many_times_is_built_once(monkeypatch):
+    book = Book()
+    facts = "".join(f"- fact: zqfact {n}\n" for n in range(20))
+    book.add("vol01", "01", "## Zqann | character\n" + facts)
+    built = []
+    entity_class = entities_module.Entity
+
+    def counted(*args):
+        built.append(args[0])
+        return entity_class(*args)
+
+    monkeypatch.setattr(entities_module, "Entity", counted)
+    [entity] = book.registry.entities()
+    for fact in entity.facts:
+        assert book.registry.get(fact.subject) == entity
+    assert built == [entity.handle]
+
+
+def test_a_name_is_split_once_for_all_the_comparisons(monkeypatch):
+    split = []
+    words = entities_module.words
+
+    def counted(language, text):
+        split.append(text)
+        return words(language, text)
+
+    monkeypatch.setattr(entities_module, "words", counted)
+    book = Book()
+    for chapter in range(1, 6):
+        book.add("vol01", f"{chapter:02d}", f"## Zqname{'abcde'[chapter - 1]} | place\n")
+    assert sorted(split) == [f"Zqname{letter}" for letter in "abcde"]

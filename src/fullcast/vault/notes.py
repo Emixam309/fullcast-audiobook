@@ -129,10 +129,14 @@ def entity_note(
         if other.handle == entity.handle:
             continue
         for fact in other.facts:
-            if fact.facet not in RELATION_FACETS or (skip is not None and skip(fact)):
+            if fact.facet not in RELATION_FACETS:
                 continue
+            # the target before ``skip``, the dearer of the two: this runs for every relation of
+            # the vault, for every entity
             target = _target(registry, fact)
-            if target is not None and target.handle == entity.handle:
+            if target is None or target.handle != entity.handle:
+                continue
+            if skip is None or not skip(fact):
                 group(other).append((_order(fact), "- From: " + writer.line(fact)[2:]))
 
     lines += ["## Identity", "", *identity, "", "## Relations", ""]
