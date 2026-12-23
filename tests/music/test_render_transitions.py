@@ -62,10 +62,21 @@ def test_a_plan_with_a_loop_is_checked_and_rendered(project, tmp_path):
     assert report.rendered == ("07",) and not fake.requests("music_splice")
     job = job_of(fake)
     assert job["chains"][0]["legs"][0]["path"] == [LOOP]
-    assert job["proofs"][LOOP]["decode_changed"] is False
+    assert job["proofs"][LOOP]["decode_changed"] is False and "unheard" not in job
     (rendered,) = read_mix(project, "vol01", "07").cues
     assert rendered["end_sample"] - rendered["start_sample"] == 40 * S  # 30 s and a 10 s return
     assert rendered["path"] == [LOOP]
+
+
+def test_a_transition_kept_without_a_sound_heard_is_played_as_it_is(project, tmp_path):
+    ready(project, entries=[kept(LOOP, listen=None, verified=None)])  # an imported decision
+    fake = FakeSessions(tmp_path)
+    report, _ = render(project, fake)
+    assert report.rendered == ("07",) and not fake.requests("music_splice")
+    job = job_of(fake)
+    assert job["chains"][0]["legs"][0]["path"] == [LOOP]
+    assert LOOP not in job["proofs"] and job["unheard"] == [LOOP]
+    assert load_registry(project).get(LOOP).failed is None
 
 
 def test_a_new_geometry_with_the_same_sound_is_verified_alone_and_rendered(project, tmp_path):

@@ -24,6 +24,8 @@ neighbouring splices and by the edges of both; a ``failed`` verdict names the tr
 ``MusicRendered.refused`` and then nothing is written. Without the kept file the whole listening
 sound is made again and its digest compared to the proof's (``same`` only). The sounds listened
 to are read, never written. An excerpt is written for each transition taken (``NN-splice``).
+A transition the job names in ``unheard`` (kept without a sound listened to: a decision imported
+without it) carries no proof: nothing is compared for it, and it is played as it is.
 
 Every path of the job, read or written, must lie under the project root
 (``music_files.confined``). An item fails alone, and leaves nothing at ``output``:
@@ -254,9 +256,12 @@ def _proof_shaped(data: Any) -> bool:
 
 def _cited(job: Mapping) -> list[str]:
     """The transitions the legs take, each once: carried by the job with its proof, both of
-    the shape the rendering reads."""
+    the shape the rendering reads; without a proof, only one the job names in ``unheard``."""
     transitions, proofs = job.get("transitions", {}), job.get("proofs", {})
+    unheard = job.get("unheard", [])
     if not isinstance(transitions, dict) or not isinstance(proofs, dict):
+        raise _Refused("bad_request", "job_unreadable")
+    if not isinstance(unheard, list) or not all(isinstance(i, str) for i in unheard):
         raise _Refused("bad_request", "job_unreadable")
     found: list[str] = []
     for data in job["chains"]:
@@ -269,9 +274,11 @@ def _cited(job: Mapping) -> list[str]:
             for ident in (enter, *path, end):
                 if ident is None or ident == "start" or ident in found:
                     continue
-                if ident not in transitions or ident not in proofs:
+                if ident not in transitions or (ident not in proofs and ident not in unheard):
                     raise _Refused("bad_request", "not_supported")
-                if not (_transition_shaped(transitions[ident]) and _proof_shaped(proofs[ident])):
+                if not _transition_shaped(transitions[ident]):
+                    raise _Refused("bad_request", "job_unreadable")
+                if ident in proofs and not _proof_shaped(proofs[ident]):
                     raise _Refused("bad_request", "job_unreadable")
                 found.append(ident)
     return found
@@ -439,7 +446,9 @@ def _refused_splices(chain: placing.Chain, track: np.ndarray, job: Mapping,
     for index, (splice, at) in enumerate(placed):
         if splice.id in refused:
             continue
-        proof = job["proofs"][splice.id]
+        proof = job["proofs"].get(splice.id)
+        if proof is None:  # named in ``unheard``: no sound to compare it with
+            continue
         if splice.id not in heard:
             path = proof_paths[splice.id]
             heard[splice.id] = io.read_pcm16(path) if path.is_file() else None
@@ -571,7 +580,8 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
     voice_path = _confined(ctx, job["voice"]["audio"])
     relisten = _confined(ctx, job["relisten"])
     decoded = {track: _confined(ctx, entry["decoded"]) for track, entry in job["tracks"].items()}
-    proof_paths = {ident: _confined(ctx, job["proofs"][ident]["media"]) for ident in _cited(job)}
+    proof_paths = {ident: _confined(ctx, job["proofs"][ident]["media"])
+                   for ident in _cited(job) if ident in job["proofs"]}  # fmt: skip
     _writable(ctx, output, relisten, (voice_path, *decoded.values(), *proof_paths.values()))
     try:
         voice = placing.voice_from_job(job["voice"])

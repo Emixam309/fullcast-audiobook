@@ -339,7 +339,10 @@ mixed. A kept transition the chapter takes is checked against the sound you hear
 verify (the decodings or the geometry changed since): a sound that differs makes it to hear again
 (`transition_to_relisten`), and the chapter is refused with the list of those transitions; the
 rendering compares each splice it lays once more, and a splice that does not sound as heard is
-written as failed and refuses the chapter the same way. A chapter refused keeps the mix it had.
+written as failed and refuses the chapter the same way. A transition kept without a sound heard
+(a decision imported without it) has nothing to be compared with: it is played as it is, and the
+check says so at each cue that takes it (`transition_to_verify`). A chapter refused keeps the
+mix it had.
 `fullcast music ask` proposes those transitions again; `fullcast produce vol03 --no-music` makes
 the book of the voice alone meanwhile.
 
@@ -1727,7 +1730,8 @@ the columns (in any order; an unknown column is refused; an empty line is skippe
    (tolerance), never by the rounding rule alone. Run `fullcast music check --sounds`: a
    transition that passes is placed; one that fails is to hear again, and comes back through
    `fullcast music ask`. A `kept` row without `heard` is kept without a sound heard, and stays
-   to verify.
+   to verify: nothing can check it, so the rendering plays it as it is, and `fullcast music
+   check` keeps saying so (`transition_to_verify`).
 4. One write of the register, under its lock. The counts are printed by kind and by state:
    added, decided, already there, agreeing, disagreeing, held, files copied; ids, line numbers
    and codes only, never a title or a file name. With `--dry-run`, the same counts, and

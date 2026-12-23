@@ -170,6 +170,12 @@ def test_rule_transition_to_verify(project):
     old["verified"]["geometry"] = 0
     (found,) = chapter(project, cue(path=[LOOP]), entries=[old])
     assert (found.code, found.level) == ("transition_to_verify", "warning")
+    assert "check --sounds" in found.text
+    # kept without a sound heard (an imported decision): nothing checks it, and it says so
+    unheard = kept(LOOP, listen=None, verified=None)
+    (found,) = chapter(project, cue(path=[LOOP]), entries=[unheard])
+    assert (found.code, found.level) == ("transition_to_verify", "warning")
+    assert "without a sound heard" in found.text and "check --sounds" not in found.text
 
 
 def test_rule_transition_superseded(project):

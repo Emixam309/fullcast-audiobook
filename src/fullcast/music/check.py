@@ -765,6 +765,10 @@ def _known(state: _Chapter, index: int, cue: Cue, registry: Registry, library: L
             cue,
             f"{entry.id} no longer sounds as heard: hear it again (fullcast music ask)",
         )
+    elif seen == "to_verify" and entry.listen is None:
+        state.add("transition_to_verify", index, cue,
+                  f"{entry.id} is kept without a sound heard: nothing checks it, it is played "
+                  "as it is")  # fmt: skip
     elif seen == "to_verify":
         state.add("transition_to_verify", index, cue,
                   f"{entry.id} is to verify against its sound heard (fullcast music check "

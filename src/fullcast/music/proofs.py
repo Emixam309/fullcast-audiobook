@@ -114,10 +114,13 @@ def splice_spec(project: Project, entry: Transition, mode: str, **more: Any) -> 
 
 def to_verify(project: Project, ids: Sequence[str] | None = None) -> list[str]:
     """The kept transitions (of ``ids``, else of the whole register) whose last check does not
-    cover the decodings in place or the geometry in use (``registry.status``)."""
+    cover the decodings in place or the geometry in use (``registry.status``), and that have a
+    sound heard to be checked against: one kept without it (an imported decision) is played as
+    it is, and the check of the plans says so (``transition_to_verify``)."""
     registry, library = load_registry(project), load_library(project)
     entries = registry.entries if ids is None else [registry.get(i) for i in ids]
-    return [e.id for e in entries if status(e, library) == "to_verify"]
+    return [e.id for e in entries
+            if e.listen is not None and status(e, library) == "to_verify"]  # fmt: skip
 
 
 def _now() -> str:

@@ -264,6 +264,25 @@ def test_a_transition_the_job_does_not_carry_is_not_rendered(tmp_path):
     assert_nothing_written(tmp_path, fake)
 
 
+def test_a_transition_kept_without_a_sound_heard_is_rendered_unchecked_when_the_job_says_so(
+        tmp_path):  # fmt: skip
+    """An imported decision kept without its sound: the host names it in ``unheard``; nothing
+    is compared for it, the others are checked as ever."""
+    job = make_job()
+    del job["proofs"]["x00052"]
+    job["unheard"] = ["x00052"]
+    got, fake = render(tmp_path / "a", job)
+    assert rendered_of(got).refused == () and OUTPUT in fake.written
+    job["proofs"]["x00041"]["pcm_sha256"] = "0" * 64  # another one, with a proof that differs
+    sounds = {ident: proof(ident)[1] for ident in TRANSITIONS if ident != "x00041"}
+    got, fake = render(tmp_path / "b", job, sounds)
+    assert rendered_of(got).refused == ("x00041",)
+    job = make_job()
+    job["unheard"] = "x00052"  # not a list of ids
+    got, fake = render(tmp_path / "c", job)
+    assert (got["code"], got["message"]) == ("bad_request", "job_unreadable")
+
+
 # -- the gain at a crossing ------------------------------------------------------------------
 
 
