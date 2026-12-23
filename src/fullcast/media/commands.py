@@ -504,6 +504,27 @@ def _print_proposal(
 # -- media tracks -----------------------------------------------------------------------------
 
 
+def _probe_through_copies(
+    project: Project,
+    config: MediaConfig,
+    wanted: dict[Path, list[EpisodeRef]],
+    factory: prepare.SessionFactory,
+) -> tuple[dict[EpisodeRef, MediaProbe], list[MediaError]]:
+    """``_probe`` for a source in copy mode: one file at a time, through a copy in the work
+    with nothing mounted, the copy removed whatever happened."""
+    read: dict[EpisodeRef, MediaProbe] = {}
+    failures: list[MediaError] = []
+    for group in wanted.values():
+        try:
+            copy = access.copy_in(project, config, group[0])
+            one, failed = _probe(project, config, [], {copy: group}, session=factory)
+        finally:
+            access.drop_copy(project, group[0])
+        read.update(one)
+        failures.extend(failed)
+    return read, failures
+
+
 def _track_line(track: Any, chosen: str | None, readable: bool) -> str:
     """A track; for an episode that is not readable, its title is hidden and a language label
     that is no code is shown as ``und``: both are free text the file writes."""
@@ -537,9 +558,13 @@ def _run_tracks(args: argparse.Namespace) -> int:
                 absent.append(ref)
             else:
                 wanted.setdefault(path, []).append(ref)
-    read, failures = _probe(
-        project, config, [source.folder], wanted, session=prepare.default_session()
-    )
+    factory = prepare.default_session()
+    # the way the source is read, asked only when a file is to be read
+    chosen = media_prepare.current_access(project, config, source, factory) if wanted else None
+    if chosen is not None and chosen.mode == "copy":
+        read, failures = _probe_through_copies(project, config, wanted, factory)
+    else:
+        read, failures = _probe(project, config, [source.folder], wanted, session=factory)
     probes.update(read)
     refused = 0
     for ref in refs:

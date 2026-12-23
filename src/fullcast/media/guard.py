@@ -113,13 +113,17 @@ def batch_error(
     if code in ENGINE_REFUSALS:
         return engine_refusal(project, exc)  # type: ignore[arg-type]
     hidden = any(not _readable(project, config, ref) for ref in refs)
+    template, params = exc.template, dict(exc.params)
+    if "code" in params:  # the worker's exit code: ``code`` is MediaError's own keyword
+        template = template.replace("{code}", "{exit_code}")
+        params["exit_code"] = params.pop("code")
     return MediaError(
-        exc.template,
+        template,
         exc.details,
         code=code if isinstance(code, str) and is_label(code) else "worker",
         volume=None if hidden else NO_EPISODE_VOLUME,
         project=project,
-        **exc.params,
+        **params,
     )
 
 
