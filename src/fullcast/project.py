@@ -8,6 +8,7 @@ import difflib
 import json
 import os
 import re
+import string
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from fullcast.text.lexicon import STARTER as LEXICON_STARTER
 
 CONFIG_NAME = "project.toml"
 _VOLUME_NAME_RE = re.compile(r"vol\d+")
+_OUTPUT_FIELDS = ("title", "vol", "number")  # the placeholders of [project] output_name
 
 
 class ConfigError(FullcastError):
@@ -89,6 +91,8 @@ class Project:
     author: str = ""
     read_up_to: str | None = None
     output_dir: Path | None = None
+    # the library copy's path under output_dir, with placeholders; None: "<title> - <vol>.m4b"
+    output_name: str | None = None
     engine: EngineSettings = field(default_factory=EngineSettings)
     gpu: GpuSettings = field(default_factory=GpuSettings)
     volume_overrides: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
@@ -243,6 +247,27 @@ class _Reader:
             raise self.fail(where, f"expected a list of chapter numbers, got {_short(value)}")
         return tuple(value)
 
+    def output_name(self, table: Mapping[str, Any], where: str) -> str | None:
+        """The pattern of the library copy: a relative ``.m4b`` path with known placeholders."""
+        text = self.string(table, "output_name", where)
+        if text is None:
+            return None
+        spot = f"{where} output_name"
+        allowed = ", ".join(f"{{{name}}}" for name in _OUTPUT_FIELDS)
+        try:
+            names = [name for _, name, _, _ in string.Formatter().parse(text) if name is not None]
+            if any(name not in _OUTPUT_FIELDS for name in names):
+                raise self.fail(spot, f"expected only {allowed}, got {_short(text)}")
+            sample = PureWindowsPath(text.format(title="title", vol="vol01", number=1))
+        except (ValueError, KeyError, IndexError) as exc:
+            raise self.fail(spot, f"not a valid pattern ({exc}): {_short(text)}") from None
+        if sample.anchor or ".." in sample.parts or not text.endswith(".m4b"):
+            raise self.fail(
+                spot,
+                f"expected a relative path under output_dir ending in .m4b, got {_short(text)}",
+            )
+        return text
+
     def engine_values(self, table: Mapping[str, Any], where: str) -> dict[str, Any]:
         """Validate the engine keys present in ``table`` (common block or one volume's)."""
         out: dict[str, Any] = {}
@@ -302,9 +327,8 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         raise reader.fail("top level", "missing required table [project]")
 
     meta = reader.table(raw["project"], "[project]")
-    reader.check_keys(
-        meta, ("title", "author", "language", "read_up_to", "output_dir"), "[project]"
-    )
+    keys = ("title", "author", "language", "read_up_to", "output_dir", "output_name")
+    reader.check_keys(meta, keys, "[project]")
     title = reader.string(meta, "title", "[project]", required=True)
     language = reader.string(meta, "language", "[project]", required=True)
     if language not in LANGUAGES:
@@ -320,6 +344,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
             f"expected a volume name like 'vol03', got {_short(read_up_to)}",
         )
     output_dir = reader.path(root, meta, "output_dir", "[project]")
+    output_name = reader.output_name(meta, "[project]")
 
     engine_table = reader.table(raw.get("engine", {}), "[engine]")
     reader.check_keys(engine_table, (*_ENGINE_KEYS, "volumes"), "[engine]")
@@ -370,6 +395,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         author=author,
         read_up_to=read_up_to,
         output_dir=output_dir,
+        output_name=output_name,
         engine=engine,
         gpu=gpu,
         volume_overrides=overrides,
@@ -402,6 +428,8 @@ language = {language}
 # read_up_to = "vol03"
 # Copy each finished volume here (an existing file is archived, never overwritten).
 # output_dir = "../library"
+# The copy's path under output_dir, with {{title}}, {{vol}} and {{number}} (the volume's number).
+# output_name = "Volume {{number:02d}}/{{title}} - Volume {{number:02d}}.m4b"
 
 [engine]
 # Diffusion steps: plain text, narrator, and tense or intense passages (characters' anger,

@@ -614,7 +614,12 @@ takes of the current plan, in order; a volume with a chapter missing is never en
 An earlier `build/m4b/<vol>.m4b` is moved to `build/m4b/archive/<vol>.<date-time>.m4b`
 (the date and time it was last written) before the new one takes its place; with
 `[project] output_dir`, the copy there, `<output_dir>/<title> - <vol>.m4b`, is archived the
-same way in `<output_dir>/archive/`. Nothing is ever overwritten. A book made again with the
+same way in `<output_dir>/archive/`. The optional `[project] output_name` gives the copy
+another path relative to `output_dir`, for instance
+`output_name = "Volume {number:02d}/{title} - Volume {number:02d}.m4b"`: it ends in `.m4b`,
+stays under `output_dir` and takes `{title}`, `{vol}` (`vol07`) and `{number}` (7); its
+folders are created, and an earlier copy is archived in `<output_dir>/archive/` under the
+copy's file name. Nothing is ever overwritten. A book made again with the
 same bytes as the one in place leaves it untouched, and nothing is archived.
 
 ## 13. Requests to the owner (`review/requests/<id>/`)

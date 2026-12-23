@@ -1,5 +1,6 @@
 """The book around the encoding: chapters and their times, titles, tags, cover, archives."""
 
+import dataclasses
 import os
 
 import pytest
@@ -122,6 +123,22 @@ def test_the_library_copy_is_named_after_the_work_and_archives_the_old_one(tmp_p
     dest, archived = m4b.copy_to_library(project, "vol01", book)
     assert dest.read_bytes() == b"second" and archived.read_bytes() == b"first"
     assert archived.parent == library / "archive"
+
+
+def test_the_library_copy_follows_the_name_pattern(tmp_path):
+    project = english_work(tmp_path)
+    library = tmp_path / "library"
+    pattern = "Volume {number:02d}/{title} - Volume {number:02d}.m4b"
+    project = dataclasses.replace(project, output_dir=library, output_name=pattern)
+    book = tmp_path / "book.m4b"
+    book.write_bytes(b"first")
+    dest, archived = m4b.copy_to_library(project, "vol07", book)
+    assert dest == library / "Volume 07" / "Orchard - Volume 07.m4b" and archived is None
+    book.write_bytes(b"second")
+    dest, archived = m4b.copy_to_library(project, "vol07", book)
+    assert dest.read_bytes() == b"second" and archived.read_bytes() == b"first"
+    assert archived.parent == library / "archive"
+    assert archived.name.startswith("Orchard - Volume 07.")
 
 
 def test_a_title_becomes_a_safe_file_name():
