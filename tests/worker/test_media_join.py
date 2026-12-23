@@ -139,8 +139,8 @@ def test_the_session_gives_the_parts_by_their_paths_in_the_container(project, tm
             .splitlines()]  # fmt: skip
     (request,) = [r for r in sent if r["op"] == "media_join"]
     sources = [p["source"] for p in request["params"]["items"][0]["parts"]]
-    assert sources[1] == "build/b.wav" and sources[0] != str(outside / "a.wav")
-    assert sources[0].endswith("/a.wav")
+    assert sources[1] == "build/b.wav"
+    assert sources[0] == f"{outside.as_posix()}/a.wav"  # as the launcher shows it to the worker
     assert not {"gpu_wait", "gpu_acquired"} & {e["kind"] for e in read_events(project)}
 
 
