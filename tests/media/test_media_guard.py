@@ -85,3 +85,12 @@ def test_show_name_gives_the_file_only_for_a_readable_episode(bounded):
     })  # fmt: skip
     assert guard.show_name(project, config, READ) == "Serie - 01.mkv"
     assert guard.show_name(project, config, HIDDEN) == "serie-s1:e02"
+
+
+def test_a_batch_error_keeps_the_exit_code_of_the_worker(bounded):
+    project, config = bounded
+    exc = WorkerStartError("the worker exited while starting (exit code {code})", code=125)
+    error = guard.batch_error(project, config, [READ], exc)
+    assert error.code == "worker"
+    assert str(error) == "the worker exited while starting (exit code 125)"
+    assert error.render() == str(error)

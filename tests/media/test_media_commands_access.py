@@ -277,3 +277,25 @@ def test_a_secret_only_in_a_sub_folder_name_stays_private(tmp_path, monkeypatch,
         assert SECRET not in text
     log = project.private_dir / "media" / "sources" / "serie-s1" / "e01" / "errors.log"
     assert SECRET in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("failing", [set(), {"source.mkv"}])
+def test_media_tracks_reads_an_episode_through_a_copy_and_removes_it(
+    tmp_path, monkeypatch, capsys, copies, failing
+):
+    fake_media_session.install(monkeypatch)
+    monkeypatch.setattr(access, "is_network_path", lambda path, drive_type=None: True)
+    project = media_project(tmp_path)
+    folder = episodes_folder(tmp_path)
+    assert run(project, capsys, "add", "serie-s1", str(folder))[0] == 0
+    sessions = fake_media_session.install(monkeypatch, failing=failing)
+    copies.clear()
+    code, out = run(project, capsys, "tracks", "serie-s1", "s01e02")
+    assert [str(ref) for ref in copies] == ["serie-s1:s01e02"]
+    assert [s.outside for s in sessions.made] == [[]]
+    assert leftovers(project) == []
+    if failing:
+        assert code == 1 and "tracks not read" in out
+    else:
+        assert code == 0, out
+        assert "#1 audio" in out and probes(project) == ["s01e01", "s01e02"]

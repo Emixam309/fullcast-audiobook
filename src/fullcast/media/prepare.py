@@ -252,7 +252,7 @@ def prepare(
             code="unknown_episode",
         )  # fmt: skip
     refs = [EpisodeRef(source.name, code) for code in wanted]
-    chosen = _access(project, config, source, factory)
+    chosen = current_access(project, config, source, factory)
     run = _Run(project, config, source, refs, steps, force, factory,
                free_bytes or _free_room(project), chosen)  # fmt: skip
     return run.all()
@@ -301,7 +301,7 @@ def _count_undeclared(config: MediaConfig, source: Source) -> None:
         )
 
 
-def _access(
+def current_access(
     project: Project, config: MediaConfig, source: Source, factory: cast_prepare.SessionFactory
 ) -> access.Access | None:
     """The access kept for the source; detected again (on the first episode whose file is

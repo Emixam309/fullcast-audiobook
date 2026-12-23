@@ -151,7 +151,8 @@ track or several is refused, with the list of its tracks and the reason (`audio_
 that episode alone with `audio_stream` or `subtitle_streams` under its `[[source.episode]]`: they
 come before the choosers. Subtitles that are pictures (`hdmv_pgs_subtitle`, `dvd_subtitle`) are not
 read: `subtitle_is_image`. When the tracks kept for an episode are gone (`build/` or
-`build/private/` deleted), the command reads them again. With `read_up_to` set, the track titles of
+`build/private/` deleted), the command reads them again; in copy mode, through a copy of the
+episode, removed afterwards. With `read_up_to` set, the track titles of
 an episode that is not readable are shown as `(title hidden)`, and a language label that is not a
 code as `und`.
 
