@@ -5,7 +5,8 @@
     covers/<vol>.jpg (or .jpeg, .png)   the volume's cover, optional (docs/formats.md)
     build/m4b/<vol>.m4b                 the book
     build/m4b/archive/                  every earlier book of the volume, never overwritten
-    <output_dir>/<title> - <vol>.m4b    the copy in the library ([project] output_dir)
+    <output_dir>/<title> - <vol>.m4b    the copy in the library ([project] output_dir;
+                                        [project] output_name gives another path under it)
     <output_dir>/archive/               earlier copies, never overwritten
 
 The encoding itself runs in the worker (``worker.m4b_encode``: ffmpeg exists only in the
@@ -33,7 +34,7 @@ import shutil
 import tomllib
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from fullcast import spoilers
@@ -223,13 +224,14 @@ def book_item(
     )
 
 
-def archive(path: Path) -> Path | None:
-    """Move ``path`` into ``archive/`` next to it, named after its modification time; a
-    name already taken gets a number. None when there is nothing to archive."""
+def archive(path: Path, folder: Path | None = None) -> Path | None:
+    """Move ``path`` into ``folder`` (default: ``archive/`` next to it), named after its
+    modification time; a name already taken gets a number. None when there is nothing to
+    archive."""
     if not path.exists():
         return None
     stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y%m%d-%H%M%S")
-    folder = path.parent / ARCHIVE_DIR
+    folder = folder or path.parent / ARCHIVE_DIR
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{path.stem}.{stamp}{path.suffix}"
     number = 2
@@ -256,20 +258,20 @@ def same_content(a: Path, b: Path) -> bool:
         return False
 
 
-def install(part: Path, final: Path) -> Path | None:
+def install(part: Path, final: Path, archive_dir: Path | None = None) -> Path | None:
     """Put the finished ``part`` at ``final``, the book there before archived first. A book
     the same as the one in place is not archived: the one in place stays, untouched."""
     try:
-        return _install(part, final)
+        return _install(part, final, archive_dir)
     except OSError as error:
         raise write_error(final, error) from None
 
 
-def _install(part: Path, final: Path) -> Path | None:
+def _install(part: Path, final: Path, archive_dir: Path | None) -> Path | None:
     if final.exists() and same_content(part, final):
         part.unlink()
         return None
-    archived = archive(final)
+    archived = archive(final, archive_dir)
     os.replace(part, final)
     return archived
 
@@ -282,7 +284,16 @@ def safe_name(text: str) -> str:
 def library_path(project: Any, volume: str) -> Path | None:
     if project.output_dir is None:
         return None
-    return Path(project.output_dir) / f"{safe_name(project.title)} - {volume}.m4b"
+    title = safe_name(project.title)
+    if project.output_name is None:
+        return Path(project.output_dir) / f"{title} - {volume}.m4b"
+    number = spoilers.volume_number(volume)
+    if number is None and "{number" in project.output_name:
+        raise AssemblyError(
+            "output_name uses {{number}}, but the volume name has no number", project=project
+        )
+    name = project.output_name.format(title=title, vol=volume, number=number)
+    return Path(project.output_dir, *PureWindowsPath(name).parts)
 
 
 def copy_to_library(project: Any, volume: str, book: Path) -> tuple[Path, Path | None]:
@@ -292,19 +303,19 @@ def copy_to_library(project: Any, volume: str, book: Path) -> tuple[Path, Path |
     if dest is None:
         raise AssemblyError("no output_dir in project.toml", project=project)
     try:
-        return _copy(book, dest)
+        return _copy(book, dest, Path(project.output_dir) / ARCHIVE_DIR)
     except OSError as error:
         raise write_error(dest, error) from None
 
 
-def _copy(book: Path, dest: Path) -> tuple[Path, Path | None]:
+def _copy(book: Path, dest: Path, archive_dir: Path) -> tuple[Path, Path | None]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and same_content(book, dest):
         return dest, None  # already there: nothing copied, nothing archived
     part = dest.with_name(dest.name + ".part")
     try:
         shutil.copyfile(book, part)
-        archived = install(part, dest)
+        archived = install(part, dest, archive_dir)
     except BaseException:
         with contextlib.suppress(OSError):
             part.unlink(missing_ok=True)

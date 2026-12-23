@@ -23,7 +23,7 @@ It takes [several volumes in a row](#several-volumes-in-a-row) too.
 | `relisten` | the short extracts to listen to again, per chapter: around each speech tag (`tag`, whether cut from behind its line or said alone), each take kept below the threshold (`below_threshold`) and each change since the last extracts (`changed`), neighbours merged ([formats](formats.md), section 10) | `fullcast assemble vol03` |
 | `music` | the mixes of the chapters that have a music plan with cues ([music](music.md)); without a `music/` folder or such a plan, one line and nothing done | `fullcast music render vol03` |
 | `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12): mono, the voice alone (the `voice` mode) when no chapter has a music plan, or with `--no-music`; else stereo, each chapter with a plan by its mix (the `mix` mode, [music](music.md#the-book)). A chapter with a plan whose mix is not up to date refuses the book: run the music step again, or produce with `--no-music`; it never falls back on the voice. With bookends, the book's order is opening, quote, text, ending in the `mix` mode; the `voice` mode leaves the three bookends out ([music](music.md#the-book-with-its-bookends)) | none |
-| `copy` | the m4b copied to `[project] output_dir`, if set | none |
+| `copy` | the m4b copied to `[project] output_dir`, if set (`output_name` sets the path under it) | none |
 
 **The GPU.** The worker container starts with the first take to make. When the generation
 ends, its engines and the GPU lock are kept through the audit, which reads stored transcripts

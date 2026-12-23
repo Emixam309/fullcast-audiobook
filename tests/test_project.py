@@ -348,6 +348,21 @@ def test_regression_home_path(tmp_path):
         Project.load(make(tmp_path, 'output_dir="~/library"\n'))
 
 
+def test_output_name_is_kept_as_written(tmp_path):
+    pattern = "Volume {number:02d}/{title} - {vol}.m4b"
+    project = Project.load(make(tmp_path, f'output_name = "{pattern}"\n'))
+    assert project.output_name == pattern
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["../{vol}.m4b", "/books/{vol}.m4b", "C:/books/{vol}.m4b", "{title}.mp3", "{author}.m4b"],
+)
+def test_output_name_outside_the_library_or_unknown_is_refused(tmp_path, pattern):
+    with pytest.raises(ConfigError, match="output_name"):
+        Project.load(make(tmp_path, f'output_name = "{pattern}"\n'))
+
+
 def test_two_blocks_for_one_volume_are_named_in_the_refusal(tmp_path):
     root = make(tmp_path, '[engine.volumes.vol2]\nsteps=16\n[engine.volumes."vol02"]\nsteps=14\n')
     (root / "text/vol02").mkdir(parents=True)
