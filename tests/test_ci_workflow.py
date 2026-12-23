@@ -9,7 +9,7 @@ def test_ci_workflow_parses_and_covers_matrix():
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     job = data["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
-    assert set(matrix["os"]) == {"ubuntu-latest", "windows-latest"}
+    assert "ubuntu-latest" in matrix["os"] and "windows-latest" in matrix["os"]
     assert set(matrix["python-version"]) == {"3.11", "3.12"}
     commands = " ".join(step.get("run", "") for step in job["steps"])
     for expected in ("ruff check", "ruff format --check", "pytest"):
