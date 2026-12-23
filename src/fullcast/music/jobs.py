@@ -235,13 +235,15 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
     library = load_library(project)
     registry = load_registry(project)
     ids = played_as(registry, cues)
-    transitions, proofs = {}, {}
+    transitions, proofs, unheard = {}, {}, []
     for ident in dict.fromkeys(ids.values()):
         entry = registry.get(ident)
         transitions[ident] = transition_of(entry)
         proof = proof_of(entry, library)
-        if proof is not None:  # without one, the worker refuses the chapter (not_supported)
+        if proof is not None:
             proofs[ident] = proof
+        elif entry.state == "kept":  # an imported decision, kept without its sound: played as
+            unheard.append(ident)  # it is; anything else without a proof, the worker refuses
     laid = [c.track for c in cues] + ([str(early["track"])] if early is not None else [])
     tracks = tracks_of(project, library, laid)
     for track_id, entry in tracks.items():  # a sung track gets song_gain_db in the mix
@@ -257,6 +259,8 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
         "transitions": transitions, "proofs": proofs,
         "chains": [chain_of([cues[i] for i in chain], ids) for chain in grouped(cues)],
     }  # fmt: skip
+    if unheard:  # the key only when there is one: every other job stays what it was
+        job["unheard"] = sorted(unheard)
     if early is not None:  # the ending's track starts under the last lines (docs/music.md)
         job["ending_start"] = {"track": str(early["track"]),
                                "before_end_s": float(early["before_end_s"])}  # fmt: skip

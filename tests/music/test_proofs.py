@@ -82,6 +82,7 @@ def test_to_verify_names_a_kept_transition_whose_proof_is_out_of_date(work):
         entry("x00002", verified=checked(pcm=OLD)),  # another decoding
         entry("x00003", verified=checked(geometry=0)),  # another geometry
         entry("x00004", state="refused", verified=None),
+        entry("x00005", listen=None, verified=None),  # kept without a sound heard: no check
     )
     assert to_verify(work) == ["x00002", "x00003"]
     assert to_verify(work, ["x00001", "x00003"]) == ["x00003"]
