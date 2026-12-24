@@ -48,11 +48,18 @@ export function initToken() {
 }
 
 // Opening the address of a new server run in a tab that shows the page already changes only
-// the fragment: the page is not reloaded. The new key then wins, and `changed` runs (the
-// page polls at once).
+// the fragment: the browser does not load the page again. The new key then wins, and
+// `changed` runs, told whether the tab kept the key (a page loaded again finds it there).
 export function watchToken(changed) {
   addEventListener("hashchange", () => {
-    if (takeFromFragment()) changed();
+    if (!takeFromFragment()) return;
+    let kept = false;
+    try {
+      kept = sessionStorage.getItem(STORAGE_KEY) === token;
+    } catch {
+      // storage refused: the key is in memory only
+    }
+    changed(kept);
   });
 }
 

@@ -36,7 +36,7 @@ const seen = {};
 seen.first = initToken();
 seen.hashAfterLoad = location.hash;
 let changed = 0;
-watchToken(() => { changed += 1; });
+watchToken((kept) => { changed += 1; seen.kept = kept; });
 await api.get("/api/overview");
 location.hash = "#token=new-key";
 listeners.hashchange();
@@ -69,6 +69,7 @@ def test_a_new_key_in_the_address_wins_even_without_a_reload(tmp_path):
     assert seen["first"] is True and seen["hashAfterLoad"] == ""
     assert seen["changed"] == 1 and seen["hashAfterChange"] == ""
     assert seen["stored"] == "new-key"
+    assert seen["kept"] is True  # the tab kept it: the page may be loaded again
     assert seen["sent"] == ["old-key", "new-key"]
     assert seen["changedByOther"] == 1  # a fragment without a key changes nothing
     assert seen["error"] == {"isApiError": True, "status": 409, "code": "already_running",

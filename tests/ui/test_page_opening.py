@@ -1,6 +1,7 @@
 """The whole page (``app.js``) under plain ``node`` (skipped without it) as it opens: each part is
 shown when its own answer comes, whatever another source does (late, or refused), and a part
-still waiting says that it is loading, never that there is nothing."""
+still waiting says that it is loading, never that there is nothing. The address of a new
+server run opened in a tab that shows the page loads the page again."""
 
 from __future__ import annotations
 
@@ -168,3 +169,43 @@ console.log(JSON.stringify(seen));
     assert seen["before"].strip().startswith("Loading")
     assert "Loading" in seen["waiting"]
     assert "Loading" not in seen["after"]
+
+
+def test_the_key_of_a_new_server_run_loads_the_page_again(tmp_path):
+    """An old page on a new server shows states that are no longer true: it is not kept."""
+    steps = (
+        HOLD
+        + r"""
+const listeners = {};
+globalThis.addEventListener = (name, fn) => { listeners[name] = fn; };
+let reloads = 0;
+location.reload = () => { reloads += 1; };
+"""
+        + OPEN
+        + r"""
+asked();
+location.hash = "#elsewhere"; // no key in it: nothing changes
+listeners.hashchange();
+seen.other = reloads;
+location.hash = "#token=new-run";
+listeners.hashchange();
+await settle();
+seen.reloads = reloads;
+seen.key = kept.get("fullcast.token");
+seen.asked = asked(); // the page that goes away asks nothing more
+// a browser that keeps nothing: the page goes on, with the new key
+globalThis.sessionStorage = { getItem() { throw new Error("refused"); },
+  setItem() { throw new Error("refused"); } };
+location.hash = "#token=third-run";
+listeners.hashchange();
+await settle();
+seen.unkept = reloads;
+seen.goesOn = asked().length > 0;
+console.log(JSON.stringify(seen));
+"""
+    )
+    seen = run_page(tmp_path / "page", steps, answers())
+    assert seen["other"] == 0
+    assert seen["reloads"] == 1 and seen["key"] == "new-run"
+    assert seen["asked"] == []
+    assert seen["unkept"] == 1 and seen["goesOn"] is True

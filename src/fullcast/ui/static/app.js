@@ -233,7 +233,14 @@ function start() {
     if (document.hidden) poller.pause();
     else poller.run();
   });
-  watchToken(() => {
+  // A new key is a new run of the server, which may serve a newer page than the one loaded
+  // here: an old page on a new server shows states that are no longer true. Load the page
+  // again; where the browser did not keep the key, go on with the page as it is.
+  watchToken((kept) => {
+    if (kept) {
+      location.reload();
+      return;
+    }
     showConnection("connecting");
     poller.restart();
   });
