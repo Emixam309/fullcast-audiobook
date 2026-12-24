@@ -423,13 +423,21 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
         block("vol06", standing="checking", exists=counts(planned=None, made=None)),
         bare("vol07"),
         block("vol08", restricted=True, at_work=True, activity={"state": "running"}),
+        block("vol09", standing="book", exists={**whole, "plan": "unknown", "planned": None,
+                                               "made": None, "mixed": 0},
+              book={**book, "library": "same"}),
+        block("vol10", standing="book", exists={**whole, "plan": "checking"},
+              book={**book, "library": "same"}),
+        block("vol11", standing="unknown", restricted=True,
+              exists=counts(plan="unknown", planned=None, made=None)),
     ]  # fmt: skip
     answers = {
         "/api/overview": {"at_work": None, "volumes": [{"volume": v["volume"]} for v in volumes]},
         "/api/volumes": {"volumes": volumes},
     }
     seen = run_page(tmp_path, STATES, answers)
-    assert seen["order"] == ["vol08", *(f"vol{n:02d}" for n in range(1, 8))]  # at work: first
+    assert seen["order"] == [  # at work: first
+        "vol08", *(f"vol{n:02d}" for n in (*range(1, 8), 9, 10, 11))]  # fmt: skip
     assert seen["vol01"]["state"] == "Finished: the book is made."
     assert "this very book" in seen["vol01"]["facts"]
     assert "Takes made: 5,300 of 5,300." in seen["vol01"]["facts"]
@@ -449,4 +457,9 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     )
     assert seen["vol07"]["bare"] and seen["vol07"]["state"] == "" and seen["vol07"]["facts"] == ""
     assert seen["vol08"]["state"] == "At work." and not seen["vol08"]["bare"]
+    state = seen["vol09"]["state"]
+    assert state.startswith("The book is made. ") and "0 of 23" in state
+    assert "cannot be planned" in state
+    assert seen["vol10"]["state"].endswith("missing is still to be checked.")
+    assert "not counted" in seen["vol11"]["state"] and "voices" not in seen["vol11"]["state"]
     assert seen["offered"] == ["vol07"]  # the only one without its own button

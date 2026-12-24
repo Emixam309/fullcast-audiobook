@@ -103,6 +103,7 @@ class _Work:
     volume: str
     chapters: tuple[str, ...]
     stamp: tuple[Any, ...]
+    at_work: Callable[[], bool]
 
 
 _plans: dict[tuple[str, str], tuple[Any, Keys | None]] = {}
@@ -111,11 +112,14 @@ _planning = False
 
 
 def _sources(project: Project, volume: str, chapters: Iterable[str]) -> tuple[Any, ...]:
-    """What a volume's plan is made from: the rules (``takes_api``), each annotation."""
+    """What a volume's plan is made from: the rules (``takes_api``), each annotation; and the
+    state of its last run, after which it is looked at again (a reference put in its place
+    changes none of those files, and a plan made again the same is not written again)."""
     from fullcast.ui import takes_api
 
     folder = project.annotations_dir / volume
     return (takes_api._rules_stamp(project, volume),
+            filememo.stamp(Path(project.root) / STATE_DIR / f"{volume}.json"),
             tuple((c, filememo.stamp(folder / f"{c}.json")) for c in chapters))  # fmt: skip
 
 
@@ -140,9 +144,11 @@ def _plan_all(busy: Callable[[], bool]) -> None:
                 return
             key = next(iter(_asked))
             work = _asked[key]
-        keys = _plan(work, busy)
+        held = work.at_work()  # something started since: asked again once it has ended
+        keys = None if held else _plan(work, busy)
         with _lock:
-            _plans[key] = (work.stamp, keys)
+            if not held:
+                _plans[key] = (work.stamp, keys)
             if _asked.get(key) is work:
                 del _asked[key]
 
@@ -169,44 +175,52 @@ def _plan(work: _Work, busy: Callable[[], bool]) -> Keys | None:
     return found
 
 
-def _plan_now(project: Project, volume: str, chapters: tuple[str, ...],
-              busy: Callable[[], bool]) -> tuple[Label, Keys | None]:  # fmt: skip
-    """The volume planned from its files as they are, or what was known of it last while the
-    thread plans it again."""
+def _plan_now(project: Project, volume: str, chapters: tuple[str, ...], plannable: bool,
+              busy: Callable[[], bool],
+              at_work: Callable[[], bool]) -> tuple[Label, Keys | None]:  # fmt: skip
+    """The volume planned from its files as they are, or what was known of it last until the
+    thread has planned it again (asked only when ``plannable``)."""
     global _planning
     key = (str(project.root), volume)
     stamp = _sources(project, volume, chapters)
     with _lock:
         kept = _plans.get(key)
-        if kept is None or kept[0] != stamp:
+        fresh = kept is not None and kept[0] == stamp
+        if plannable and not fresh:
             waiting = _asked.get(key)
             if waiting is None or waiting.stamp != stamp:
-                _asked[key] = _Work(project, volume, chapters, stamp)
+                _asked[key] = _Work(project, volume, chapters, stamp, at_work)
             if not _planning:
                 _planning = True
                 threading.Thread(target=_plan_all, args=(busy,), daemon=True).start()
-    if kept is None:
-        return CHECKING, None
+    if kept is None or not fresh:
+        return CHECKING, None if kept is None else kept[1]
     return (UNKNOWN if kept[1] is None else KNOWN), kept[1]
 
 
 def _planned(project: Project, volume: str, chapters: tuple[str, ...], recorded: Keys | None,
-             plannable: bool, busy: Callable[[], bool]) -> tuple[Label, Keys | None]:  # fmt: skip
+             plannable: bool, busy: Callable[[], bool],
+             at_work: Callable[[], bool]) -> tuple[Label, Keys | None]:  # fmt: skip
+    """How much is known of the takes planned, and these. Until a plan older than its sources
+    is looked at, its takes are given as being checked; when the volume can no longer be
+    planned, none are."""
     if recorded is not None and not chapters:
         return KNOWN, recorded
     if recorded is not None and set(chapters) <= set(recorded):
         recorded = {c: recorded[c] for c in chapters}
         plan = Path(project.root) / STATE_DIR / f"{volume}.plan.json"
-        if not plannable or not _is_older(plan, project, volume, chapters):
+        if not _is_older(plan, project, volume, chapters):
             return KNOWN, recorded
     else:
         recorded = None  # chapters annotated since: it does not say what is planned
     if not chapters:
         return KNOWN, {}  # nothing annotated yet: nothing to make
-    if not plannable:
-        return UNKNOWN, None
-    known, keys = _plan_now(project, volume, chapters, busy)
-    return (KNOWN, recorded) if keys is None and recorded is not None else (known, keys)
+    known, keys = _plan_now(project, volume, chapters, plannable, busy, at_work)
+    if known == CHECKING and keys is None:
+        keys = recorded
+        if keys is None and not plannable:
+            return UNKNOWN, None
+    return known, keys
 
 
 # -- the chapters ---------------------------------------------------------------------------
@@ -332,7 +346,7 @@ def _library(project: Project) -> _Library:
 class Standing:
     word: Label  # the furthest thing that exists (``_furthest``)
     exists: dict[str, Any]  # the counts
-    complete: bool  # the book, with everything planned made, assembled and older than it
+    complete: bool  # the book, with all that is planned made, assembled, mixed, older than it
     book: dict[str, Any]  # made, stale, library (a word, or None without a library)
 
 
@@ -344,14 +358,17 @@ def _furthest(exists: Mapping[str, Any], made: bool, library: Label | None) -> L
             return Label(word)
     if library in IN_LIBRARY:
         return Label("library")
-    return Label("empty") if exists["plan"] == KNOWN else exists["plan"]
+    return exists["plan"] if exists["planned"] is None else Label("empty")
 
 
 def standing(project: Project, volume: str, recorded: Keys | None, *, plannable: bool,
-             busy: Callable[[], bool] = lambda: False) -> Standing:  # fmt: skip
+             busy: Callable[[], bool] = lambda: False,
+             at_work: Callable[[], bool] = lambda: False) -> Standing:  # fmt: skip
     """What exists of ``volume``. ``recorded``: its recorded plan; ``plannable``: it may be
-    planned from its text when that plan does not do (never past the boundary, nor while it
-    is at work); ``busy``: whether a request is being answered (the thread gives way)."""
+    planned from its text when that plan does not do (never past the boundary, nor while
+    anything of the work is at work); ``busy``: whether a request is being answered (the thread
+    gives way); ``at_work``: whether something of the work is at work now (the thread asks it
+    before it plans a volume)."""
     root = Path(project.root)
     files = _listing(root / CHAPTERS_DIR / volume)
     annotated = _chapters(project, volume, checking=False)
@@ -366,7 +383,7 @@ def standing(project: Project, volume: str, recorded: Keys | None, *, plannable:
     # a mix older than its chapter is the mix of another one
     mixed = [c for c in assembled if f"{c}.mix.json" in files
              and files.get(f"{c}.mix.flac", 0) >= files[f"{c}.wav"]]  # fmt: skip
-    plan, keys = _planned(project, volume, annotated, recorded, plannable, busy)
+    plan, keys = _planned(project, volume, annotated, recorded, plannable, busy, at_work)
     done = takes_made(project)
     exists = {
         "plan": plan,
@@ -390,6 +407,8 @@ def standing(project: Project, volume: str, recorded: Keys | None, *, plannable:
         and plan == KNOWN
         and exists["made"] == exists["planned"]
         and len(assembled) == len(names)
+        and exists["to_mix"] is not None
+        and len(mixed) >= exists["to_mix"]
     )
     return Standing(
         word=_furthest(exists, book is not None, library),

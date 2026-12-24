@@ -588,8 +588,12 @@ def volume_detail(
         ids = record.get("below") if isinstance(record, dict) else None
         if isinstance(chapter, str) and _CHAPTER.fullmatch(chapter) and isinstance(ids, list):
             below.extend((chapter, i) for i in ids if isinstance(i, str))
-    plannable = not working and not project.is_restricted(volume)
-    stands = standing.standing(project, volume, plan, plannable=plannable, busy=busy)
+    # planning is work for the processor: never beside a production, of this volume or another
+    plannable = not shared.work and not project.is_restricted(volume)
+    stands = standing.standing(
+        project, volume, plan, plannable=plannable, busy=busy,
+        at_work=lambda: work_at_work(project) is not None,
+    )  # fmt: skip
     book, library = m4b.book_path(project, volume), m4b.library_path(project, volume)
     facts = fixed_only({
         "activity": activity,

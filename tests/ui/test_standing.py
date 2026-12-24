@@ -101,6 +101,83 @@ def test_an_annotation_changed_after_the_recorded_plan_is_planned_again(project,
     assert card["exists"]["made"] < card["exists"]["planned"] and card["complete"] is False
 
 
+def finished(project):
+    """vol01 whole, its plan recorded and its book made: the plan's file."""
+    from fullcast.produce import PLAN_FORMAT, chapter_entry
+
+    plan = takes_builder.assembled(project)
+    recorded = project.root / "build" / "produce" / "vol01.plan.json"
+    recorded.parent.mkdir(parents=True, exist_ok=True)
+    body = {"format": PLAN_FORMAT, "chapters": [chapter_entry(plan)]}
+    recorded.write_text(views.json.dumps(body), encoding="utf-8")
+    make_book(project, "vol01")
+    return recorded
+
+
+def change_annotation(project, recorded, *lines):
+    write_chapter(project, *takes_builder.SEGMENTS, *lines, volume="vol01", chapter="01")
+    later = recorded.stat().st_mtime_ns + 10**9
+    os.utime(project.annotations_dir / "vol01" / "01.json", ns=(later, later))
+
+
+def test_a_finished_volume_that_can_no_longer_be_planned_is_not_complete(project, ask):
+    recorded = finished(project)
+    whole = ask()["vol01"]
+    assert whole["complete"] is True
+    voiceless = takes_builder.quote("0009", 9, '"Zq who speaks?"', voice="Nobody")
+    change_annotation(project, recorded, voiceless)
+    first = ask()["vol01"]
+    assert first["complete"] is False
+    card = ask(planned)["vol01"]
+    assert card["exists"]["plan"] == "unknown" and card["exists"]["planned"] is None
+    assert card["complete"] is False
+    assert card["standing"] == "book" and card["book"]["made"] is True
+
+
+def test_no_volume_is_planned_while_another_one_is_at_work(project, monkeypatch):
+    recorded = finished(project)
+    change_annotation(project, recorded, takes_builder.narr("0009", 9, "Zq a line added since."))
+    looked = []
+    monkeypatch.setattr(standing, "_plan", lambda work, busy: looked.append(work.volume))
+
+    def card():
+        return views.volume_cards(project, lambda volume: None)["volumes"][0]
+
+    def settle():
+        deadline = time.monotonic() + 20
+        while standing._planning:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+    other = [{"volume": "vol02", "what": "production"}]
+    with monkeypatch.context() as during:
+        during.setattr(views, "_work", lambda *a: iter(other))
+        seen = card()
+        assert seen["exists"]["plan"] == "checking" and seen["complete"] is False
+        assert seen["exists"]["made"] == seen["exists"]["planned"] > 0  # the recorded plan's
+        assert not standing._asked
+    with monkeypatch.context() as during:  # it starts between the answer and the thread's turn
+        during.setattr(views, "work_at_work", lambda project: other[0])
+        card()
+        settle()
+    assert looked == [] and not standing._asked
+    card()
+    settle()
+    assert looked == ["vol01"]
+
+
+def test_a_book_whose_chapters_are_not_all_mixed_is_not_complete(project, monkeypatch):
+    finished(project)
+
+    def card():
+        return views.volume_cards(project, lambda volume: None)["volumes"][0]
+
+    assert card()["complete"] is True
+    monkeypatch.setattr(standing, "_to_mix", lambda *a: 1)
+    seen = card()
+    assert seen["standing"] == "book" and seen["complete"] is False
+
+
 def test_a_volume_with_nothing_made_is_the_only_one_not_started(project, ask):
     (project.text_dir / "vol02").mkdir(parents=True)
     takes_builder.annotated(project, chapter="01")

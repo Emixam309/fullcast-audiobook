@@ -85,20 +85,28 @@ const outOf = (key, made, total) => (typeof total === "number"
 
 // How far the volume is, by what exists on the disk (the server's `standing`): the furthest
 // thing made, and what is known to be missing before it. `alone`: no run's end is said first.
+// A volume past the boundary, or beside another one at work, is not planned: its annotations
+// and voices are not said to miss anything.
 function standingText(data, alone) {
   const { exists } = data;
   const missing = exists.planned - exists.made; // 0 while the takes planned are not known
+  const notPlanned = data.restricted || Boolean(data.elsewhere);
   switch (data.standing) {
     case "book":
       if (data.complete) return t(alone ? "follow.state.finished" : "follow.state.book");
       return format.sentences([t("follow.state.book"),
         missing > 0 ? tn("follow.missing.takes", missing) : "",
         exists.assembled < exists.chapters
-          ? outOf("assembled", exists.assembled, exists.chapters) : ""]);
+          ? outOf("assembled", exists.assembled, exists.chapters) : "",
+        exists.mixed < exists.to_mix ? outOf("mixed", exists.mixed, exists.to_mix) : "",
+        exists.plan === "unknown" && !notPlanned ? t("follow.missing.no_plan") : "",
+        exists.plan === "checking" || (exists.plan === "unknown" && notPlanned)
+          ? t("follow.missing.unchecked") : ""]);
     case "mixed": return outOf("mixed", exists.mixed, exists.to_mix);
     case "assembled": return outOf("assembled", exists.assembled, exists.chapters);
     case "takes": return outOf("takes", exists.made, exists.planned);
-    case "library": case "checking": case "unknown": return t(`follow.state.${data.standing}`);
+    case "unknown": return t(notPlanned ? "follow.state.uncounted" : "follow.state.unknown");
+    case "library": case "checking": return t(`follow.state.${data.standing}`);
     default:
       return alone ? t(hasRun(data) ? "follow.state.resting" : "follow.state.never") : "";
   }

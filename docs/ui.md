@@ -54,9 +54,13 @@ made it, a run of `produce` or another tool: the book, else the chapters mixed, 
 chapters assembled, else the takes made, each out of those planned. "Not started yet" is said
 only when nothing exists. The takes planned are those of the plan `produce` recorded; without
 one, or when an annotation, the lexicon, the cast or the retakes changed after it, the server
-plans the volume again in the background, in memory (until then, or when it cannot be planned,
-the count is said unknown or the recorded plan stands). A reference recording replaced under
-the same name is only seen by the next run.
+plans the volume again in the background, in memory, never while anything of the work is at
+work, nor for a volume past `read_up_to`. Until that is done, the count of the recorded plan is
+shown and the block says that missing takes are still to be checked; when the volume can no
+longer be planned (a voice, a reference or an annotation to complete), the count is said
+unknown. In both cases a book that exists is said made, but "Finished" is not said: it takes
+the book, with every take planned made, every chapter assembled and every chapter that has
+music mixed. A reference recording replaced under the same name is only seen by the next run.
 
 The block also shows the step the volume is on, the takes made out of those to make in
 this generation, the tries per take and the takes below the
