@@ -120,8 +120,9 @@ Each block offers only the actions that apply to the state the production report
   volume's own buttons then give way to these, and Stop there stops the production.
 - **The journal** tells the course of each production (steps, the GPU taken and released,
   pauses and why, errors, the end), the tries of the takes folded into one line per stretch
-  ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest
-  last; it keeps your place unless you are at its bottom. The page reads only the end of a long
+  ("96 takes kept; 142 tries refused: end cut off 61, ..."). The engine's sessions (opened,
+  starting, ready, closed) are left out; a hang or a crash of the engine is shown. A box shows
+  every line. Newest last; it keeps your place unless you are at its bottom. The page reads only the end of a long
   log: it then says that earlier lines are not shown, and a stretch of tries that began before
   the first line shown says that its counts are of the lines shown only.
 

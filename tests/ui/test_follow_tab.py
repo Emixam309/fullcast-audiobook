@@ -463,3 +463,60 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     assert seen["vol10"]["state"].endswith("missing is still to be checked.")
     assert "not counted" in seen["vol11"]["state"] and "voices" not in seen["vol11"]["state"]
     assert seen["offered"] == ["vol07"]  # the only one without its own button
+
+
+QUIET = r"""
+const tabs = await import("./tabs.mjs");
+await import("./follow.mjs");
+tabs.setShownTab("followup");
+const tab = tabs.listTabs().find((item) => item.name === "followup");
+const panel = new El("section");
+document.body.append(panel);
+const events = [];
+const add = (...kinds) => {
+  for (const kind of kinds) {
+    events.push({ ts: new Date().toISOString(), kind, volume: "vol01", hidden: false, fields: {},
+      seq: events.length + 1 });
+  }
+  tab.render(panel, { overview: answers["/api/overview"], volumes: {}, events,
+    eventsLog: { epoch: 0 } });
+};
+const section = () => byClass(panel, "journal-section")[0];
+const look = () => {
+  const list = byClass(section(), "journal-lines").find((one) => !one.hidden);
+  const said = byClass(section(), "empty")[0];
+  return { box: !byClass(section(), "journal")[0].hidden, said: said.hidden ? "" : said.textContent,
+    lines: byClass(list, "line-text").map((n) => n.textContent) };
+};
+const tick = (checked) => {
+  const box = all(section()).find((n) => n.type === "checkbox");
+  box.checked = checked;
+  box.fire("change");
+};
+const seen = {};
+add();
+seen.none = look();
+add("session_start", "worker_start", "worker_ready", "session_end");
+seen.quiet = look();
+tick(true);
+seen.quietAll = look();
+tick(false);
+add("produce_start", "session_start", "worker_hang");
+seen.folded = look();
+tick(true);
+seen.all = look();
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+def test_the_engine_sessions_show_only_with_every_line(tmp_path):
+    seen = run_page(tmp_path, QUIET, {"/api/overview": {"volumes": []}})
+    assert seen["none"] == {"box": False, "said": "Nothing in the journal yet.", "lines": []}
+    assert seen["quiet"]["box"] is False and "only engine sessions" in seen["quiet"]["said"]
+    assert seen["quietAll"]["box"] is True and seen["quietAll"]["said"] == ""
+    assert len(seen["quietAll"]["lines"]) == 4
+    started, hang = seen["folded"]["lines"]
+    assert started == "Production started." and "stopped answering" in hang
+    assert seen["folded"]["box"] is True and seen["folded"]["said"] == ""
+    assert len(seen["all"]["lines"]) == 7

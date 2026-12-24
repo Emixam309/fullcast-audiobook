@@ -508,6 +508,7 @@ function buildPage(panel) {
   page.showAll.addEventListener("change", () => {
     page.folded.hidden = page.showAll.checked;
     page.full.hidden = !page.showAll.checked;
+    updateJournalEmpty();
     page.journalBox.scrollTop = page.journalBox.scrollHeight;
   });
   toggle.append(page.showAll, " ", t("follow.journal.all"));
@@ -601,10 +602,22 @@ function trim(list, box, stick) {
   }
 }
 
+// The list chosen has no line: a sentence says why, instead of an empty box.
+function updateJournalEmpty() {
+  const list = page.showAll.checked ? page.full : page.folded;
+  const empty = list.childElementCount === 0;
+  let said = "follow.journal.empty";
+  if (page.journalWaiting) said = "follow.loading";
+  else if (page.full.childElementCount > 0) said = "follow.journal.quiet";
+  if (page.journalEmpty.textContent !== t(said)) page.journalEmpty.textContent = t(said);
+  page.journalEmpty.hidden = !empty;
+  page.journalBox.hidden = empty;
+}
+
 function updateJournal(state) {
   const box = page.journalBox;
-  const said = t(awaiting(state, "events") ? "follow.loading" : "follow.journal.empty");
-  if (page.journalEmpty.textContent !== said) page.journalEmpty.textContent = said;
+  page.journalWaiting = awaiting(state, "events");
+  updateJournalEmpty();
   const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
   journalView = update.view;
   if (!update.clear && update.add.length === 0) return;
@@ -640,8 +653,8 @@ function updateJournal(state) {
   }
   trim(page.full, box, stick);
   trim(page.folded, box, stick);
+  updateJournalEmpty(); // before the scroll: a hidden box does not scroll
   if (stick) box.scrollTop = box.scrollHeight;
-  page.journalEmpty.hidden = page.full.childElementCount > 0;
 }
 
 function render(panel, state) {

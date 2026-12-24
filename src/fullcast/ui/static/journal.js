@@ -111,6 +111,9 @@ export function describe(event, t, format) {
 // The tries of the takes are folded, per volume, into one line per stretch: a stretch ends
 // when an event of the production's course comes for that volume.
 const TRIES = new Set(["take_kept", "take_refused", "take_failed"]);
+// The engine's ordinary comings and goings, left out of the folded journal: every job opens a
+// session. What went wrong (a hang, a crash, a session not closed cleanly) is not in this list.
+const QUIET = new Set(["session_start", "worker_start", "worker_ready", "session_end"]);
 
 // `earlier`: the journal starts after the log's beginning; a stretch of a volume whose course
 // has not been seen yet may have begun before: its counts are those of the lines shown only
@@ -121,11 +124,13 @@ export function createFold(earlier = false) {
 
 // Adds events to the folded journal: `append` the new lines (an event of the course, or a
 // stretch of tries that starts), `update` the stretches already shown that grew. A line
-// keeps its id: the page writes it once and then updates it in place.
+// keeps its id: the page writes it once and then updates it in place. A quiet event adds
+// nothing and does not end a stretch.
 export function foldAdd(fold, events) {
   const append = [];
   const update = new Set();
   for (const event of events) {
+    if (QUIET.has(event.kind)) continue;
     const volume = event.volume ?? null;
     if (!TRIES.has(event.kind)) {
       fold.open.delete(volume);

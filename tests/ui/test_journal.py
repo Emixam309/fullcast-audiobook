@@ -106,6 +106,14 @@ seen.fold = batches.map((batch) => {
       .map((e) => [e.id, describeFold(e, t, format)]) };
 });
 
+// the engine's sessions in the middle of a stretch: no line, the stretch goes on; a hang shows
+const quietFold = createFold(true);
+const engine = ["session_end", "session_start", "worker_start", "worker_ready"].map((k) => ev(k));
+const quiet = foldAdd(quietFold, [...engine, ev("take_kept"), ...engine, ev("take_kept")]);
+seen.quiet = quiet.append.map((e) => [e.type, e.kept, e.partial]);
+seen.trouble = foldAdd(quietFold, ["worker_hang", "worker_crash", "worker_close_failed",
+  "worker_cuda_leak"].map((k) => ev(k))).append.map((e) => e.event.kind);
+
 // a journal that starts with the log's tail: said, and the first stretch never a total
 let tail = mergeEvents([], { events: [ev("take_kept", { attempts: 1 })], next: 9, reset: false,
   earlier: true }, { seq: 0, epoch: 0 }, 10);
@@ -197,6 +205,9 @@ def test_the_journal_shows_each_event_once_in_a_sentence(tmp_path, language):
     assert third["append"][1][0] != tries_id  # a new stretch after a course event
     assert third["update"] == []
     assert [kind for _, kind in fourth["append"]] == ["tries"]  # another volume's stretch
+    assert seen["quiet"] == [["tries", 2, True]]
+    assert seen["trouble"] == ["worker_hang", "worker_crash", "worker_close_failed",
+                               "worker_cuda_leak"]  # fmt: skip
     # the log's tail only: said once, and a stretch begun before it is never a total
     assert seen["earlier"] is True and seen["earlierKept"] is True
     assert seen["earlierAfterReset"] is False and seen["wholeLog"] is False

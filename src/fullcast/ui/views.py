@@ -42,7 +42,9 @@ from fullcast.ui import standing
 from fullcast.ui.vocabulary import EVENT_KINDS, is_fixed_key, is_fixed_value
 
 EVENTS_LIMIT = 500  # events in one answer at most
-TAIL_EVENTS = 200  # events of a first call, without ``since``
+# events of a first call, without ``since``: as many as the page keeps (``sources.js``), since
+# the folded journal leaves out the engine's sessions, four lines each
+TAIL_EVENTS = 500
 _READ_CHUNK = 1 << 20
 _RESERVED = ("ts", "kind", "volume", "details", "details_file")
 
