@@ -24,7 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -64,10 +64,12 @@ def missing_takes(root: Path, takes: Iterable[Any]) -> list[Any]:
 
 
 def store_take(audio: Path, samples: Any, rate: int, transcript: Any, verdict: Any,
-               attempts: int, *, timing: dict | None = None) -> None:  # fmt: skip
+               attempts: int, *, timing: dict | None = None,
+               clock: Callable[[], float] | None = None) -> None:  # fmt: skip
     """Store a kept take: its audio, then its record (module docstring), with the take's
     loudness gain measured on the bytes written (the assembly then does not measure it).
-    ``timing``: given, gets ``gain_s``, the seconds of that measure."""
+    ``timing``: given, gets ``gain_s``, the seconds of that measure on ``clock`` (the caller
+    that times the whole storing gives its own: two clocks do not compare)."""
     import time
 
     from fullcast.assembly.loudness import record_gain
@@ -80,10 +82,11 @@ def store_take(audio: Path, samples: Any, rate: int, transcript: Any, verdict: A
     raw = wav_bytes(samples, rate)
     temporary.write_bytes(raw)
     os.replace(temporary, audio)
-    begun = time.perf_counter()
+    clock = clock or time.perf_counter
+    begun = clock()
     gain = record_gain(raw)
     if timing is not None:
-        timing["gain_s"] = time.perf_counter() - begun
+        timing["gain_s"] = clock() - begun
     write_take_record(audio, transcript, verdict, attempts, gain)
 
 
