@@ -476,7 +476,7 @@ class Scheduler:
         begun = self.clock()
         measured: dict = {}
         cache.store_take(path, samples, output.sample_rate, transcript, output.verdict,
-                         output.attempts, timing=measured)  # fmt: skip
+                         output.attempts, timing=measured, clock=self.clock)  # fmt: skip
         if timing is not None:
             timing["gain_s"] = measured.get("gain_s", 0.0)
             timing["store_s"] = self.clock() - begun
