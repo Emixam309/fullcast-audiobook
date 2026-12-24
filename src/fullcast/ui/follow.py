@@ -1,8 +1,9 @@
 """The routes of the Follow-up and Guard tabs.
 
 - ``GET /api/volumes``: ``{"volumes": [...]}``, every known volume as the next route gives it,
-  without the list of the takes below the threshold (``views.volume_cards``): the Follow-up
-  tab's one request per turn. A volume past the boundary with no news: its name only.
+  without the list of the takes below the threshold (``views.volume_cards``): the
+  page's one request per turn. Its slow facts (voices, takes to listen to: ``facts``) are
+  given as last known.
 - ``GET /api/volumes/<volume>``: where a volume's production stands (``views.volume_detail``),
   by what exists on the disk first (``standing``).
 - ``POST /api/volumes/<volume>/control`` ``{"command": "run"|"pause"|"stop"}``: writes lot 1's

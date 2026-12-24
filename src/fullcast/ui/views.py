@@ -38,7 +38,7 @@ from fullcast.produce_state import STATE_DIR, STATE_FORMAT, State
 from fullcast.project import Project
 from fullcast.quality.report import summarize_takes
 from fullcast.spoilers import Label, is_hidden, is_label, public_path, volume_number
-from fullcast.ui import standing
+from fullcast.ui import facts, standing
 from fullcast.ui.vocabulary import EVENT_KINDS, is_fixed_key, is_fixed_value
 
 EVENTS_LIMIT = 500  # events in one answer at most
@@ -249,7 +249,8 @@ DETAIL_FIELDS = (
     "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "book", "job",
     "at_work", "generating", "retake", "elsewhere", "what", "stale", "standing", "complete",
     "exists", "plan", "chapters", "annotated", "assembled", "to_mix", "mixed", "library",
-    "followed",
+    "followed", "seconds", "size", "made_at", "library_at", "voices", "known", "count",
+    "missing", "incomplete", "to_approve", "listen", "music", "bookends", "coverage", "next_step",
 )  # fmt: skip
 # the boundary of a work whose project.toml cannot be read now: it compares with no volume,
 # so every volume is restricted (``server.ProjectFile``)
@@ -528,24 +529,19 @@ def volume_cards(
     busy: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Every known volume's ``volume_detail`` without the lines below the threshold (their
-    count only), in order, for the Follow-up tab's one request. A volume past the boundary
-    that is not ``followed`` gives its name only. ``job_of``: a volume's job; ``busy``: whether
-    a request is being answered."""
+    count only), in order, for the page's one request per turn; ``followed``: whether it is at
+    work or has news. ``job_of``: a volume's job; ``busy``: whether a request is being
+    answered."""
     shared = _read_shared(project)
     names = known_volumes(project, shared.status.volume if shared.status else None)
     jobs = {name: job_of(name) for name in names}
-    followed = {name: _is_followed(shared, name, jobs[name]) for name in names}
-    whole = [name for name in names if followed[name] or not project.is_restricted(name)]
-    standing.look_at_library(project, whole)
-    cards = []
-    for name in names:
-        fact = {"followed": followed[name]}
-        if name in whole:
-            card = volume_detail(project, name, jobs[name], shared=shared, lines=False, busy=busy)
-            cards.append({**card, **fact})
-        else:
-            cards.append(volume_view(project, name, dict, lambda f=fact: f, fields=DETAIL_FIELDS))
-    return {"volumes": cards}
+    standing.look_at_library(project, names)
+    facts.look(project, names, busy, lambda: work_at_work(project) is not None)
+    return {"volumes": [
+        {**volume_detail(project, name, jobs[name], shared=shared, lines=False, busy=busy),
+         "followed": _is_followed(shared, name, jobs[name])}
+        for name in names
+    ]}  # fmt: skip
 
 
 def volume_detail(
@@ -568,6 +564,7 @@ def volume_detail(
     if shared is None:
         shared = _read_shared(project)
         standing.look_at_library(project, [volume])
+        facts.look(project, [volume], busy, lambda: work_at_work(project) is not None)
     status = shared.status
     activity = None
     working = False
@@ -597,7 +594,8 @@ def volume_detail(
         at_work=lambda: work_at_work(project) is not None,
     )  # fmt: skip
     book, library = m4b.book_path(project, volume), m4b.library_path(project, volume)
-    facts = fixed_only({
+    beyond = facts.card(project, volume)
+    shown = fixed_only({
         "activity": activity,
         "at_work": working,
         "control": shared.control,
@@ -615,6 +613,9 @@ def volume_detail(
                 "retake": job.get("retake") is True, "started": job.get("started")}
         if job else None,
         "elsewhere": None if working else _elsewhere(shared.work, volume),
+        "voices": beyond["voices"],
+        "music": beyond["music"],
+        "next_step": beyond["next_step"],
     }, fields=DETAIL_FIELDS)  # fmt: skip
 
     def listed() -> list[dict[str, Any]]:
@@ -628,7 +629,8 @@ def volume_detail(
 
     def readable() -> dict[str, Any]:
         return {
-            **facts,
+            **shown,
+            "listen": beyond["listen"],
             "below": {"count": len(below), **({"lines": listed()} if lines else {})},
             "book": {
                 **stands.book,
@@ -637,13 +639,13 @@ def volume_detail(
                 if stands.book["library"] in standing.IN_LIBRARY
                 else None,
             },  # fmt: skip
-            "job": {**facts["job"], "log": public_path(project, Path(job["log"]))}
-            if job and facts["job"]
-            else facts["job"],
+            "job": {**shown["job"], "log": public_path(project, Path(job["log"]))}
+            if job and shown["job"]
+            else shown["job"],
         }
 
     def restricted() -> dict[str, Any]:
-        return {**facts, "below": {"count": len(below)}, "book": stands.book}
+        return {**shown, "below": {"count": len(below)}, "book": stands.book}
 
     return volume_view(project, volume, readable, restricted, fields=DETAIL_FIELDS)
 

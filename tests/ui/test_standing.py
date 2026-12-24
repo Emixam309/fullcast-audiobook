@@ -186,12 +186,13 @@ def test_a_volume_with_nothing_made_is_the_only_one_not_started(project, ask):
     assert cards["vol01"]["exists"]["planned"] > 0 and cards["vol01"]["exists"]["made"] == 0
 
 
-def test_a_volume_past_the_boundary_gives_its_name_only_until_it_has_news(project, ask):
+def test_a_volume_past_the_boundary_gives_its_counts_and_whether_it_has_news(project, ask):
     from fullcast.events import EventLog
 
     takes_builder.assembled(project, volume="vol03")
     card = ask()["vol03"]
-    assert card == {"volume": "vol03", "restricted": True, "followed": False}
+    assert card["restricted"] and card["followed"] is False
+    assert card["exists"]["assembled"] == 1 and "lines" not in card["below"]
     EventLog(project).emit("produce_start", volume="vol03")
     card = ask()["vol03"]
     assert card["followed"] and card["standing"] == "assembled"

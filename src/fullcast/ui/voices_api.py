@@ -61,7 +61,7 @@ from fullcast.review.requests import MAX_TEXT, RequestStore, ReviewError
 from fullcast.spoilers import FullcastError, Label
 from fullcast.text.chapters import CHAPTERS_FILE
 from fullcast.text.lexicon import LEXICON_FILE
-from fullcast.ui import follow, jobs, views
+from fullcast.ui import facts, follow, jobs, views
 from fullcast.ui.files import AUDIO_TYPES
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
@@ -395,12 +395,21 @@ def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
 
 _memo: dict[tuple[str, str], tuple[tuple[Any, ...], Analysis]] = {}
 _memo_lock = threading.Lock()
+_analysing: dict[tuple[str, str], threading.Lock] = {}
 
 
 def analysis_of(project: Project, volume: str) -> Analysis:
     """``analyse``, kept while none of the files it read changes (by size and time): a poll
-    costs a few ``stat`` per reference, not a reading of every annotation and reference."""
+    costs a few ``stat`` per reference, not a reading of every annotation and reference. Two
+    answers never analyse the same volume at once: the second waits for the first."""
     key = (str(project.root), volume)
+    with _memo_lock:
+        analysing = _analysing.setdefault(key, threading.Lock())
+    with analysing:
+        return _analysis_of(project, volume, key)
+
+
+def _analysis_of(project: Project, volume: str, key: tuple[str, str]) -> Analysis:
     first = _first_stamp(project, volume)
     with _memo_lock:
         kept = _memo.get(key)
@@ -419,6 +428,7 @@ def forget() -> None:
     """Drop what is kept (after a write of the page's own, so the next read is fresh)."""
     with _memo_lock:
         _memo.clear()
+    facts.poke()
 
 
 # -- the audition folder ----------------------------------------------------------------------

@@ -280,11 +280,14 @@ def test_a_finished_volume_shows_its_report_and_where_its_book_is(server, projec
     read = detail(server, "vol01")
     assert read["standing"] == "book" and read["run"]["ok"] is True
     assert read["run"]["ended_at"] == TS.format(9)
-    assert read["book"] == {"made": True, "path": "build/m4b/vol01.m4b", "library": None,
-                            "library_path": None, "stale": False}  # fmt: skip
+    made = {"made": True, "library": None, "library_at": None, "stale": False,
+            "seconds": None, "size": 3}  # fmt: skip
+    dated = read["book"].pop("made_at")
+    assert read["book"] == {**made, "path": "build/m4b/vol01.m4b", "library_path": None}
     hidden = detail(server, "vol03")
     assert hidden["standing"] == "book"
-    assert hidden["book"] == {"made": True, "library": None, "stale": False}
+    assert views._is_timestamp(hidden["book"].pop("made_at")) and views._is_timestamp(dated)
+    assert hidden["book"] == made
 
 
 def test_a_book_older_than_a_chapter_assembled_since_is_said(server, project):

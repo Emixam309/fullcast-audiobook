@@ -30,8 +30,17 @@ if TYPE_CHECKING:
     from fullcast.ui.server import App
 
 GIVE_WAY = 0.005  # seconds between two looks while a request is being answered
+# the volumes a server is still making ready, by the folder of their work (``is_waiting``)
+_waiting: dict[str, dict[str, None]] = {}
 LINES = 10  # takes whose words are made ready in one step
 RECORDS = 40  # records of takes read in one step
+
+
+def is_waiting(project: Project, volume: str | None = None) -> bool:
+    """Whether ``volume`` (None: any) is still to be made ready: whoever needs the same
+    (``facts``) waits for it instead of finding it a second time beside it."""
+    waiting = _waiting.get(str(project.root), {})
+    return bool(waiting) if volume is None else volume in waiting
 
 
 def volumes_to_warm(project: Project) -> list[str]:
@@ -93,7 +102,15 @@ def steps(app: App, volume: str) -> Iterator[Callable[[], object]]:
 def warm(app: App, stop: threading.Event) -> None:
     """Every step of every volume, until ``stop``: at each step, the volume the page looks at
     goes first."""
-    waiting = {name: None for name in volumes_to_warm(app.project)}
+    root = str(app.project.root)
+    waiting = _waiting[root] = {name: None for name in volumes_to_warm(app.project)}
+    try:
+        _warm(app, stop, waiting)
+    finally:
+        _waiting.pop(root, None)
+
+
+def _warm(app: App, stop: threading.Event, waiting: dict[str, None]) -> None:
     at_work: dict[str, Iterator[Callable[[], object]]] = {}
     while waiting:
         while app.answering and not stop.is_set():

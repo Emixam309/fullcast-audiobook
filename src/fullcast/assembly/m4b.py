@@ -31,11 +31,12 @@ import dataclasses
 import os
 import re
 import shutil
+import struct
 import tomllib
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, BinaryIO
 
 from fullcast import spoilers
 from fullcast.assembly.chapter import AssemblyError, chapter_path, read_chapter, write_error
@@ -66,6 +67,41 @@ ISO_639_2 = {
 
 def book_path(project: Any, volume: str) -> Path:
     return Path(project.root) / M4B_DIR / f"{volume}.m4b"
+
+
+def book_seconds(path: Path) -> float | None:
+    """The length its header gives (the ``mvhd`` box); None when it has none that is whole."""
+    try:
+        with open(path, "rb") as file:
+            end = os.fstat(file.fileno()).st_size
+            for name in (b"moov", b"mvhd"):
+                found = _find_box(file, name, end)
+                if found is None:
+                    return None
+                end = found
+            header = file.read(32)
+        if header[0] == 1:
+            scale, length = struct.unpack(">IQ", header[20:32])
+        else:
+            scale, length = struct.unpack(">II", header[12:20])
+    except (OSError, struct.error, IndexError):
+        return None
+    return round(length / scale, 1) if scale else None
+
+
+def _find_box(file: BinaryIO, name: bytes, end: int) -> int | None:
+    """Go to the content of the box ``name``, from here up to ``end``; returns where it ends."""
+    while (start := file.tell()) + 8 <= end:
+        size, kind = struct.unpack(">I4s", file.read(8))
+        if size == 1:
+            size = struct.unpack(">Q", file.read(8))[0]
+        stop = end if size == 0 else start + size
+        if kind == name:
+            return min(stop, end)
+        if stop < file.tell():
+            return None
+        file.seek(stop)
+    return None
 
 
 def part_path(project: Any, volume: str) -> Path:

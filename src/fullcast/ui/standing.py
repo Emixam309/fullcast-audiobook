@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -305,6 +306,12 @@ class _Library:
             return UNREACHABLE
         return found.st_size, found.st_mtime_ns
 
+    def made_at(self, path: Path) -> int | None:
+        """When the library's book at ``path`` was made (ns), as last seen."""
+        with self._lock:
+            seen = self._seen.get(path)
+        return seen[1] if isinstance(seen, tuple) else None
+
     def book(self, path: Path, made: tuple[int, ...] | None) -> Label:
         """The library's book at ``path`` beside the one made here (size and time, or None)."""
         with self._lock:
@@ -347,7 +354,19 @@ class Standing:
     word: Label  # the furthest thing that exists (``_furthest``)
     exists: dict[str, Any]  # the counts
     complete: bool  # the book, with all that is planned made, assembled, mixed, older than it
-    book: dict[str, Any]  # made, stale, library (a word, or None without a library)
+    # made, stale, library (a word, or None without a library), what is known of the two files
+    book: dict[str, Any]
+
+
+def _date(time_ns: int | None) -> str | None:
+    if time_ns is None:
+        return None
+    return datetime.fromtimestamp(time_ns / 10**9, UTC).isoformat(timespec="seconds")
+
+
+def _seconds(book: Path) -> float | None:
+    """How long the book lasts, read once from its header."""
+    return filememo.read("m4b.seconds", book, lambda: m4b.book_seconds(book))
 
 
 def _furthest(exists: Mapping[str, Any], made: bool, library: Label | None) -> Label:
@@ -414,5 +433,15 @@ def standing(project: Project, volume: str, recorded: Keys | None, *, plannable:
         word=_furthest(exists, book is not None, library),
         exists=exists,
         complete=complete,
-        book={"made": book is not None, "stale": stale, "library": library},
+        book={
+            "made": book is not None,
+            "stale": stale,
+            "seconds": None if book is None else _seconds(m4b.book_path(project, volume)),
+            "size": None if book is None else book[0],
+            "made_at": None if book is None else _date(book[1]),
+            "library": library,
+            "library_at": _date(_library(project).made_at(target))
+            if target is not None and library in IN_LIBRARY
+            else None,
+        },
     )
