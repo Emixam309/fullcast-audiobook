@@ -101,6 +101,16 @@ def candidates(segment: Segment, nuances: Mapping[str, str]) -> list[str]:
 def resolve(segment: Segment, cast: Cast, nuances: Mapping[str, str] | None = None) -> Resolution:
     """The reference for ``segment``; raises ``CastingError`` (with ``need`` set) when the
     cast has none and no fallback is written. ``nuances`` defaults to the cast's table."""
+    if nuances is not None:
+        return _resolve(segment, cast, nuances)
+    key = (segment.kind, segment.ignore, segment.voice, segment.family, segment.nuance,
+           segment.register, segment.ref)  # fmt: skip
+    if key not in cast._resolved:  # a refusal names its line: never kept
+        cast._resolved[key] = _resolve(segment, cast, cast.nuances)
+    return cast._resolved[key]
+
+
+def _resolve(segment: Segment, cast: Cast, nuances: Mapping[str, str]) -> Resolution:
     if segment.kind in ("break", "silent") or segment.ignore:
         raise _fail(cast, segment, "this segment is not read and needs no voice", "none")
     if not segment.voice or not segment.family:
@@ -139,7 +149,7 @@ def resolve(segment: Segment, cast: Cast, nuances: Mapping[str, str] | None = No
         raise _fail(
             cast, segment, "the forced ref is not a reference of this voice", "ref", ref=segment.ref
         )
-    keys = candidates(segment, cast.nuances if nuances is None else nuances)
+    keys = candidates(segment, nuances)
     for key in keys:
         if key in voice.refs:
             return done(key, False)

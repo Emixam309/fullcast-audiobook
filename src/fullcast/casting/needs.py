@@ -189,10 +189,17 @@ def readable(cast: Cast, annotations: Iterable[Annotation]) -> Callable[[Segment
             if run.is_read and len(run.pieces) > 1 and says(run.segment, run.segment.text):
                 resolved.add(id(run.longest))
 
+    # answered once per segment, for the passes that share it (the segment is held: its id
+    # names no other one)
+    answers: dict[int, tuple[Segment, bool]] = {}
+
     def reads(segment: Segment) -> bool:
         if segment.kind in ("break", "silent") or segment.ignore:
             return False
-        return id(segment) in resolved or says(segment, spoken_words(segment, language))
+        if id(segment) not in answers:
+            found = id(segment) in resolved or says(segment, spoken_words(segment, language))
+            answers[id(segment)] = segment, found
+        return answers[id(segment)][1]
 
     return reads
 

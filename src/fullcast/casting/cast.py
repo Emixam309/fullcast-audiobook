@@ -65,8 +65,10 @@ class Cast:
     characters: Characters = field(default_factory=Characters)
     nuances: Mapping[str, str] = field(default_factory=dict)
     # each path made once: every line of a volume asks for its reference's
-    _paths: dict[str, Path] = field(default_factory=dict, compare=False, repr=False)
-    _loras: dict[str, Path] = field(default_factory=dict, compare=False, repr=False)
+    _paths: dict[str, Path] = field(default_factory=dict, init=False, compare=False, repr=False)
+    _loras: dict[str, Path] = field(default_factory=dict, init=False, compare=False, repr=False)
+    # what ``resolve`` found, by all it reads of a line: a volume has few different ones
+    _resolved: dict[tuple, Any] = field(default_factory=dict, init=False, compare=False, repr=False)
 
     @classmethod
     def load(cls, project: Any, volume: str | None = None) -> Cast:

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -85,6 +86,17 @@ def test_family_when_nothing_more_precise(cast):
 def test_nuances_argument_overrides_the_cast_table(cast):
     r = resolve(seg(family="anger", nuance="other words"), cast, {"other words": "grave"})
     assert r.key == "grave"
+
+
+def test_what_a_cast_resolved_does_not_follow_into_a_changed_one(cast):
+    line = seg(family="anger")
+    assert resolve(line, cast) == resolve(line, cast)
+    voice = cast.voices["Ilse"]
+    refs = {**voice.refs, "anger": "voices/ilse/other.wav"}
+    voices = {**cast.voices, "Ilse": dataclasses.replace(voice, refs=refs)}
+    changed = dataclasses.replace(cast, voices=voices)
+    assert resolve(line, changed).ref.name == "other.wav"
+    assert resolve(line, cast).ref.name == "anger.wav"
 
 
 def test_no_fallback_without_a_written_one(cast):

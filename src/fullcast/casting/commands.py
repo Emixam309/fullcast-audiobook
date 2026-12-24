@@ -69,12 +69,13 @@ def check_volume_cast(
     volume: str,
     annotations: list[Annotation],
     reads: Callable[[Segment], bool] | None = None,
+    cast: Cast | None = None,
 ) -> CastCheck:
     """The voice part of the checks before generation, shared by ``fullcast cast check`` and
     ``fullcast check``. Raises ``CastingError`` for a malformed casting file. ``reads``: as
-    ``needs.missing_needs``."""
+    ``needs.missing_needs``; ``cast``: the volume's, when the caller has it."""
     blocks = check_cast_file(project)  # every volume's block, errors hidden past the boundary
-    cast = Cast.load(project, volume)
+    cast = cast or Cast.load(project, volume)
     have = {volume_number(v) for v in project.volumes()}
     reads = reads or readable(cast, annotations)
     return CastCheck(

@@ -197,7 +197,7 @@ def analyse(project: Project, volume: str) -> Analysis:
         annotations = volume_annotations(project, volume)
         cast = Cast.load(project, volume)
         reads = readable(cast, annotations)  # once for all the passes over the lines
-        check = check_volume_cast(project, volume, annotations, reads)
+        check = check_volume_cast(project, volume, annotations, reads, cast)
         found = reference_findings(project, annotations, cast, reads)
     except (FullcastError, ValueError, OSError) as error:
         message = error.render() if isinstance(error, FullcastError) else str(error)
