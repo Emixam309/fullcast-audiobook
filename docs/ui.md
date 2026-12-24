@@ -90,6 +90,10 @@ Each block offers only the actions that apply to the state the production report
   [queue of several volumes](produce.md#several-volumes-in-a-row) is started from the command
   line, and while one runs, the page shows the volume that wrote the status last, and Stop or
   Pause there acts on every volume in flight.
+- **Work common to all volumes** (music analysis, voices, media), which the tool logs as `vol00`,
+  is not a volume: no list of the page shows it. Its lines stay in the journal, marked as common
+  to the whole work; while it runs the page says so and offers no start. The page has no Pause
+  or Stop for it: stop it where it was launched (Ctrl+C).
 - **The journal** tells the course of each production (steps, the GPU taken and released,
   pauses and why, errors, the end), the tries of the takes folded into one line per stretch
   ("96 takes kept; 142 tries refused: end cut off 61, ..."); a box shows every line. Newest

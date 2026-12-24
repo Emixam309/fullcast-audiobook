@@ -5,7 +5,7 @@
 
 import { api, ApiError } from "./api.js";
 import { describe } from "./journal.js";
-import { format, t, tn } from "./strings.js";
+import { format, isCommonWork, t, tn, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
 
 // The server reads the probe and the lock only while this tab is shown (live=1).
@@ -153,7 +153,8 @@ function updateReading(reading) {
     return;
   }
   setText(page.readingSource, reading.source === "production"
-    ? t("guard.reading.production", { volume: reading.volume ?? "" })
+    ? t(isCommonWork(reading.volume) ? "guard.reading.common" : "guard.reading.production", {
+      volume: reading.volume ?? "" })
     : t("guard.reading.server", { time: format.time(reading.at) }));
   const stateKey = `guard.state.${reading.state}`;
   // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
@@ -230,7 +231,7 @@ function updateLock(data) {
     setText(page.lock, t(lock.held ? "guard.lock.held" : "guard.lock.free"));
   }
   const work = data.work;
-  setText(page.work, work ? t("guard.lock.work", {
+  setText(page.work, work ? t(isCommonWork(work.volume) ? "guard.lock.common" : "guard.lock.work", {
     volume: work.volume ?? "",
     state: t(`state.${work.state}`) === `state.${work.state}` ? work.state : t(`state.${work.state}`),
   }) : "");
@@ -249,7 +250,7 @@ function updateHistory(history) {
     const item = element("li");
     const when = element("time", "when", format.time(event.ts));
     if (event.ts) when.dateTime = event.ts;
-    item.append(when, " ", element("span", "where", event.volume ?? ""), " ",
+    item.append(when, " ", element("span", "where", whereName(event.volume)), " ",
       element("span", "line-text", describe(event, t, format)));
     return item;
   }));

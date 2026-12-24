@@ -25,7 +25,7 @@ import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefe
   problemOf, problemsOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
-import { format, t, tn } from "./strings.js";
+import { format, t, tn, whereName } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab,
   shownTab } from "./tabs.js";
 import { answered, createFolder, defectLabel, headLine, renderTransitionItem, trackText,
@@ -82,7 +82,7 @@ function kindWord(kind) {
 }
 
 function metaLine(request) {
-  const values = { kind: kindWord(request.kind), volume: request.volume ?? "",
+  const values = { kind: kindWord(request.kind), volume: whereName(request.volume),
     time: format.time(request.created_at) };
   return t(request.volume ? "requests.meta" : "requests.meta_novolume", values);
 }

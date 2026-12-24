@@ -8,6 +8,9 @@ from datetime import UTC, datetime
 
 import pytest
 from page_driver import run_page
+from test_guard_page import RULE
+
+from fullcast.ui import views
 
 # The page follows a volume whose last event is recent by the real clock: dated at the run.
 NOW = datetime.now(UTC).isoformat(timespec="seconds")
@@ -248,3 +251,57 @@ def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
     seen = run_page(tmp_path, REQUESTS, answers)
     assert seen["few"] == {"requests": 1, "blocks": 2}
     assert seen["many"] == {"requests": 1, "blocks": 6}
+
+
+COMMON = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./follow.mjs");
+await import("./guard.mjs");
+const shown = async (name, state) => {
+  const panel = new El("section");
+  document.body.append(panel);
+  tabs.setShownTab(name);
+  const key = name === "guard" ? "gpu" : "volumes";
+  const source = tabs.listSources().find(([other]) => other === key)[1];
+  state[key] = await source(api, undefined, state);
+  tabs.listTabs().find((item) => item.name === name).render(panel, state);
+  await settle();
+  return panel;
+};
+const event = { ts: new Date().toISOString(), kind: "produce_start", volume: "vol00",
+  hidden: false, fields: {}, seq: 1 };
+const follow = await shown("followup", { overview: answers["/api/overview"], events: [event],
+  eventsLog: { epoch: 0 } });
+const guard = await shown("guard", {});
+console.log(JSON.stringify({
+  journal: byClass(follow, "where").map((n) => n.textContent),
+  start: byClass(follow, "start")[0].textContent,
+  startShown: !byClass(byClass(follow, "start")[0], "controls")[0].hidden,
+  follow: follow.textContent, guard: guard.textContent }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's tabs")
+def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
+    name = views.COMMON_WORK
+    answers = {
+        "/api/overview": {"at_work": {"volume": name, "what": "common"},
+                          "volumes": [{"volume": "vol01", "events": {}}]},
+        "/api/volumes": {"volumes": [block("vol01")]},
+        "/api/gpu": {
+            "switch": True, "settings_unreadable": False, "project_guarded": True,
+            "legacy_keys": False, "legacy_games": [], "rule": RULE, "lock": None,
+            "work": {"state": "running", "step": "analyze", "volume": name, "running": True},
+            "history": [{"ts": NOW, "kind": "guard_paused", "volume": name, "hidden": False,
+                         "fields": {}}],
+            "reading": {"source": "production", "volume": name, "at": NOW, "state": "clear",
+                        "blind": None, "pause": None}},
+    }  # fmt: skip
+    seen = run_page(tmp_path, COMMON, answers)
+    assert seen["journal"] and set(seen["journal"]) == {"Whole work"}
+    assert "A job common to the whole work is at work (music, voices" in seen["start"]
+    assert seen["startShown"] is False
+    assert "As read by a job common to the whole work" in seen["guard"]
+    assert "This work: a job common to all volumes" in seen["guard"]
+    assert name not in seen["follow"] + seen["guard"]

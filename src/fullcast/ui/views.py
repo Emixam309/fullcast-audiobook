@@ -122,13 +122,21 @@ def volume_view(
 
 
 _UNREAD: Any = object()
+# the name the tool logs the work's shared jobs under (music analysis, voices, media: the
+# ``NO_VOLUME`` of those packages). Not a volume: in no list of volumes, only in the journal,
+# in what is at work now and in the GPU's state (``strings.js`` gives it its words)
+COMMON_WORK = "vol00"
+
+
+def is_common_work(volume: object) -> bool:
+    return volume == COMMON_WORK
 
 
 def known_volumes(project: Project, status_volume: str | None = _UNREAD) -> list[str]:
     """The volumes of the work, the one list the overview and every tab's route use: those
     with a text or an annotations folder (``Project.volumes``), with a ``produce`` state file,
     with a folder of assembled chapters, and the volume of the status. ``status_volume``: the
-    status's volume when the caller has read it already."""
+    status's volume when the caller has read it already. Never ``COMMON_WORK``."""
     from fullcast.assembly.chapter import CHAPTERS_DIR
 
     if status_volume is _UNREAD:
@@ -142,6 +150,7 @@ def known_volumes(project: Project, status_volume: str | None = _UNREAD) -> list
                          and (p.suffix == ".json" if pick == "file" else p.is_dir()))  # fmt: skip
     if is_volume_name(status_volume):
         names.add(status_volume)
+    names = {name for name in names if not is_common_work(name)}
     return sorted(names, key=lambda n: volume_number(n) or 0)
 
 
@@ -282,16 +291,17 @@ def at_work(status: event_log.Status | None, running: bool | None) -> bool:
     return updated is not None and (datetime.now(UTC) - updated).total_seconds() < STALE_STATUS
 
 
-# what may be at work on a volume of the work (``work_at_work``)
-AT_WORK = ("production", "retake", "audition")
+# what may be at work on a volume of the work, or for all of it (``work_at_work``)
+AT_WORK = ("production", "retake", "audition", "common")
 
 
 def _work(
     project: Project, status: event_log.Status | None, running: bool | None
 ) -> Iterator[dict[str, Any]]:
     """Everything of this work at work now, as ``{"volume", "what"}`` (``what``: production,
-    retake or audition): the page's own jobs, then the status (``at_work``; ``running``: its
-    ``_still_running``), then the volumes' ``produce`` locks held by a live run."""
+    retake or audition; common for a job of ``COMMON_WORK``): the page's own jobs,
+    then the status (``at_work``; ``running``: its ``_still_running``), then the volumes'
+    ``produce`` locks held by a live run."""
     from fullcast.produce_state import VolumeLock
     from fullcast.ui import jobs
 
@@ -307,6 +317,8 @@ def _work(
     if status is not None and is_volume_name(status.volume) and at_work(status, running):
         step = status.step or ""
         what = "audition" if step.split(".")[0].split(":")[0] == "audition" else "production"
+        if is_common_work(status.volume):
+            what = "common"
         yield {"volume": status.volume, "what": Label(what)}
     for volume in known_volumes(project, status.volume if status else None):
         if VolumeLock(project.root, volume).holder_alive() is True:

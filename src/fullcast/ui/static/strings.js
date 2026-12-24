@@ -144,6 +144,7 @@ const STRINGS = {
     "guard.switch.never_unguarded": "Never set: this work's runs are not guarded (its project.toml does not ask for it). Turn it on to pause productions while another program uses the GPU.",
     "guard.reading.title": "What the guard sees",
     "guard.reading.none": "No reading yet.",
+    "guard.reading.common": "As read by a job common to the whole work, which reads the GPU itself.",
     "guard.reading.production": "As read by the production of {volume}, which reads the GPU itself.",
     "guard.reading.server": "Read by this page at {time} (no production of this work is at work).",
     "guard.reading.busy_process": "Over the thresholds in this reading: {name} (busy only after the readings in a row the rule asks for).",
@@ -184,6 +185,7 @@ const STRINGS = {
     "guard.lock.held": "Held: a GPU job runs on this machine.",
     "guard.lock.free": "Free: no GPU job runs on this machine.",
     "guard.lock.unknown": "Whether it is held could not be told.",
+    "guard.lock.common": "This work: a job common to all volumes, {state}",
     "guard.lock.work": "This work: {volume}, {state}",
     "guard.lock.no_queue": "No job waiting.",
     "guard.history.title": "History of the guard's pauses",
@@ -610,7 +612,10 @@ const STRINGS = {
     "at_work.production": "a production",
     "at_work.retake": "a take made again from the Takes tab",
     "at_work.audition": "an audition",
+    "at_work.common": "music, voices or media, for no volume in particular",
     "at_work.unknown": "a command of fullcast",
+    "common.where": "Whole work",
+    "common.job": "A job common to the whole work",
     "follow.book.stale": "Chapters were assembled again after this book was made: the book is older than them. Run the production again to rebuild it and copy it.",
     "follow.start.busy": "{volume} is at work ({what_text}): another volume can be started once it has ended (one volume of the work at a time).",
     "separator.sentence": " ",
@@ -1010,6 +1015,7 @@ const STRINGS = {
     "guard.switch.never_unguarded": "Jamais réglée\u00a0: les passages de cette œuvre ne sont pas gardés (son project.toml ne le demande pas). Activez-la pour mettre les productions en pause quand un autre programme utilise la carte graphique.",
     "guard.reading.title": "Ce que voit la garde",
     "guard.reading.none": "Aucune lecture pour l\u2019instant.",
+    "guard.reading.common": "Lu par un travail commun à l\u2019œuvre, qui lit lui-même la carte graphique.",
     "guard.reading.production": "Lu par la production de {volume}, qui lit elle-même la carte graphique.",
     "guard.reading.server": "Lu par cette page à {time} (aucune production de cette œuvre n\u2019est au travail).",
     "guard.reading.busy_process": "Au-dessus des seuils dans cette lecture\u00a0: {name} (occupée seulement après les lectures d\u2019affilée que demande la règle).",
@@ -1050,6 +1056,7 @@ const STRINGS = {
     "guard.lock.held": "Pris\u00a0: un travail sur la carte graphique tourne sur cette machine.",
     "guard.lock.free": "Libre\u00a0: aucun travail sur la carte graphique ne tourne sur cette machine.",
     "guard.lock.unknown": "Impossible de savoir s\u2019il est pris.",
+    "guard.lock.common": "Cette œuvre\u00a0: un travail commun à tous les tomes, {state}",
     "guard.lock.work": "Cette œuvre\u00a0: {volume}, {state}",
     "guard.lock.no_queue": "Aucun travail en attente.",
     "guard.history.title": "Historique des pauses de la garde",
@@ -1476,7 +1483,10 @@ const STRINGS = {
     "at_work.production": "une production",
     "at_work.retake": "une prise refaite depuis l\u2019onglet Prises",
     "at_work.audition": "une audition",
+    "at_work.common": "musique, voix ou médias, pour aucun tome en particulier",
     "at_work.unknown": "une commande de fullcast",
+    "common.where": "Commun à l\u2019œuvre",
+    "common.job": "Un travail commun à l\u2019œuvre",
     "follow.book.stale": "Des chapitres ont été assemblés de nouveau après ce livre\u00a0: le livre est plus ancien qu\u2019eux. Relancez la production pour le refaire et le copier.",
     "follow.start.busy": "{volume} est au travail ({what_text})\u00a0: un autre tome pourra être lancé une fois celui-ci terminé (un seul tome de l\u2019œuvre à la fois).",
     "separator.sentence": " ",
@@ -1822,11 +1832,26 @@ export function projectNotice(project) {
   return project?.unreadable === true ? t("work.project_unreadable", { file: "project.toml" }) : "";
 }
 
+// The name under which the tool logs the jobs that belong to no volume (``views.COMMON_WORK``;
+// the server lists it as no volume): the page writes words in its place.
+const COMMON_WORK = "vol00";
+
+export function isCommonWork(volume) {
+  return volume === COMMON_WORK;
+}
+
+// Where a line of a journal, or a request, belongs: a volume's name, or the whole work.
+export function whereName(volume) {
+  return isCommonWork(volume) ? t("common.where") : volume ?? "";
+}
+
 // The values a refusal's sentence names, from the fixed words of the server's answer: the
 // volume at work and what runs there (error.another_running).
 export function refusalValues(data) {
   const values = {};
-  if (typeof data?.volume === "string") values.volume = data.volume;
+  if (typeof data?.volume === "string") {
+    values.volume = isCommonWork(data.volume) ? t("common.job") : data.volume;
+  }
   if (typeof data?.what === "string") {
     const key = `at_work.${data.what}`;
     const text = t(key);

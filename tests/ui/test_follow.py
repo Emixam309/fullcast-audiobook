@@ -24,7 +24,7 @@ from ui_client import TOKEN, call, post_json
 from fullcast.annotation.model import Annotation, Segment, annotation_to_json
 from fullcast.events import EventLog, Status, read_control, write_control
 from fullcast.produce_state import VolumeLock
-from fullcast.ui import jobs
+from fullcast.ui import jobs, views
 
 SECRET = "Zq the secret line of the volume"
 TS = "2026-12-19T10:00:{:02d}.000+00:00"
@@ -698,3 +698,24 @@ def test_a_chapter_key_that_is_not_lot_1s_digits_is_left_out(server, project):
     data = detail(server, "vol01")
     assert data["below"]["count"] == 1
     assert [line["chapter"] for line in data["below"]["lines"]] == ["01"]
+
+
+def test_work_common_to_the_volumes_is_no_volume_but_holds_back_a_start(server, project, stand_in):
+    make_volume(project, "vol01")
+    log = EventLog(project)
+    log.emit("music_analyzed", volume=views.COMMON_WORK, tracks=2)
+    # written by this process, alive: at work
+    log.write_status(Status(state="running", step="analyze", volume=views.COMMON_WORK))
+    common = {"volume": views.COMMON_WORK, "what": "common"}
+    assert views.known_volumes(project) == ["vol01"]
+    overview = call(server, "/api/overview").json()
+    assert [v["volume"] for v in overview["volumes"]] == ["vol01"]
+    assert overview["at_work"] == common
+    cards = call(server, "/api/volumes").json()["volumes"]
+    assert [(c["volume"], c["elsewhere"]) for c in cards] == [("vol01", common)]
+    assert call(server, "/api/volumes/vol00").status == 404
+    refused = post_json(server, "/api/volumes/vol01/produce", {})
+    assert refused.status == 409 and refused.json() == {"error": "another_running", **common}
+    # its line stays in the journal's events
+    events = call(server, "/api/events").json()["events"]
+    assert [e["volume"] for e in events] == [views.COMMON_WORK]

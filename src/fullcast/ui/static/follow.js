@@ -9,7 +9,7 @@
 import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
-import { format, refusalValues, t, tn } from "./strings.js";
+import { format, refusalValues, t, tn, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
@@ -481,7 +481,7 @@ function lineOf(when, volume, text) {
   const item = element("li");
   const stamp = element("time", "when", format.time(when));
   if (when) stamp.dateTime = when;
-  item.append(stamp, " ", element("span", "where", volume ?? ""), " ",
+  item.append(stamp, " ", element("span", "where", whereName(volume)), " ",
     element("span", "line-text", text));
   return item;
 }

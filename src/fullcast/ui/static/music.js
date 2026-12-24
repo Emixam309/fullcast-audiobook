@@ -678,7 +678,7 @@ async function recordAnswers() {
   } catch (error) {
     const busy = error instanceof ApiError && error.code === "another_running";
     setText(view.recordStatus, busy
-      ? t("music.record.busy", { volume: error.data?.volume ?? "" }) : errorText(error));
+      ? t("music.record.busy", refusalValues(error.data)) : errorText(error));
   }
   view.record.disabled = false;
 }
