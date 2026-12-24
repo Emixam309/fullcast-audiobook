@@ -32,7 +32,10 @@ status (a second or two).
 
 The page has five tabs: Follow-up, Requests, Takes, Voices and Guard. It asks the server for
 news every two seconds while it is shown, pauses while it is hidden, and says when the server
-no longer answers, or answers with an error. When only one tab's data cannot be read (a volume
+no longer answers, or answers with an error. It asks only for the tab you look at: another tab
+keeps what it showed last and is brought up to date as soon as you open it. The count on the
+Requests tab stays right from any tab; those on Takes and Voices are the last ones read.
+When only one tab's data cannot be read (a volume
 the route refuses, an error on the server), that tab says so above what it showed last, and
 the other tabs go on. Its strings are in English and in French, chosen from your browser's
 language; light or dark follows your system's setting. The page's header (the work's title,

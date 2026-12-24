@@ -67,7 +67,6 @@ const state = {};
 const root = media.mountMediaVoices();
 document.body.append(root);
 const seen = {};
-seen.whileHidden = await source(api, null, state);
 tabs.setShownTab("voices");
 const turn = async () => {
   state.media_voices = await source(api, state.media_voices, state);
@@ -143,7 +142,6 @@ def test_the_section_shows_each_group_and_sends_each_gesture_with_the_stamp(tmp_
     posts = {POST_1: [200, named], POST_2: [200, named]}
     seen = run_page(tmp_path / "page", STEPS, {PATH: VIEW}, posts)
 
-    assert seen["whileHidden"] is None  # another tab shown: nothing fetched
     assert seen["hidden"] is False and seen["dubOpen"] is True
     assert seen["dubCount"] == "0 / 2 groups decided, 1 to listen to again"
     assert seen["facts"] == ("2 / 3 episodes prepared. Lines matched to a voice: 1; "
@@ -230,7 +228,7 @@ console.log(JSON.stringify(seen));
 def test_without_a_media_folder_the_section_shows_nothing(tmp_path):
     empty = {"stamp": "", "pending_reveal": False, "voices": ["Ada"], "dubs": []}
     seen = run_page(tmp_path / "page", EMPTY, {PATH: empty})
-    assert seen == {"whileHidden": None, "hidden": True, "folders": 0}
+    assert seen == {"hidden": True, "folders": 0}
 
 
 def test_every_refusal_of_the_routes_has_its_sentence_in_both_languages():

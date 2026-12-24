@@ -417,10 +417,8 @@ def test_a_take_is_played_as_a_region_of_the_one_chapter_player(static):
     assert 'addEventListener("timeupdate", follow)' in takes
 
 
-def test_the_takes_tab_fetches_only_while_shown_and_a_chapter_once_per_version(static):
+def test_the_takes_tab_fetches_a_chapter_once_per_version(static):
     takes = code_of(static["takes.js"])
-    source = takes.split('registerSource("takes"', 1)[1].split("});", 1)[0]
-    assert 'shownTab() !== "takes"' in source
     assert "chapter.version !== listed?.version" in takes
 
 
@@ -469,10 +467,10 @@ def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(stati
     tabs = {"follow.js": "followup", "guard.js": "guard", "requests.js": "requests",
             "takes.js": "takes", "voices.js": "voices"}  # fmt: skip
     for name, tab in tabs.items():
-        assert f'{{ tab: "{tab}" }})' in static[name], name
+        assert f'{{ tab: "{tab}"' in static[name], name
     assert "{ tab:" not in static["sources.js"]  # the overview and the events are shared
     app = static["app.js"]
-    assert "fetchSources(listSources(), api, state, shared, failures)" in app
+    assert "fetchSources(listSources(), api, state, shared, failures, shownTab)" in app
     # the kinds of failure are told by api.failureKind (run under node by test_shell.py)
     assert "showConnection(kind," in app and "tab-failure" in app
 

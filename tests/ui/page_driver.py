@@ -66,7 +66,9 @@ def run_page(tmp_path: Path, steps: str, answers: dict[str, Any],
     (tmp_path / "posts.json").write_text(json.dumps(posts or {}), encoding="utf-8")
     for name, data in static_files().items():
         if name.endswith(".js"):
-            text = re.sub(r'from "\./([a-z_-]+)\.js"', r'from "./\1.mjs"', data.decode("utf-8"))
+            text = re.sub(
+                r'(from|import) "\./([a-z_-]+)\.js"', r'\1 "./\2.mjs"', data.decode("utf-8")
+            )
             (tmp_path / f"{name[:-3]}.mjs").write_text(text, encoding="utf-8")
     (tmp_path / "driver.mjs").write_text(STUB + MORE + FETCH + steps, encoding="utf-8")
     result = subprocess.run(["node", "driver.mjs"], cwd=tmp_path, capture_output=True,

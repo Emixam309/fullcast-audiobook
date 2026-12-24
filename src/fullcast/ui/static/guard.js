@@ -6,12 +6,10 @@
 import { api, ApiError } from "./api.js";
 import { describe } from "./journal.js";
 import { format, t, tn } from "./strings.js";
-import { leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
+import { leaveEmptyState, registerSource, registerTab } from "./tabs.js";
 
 // The server reads the probe and the lock only while this tab is shown (live=1).
-registerSource("gpu", (client, previous) =>
-  shownTab() === "guard" ? client.get("/api/gpu", { live: 1 }) : (previous ?? null),
-{ tab: "guard" });
+registerSource("gpu", (client) => client.get("/api/gpu", { live: 1 }), { tab: "guard" });
 
 function element(tag, className, text) {
   const node = document.createElement(tag);

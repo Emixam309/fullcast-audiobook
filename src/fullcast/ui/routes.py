@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fullcast.ui import views
+from fullcast.ui import requests_api, views
 from fullcast.ui.routing import ApiError, Request, route
 
 
 @route("GET", "/api/overview")
 def get_overview(request: Request) -> dict[str, Any]:
-    return views.overview(request.project)
+    waiting = {"answerable": requests_api.count_answerable(request.project)}
+    return {**views.overview(request.project), "requests": waiting}
 
 
 @route("GET", "/api/events")

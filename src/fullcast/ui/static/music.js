@@ -31,24 +31,17 @@ import { format, refusalValues, t, tn } from "./strings.js";
 import { emptyState, leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
 import { answered, createFolder, renderTransitionItem, trackNode, transitionKeys } from "./transition.js";
 
-// fetched while the tab is shown, and once at the start (its counts)
-registerSource("musicLibrary", async (client, previous) => {
-  if (previous && shownTab() !== "music") return previous;
-  return client.get("/api/music/library");
-}, { tab: "music" });
-registerSource("musicToListen", async (client, previous) => {
-  if (previous && shownTab() !== "music") return previous;
+registerSource("musicLibrary", (client) => client.get("/api/music/library"), { tab: "music" });
+registerSource("musicToListen", async (client) => {
   await flushDrafts(); // what was typed since the last turn, before reading
   const seqs = {}; // where each block stood at the read (answers.js remoteEntries)
   for (const block of allBlocks()) seqs[block.id] = draftMark(block);
   const data = await client.get("/api/music/to-listen");
   return { ...data, seqs };
-}, { tab: "music" });
+}, { tab: "music", flush: flushDrafts });
 
-registerSource("musicVolume", async (client, previous, state) => {
-  if (previous && shownTab() !== "music") return previous;
-  return loadVolume(client, state.overview);
-}, { tab: "music" });
+registerSource("musicVolume", (client, previous, state) => loadVolume(client, state.overview),
+  { tab: "music" });
 
 registerTab("music", render);
 
@@ -749,6 +742,10 @@ function render(panel, state) {
   const toListen = state.musicToListen;
   const volume = state.musicVolume;
   lastState = state;
+  if (!library && !toListen && !volume) { // the tab just opened: nothing has answered yet
+    emptyState(panel, "music.loading");
+    return;
+  }
   const planned = Array.isArray(volume?.chapters) ? volume.chapters.some((c) => c.plan !== "none")
     : Boolean(volume?.plans);
   const empty = !library?.tracks?.length && !toListen?.tracks?.length && !planned;

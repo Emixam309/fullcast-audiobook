@@ -298,6 +298,22 @@ def _name_tracks(view: dict[str, Any], request: Request,
     view["track"] = name(ids[0]) if ids else None
 
 
+def _waits(store: RequestStore, request: Request) -> bool:
+    """Whether the owner can answer the request now (``answerable``)."""
+    displayable = request.kind in SHOWN_KINDS and not request.legacy
+    return displayable and store.state(request) == "open" and not _answered(store, request)
+
+
+def count_answerable(project: Project) -> int:
+    """The requests waiting for an answer that the page may show: the count on the Requests
+    tab, given by the overview so that it is right whatever the tab shown."""
+    store = RequestStore(project)
+    requests = (_read(store, request_id) for request_id in store.ids())
+    return sum(1 for request in requests
+               if request is not None and not store.is_hidden(request)
+               and _waits(store, request))  # fmt: skip
+
+
 def _view(http: HttpRequest, store: RequestStore, request: Request,
           name: Namer | None = None) -> dict[str, Any] | None:  # fmt: skip
     """The request in full as the page may see it; None when the spoiler rule hides it."""
@@ -312,7 +328,7 @@ def _view(http: HttpRequest, store: RequestStore, request: Request,
         _name_tracks(view, request, name or _namer(http.project))
     answered = _answered(store, request)
     view["displayable"] = True
-    view["answerable"] = view["state"] == "open" and not answered
+    view["answerable"] = _waits(store, request)
     view["draft"] = _draft(store, request) if view["answerable"] else None
     for shown, item in zip(view["items"], request.items, strict=True):
         if not item.has_variants:

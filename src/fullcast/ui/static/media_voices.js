@@ -19,7 +19,7 @@ import { table, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, markGroup } from "./player.js";
 import { format, t, tn } from "./strings.js";
-import { registerSource, shownTab } from "./tabs.js";
+import { registerSource } from "./tabs.js";
 import { createFolder, trackText } from "./transition.js";
 
 const MAX_LABEL = 200;
@@ -27,10 +27,7 @@ const MAX_LABEL = 200;
 const view = { root: null, state: null, dubs: new Map(), drafts: table(), opened: false,
   order: null };
 
-registerSource("media_voices", async (client, previous) => {
-  if (shownTab() !== "voices") return previous ?? null;
-  return client.get("/api/media/voices");
-}, { tab: "voices" });
+registerSource("media_voices", (client) => client.get("/api/media/voices"), { tab: "voices" });
 
 // -- small builders -----------------------------------------------------------------------
 

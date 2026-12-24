@@ -6,7 +6,7 @@ import { api, ApiError, failureKind, initToken, watchToken } from "./api.js";
 import { volumeControl } from "./player.js";
 import { createPoller, fetchSources } from "./poller.js";
 import { pageTitle, projectNotice, t, tn, translatePage } from "./strings.js";
-import { listSources, listTabs, setShownTab, setTabOpener, sourceTab } from "./tabs.js";
+import { listSources, listTabs, setShownTab, setTabOpener, shownTab, sourceTab } from "./tabs.js";
 import "./sources.js";
 import "./follow.js";
 import "./requests.js";
@@ -76,6 +76,7 @@ function buildTabs() {
 }
 
 function select(name, focus) {
+  const left = active;
   active = name;
   setShownTab(name);
   for (const [tabName, button] of tabButtons) {
@@ -91,6 +92,8 @@ function select(name, focus) {
     // not kept: the first tab opens next time
   }
   renderActive();
+  // the opened tab's data now, not at the next turn; what was typed in the one left is saved
+  if (left !== null && left !== name) poller.soon();
 }
 
 function onTabKey(event) {
@@ -171,7 +174,7 @@ function showWork() {
 // source that fails is that tab's failure (fetchSources in poller.js).
 async function turn() {
   const shared = new Set(listSources().map(([key]) => key).filter((key) => !sourceTab(key)));
-  await fetchSources(listSources(), api, state, shared, failures);
+  await fetchSources(listSources(), api, state, shared, failures, shownTab);
   showConnection("connected");
   showWork();
   renderBadges();

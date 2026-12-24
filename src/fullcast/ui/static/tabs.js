@@ -5,12 +5,15 @@
 //                                              (emptyState / leaveEmptyState below)
 //                                              badge(state): a number shown on the tab, or null
 //   registerSource("requests", fetch,         fetch(api, previous, state): the new value of
-//                  { tab: "requests" })        state.requests, on every turn of the loop, in
-//                                              the order registered (sources.js first); tab:
-//                                              the tab that shows its failure (a source with
-//                                              no tab is shared: its failure fails the turn)
-//   shownTab()                                the name of the tab shown: a source that is
-//                                              costly fetches only while its tab is shown
+//                  { tab: "requests", flush }) state.requests. tab: the tab it belongs to; it
+//                                              is fetched only while that tab is shown (its last
+//                                              value is kept) and its failure is shown there. A
+//                                              source with no tab is shared: fetched on every
+//                                              turn, first, and its failure fails the turn.
+//                                              flush(): called on each turn while the tab is
+//                                              closed, to save what was typed there
+//                                              (fetchSources in poller.js holds these rules)
+//   shownTab()                                the name of the tab shown
 //   openTab("voices", { voice, volume })      show another tab, with what it should show
 //                                              first: kept in the page's state as
 //                                              state.focus.voices (never in the address)
@@ -32,17 +35,13 @@ export function registerTab(name, render, options = {}) {
   else tabs.push(tab);
 }
 
-const sourceTabs = new Map();
-
-export function registerSource(key, fetch, options = {}) {
-  sources.set(key, fetch);
-  if (options.tab) sourceTabs.set(key, options.tab);
-  else sourceTabs.delete(key);
+export function registerSource(key, fetch, { tab = null, flush = null } = {}) {
+  sources.set(key, { fetch, tab, flush });
 }
 
 // The tab that shows a failure of source `key`, or null for a shared source.
 export function sourceTab(key) {
-  return sourceTabs.get(key) ?? null;
+  return sources.get(key)?.tab ?? null;
 }
 
 let opener = null;
@@ -68,8 +67,9 @@ export function listTabs() {
   return [...tabs];
 }
 
+// [key, fetch, { tab, flush }] of each source, in the order registered.
 export function listSources() {
-  return [...sources.entries()];
+  return [...sources].map(([key, { fetch, tab, flush }]) => [key, fetch, { tab, flush }]);
 }
 
 // The words of a tab with nothing to show yet: what will appear there. A render that has

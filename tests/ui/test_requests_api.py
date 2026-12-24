@@ -613,3 +613,21 @@ def test_the_page_names_every_new_route(server):
     pattern = re.compile(requests_api.ID_PATTERN)
     assert pattern.fullmatch("20261219-143005-123456-a3f9")
     assert not pattern.fullmatch("20261219-143005-12345\u0663-a3f9")  # ASCII digits only
+
+
+def test_the_overview_counts_the_requests_the_list_says_can_be_answered(server, project):
+    """The count on the Requests tab, from any tab: as many as ``GET /api/requests`` gives as
+    answerable, a voice request included; none hidden, closed, answered or not displayable."""
+    store = RequestStore(project)
+    blind_request(project)
+    make(project, voice_spec())
+    store.close(make(project, choice_spec()))
+    store.submit(make(project, choice_spec()), {"items": {"term-1": {"chosen": ["keep"]}}})
+    make(project, choice_spec(volume="vol03"))  # past read_up_to
+    unknown = store.base / make(project, choice_spec()) / "request.json"
+    unknown.write_text(json.dumps({**read_json(unknown), "kind": "sculpture"}), "utf-8")
+    unreadable = store.base / make(project, choice_spec()) / "request.json"
+    unreadable.write_text("{not json", "utf-8")
+
+    assert sum(r["answerable"] for r in listing(server)["open"]) == 2
+    assert call(server, "/api/overview").json()["requests"] == {"answerable": 2}

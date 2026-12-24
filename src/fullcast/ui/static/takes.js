@@ -19,8 +19,7 @@ import { api, ApiError } from "./api.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, openTab, registerSource, registerTab,
-  shownTab } from "./tabs.js";
+import { emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
@@ -101,9 +100,8 @@ async function load(client, previous, overview) {
 }
 
 registerSource("takes", async (client, previous, state) => {
-  if (shownTab() !== "takes") return previous ?? null;
   followFocus(state);
-  return load(client, previous, state.overview);
+  return loading ?? load(client, previous, state.overview); // the render may be fetching a choice already
 }, { tab: "takes" });
 
 registerTab("takes", render, {

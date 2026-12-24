@@ -171,7 +171,7 @@ const turn = async () => {
 };
 const seen = {};
 await turn();
-seen.badge = tab.badge(state);
+seen.badge = tab.badge({ overview: { requests: { answerable: 3 } } });
 const [listen, choice, voice] = listing.open;
 const articles = panel.all().filter((n) => n.tagName === "ARTICLE");
 seen.articles = articles.length;

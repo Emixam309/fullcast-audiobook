@@ -10,7 +10,7 @@ import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { leaveEmptyState, openTab, registerSource, registerTab, shownTab } from "./tabs.js";
+import { leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
 const JOURNAL_LINES = 500;
@@ -27,9 +27,8 @@ function followed(overview) {
     .map((volume) => volume.volume);
 }
 
-// The followed volumes in detail (one request for all), only while this tab is shown.
+// The followed volumes in detail (one request for all).
 registerSource("volumes", async (client, previous, state) => {
-  if (shownTab() !== "followup") return previous ?? null;
   const answer = await client.get("/api/volumes");
   const cards = new Map(answer.volumes.map((card) => [card.volume, card]));
   return Object.fromEntries(followed(state.overview)

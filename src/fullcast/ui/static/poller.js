@@ -12,6 +12,9 @@
 //   isHidden()             true while the page is hidden: no timer is armed then
 //   timers                 { setTimeout, clearTimeout } (the tests give their own)
 //
+// soon() (a tab opened): a turn now, or as soon as the running one ends (unless it failed: the
+// back-off then decides).
+//
 // restart() (a new session key) during a turn: that turn's outcome belongs to the old key and
 // is dropped (a refusal of the old key must not stop the loop); a new turn starts at once.
 
@@ -20,6 +23,7 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
   let delay = base;
   let running = false;
   let stopped = false;
+  let again = false; // soon() was called during the running turn
   let generation = 0; // counts restart(): a turn's outcome counts only in its own generation
 
   function cancel() {
@@ -36,6 +40,7 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
     cancel();
     if (running || stopped || isHidden()) return;
     running = true;
+    again = false;
     const mine = generation;
     let failure = null;
     let failed = false;
@@ -53,6 +58,7 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
       if (onError(failure, delay) === "stop") stopped = true;
     } else {
       delay = base;
+      if (again) return run();
     }
     arm(delay);
   }
@@ -62,6 +68,11 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
     // "try again now": the back-off starts over
     retry() {
       delay = base;
+      return run();
+    },
+    soon() {
+      delay = base;
+      again = running;
       return run();
     },
     pause: cancel,
@@ -79,15 +90,21 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
   };
 }
 
-// One turn's data: each source in order (sources: [key, fetch(client, previous, state)]).
+// One turn's data (sources: [key, fetch(client, previous, state), { tab, flush }]): the sources
+// of no tab first, then those of the tab shown (shownTab()), in order. A source of a closed tab
+// is not asked: its last value is kept, and flush() saves what was typed there and not sent
+// yet. A tab opened or left during the turn is left to the next one (soon() above).
 // A source in `shared` (the overview, the events: every tab needs them) must answer, and so
 // must the server: a failure of a shared source, no answer at all (status 0) or a refused key
 // (401) fails the turn. Any other failure of a tab's source (a 404, a 500, no answer in time
-// from that route, a fault of the page's own code) is that tab's: its last value is kept, the error is kept in
-// failures[key] for its tab to show, and the next sources are still fetched. A source that
-// answers again has its failure removed.
-export async function fetchSources(sources, client, state, shared, failures) {
-  for (const [key, fetch] of sources) {
+// from that route, a fault of the page's own code) is that tab's: its last value is kept, the
+// error is kept in failures[key] for its tab to show, and the next sources are still fetched. A
+// source that answers again, or whose tab is closed, has its failure removed.
+export async function fetchSources(sources, client, state, shared, failures, shownTab = () => null) {
+  const shown = shownTab();
+  const tabOf = ([, , options]) => options?.tab ?? null;
+
+  async function ask([key, fetch]) {
     try {
       state[key] = await fetch(client, state[key], state);
       delete failures[key];
@@ -97,5 +114,16 @@ export async function fetchSources(sources, client, state, shared, failures) {
       if (shared.has(key) || silent || status === 401) throw error;
       failures[key] = error;
     }
+  }
+
+  for (const source of sources) if (tabOf(source) === null) await ask(source);
+  for (const source of sources) {
+    const [key, , options] = source;
+    if (tabOf(source) === null || tabOf(source) === shown) continue;
+    delete failures[key];
+    await options.flush?.();
+  }
+  for (const source of sources) {
+    if (tabOf(source) !== null && tabOf(source) === shown && shownTab() === shown) await ask(source);
   }
 }

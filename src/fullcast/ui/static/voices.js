@@ -18,7 +18,7 @@ import { api, ApiError } from "./api.js";
 import { mountMediaVoices, renderMediaVoices } from "./media_voices.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
+import { emptyState, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 
@@ -53,9 +53,8 @@ async function load(client, overview) {
 }
 
 registerSource("voices", async (client, previous, state) => {
-  if (shownTab() !== "voices") return previous ?? null;
   followFocus(state);
-  return load(client, state.overview);
+  return loading ?? load(client, state.overview); // the render may be fetching a choice already
 }, { tab: "voices" });
 
 registerTab("voices", render, {
