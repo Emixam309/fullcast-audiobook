@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from functools import partial
 from typing import TYPE_CHECKING
 
 from fullcast import events, filememo
@@ -66,21 +67,26 @@ def _lines(project: Project, volume: str, chapter: str) -> Iterator[Callable[[],
         yield lambda some=runs[start : start + LINES]: _say(some, lexicon, language)
 
 
-def steps(project: Project, volume: str) -> Iterator[Callable[[], object]]:
-    """The work of one volume, in steps small enough for a request to pass between them."""
-    _, audit = takes_api.audit_of(project, volume)
-    judge = takes_api.Judge(project, volume)
-    for name in takes_api.chapter_names(project, volume):
+def steps(app: App, volume: str) -> Iterator[Callable[[], object]]:
+    """The work of one volume, in steps small enough for a request to pass between them: each
+    chapter with the work's settings and rules as they are when it starts."""
+    judge = None
+    for name in takes_api.chapter_names(app.project, volume):
+        project = app.project
+        fresh = takes_api.Judge(project, volume)
+        if judge is None or judge.planner.rules != fresh.planner.rules:
+            judge = fresh
+        _, audit = takes_api.audit_of(project, volume)
         yield from _lines(project, volume, name)
         chapter = takes_api.load_chapter(project, volume, name)
         if not chapter.assembled:
             continue
         keys = [take.key for take in chapter.takes]
         for start in range(0, len(keys), RECORDS):
-            yield lambda some=keys[start : start + RECORDS]: takes_api.read_records(project, some)
-        yield lambda chapter=chapter: judge.planner.readings(chapter)
-        yield lambda chapter=chapter: takes_api.listen_of(project, volume, chapter, audit, judge)
-    yield lambda: voices_api.analysis_of(project, volume)
+            yield partial(takes_api.read_records, project, keys[start : start + RECORDS])
+        yield partial(judge.planner.readings, chapter)
+        yield partial(takes_api.listen_of, project, volume, chapter, audit, judge)
+    yield lambda: voices_api.analysis_of(app.project, volume)
 
 
 def warm(app: App, stop: threading.Event) -> None:
@@ -98,7 +104,7 @@ def warm(app: App, stop: threading.Event) -> None:
         try:
             with filememo.keeping():
                 if volume not in at_work:
-                    at_work[volume] = steps(project, volume)
+                    at_work[volume] = steps(app, volume)
                 step = None if project.is_restricted(volume) else next(at_work[volume], None)
                 if step is not None:
                     step()

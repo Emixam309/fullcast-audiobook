@@ -12,6 +12,7 @@ from media_voices_builder import media_voices_project
 from music_ui_builder import sheet
 from ui_client import TOKEN, call
 
+from fullcast import filememo
 from fullcast.quality.verdict import Reason, Verdict
 from fullcast.ui import takes_api, voices_api, warmup
 from fullcast.ui.server import make_server
@@ -166,3 +167,45 @@ def test_the_warm_up_makes_the_volumes_read_ready_the_one_looked_at_first(
     server.app.looked_at = "vol02"
     warmup.warm(server.app, threading.Event())
     assert done == ["vol02", "vol01"]  # never vol03, past the boundary
+
+
+def test_rules_changed_during_the_warm_up_are_followed(open_page, tmp_path):
+    project = takes_builder.work(tmp_path)
+    plan = takes_builder.assembled(project, segments=takes_builder.SEGMENTS[:2])
+    take = plan.takes[0]
+    store(project.root, take.key, text=take.original, verdict=MISHEARD)
+    server = open_page(project)
+    with filememo.keeping():
+        *earlier, listening, _voices = warmup.steps(server.app, "vol01")
+        for step in earlier:
+            step()  # the chapter is planned with the lexicon of before
+        (project.root / "lexicon.tsv").write_text("heading\theddin\n", encoding="utf-8")
+        listening()
+    assert to_listen(server) == 1  # no longer the take planned
+
+
+def test_settings_or_a_reference_changed_during_an_analysis_are_followed(
+    open_page, tmp_path, monkeypatch
+):
+    project = voices_builder.work(tmp_path)
+    server = open_page(project)
+    lower(project, "vol01")
+    voices_api.analysis_of(project, "vol01")  # the settings of before, the file of now
+    assert voices_api._first_stamp(server.app.project, "vol01") != voices_api._memo[
+        (str(project.root), "vol01")][0]  # fmt: skip
+
+    reference = project.root / voices_builder.VOICES["Ilse"]["refs"]["calm"]
+    analyse = voices_api.analyse
+
+    def overtaken(project, volume):
+        found = analyse(project, volume)
+        voices_builder.write_wav(reference, hz=330.0)
+        return found
+
+    voices_api.forget()
+    monkeypatch.setattr(voices_api, "analyse", overtaken)
+    before = voices_api.analysis_of(project, "vol01")
+    monkeypatch.undo()
+    after = voices_api.analysis_of(project, "vol01")
+    ident = voices_api.voice_id("Ilse")
+    assert after.by_id(ident).revision != before.by_id(ident).revision

@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.assembly.chapter import TIMELINE_FORMAT, chapter_path, timeline_path
 from fullcast.assembly.relisten import (
     INDEX_FILE,
@@ -177,11 +178,8 @@ _AUDITS = views._FileMemo()
 
 
 def _stat(path: Path) -> tuple[int, int] | None:
-    try:
-        found = path.stat()
-    except OSError:
-        return None
-    return found.st_size, found.st_mtime_ns
+    found = filememo.stamp(path)
+    return None if found is None else (found[0], found[1])
 
 
 def load_chapter(project: Project, volume: str, name: str) -> Chapter:
@@ -459,18 +457,21 @@ _listens: dict[tuple[str, str, str], tuple[tuple[Any, ...], Listen]] = {}
 
 
 def _rules_stamp(project: Project, volume: str) -> tuple[Any, ...]:
-    """What the plan of a chapter reads besides its annotation (``Planner.readings``), by size
-    and time: the settings, the lexicon, the cast, the volume's retakes."""
+    """What the plan of a chapter reads besides its annotation (``Planner.readings``): the
+    settings themselves (``project`` may be older than its file), then by size and time the
+    lexicon, the cast, the volume's retakes."""
     root = Path(project.root)
-    files = (project.config_path, root / LEXICON_FILE, root / CAST_FILE, root / CHARACTERS_FILE,
+    files = (root / LEXICON_FILE, root / CAST_FILE, root / CHARACTERS_FILE,
              root / NUANCES_FILE, Retakes.path_for(project, volume))  # fmt: skip
-    return tuple(_stat(p) for p in files)
+    return (project, *(_stat(p) for p in files))
 
 
 def _listen_stamp(project: Project, volume: str, chapter: Chapter,
-                  audit: tuple[tuple[str, str, str], ...]) -> tuple[Any, ...]:  # fmt: skip
-    """What ``find_listen`` reads, by size and time (``listen_of``)."""
-    return (chapter.stamp, audit, _rules_stamp(project, volume),
+                  audit: tuple[tuple[str, str, str], ...],
+                  rules: tuple[Any, ...]) -> tuple[Any, ...]:  # fmt: skip
+    """What ``find_listen`` reads, by size and time (``listen_of``); ``rules``: those of the
+    judge it asks."""
+    return (chapter.stamp, audit, rules,
             _stat(project.root / RELISTEN_DIR / volume / chapter.name / INDEX_FILE),
             _stat(project.annotations_dir / volume / f"{chapter.name}.json"),
             _stat(cache.take_audio(project.root, "x").parent))  # fmt: skip
@@ -484,7 +485,8 @@ def revision_of(project: Project, volume: str, chapter: Chapter,
     A checksum of sizes and times: it says nothing of the files' content."""
     if not chapter.assembled:
         return None
-    stamp = (_listen_stamp(project, volume, chapter, audit), _stat(RemarkLog(project).path))
+    rules = _rules_stamp(project, volume)
+    stamp = (_listen_stamp(project, volume, chapter, audit, rules), _stat(RemarkLog(project).path))
     return zlib.crc32(repr(stamp).encode("utf-8"))
 
 
@@ -499,10 +501,12 @@ def listen_of(project: Project, volume: str, chapter: Chapter,
     and cast it is planned with, and the folder of the take records (a record is written by a
     rename into it, which changes the folder's time): a poll of the chapter list then costs a
     few ``stat`` per chapter, not one per take. Two answers never look for the same chapter
-    at once: the second waits for the first. ``judge``: the volume's, for several chapters."""
+    at once: the second waits for the first. ``judge``: the volume's, for several chapters;
+    what it finds is kept under its own rules, so never served once they changed."""
     if not chapter.assembled:
         return Listen([], {})
-    stamp = _listen_stamp(project, volume, chapter, audit)
+    judge = judge or Judge(project, volume)
+    stamp = _listen_stamp(project, volume, chapter, audit, judge.planner.rules)
     key = (str(project.root), volume, chapter.name)
     with _memo_lock:
         finding = _finding.setdefault(key, threading.Lock())

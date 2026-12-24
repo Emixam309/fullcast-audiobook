@@ -43,9 +43,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.annotation.model import NARRATOR
 from fullcast.casting import approval
-from fullcast.casting.cast import CAST_FILE, Cast
+from fullcast.casting.cast import CAST_FILE, Cast, written_voices
 from fullcast.casting.characters import CHARACTERS_FILE
 from fullcast.casting.errors import CastingError
 from fullcast.casting.needs import KINDS as NEED_KINDS
@@ -159,7 +160,8 @@ class Analysis:
     unvoiced: list[dict[str, Any]] = field(default_factory=list)
     findings: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None  # the cast cannot be read: lot 1's message
-    paths: tuple[Path, ...] = ()  # the files read beyond the first stamp
+    # the files read beyond the first stamp, each with its stamp before it was read
+    stamps: dict[Path, tuple[int, ...] | None] = field(default_factory=dict)
 
     def by_id(self, ident: object) -> VoiceInfo | None:
         if not isinstance(ident, str) or not _ID.fullmatch(ident):
@@ -194,6 +196,7 @@ def analyse(project: Project, volume: str) -> Analysis:
     from fullcast.engine import cache
 
     try:
+        before = _played_stamps(project, volume)
         annotations = volume_annotations(project, volume)
         cast = Cast.load(project, volume)
         reads = readable(cast, annotations)  # once for all the passes over the lines
@@ -258,9 +261,9 @@ def analyse(project: Project, volume: str) -> Analysis:
                     prepared = cache.prepared_reference(root, hashes.file(path))
                 except OSError:
                     prepared = None
+                if prepared is not None:  # prepared later: what the audition copies changes
+                    out.stamps[prepared] = _stat(prepared)
                 source = prepared if prepared is not None and prepared.is_file() else path
-                if prepared is not None:
-                    paths.append(prepared)  # prepared later: what the audition copies changes
             if not played.timbre_only and text is None:
                 blocked.append({"code": "transcript_missing", "key": key})
             record = heard.get(name, {}).get(key) if isinstance(heard.get(name), dict) else None
@@ -334,7 +337,8 @@ def analyse(project: Project, volume: str) -> Analysis:
                     for (kind, voice), count in unvoiced.items()]  # fmt: skip
     out.findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
                     if not f.voice]  # fmt: skip
-    out.paths = tuple(paths)
+    # one not stamped before (the cast just changed) matches no file: looked at again
+    out.stamps.update((p, before.get(p)) for p in paths)
     return out
 
 
@@ -356,31 +360,40 @@ def _lora_files(folder: Path | None) -> list[Path]:
     return [folder / "lora_config.json", *weights]
 
 
-def _stat(path: Path) -> tuple[int, ...] | None:
-    """A file's stamp with the fields ``FileHashes`` reads (size, modification and change
-    times, file id): a file replaced by one of the same size and time is seen (D/M-1)."""
-    try:
-        found = path.stat()
-    except OSError:
-        return None
-    return found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino
+# a file's stamp with the fields ``FileHashes`` reads (size, modification and change times,
+# file id): a file replaced by one of the same size and time is seen (D/M-1)
+_stat = filememo.stamp
+
+
+def _played_stamps(project: Project, volume: str) -> dict[Path, tuple[int, ...] | None]:
+    """The stamps of every file the voices of ``volume`` play, taken before any is read."""
+    cast = Cast(project, volume, written_voices(project, volume))
+    paths: set[Path] = set()
+    for voice in cast.voices.values():
+        for ref in map(cast.ref_path, voice.refs.values()):
+            paths |= {ref, ref.with_suffix(".txt"), record_path(ref)}
+        lora = cast.lora_path(voice)
+        if lora is not None:
+            paths |= {lora, *_lora_files(lora)}
+    return {p: _stat(p) for p in paths}
 
 
 def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
-    """What ``analyse`` reads before it knows the references: the casting files, the
-    project's settings, the lexicon (a line it leaves nothing to say needs no voice), the
-    episodes' boundary, the record of auditions, the volume's chapters and annotations."""
+    """What ``analyse`` reads before it knows the references: the project's settings (as
+    given: ``project`` may be older than its file), the casting files, the lexicon (a line it
+    leaves nothing to say needs no voice), the episodes' boundary, the record of auditions, the
+    volume's chapters and annotations."""
     root = Path(project.root)
-    files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE, project.config_path,
+    files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE,
              root / approval.AUDITIONS_FILE, root / LEXICON_FILE, media_config_path(project),
              project.text_dir / volume / CHAPTERS_FILE]  # fmt: skip
     folder = project.annotations_dir / volume
     annotations = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    return (tuple(_stat(p) for p in files), _stat(folder),
+    return (project, tuple(_stat(p) for p in files), _stat(folder),
             tuple((p.name, _stat(p)) for p in annotations))  # fmt: skip
 
 
-_memo: dict[tuple[str, str], tuple[tuple[Any, ...], tuple[Any, ...], Analysis]] = {}
+_memo: dict[tuple[str, str], tuple[tuple[Any, ...], Analysis]] = {}
 _memo_lock = threading.Lock()
 
 
@@ -392,14 +405,13 @@ def analysis_of(project: Project, volume: str) -> Analysis:
     with _memo_lock:
         kept = _memo.get(key)
     if kept is not None and kept[0] == first:
-        if tuple(_stat(p) for p in kept[2].paths) == kept[1]:
-            return kept[2]
+        if all(_stat(p) == stamp for p, stamp in kept[1].stamps.items()):
+            return kept[1]
     found = analyse(project, volume)
-    second = tuple(_stat(p) for p in found.paths)
     with _memo_lock:
         if len(_memo) > 256:
             _memo.clear()
-        _memo[key] = (first, second, found)
+        _memo[key] = (first, found)
     return found
 
 

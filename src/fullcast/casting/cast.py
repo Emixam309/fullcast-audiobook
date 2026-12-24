@@ -55,6 +55,18 @@ def check_cast_file(project: Any) -> list[str]:
     return [name for name, _ in blocks.values()]
 
 
+def written_voices(project: Any, volume: str | None) -> dict[str, Voice]:
+    """The voices as cast.json writes them for ``volume``, no recording looked at."""
+    path = Path(project.root) / CAST_FILE
+    shared, blocks = _read(project, path)
+    number = volume_number(volume) if volume is not None else None
+    # the shared part alone first, so that its errors are never told for a volume
+    voices = build_voices(Reader(path, project, None), shared)
+    if number in blocks:
+        voices = _with_block(project, path, shared, blocks[number], volume)
+    return voices
+
+
 @dataclass(frozen=True)
 class Cast:
     """Voices usable in ``volume`` (None: the shared part only)."""
@@ -77,16 +89,10 @@ class Cast:
         Errors in the shared part are reported without a volume (hidden whenever a boundary
         is set); errors in a volume's own block are reported for that volume.
         """
-        path = Path(project.root) / CAST_FILE
-        shared, blocks = _read(project, path)
-        number = volume_number(volume) if volume is not None else None
-        # the shared part alone first, so that its errors are never told for a volume
-        voices = build_voices(Reader(path, project, None), shared)
-        if number in blocks:
-            voices = _with_block(project, path, shared, blocks[number], volume)
         from fullcast.casting.approval import apply_records
 
-        voices = apply_records(project, voices)  # an approval whose content changed is gone
+        # an approval whose content changed is gone
+        voices = apply_records(project, written_voices(project, volume))
         return cls(
             project=project,
             volume=volume,

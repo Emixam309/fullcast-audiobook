@@ -58,6 +58,12 @@ def stamp_of(path: Path) -> tuple[int, ...] | None:
     return found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino
 
 
+def stamp(path: Path) -> tuple[int, ...] | None:
+    """``stamp_of``, looked at once per answer that writes nothing: never newer than what this
+    answer read of the file, so nothing old is ever kept under a newer stamp."""
+    return once(("stamp", str(path)), lambda: stamp_of(path))
+
+
 def read(kind: str, path: Path, reader: Callable[[], Any]) -> Any:
     """``reader()``, which reads ``path`` and nothing else that may change; ``kind`` names the
     reader. What it raises is not kept."""
@@ -68,18 +74,18 @@ def read(kind: str, path: Path, reader: Callable[[], Any]) -> Any:
     key = (kind, str(path))
     if seen is not None and key in seen:
         return seen[key]
-    stamp = stamp_of(path)  # before the reading: a file changed meanwhile is read again
+    before = stamp(path)  # before the reading: a file changed meanwhile is read again
     with _lock:
         kept = _kept.get(key)
-    if stamp is not None and kept is not None and kept[0] == stamp:
+    if before is not None and kept is not None and kept[0] == before:
         value = kept[1]
     else:
         value = reader()
-        if stamp is not None:
+        if before is not None:
             with _lock:
                 if len(_kept) >= LIMIT:
                     _kept.clear()
-                _kept[key] = (stamp, value)
+                _kept[key] = (before, value)
     if seen is not None:
         seen[key] = value
     return value
