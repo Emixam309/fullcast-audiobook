@@ -85,3 +85,16 @@ def test_a_hidden_transition_request_gives_no_title(server, project):
                send(server, f"/api/requests/{rid}/draft", "PUT", {"items": {}})]  # fmt: skip
     for answer in answers:
         assert "Planted" not in answer.body.decode("utf-8")
+
+
+def test_the_overview_counts_the_transitions_that_wait(server, project):
+    """The count beside Tracks: of the open requests the page can show, each transition; none
+    of a request past the boundary."""
+    store = RequestStore(project)
+    past = {**transition_spec(project.root, volume="vol03"), "anonymous": False}
+    made_before_the_boundary(project, past)
+    assert call(server, "/api/overview").json()["requests"]["transitions"] == 0
+    rid = store.create(transition_spec(project.root))
+    waiting = len(store.load(rid).items)
+    counted = call(server, "/api/overview").json()["requests"]
+    assert waiting and counted == {"answerable": 1, "transitions": waiting}

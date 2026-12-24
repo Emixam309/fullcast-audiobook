@@ -38,6 +38,7 @@ from fullcast import events as event_log
 from fullcast import gpu, gpu_activity, machine
 from fullcast.gpu_activity import GB, MAX_PERCENT, Decision, Guard, Reading
 from fullcast.project import Project
+from fullcast.spoilers import Label
 from fullcast.ui import views
 
 GUARD_KINDS = ("guard_paused", "guard_resumed", "guard_blind")
@@ -174,6 +175,21 @@ def _lock_view(project: Project) -> dict[str, Any]:
                 if now - entry.stat().st_mtime < TICKET_TTL:
                     queue.append(round(max(now_ns - int(match.group(1)), 0) / 1e9, 1))
     return {"held": held, "queue": [{"waiting_seconds": s} for s in sorted(queue, reverse=True)]}
+
+
+def guard_word(project: Project) -> Label:
+    """Where the guard stands, in one word for the left column: ``off``, ``on``, or, while the
+    production at work says so, ``paused`` (another program uses the GPU) or ``blind``. Never
+    a reading of the GPU: that is the Guard view's own."""
+    if not gpu_activity.guard_active(machine.guard_settings(), project.gpu):
+        return Label("off")
+    status = event_log.read_status(project)
+    if status is not None and views.at_work(status, event_log._still_running(project, status)):
+        if status.state == "paused_game":
+            return Label("paused")
+        if status.guard == "blind":
+            return Label("blind")
+    return Label("on")
 
 
 def gpu_view(project: Project, *, live: bool) -> dict[str, Any]:

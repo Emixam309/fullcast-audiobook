@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from page_driver import run_page
-from test_closed_tabs import MUSIC, START
+from test_closed_tabs import START
 from test_follow_tab import bare, block
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
@@ -35,7 +35,7 @@ const shown = (node) => { // the text of what is not hidden
 };
 """
 )
-OPEN = 'await import("./app.mjs");\nawait settle();\n'
+OPEN = 'await import("./theme.mjs");\nawait import("./app.mjs");\nawait settle();\n'
 
 
 def answers(**more: Any) -> dict[str, Any]:
@@ -61,61 +61,60 @@ def answers(**more: Any) -> dict[str, Any]:
     return base | more
 
 
-def test_the_shell_and_the_follow_up_do_not_wait_for_a_late_source(tmp_path):
+def test_the_shell_and_home_do_not_wait_for_a_late_source(tmp_path):
     steps = (
         HOLD
         + 'hold("/api/overview"); hold("/api/events"); hold("/api/volumes");\n'
         + OPEN
         + r"""
-const cards = () => byClass(panel("followup"), "volume-block").length;
-const journal = () => byClass(panel("followup"), "journal-section")[0];
-const start = () => byClass(panel("followup"), "start")[0];
-seen.shell = [parts.get("tablist").children.length, shown(panel("followup"))];
+const cards = () => byClass(panel("home"), "volume-block").length;
+const start = () => byClass(panel("home"), "start")[0];
+seen.shell = [byClass(parts.get("rail"), "nav-link").filter((n) => !n.parentElement.hidden)
+  .length, shown(panel("home"))];
 await free("/api/overview");
-seen.overview = [title(), badge("requests"), connection(), cards(), start().hidden,
-  shown(panel("followup"))];
+seen.overview = [title(), badge("#/requests"), connection(), cards(), start().hidden,
+  shown(panel("home"))];
 await free("/api/volumes"); // the events have still not answered
-seen.volumes = [cards(), connection(), start().hidden, next === null, shown(journal())];
+seen.volumes = [cards(), connection(), start().hidden, next === null];
+location.hash = "#/journal";
+await settle();
+seen.journal = shown(panel("journal"));
 await free("/api/events");
-seen.events = [connection(), next !== null, shown(journal())];
+seen.events = [connection(), shown(panel("journal"))];
 console.log(JSON.stringify(seen));
 """
     )
     seen = run_page(tmp_path / "page", steps, answers())
-    tabs, text = seen["shell"]
-    assert tabs == 6
+    entries, text = seen["shell"]
+    assert entries == 5  # no volume known yet, nor whether the work has episode voices
     assert "Loading" in text and "No volume yet" not in text
     *drawn, text = seen["overview"]
     assert drawn == ["The Work", "2", "connecting", 0, True]
     assert "Loading" in text and "No volume yet" not in text
-    *drawn, journal = seen["volumes"]
-    assert drawn == [2, "connecting", False, True]  # one turn at a time: no timer yet
-    assert "Loading" in journal
-    connection, armed, journal = seen["events"]
-    assert (connection, armed) == ("connected", True)
-    assert "Loading" not in journal
+    assert seen["volumes"] == [2, "connecting", False, True]  # one turn at a time: no timer yet
+    assert "Loading" in seen["journal"]
+    connection, journal = seen["events"]
+    assert connection == "connected" and "Loading" not in journal
 
 
-def test_each_part_of_the_music_tab_is_shown_as_it_answers(tmp_path):
+def test_each_part_of_the_tracks_view_is_shown_as_it_answers(tmp_path):
     steps = (
         HOLD
-        + 'kept.set("fullcast.tab", "music");\n'
-        + f"for (const path of {[*MUSIC[:2], '/api/volumes/vol02/music']}) hold(path);\n"
+        + 'fragment = "#/music&token=abc";\n'
+        + 'hold("/api/music/library"); hold("/api/music/to-listen");\n'
         + OPEN
         + r"""
-const label = () => byClass(panel("music"), "track-folder")
+const label = () => byClass(panel("library"), "track-folder")
   .flatMap((n) => byClass(n, "track-label")).map((n) => n.textContent)[0];
-seen.waiting = [shown(panel("music")), connection(), title()];
+seen.waiting = [shown(panel("library")), connection(), title()];
 await free("/api/music/to-listen");
-seen.listen = [label(), shown(byClass(panel("music"), "music-library")[0])];
+seen.listen = [label(), shown(byClass(panel("library"), "music-library")[0])];
 await free("/api/music/library");
-seen.library = [label(), byClass(panel("music"), "music-track").length,
-  shown(byClass(panel("music"), "music-volume")[0])];
-const box = byClass(panel("music"), "music-filter")[0];
+seen.library = [label(), byClass(panel("library"), "music-track").length];
+const box = byClass(panel("library"), "music-filter")[0];
 box.value = "mill";
-await free("/api/volumes/vol02/music");
-seen.volume = [shown(byClass(panel("music"), "music-volume")[0]),
-  byClass(panel("music"), "music-filter")[0] === box, box.value];
+await turn();
+seen.kept = [byClass(panel("library"), "music-filter")[0] === box, box.value];
 console.log(JSON.stringify(seen));
 """
     )
@@ -124,22 +123,22 @@ console.log(JSON.stringify(seen));
     assert seen["waiting"][1:] == ["connected", "The Work"]
     assert seen["listen"][0] == "t0012" and "Loading" in seen["listen"][1]
     # the library's label is taken once it is there
-    assert seen["library"][:2] == ["The Mill", 1] and "Loading" in seen["library"][2]
-    assert "Loading" not in seen["volume"][0] and seen["volume"][1:] == [True, "mill"]
+    assert seen["library"] == ["The Mill", 1]
+    assert seen["kept"] == [True, "mill"]
 
 
-@pytest.mark.parametrize("gone", [1, 3])
+@pytest.mark.parametrize("gone", [1, 2])
 def test_a_failed_source_leaves_the_others_and_nothing_says_loading(tmp_path, gone):
-    paths = ["/api/music/library", "/api/music/to-listen", "/api/volumes/vol02/music"][:gone]
+    paths = ["/api/music/library", "/api/music/to-listen"][:gone]
     given = {path: answer for path, answer in answers().items() if path not in paths}
     steps = (
         HOLD
-        + 'kept.set("fullcast.tab", "music");\n'
+        + 'fragment = "#/music&token=abc";\n'
         + OPEN
         + r"""
-seen.failure = shown(failure("music"));
-seen.panel = shown(panel("music"));
-seen.folders = byClass(panel("music"), "track-folder").length;
+seen.failure = shown(failure("library"));
+seen.panel = shown(panel("library"));
+seen.folders = byClass(panel("library"), "track-folder").length;
 seen.connection = connection();
 console.log(JSON.stringify(seen));
 """
@@ -153,7 +152,7 @@ console.log(JSON.stringify(seen));
 def test_the_voices_tab_never_says_there_is_nothing_before_the_answer(tmp_path):
     steps = (
         HOLD
-        + 'kept.set("fullcast.tab", "voices");\n'
+        + 'fragment = "#/volume/vol02/voices&token=abc";\n'
         + 'hold("/api/overview"); hold("/api/volumes/vol02/voices");\n'
         + OPEN
         + r"""
@@ -176,36 +175,48 @@ def test_the_key_of_a_new_server_run_loads_the_page_again(tmp_path):
     steps = (
         HOLD
         + r"""
-const listeners = {};
-globalThis.addEventListener = (name, fn) => { listeners[name] = fn; };
 let reloads = 0;
 location.reload = () => { reloads += 1; };
 """
         + OPEN
         + r"""
 asked();
-location.hash = "#elsewhere"; // no key in it: nothing changes
-listeners.hashchange();
+location.hash = "#/guard"; // no key in it: another view, the same page
+await settle();
 seen.other = reloads;
-location.hash = "#token=new-run";
-listeners.hashchange();
+asked();
+location.hash = "#/volume/vol02/music&token=new-run";
 await settle();
 seen.reloads = reloads;
+seen.address = location.hash; // what the page loaded again opens
 seen.key = kept.get("fullcast.token");
 seen.asked = asked(); // the page that goes away asks nothing more
-// a browser that keeps nothing: the page goes on, with the new key
-globalThis.sessionStorage = { getItem() { throw new Error("refused"); },
-  setItem() { throw new Error("refused"); } };
-location.hash = "#token=third-run";
-listeners.hashchange();
-await settle();
-seen.unkept = reloads;
-seen.goesOn = asked().length > 0;
 console.log(JSON.stringify(seen));
 """
     )
     seen = run_page(tmp_path / "page", steps, answers())
     assert seen["other"] == 0
     assert seen["reloads"] == 1 and seen["key"] == "new-run"
+    assert seen["address"] == "#/volume/vol02/music"
     assert seen["asked"] == []
-    assert seen["unkept"] == 1 and seen["goesOn"] is True
+
+
+def test_a_browser_that_keeps_nothing_goes_on_with_the_new_key(tmp_path):
+    steps = (
+        HOLD
+        + "let reloads = 0;\nlocation.reload = () => { reloads += 1; };\n"
+        + OPEN
+        + r"""
+globalThis.sessionStorage = { getItem() { throw new Error("refused"); },
+  setItem() { throw new Error("refused"); } };
+asked();
+location.hash = "#/journal&token=third-run";
+await settle();
+seen.unkept = reloads;
+seen.shown = !panel("journal").hidden;
+seen.goesOn = asked().length > 0;
+console.log(JSON.stringify(seen));
+"""
+    )
+    seen = run_page(tmp_path / "page", steps, answers())
+    assert seen["unkept"] == 0 and seen["goesOn"] is True and seen["shown"] is True

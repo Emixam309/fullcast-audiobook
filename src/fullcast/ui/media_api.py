@@ -35,6 +35,7 @@ from fullcast.scout.clips import clip_path, read_clips
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import Row, Table, is_hidden, load_table, read_rows, save_table
 from fullcast.scout.speakers import table_path as speakers_path
+from fullcast.spoilers import FullcastError
 from fullcast.ui.routing import ApiError, Request, route
 
 ERROR_CODES = (
@@ -171,6 +172,17 @@ class _Dub:
 
 def _empty(project: Project) -> dict[str, Any]:
     return {"stamp": "", "pending_reveal": False, "voices": _voices(project), "dubs": []}
+
+
+def has_dubs(project: Project) -> bool:
+    """Whether the work has dubs to take voices from: whether the page has that view. Settings
+    that cannot be read count as some: the view then says what is wrong."""
+    if not paths.media_dir(project).is_dir():
+        return False
+    try:
+        return bool(load_config(project).dubs())
+    except (FullcastError, OSError):
+        return True
 
 
 def voices_view(request: Request) -> dict[str, Any]:

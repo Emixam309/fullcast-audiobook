@@ -1,4 +1,4 @@
-"""The Follow-up tab under ``node`` (skipped without it), on answers shaped as the server gives
+"""Home and the Journal under ``node`` (skipped without it), on answers shaped as the server gives
 them: one volume at a time (C/I-2), a book older than its chapters (C/I-1), a refusal that goes
 once what it refused changed (C/M-6), the acknowledgement of a start kept until the new job
 shows (C/M-5)."""
@@ -41,12 +41,13 @@ def block(volume, **fields):
 
 
 STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
+await import("./sources.mjs");
+await import("./home.mjs");
+tabs.setShownView("home");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tab = tabs.listViews().find((item) => item.name === "home");
 const overview = answers["/api/overview"];
 const card = (name) => answers["/api/volumes"].volumes.find((v) => v.volume === name);
 const state = { overview, events: [] };
@@ -58,25 +59,25 @@ const turn = async () => {
   tab.render(panel, state);
   await settle();
 };
-const blockOf = (name) => byClass(panel, "volume-block")
+const blockOf = (name) => byClass(panel, "volume-block") // a volume is named "Volume 2"
   .find((b) => b.textContent.startsWith(name));
 const button = (b, action) => byClass(b, `action-${action}`)[0];
 const seen = {};
 await turn();
-let b2 = blockOf("vol02");
+let b2 = blockOf("Volume 2");
 seen.elsewhere = { produceShown: !button(b2, "produce").hidden,
   hint: byClass(b2, "hint").map((n) => n.textContent).join("|") };
 const start = byClass(panel, "start")[0];
 seen.start = { text: start.textContent,
   selectShown: !byClass(start, "controls")[0].hidden };
-seen.book = byClass(blockOf("vol01"), "facts")[0].textContent;
+seen.book = byClass(blockOf("Volume 1"), "facts")[0].textContent;
 // vol01 ends; vol02 can start; a start refused (another_running) stays only while true
 answers["/api/overview"].at_work = null;
 card("vol01").at_work = false;
 card("vol01").activity = null;
 card("vol02").elsewhere = null;
 await turn();
-b2 = blockOf("vol02");
+b2 = blockOf("Volume 2");
 seen.offered = !button(b2, "produce").hidden;
 posts["/api/volumes/vol02/produce"] = [409, { error: "another_running", volume: "vol04",
   what: "audition" }];
@@ -110,7 +111,7 @@ console.log(JSON.stringify(seen));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
 def test_one_volume_at_a_time_a_stale_book_and_messages_that_follow_the_state(tmp_path):
     busy = {"volume": "vol01", "what": "production"}
     overview = {
@@ -137,14 +138,14 @@ def test_one_volume_at_a_time_a_stale_book_and_messages_that_follow_the_state(tm
     }  # fmt: skip
     seen = run_page(tmp_path, STEPS, answers)
     assert seen["elsewhere"]["produceShown"] is False
-    assert "vol01 is at work (a production)" in seen["elsewhere"]["hint"]
-    assert "vol01 is at work" in seen["start"]["text"] and seen["start"]["selectShown"] is False
+    assert "Volume 1 is at work (a production)" in seen["elsewhere"]["hint"]
+    assert "Volume 1 is at work" in seen["start"]["text"] and seen["start"]["selectShown"] is False
     assert "older than them" in seen["book"] and "an older book" in seen["book"]
     assert seen["offered"] is True
-    assert seen["refused"].startswith("vol04 is at work (an audition)")
+    assert seen["refused"].startswith("Volume 4 is at work (an audition)")
     assert seen["refusedKept"] == seen["refused"]
     assert seen["refusedGone"]["error"] is True
-    assert "vol04 is at work (an audition)" in seen["refusedGone"]["hint"]
+    assert "Volume 4 is at work (an audition)" in seen["refusedGone"]["hint"]
     assert seen["saidKept"].startswith("Started")
     assert seen["saidGone"] is True
 
@@ -173,12 +174,13 @@ def test_a_journal_time_written_on_another_day_than_today_carries_its_date(tmp_p
 
 
 UNKNOWN = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
+await import("./sources.mjs");
+await import("./home.mjs");
+tabs.setShownView("home");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tab = tabs.listViews().find((item) => item.name === "home");
 const state = { overview: answers["/api/overview"], events: [] };
 const panel = new El("section");
 document.body.append(panel);
@@ -188,14 +190,14 @@ await settle();
 const warnings = (name) => byClass(panel, "volume-block").find((b) => b.textContent
   .startsWith(name)).all().filter((n) => n.classList.contains("warning"))
   .map((n) => n.textContent).join("|");
-const vol02 = byClass(panel, "volume-block").find((b) => b.textContent.startsWith("vol02"));
-console.log(JSON.stringify({ unknown: warnings("vol01"), gone: warnings("vol02"),
+const vol02 = byClass(panel, "volume-block").find((b) => b.textContent.startsWith("Volume 2"));
+console.log(JSON.stringify({ unknown: warnings("Volume 1"), gone: warnings("Volume 2"),
   stepsTitles: vol02.textContent.split("Steps done").length - 1,
   stale: vol02.textContent }));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
 def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
     """Corrective round (AB N-1): a status whose writer cannot be told alive stops blocking
     after a bound; the page then says that run's state is unknown, never that it died."""
@@ -223,12 +225,13 @@ def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
 
 
 REQUESTS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
+await import("./sources.mjs");
+await import("./home.mjs");
+tabs.setShownView("home");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tab = tabs.listViews().find((item) => item.name === "home");
 const panel = new El("section");
 document.body.append(panel);
 const seen = {};
@@ -245,7 +248,7 @@ console.log(JSON.stringify(seen));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
 def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
     names = [f"vol{n:02d}" for n in range(1, 7)]
 
@@ -267,31 +270,34 @@ def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
 
 
 COMMON = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
+await import("./sources.mjs");
+await import("./home.mjs");
+await import("./journal_view.mjs");
 await import("./guard.mjs");
 const shown = async (name, state) => {
   const panel = new El("section");
   document.body.append(panel);
-  tabs.setShownTab(name);
+  tabs.setShownView(name);
   const key = name === "guard" ? "gpu" : "volumes";
   const source = tabs.listSources().find(([other]) => other === key)[1];
   state[key] = await source(api, undefined, state);
-  tabs.listTabs().find((item) => item.name === name).render(panel, state);
+  tabs.listViews().find((item) => item.name === name).render(panel, state);
   await settle();
   return panel;
 };
 const event = { ts: new Date().toISOString(), kind: "produce_start", volume: "vol00",
   hidden: false, fields: {}, seq: 1 };
-const follow = await shown("followup", { overview: answers["/api/overview"], events: [event],
-  eventsLog: { epoch: 0 } });
+const state = { overview: answers["/api/overview"], events: [event], eventsLog: { epoch: 0 } };
+const journal = await shown("journal", state);
+const follow = await shown("home", state);
 const guard = await shown("guard", {});
 console.log(JSON.stringify({
-  journal: byClass(follow, "where").map((n) => n.textContent),
+  journal: byClass(journal, "where").map((n) => n.textContent),
   common: byClass(follow, "common-work")[0].textContent,
   startShown: !byClass(follow, "start")[0].hidden,
-  follow: follow.textContent, guard: guard.textContent }));
+  follow: follow.textContent + journal.textContent, guard: guard.textContent }));
 """
 
 
@@ -322,12 +328,13 @@ def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
 
 
 COMMON_CONTROLS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
+await import("./sources.mjs");
+await import("./home.mjs");
+tabs.setShownView("home");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tab = tabs.listViews().find((item) => item.name === "home");
 const panel = new El("section");
 document.body.append(panel);
 const turn = async (fields) => {
@@ -355,7 +362,7 @@ console.log(JSON.stringify(seen));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
 def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_block(tmp_path):
     common = {"volume": views.COMMON_WORK, "what": "common"}
     answers = {
@@ -378,12 +385,13 @@ def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_bloc
 
 
 STATES = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
+await import("./sources.mjs");
+await import("./home.mjs");
+tabs.setShownView("home");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tab = tabs.listViews().find((item) => item.name === "home");
 const state = { overview: answers["/api/overview"], events: [] };
 const panel = new El("section");
 document.body.append(panel);
@@ -393,7 +401,8 @@ await settle();
 const seen = { order: [], offered: byClass(panel, "start")[0].all()
   .filter((n) => n.tagName?.toLowerCase() === "option").map((n) => n.textContent) };
 for (const root of byClass(panel, "volume-block")) {
-  const name = byClass(root, "volume-name")[0].textContent.slice(0, 5);
+  const [, number] = /^Volume ([0-9]+)/.exec(byClass(root, "volume-name")[0].textContent);
+  const name = `vol${number.padStart(2, "0")}`;
   const button = byClass(root, "action-produce")[0];
   seen.order.push(name);
   seen[name] = { bare: root.classList.contains("bare"), state:
@@ -405,7 +414,7 @@ console.log(JSON.stringify(seen));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
 def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     whole = counts(planned=5300, made=5300, chapters=24, annotated=24, assembled=24, to_mix=23,
                    mixed=23)  # fmt: skip
@@ -462,14 +471,14 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     assert "cannot be planned" in state
     assert seen["vol10"]["state"].endswith("missing is still to be checked.")
     assert "not counted" in seen["vol11"]["state"] and "voices" not in seen["vol11"]["state"]
-    assert seen["offered"] == ["vol07"]  # the only one without its own button
+    assert seen["offered"] == ["Volume 7"]  # the only one without its own button
 
 
 QUIET = r"""
-const tabs = await import("./tabs.mjs");
-await import("./follow.mjs");
-tabs.setShownTab("followup");
-const tab = tabs.listTabs().find((item) => item.name === "followup");
+const tabs = await import("./views.mjs");
+await import("./journal_view.mjs");
+tabs.setShownView("journal");
+const tab = tabs.listViews().find((item) => item.name === "journal");
 const panel = new El("section");
 document.body.append(panel);
 const events = [];
@@ -509,7 +518,7 @@ console.log(JSON.stringify(seen));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Journal")
 def test_the_engine_sessions_show_only_with_every_line(tmp_path):
     seen = run_page(tmp_path, QUIET, {"/api/overview": {"volumes": []}})
     assert seen["none"] == {"box": False, "said": "Nothing in the journal yet.", "lines": []}

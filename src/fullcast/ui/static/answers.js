@@ -1,4 +1,4 @@
-// The owner's answers to a request, as the Requests tab keeps them: kept apart from the page
+// The owner's answers to a request, as the Requests view keeps them: kept apart from the page
 // so that they run under plain node (tests/ui/test_answers.py). Imports nothing.
 //
 // An entry per item: { skipped, chosen: [names], otherOn, other, defects: {media: [labels]},
@@ -195,7 +195,7 @@ export function draftKey(draft) {
   return JSON.stringify([items, draft.decision ?? null]);
 }
 
-// A page's own draft of one request (the Requests tab's block, the Music tab's): `entries`,
+// A page's own draft of one request (the Requests view's block, the Tracks view's): `entries`,
 // `remoteKey` (draftKey of the last draft the server gave or took), `editSeq` (the owner's
 // edits), `writes` (drafts sent), `dirty` (an edit waits to be sent), `saving`.
 // draftMark: where it stands when a read of the server begins.

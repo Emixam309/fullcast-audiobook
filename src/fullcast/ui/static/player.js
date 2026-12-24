@@ -1,4 +1,4 @@
-// The page's audio player, shared by the Requests, Takes and Voices tabs.
+// The page's audio player, shared by the Requests, Takes and Voices views.
 //
 // Built on the native <audio> element, fed only with the addresses the server gives
 // (/media/<id>?k=..., which answer Range requests, so seeking fetches only what is needed),
@@ -26,7 +26,7 @@
 //   const group = createVariantGroup([{ url, name: "A" }, { url, name: "B" }], { region });
 //   panel.append(group.element);     // one player per variant; digits 1-9 play variant n of
 //                                    // the group that holds the focus
-//   markGroup(element, players);     // the same for a layout of your own (Requests tab)
+//   markGroup(element, players);     // the same for a layout of your own (Requests view)
 //
 //   installShortcuts();              // once per page (idempotent): space, left/right, 1-9
 //   panel.append(shortcutHelp());    // the list of shortcuts, folded, in the page's words

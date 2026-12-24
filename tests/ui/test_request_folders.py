@@ -28,12 +28,12 @@ El.prototype.after = function (...ns) {
   const p = this.parentElement;
   p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, ...ns.map((n) => p._adopt(n)));
 };
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./requests.mjs");
-tabs.setShownTab("requests");
+tabs.setShownView("requests");
 const source = tabs.listSources().find(([key]) => key === "requests")[1];
-const tab = tabs.listTabs().find((item) => item.name === "requests");
+const tab = tabs.listViews().find((item) => item.name === "requests");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -101,18 +101,21 @@ def rule(css: str, selector: str) -> str:
 
 def test_the_header_and_the_head_of_an_open_folder_stay_in_view():
     css = static_files()["style.css"].decode("utf-8")
-    # the header stays put: the page does not scroll, the panels below it do
-    assert "position: sticky" in rule(css, ".top") and "top: 0" in rule(css, ".top")
-    panels = rule(css, ".panels")
-    assert "overflow-y: auto" in panels and "scroll-padding-top" in panels
+    # the header and the column stay put: the main part alone scrolls, under its own head
+    assert "overflow: hidden" in rule(css, "body")
+    main = rule(css, "main")
+    assert "overflow: auto" in main and "scroll-padding-top" in main
+    page_head = rule(css, ".page-head")
+    assert "position: sticky" in page_head and "top: 0" in page_head
     head = rule(css, ".track-folder[open] > .folder-head")
-    assert "position: sticky" in head and "top: 0" in head and "background" in head
+    assert "position: sticky" in head and "top: var(--head, 0)" in head and "background" in head
+    assert 'setProperty("--head"' in static_files()["app.js"].decode("utf-8")
 
 
 def test_a_folder_in_an_open_folder_sticks_under_its_parents_head():
     css = static_files()["style.css"].decode("utf-8")
     inner = rule(css, ".track-folder[open] .track-folder[open] > .folder-head")
-    assert "top: var(--folder-head)" in inner and "z-index: 4" in inner
+    assert "top: calc(var(--head, 0px) + var(--folder-head))" in inner and "z-index: 4" in inner
     assert "z-index: 5" in rule(css, ".track-folder[open] > .folder-head")
     assert "min-height: var(--folder-head)" in rule(css, ".track-folder > .folder-head")
 
@@ -156,9 +159,7 @@ def test_the_splices_are_written_beside_the_player_and_marked_on_its_slider(tmp_
 
 def test_a_head_sticks_flush_under_the_tabs_and_holds_one_line():
     css = static_files()["style.css"].decode("utf-8")
-    # the panels' space at the top is content, not padding: nothing scrolls above a head
-    assert re.search(r"\n\.panels \{[^}]*padding: 0 ", css)
-    assert "height: var(--panels-top)" in rule(css, ".panels::before")
+    assert re.search(r"\nmain \{[^}]*padding: 0 ", css)  # nothing scrolls above a head
     name = rule(css, ".track-folder > .folder-head > .track-name")
     assert "white-space: nowrap" in name and "text-overflow: ellipsis" in name
     assert "flex: none" in rule(css, ".folder-count")

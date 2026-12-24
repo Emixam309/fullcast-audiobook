@@ -21,8 +21,9 @@ export class ApiError extends Error {
   }
 }
 
-// The key in the fragment of the address (#token=...), if any: kept for this tab, replacing
-// any key kept before, and removed from the address bar at once.
+// The key in the fragment of the address (#token=..., or after a view's address:
+// #/volume/vol01&token=...), if any: kept for this tab, replacing any key kept before, and
+// removed from the address bar at once; the view's address stays.
 function takeFromFragment() {
   const found = /(?:^|[#&])token=([A-Za-z0-9_-]+)/.exec(location.hash);
   if (!found) return false;
@@ -32,7 +33,9 @@ function takeFromFragment() {
   } catch {
     // storage refused: the key stays in memory for this page
   }
-  history.replaceState(null, "", location.pathname + location.search);
+  const view = location.hash.slice(1).split("&").filter((part) => !part.startsWith("token="))
+    .join("&");
+  history.replaceState(null, "", location.pathname + location.search + (view ? `#${view}` : ""));
   return true;
 }
 

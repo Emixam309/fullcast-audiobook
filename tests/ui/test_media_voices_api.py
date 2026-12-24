@@ -129,3 +129,9 @@ def test_the_error_codes_and_actions_are_closed_lists():
         "media_unknown_dub", "media_unknown_group", "media_bad_body", "media_table_changed",
         "media_voice_not_shown", "media_group_hidden", "media_reveal_pending",
     )  # fmt: skip
+
+
+def test_the_overview_says_whether_the_work_has_dubs(server, project):
+    assert call(server, "/api/overview").json()["media_voices"] is False
+    media_voices_project(project)
+    assert call(server, "/api/overview").json()["media_voices"] is True

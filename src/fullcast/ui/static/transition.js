@@ -1,5 +1,5 @@
 // One item of a transition request, answered by keeping or refusing it. Shared by the
-// Requests tab and the Music tab.
+// Requests view and the Tracks view.
 //
 // What it shows, compact: a head line (kind, points, length, from the item's facts; its answer
 // as a mark), the tracks for a crossing, one player for the listening sound with a line across
@@ -121,8 +121,8 @@ export function answered(entry) {
 }
 
 // A folder: its head always shown (a track or a title, how many points have an answer),
-// closed until opened. The one folder of the page: a track's in the Requests and Music tabs,
-// every request of the Requests tab, a collection and a chapter of the Music tab. While open,
+// closed until opened. The one folder of the page: a track's in the Requests and Tracks views,
+// every request of the Requests view, a collection of the Tracks view, a chapter of the Music view. While open,
 // its head stays at the top of the panel as its content scrolls (style.css); folded from
 // there, the page comes back to it instead of leaving it far above.
 //   const folder = createFolder(track);   // { id, label } or null (then `title`)

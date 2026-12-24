@@ -1,4 +1,4 @@
-// The Requests tab: what the AI asks the owner to hear or decide, answered on the page.
+// The Requests view: what the AI asks the owner to hear or decide, answered on the page.
 //
 // Open requests first, each a folder (transition.js createFolder: its title, or its track for
 // a transition request, and how many of its items have an answer), closed but for the first
@@ -8,7 +8,7 @@
 // the item allows, the defects heard in each variant and a remark; a transition item is kept
 // or refused (transition.js, k and r); a choice item has its facts as a small table and its
 // sounds, when it has some, as players named by their labels, and its options side by side,
-// "other" with a text, a remark; a voice request sends the owner to the Voices tab. Then the
+// "other" with a text, a remark; a voice request sends the owner to the Voices view. Then the
 // requests answered or closed, folded, each read-only once opened, with the key beside the
 // answer of a blind item. Requests about volumes past the owner's reading are only counted.
 // Under the open folders, one button sends every answered open request its own button would
@@ -16,7 +16,7 @@
 //
 // Drafts. Each answer is kept in the page and saved through one write path, save(): a choice
 // at once, a text when the field is left, and the text typed meanwhile in the next turn of the
-// page's polling loop (the source below saves before it reads): the tab runs no timer of its
+// page's polling loop (the source below saves before it reads): the view runs no timer of its
 // own. A draft saved from another page is taken at the next poll unless the owner has changed
 // something since that poll began, and never into the field the owner is typing in. A request
 // answered elsewhere turns read-only.
@@ -25,9 +25,9 @@ import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefe
   problemOf, problemsOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
-import { format, t, tn, whereName } from "./strings.js";
-import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab,
-  shownTab } from "./tabs.js";
+import { format, t, tn, volumeInline, whereName } from "./strings.js";
+import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
+  shownView } from "./views.js";
 import { answered, createFolder, defectLabel, headLine, renderTransitionItem, trackText,
   transitionKeys } from "./transition.js";
 
@@ -48,11 +48,9 @@ registerSource("requests", async (client) => {
   for (const [id, block] of blocks) seqs[id] = mark(block); // nothing was written since
   const data = await client.get("/api/requests");
   return { ...data, seqs };
-}, { tab: "requests", flush: flushDrafts });
+}, { view: "requests", flush: flushDrafts });
 
-registerTab("requests", render, {
-  badge: (state) => state.overview?.requests?.answerable || null, // counted by the server
-});
+registerView("requests", render);
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) flushDrafts();
@@ -154,11 +152,11 @@ function buildBlock(request) {
   }
   if (request.kind === "voice") {
     const text = request.volume
-      ? t("requests.voice.sentence", { voice: request.voice, volume: request.volume })
+      ? t("requests.voice.sentence", { voice: request.voice, volume: volumeInline(request.volume) })
       : t("requests.voice.sentence_novolume", { voice: request.voice });
     const button = element("button", "action", t("requests.voice.open"));
     button.type = "button";
-    button.addEventListener("click", () => openTab("voices",
+    button.addEventListener("click", () => openView("voices",
       { voice: request.voice, volume: request.volume, request: request.id }));
     body.append(element("p", null, text), button);
     return block;
@@ -517,10 +515,10 @@ function transitionPoints() {
   return points;
 }
 
-// Only the item that holds the focus, in the Requests tab shown: a transition is answered
+// Only the item that holds the focus, in the Requests view shown: a transition is answered
 // only where the owner is listening to it. Then the next one.
 function onTransitionKey(event) {
-  if (shownTab() !== "requests") return;
+  if (shownView() !== "requests") return;
   const points = transitionPoints();
   const active = document.activeElement;
   const at = points.findIndex((point) => point.parts.box.contains(active));
@@ -684,7 +682,7 @@ function answeredView(request) {
   }
   if (request.kind === "voice") {
     const text = request.volume
-      ? t("requests.voice.sentence", { voice: request.voice, volume: request.volume })
+      ? t("requests.voice.sentence", { voice: request.voice, volume: volumeInline(request.volume) })
       : t("requests.voice.sentence_novolume", { voice: request.voice });
     box.append(element("p", null, text));
     if (answer?.decision) box.append(element("p", null, t(`requests.decision.${answer.decision}`)));

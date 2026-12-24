@@ -1,5 +1,6 @@
-"""The Music tab under ``node``: its counts, the filter, a transition kept by ``k`` whose answer
-goes through the requests' API, the library's label for a track, the empty state."""
+"""The Tracks view and the Music view of a volume under ``node``: the counts, the filter, a
+transition kept by ``k`` whose answer goes through the requests' API,
+the library's label for a track, the empty state."""
 
 from __future__ import annotations
 
@@ -36,11 +37,11 @@ TO_LISTEN = {"tracks": [{"id": "t0012", "label": "t0012", "requests": [
 STEPS = r"""
 const keydown = [];
 document.addEventListener = (type, run) => { if (type === "keydown") keydown.push(run); };
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./music.mjs");
-tabs.setShownTab("music");
-const tab = tabs.listTabs().find((item) => item.name === "music");
+await import("./library.mjs");
+tabs.setShownView("library");
+const tab = tabs.listViews().find((item) => item.name === "library");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -78,15 +79,14 @@ seen.submit = calls.filter((c) => c.method === "POST").map((c) => c.path);
 
 // nothing in the library, nothing to hear: the empty state
 const empty = new El("section");
-tab.render(empty, { musicLibrary: { counts: {}, tracks: [] }, musicToListen: { tracks: [] },
-  musicVolume: { volume: null } });
+tab.render(empty, { musicLibrary: { counts: {}, tracks: [] }, musicToListen: { tracks: [] } });
 seen.empty = byClass(empty, "empty").map((n) => n.textContent);
 console.log(JSON.stringify(seen));
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
-def test_the_music_tab(tmp_path):
+def test_the_tracks_view(tmp_path):
     rid = TO_LISTEN["tracks"][0]["requests"][0]["id"]
     answers = {"/api/music/library": LIBRARY, "/api/music/to-listen": TO_LISTEN,
                f"/api/requests/{rid}/draft": {"draft": None}}  # fmt: skip
@@ -108,16 +108,16 @@ def test_the_music_tab(tmp_path):
     assert seen["empty"] and seen["empty"][0].startswith("No music yet.")
 
 
-# A draft saved in the Requests tab while the Music tab is shown: taken at the next turn, so
+# A draft saved in the Requests view while the Tracks view is shown: taken at the next turn, so
 # that k on another item sends both answers (the remark given there kept).
 ADOPT_STEPS = r"""
 const keydown = [];
 document.addEventListener = (type, run) => { if (type === "keydown") keydown.push(run); };
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./music.mjs");
-tabs.setShownTab("music");
-const tab = tabs.listTabs().find((item) => item.name === "music");
+await import("./library.mjs");
+tabs.setShownView("library");
+const tab = tabs.listViews().find((item) => item.name === "library");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -160,11 +160,11 @@ def test_a_draft_saved_in_the_requests_tab_is_never_written_over(tmp_path):
 # Quick filters and a folder per collection: closed at first, opened where a filter finds
 # something, hidden where it finds nothing, closed again once every filter is cleared.
 FILTER_STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-await import("./music.mjs");
-tabs.setShownTab("music");
-const tab = tabs.listTabs().find((item) => item.name === "music");
+await import("./library.mjs");
+tabs.setShownView("library");
+const tab = tabs.listViews().find((item) => item.name === "library");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -217,15 +217,16 @@ def test_quick_filters_and_folded_collections(tmp_path):
     assert not any(f["hidden"] for f in seen["cleared"])
 
 
-# The Volume part: a folder per chapter (its state and coverage in its head), its cues by the
-# track's label, an extract played, a remix started; a volume past the reading: counts only.
+# The Music view of a volume: a folder per chapter (its state and coverage in its head), its cues
+# by the track's label, an extract played, a remix started; another volume in the address:
+# nothing of the one left stays.
 VOLUME_STEPS = r"""
 El.prototype.click = function () { this.fire("click"); };
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./music.mjs");
-tabs.setShownTab("music");
-const tab = tabs.listTabs().find((item) => item.name === "music");
+tabs.setShownView("music", { volume: "vol01" });
+const tab = tabs.listViews().find((item) => item.name === "music");
 const state = { overview: { volumes: [{ volume: "vol02", restricted: false },
   { volume: "vol01", restricted: false }, { volume: "vol05", restricted: true }] } };
 const panel = new El("section");
@@ -233,7 +234,7 @@ document.body.append(panel);
 for (const [key, fetch] of tabs.listSources()) state[key] = await fetch(api, state[key], state);
 tab.render(panel, state);
 await settle();
-const seen = { sections: panel.all().filter((n) => n.tagName === "H2").map((n) => n.textContent) };
+const seen = {};
 const part = byClass(panel, "music-volume")[0];
 seen.counts = byClass(part, "music-counts")[0].textContent;
 seen.chapters = byClass(part, "music-chapter").map((f) => ({
@@ -251,22 +252,10 @@ remix.fire("click");
 await settle();
 seen.posts = calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
 seen.status = byClass(byClass(mixed, "music-record")[0], "hint")[0].textContent;
-const pick = part.all().find((n) => n.tagName === "SELECT");
-pick.value = "vol05";
-pick.fire("change");
-await settle();
-seen.restricted = [byClass(part, "music-counts")[0].textContent,
-  byClass(part, "music-chapter").length];
-// back to the first, then one that cannot be loaded: the chapters shown before are gone
-pick.value = "vol01";
-pick.fire("change");
-await settle();
-seen.back = byClass(part, "music-chapter").length;
-pick.value = "vol02";
-pick.fire("change");
-await settle();
-seen.failed = [pick.value, byClass(part, "music-chapter").length,
-  byClass(part, "music-counts")[0].textContent, byClass(part, "action-error")[0].hidden];
+tabs.setShownView("music", { volume: "vol02" }); // not answered yet
+tab.render(panel, state);
+seen.other = [byClass(panel, "music-chapter").filter((n) => n.isConnected).length,
+  panel.textContent.includes("The Mill")];
 console.log(JSON.stringify(seen));
 """
 
@@ -288,15 +277,10 @@ VOLUME = {"volume": "vol01", "restricted": False, "chapters": [
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 def test_the_volume_part(tmp_path):
-    answers = {"/api/music/library": LIBRARY, "/api/music/to-listen": TO_LISTEN,
-               "/api/volumes/vol01/music": VOLUME,
-               "/api/volumes/vol05/music": {"volume": "vol05", "restricted": True, "chapters": 9,
-                                            "bookends": 2, "plans": 3, "mixed": 2,
-                                            "fresh": 1}}  # fmt: skip
+    answers = {"/api/volumes/vol01/music": VOLUME}
     posts = {"/api/volumes/vol01/music/render": [202, {"started": True}]}
     seen = run_page(tmp_path / "page", VOLUME_STEPS, answers, posts)
 
-    assert seen["sections"] == ["To listen", "Volume", "Library"]
     assert seen["counts"] == "5 chapters, 3 of them bookends · 1 plan · 1 mixed"
     assert seen["chapters"] == [
         {"name": "Chapter 01", "head": "no plan", "open": False, "state": "none"},
@@ -314,7 +298,4 @@ def test_the_volume_part(tmp_path):
     assert seen["player"] == 1 and seen["plays"] == 1
     assert seen["posts"] == [["/api/volumes/vol01/music/render", {"chapter": "04"}]]
     assert seen["status"].startswith("Remix started")
-    assert seen["restricted"] == [
-        "9 chapters, 2 of them bookends · 3 plans · 2 mixed · 1 mix up to date", 0]  # fmt: skip
-    assert seen["back"] == 5
-    assert seen["failed"] == ["vol02", 0, "", False]
+    assert seen["other"] == [0, False]

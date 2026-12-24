@@ -1,6 +1,6 @@
-// The Voices tab: the voices of a volume heard, approved or refused, and an audition launched.
+// The Voices view of a volume: its voices heard, approved or refused, and an audition launched.
 //
-// A volume is chosen at the top. Its voices come in the order of the cast, each with its state
+// The volume is the address's (views.js shownVolume). Its voices come in the order of the cast, each with its state
 // in words (approved on a date, to approve, changed since its approval, cannot be approved yet
 // and why). The list is one stop of the Tab key: the arrows move from voice to voice, Enter or
 // a click opens one. An open voice shows its references by key, each with a player, its
@@ -8,21 +8,21 @@
 // players; one remark; Approve and Refuse, each confirmed on the page (a refusal needs the
 // remark); and an audition of this voice. Above the list, an audition of every voice still to
 // approve, with what it costs (the GPU, as the guard stands). Arriving from a request (the
-// Requests tab) opens that voice and says which requests its decision answers.
+// Requests view) opens that voice and says which requests its decision answers.
 //
 // Only the open voice has players: a cast of 60 voices builds no other <audio> element. A
-// volume past the owner's reading shows its voices as counts only. Every text of the book or
-// of the cast is set as text, never as HTML. The tab fetches only while it is shown.
+// volume past the owner's reading has no such view (its counts are on its Summary). Every text of the book or
+// of the cast is set as text, never as HTML. The view fetches only while it is shown.
 
 import { api, ApiError } from "./api.js";
-import { mountMediaVoices, renderMediaVoices } from "./media_voices.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
-import { format, refusalText, t, tn } from "./strings.js";
-import { awaiting, emptyState, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
+import { format, refusalText, t, tn, volumeInline, volumeName } from "./strings.js";
+import { awaiting, emptyState, leaveEmptyState, registerSource, registerView, shownVolume,
+  volumesOf } from "./views.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 
-const chosen = { volume: null, voice: null }; // what the owner chose (voice: its id)
+const chosen = { volume: null, voice: null }; // what is shown (voice: its id)
 let followed = null; // the last state.focus.voices acted on
 let arrived = null; // the request the owner came from: { voice, volume, request }
 let page = null;
@@ -31,56 +31,48 @@ let asked = null;
 
 // -- the data ------------------------------------------------------------------------------
 
-function volumesOf(overview) {
-  return (overview?.volumes ?? []).map((volume) => ({ name: volume.volume,
-    restricted: volume.restricted === true }));
+// Another volume in the address: no voice of it is open yet.
+function followAddress() {
+  if (shownVolume() === chosen.volume) return;
+  chosen.volume = shownVolume();
+  chosen.voice = null;
+  arrived = null;
 }
 
-function pickVolume(overview) {
-  const volumes = volumesOf(overview);
-  if (!volumes.length) return null;
-  if (chosen.volume && volumes.some((v) => v.name === chosen.volume)) return chosen.volume;
-  const read = volumes.filter((v) => !v.restricted);
-  chosen.volume = (read.length ? read[read.length - 1] : volumes[0]).name;
-  return chosen.volume;
-}
-
-async function load(client, overview) {
-  const volume = pickVolume(overview);
+async function load(client) {
+  const { volume } = chosen;
   if (!volume) return { volume: null };
   const data = await client.get(`/api/volumes/${volume}/voices`);
-  return { ...data, volume };
+  return chosen.volume === volume ? { ...data, volume } : load(client);
 }
 
 registerSource("voices", async (client, previous, state) => {
+  followAddress();
   followFocus(state);
-  return loading ?? load(client, state.overview); // the render may be fetching a choice already
-}, { tab: "voices" });
+  return loading ?? load(client); // the render may be fetching a choice already
+}, { view: "voices" });
 
-registerTab("voices", render, {
+registerView("voices", render, {
   badge: (state) => {
-    const list = state.voices?.voices ?? [];
+    const list = state.voices?.volume === shownVolume() ? state.voices?.voices ?? [] : [];
     return list.filter((v) => v.required && v.state !== "approved").length || null;
   },
 });
 
-// What another tab asked this one to show first (state.focus.voices): a voice of a volume,
+// What another view asked this one to show first (state.focus.voices): a voice of the volume,
 // and the request the owner came from.
 function followFocus(state) {
   const focus = state.focus?.voices;
   if (!focus || focus === followed) return;
   followed = focus;
   arrived = focus;
-  if (typeof focus.volume === "string" && focus.volume !== chosen.volume) {
-    chosen.volume = focus.volume;
-  }
   chosen.voice = null; // found by its name once the volume is read
   if (page) page.focusDetail = true;
 }
 
 async function reload(state) {
   if (loading) await loading.catch(() => {});
-  loading = load(api, state.overview);
+  loading = load(api);
   try {
     state.voices = await loading;
   } catch (error) {
@@ -177,44 +169,14 @@ function buildPage(panel) {
   page = { panel, listKey: null, countsKey: null, detail: null, focusDetail: false };
 
   const head = element("section", "voices-head");
-  const volumeLabel = element("label", null, t("voices.volume"));
-  page.volumeSelect = element("select");
-  page.volumeSelect.id = nextId("voices-volume");
-  volumeLabel.htmlFor = page.volumeSelect.id;
-  const row = element("div", "controls");
-  row.append(volumeLabel, page.volumeSelect);
   page.headError = element("p", "action-error");
   page.headError.setAttribute("role", "alert");
   page.headError.hidden = true;
-  page.restrictedNote = element("p", "hint", t("voices.restricted"));
-  page.restrictedNote.hidden = true;
   page.castNote = element("p", "action-error");
   page.castNote.hidden = true;
   page.castMessage = element("pre", "voices-cast-message");
   page.castMessage.hidden = true;
-  head.append(row, page.headError, page.restrictedNote, page.castNote, page.castMessage);
-  page.volumeSelect.addEventListener("change", () => {
-    chosen.volume = page.volumeSelect.value;
-    chosen.voice = null;
-    arrived = null;
-    reload(page.state);
-  });
-
-  // a restricted volume: its voices as counts
-  page.counts = element("table", "steps voices-counts");
-  page.counts.append(element("caption", "visually-hidden", t("voices.counts.caption")));
-  const countsHead = element("tr");
-  for (const key of ["voices.counts.state", "voices.counts.voices"]) {
-    const cell = element("th", null, t(key));
-    cell.scope = "col";
-    countsHead.append(cell);
-  }
-  const thead = element("thead");
-  thead.append(countsHead);
-  page.countsBody = element("tbody");
-  page.counts.append(thead, page.countsBody);
-  page.counts.hidden = true;
-
+  head.append(page.headError, page.castNote, page.castMessage);
   // the audition of every voice still to approve, and the state of the last one
   page.audition = buildAudition(null);
   page.auditionState = element("p", "hint");
@@ -248,9 +210,8 @@ function buildPage(panel) {
   page.detailBox = element("section", "voice-detail");
   page.detailBox.hidden = true;
 
-  panel.replaceChildren(head, page.counts, page.unvoiced, page.list, page.detailBox,
+  panel.replaceChildren(head, page.unvoiced, page.list, page.detailBox,
     shortcutHelp());
-  panel.append(mountMediaVoices());
 }
 
 // An audition: the button, then its confirmation with what it costs. `voice` null: every
@@ -338,44 +299,10 @@ async function launchAudition(box) {
 
 // -- the head -----------------------------------------------------------------------------
 
-function fillSelect(select, options, value) {
-  const key = JSON.stringify(options);
-  if (select.dataset.key !== key) {
-    select.dataset.key = key;
-    select.replaceChildren(...options.map(([optionValue, text]) => {
-      const option = element("option", null, text);
-      option.value = optionValue;
-      return option;
-    }));
-  }
-  if (value !== null && select.value !== value) select.value = value;
-}
-
-function updateHead(state, data) {
-  const volumes = volumesOf(state.overview);
-  fillSelect(page.volumeSelect, volumes.map((v) => [v.name, v.restricted
-    ? t("voices.volume_restricted", { volume: v.name }) : v.name]), data.volume);
-  page.restrictedNote.hidden = data.restricted !== true;
+function updateHead(data) {
   const unreadable = data.cast === "unreadable";
   setText(page.castNote, unreadable ? t("voices.cast_unreadable") : "");
   setText(page.castMessage, unreadable && !data.restricted ? data.message ?? "" : "");
-}
-
-function updateCounts(data) {
-  const restricted = data.restricted === true;
-  page.counts.hidden = !restricted;
-  if (!restricted) return;
-  const rows = Object.entries(data.states ?? {});
-  const key = JSON.stringify(rows);
-  if (page.countsKey === key) return;
-  page.countsKey = key;
-  page.countsBody.replaceChildren(...rows.map(([state, count]) => {
-    const row = element("tr");
-    const name = element("th", null, word("voices.state", state));
-    name.scope = "row";
-    row.append(name, element("td", null, format.number(count)));
-    return row;
-  }));
 }
 
 function updateAuditionState(data) {
@@ -752,7 +679,8 @@ function ask(detail, what) {
 // The approval asked about, before anything is written: where it holds, and which references
 // were not heard here as they are now (D/M-5).
 function approveQuestion(voice, data) {
-  const scope = voice.block ? t("voices.confirm.scope.volume", { volume: data.volume })
+  const scope = voice.block ? t("voices.confirm.scope.volume",
+    { volume: volumeInline(data.volume) })
     : t("voices.confirm.scope.shared");
   const unheard = voice.refs.filter((ref) => !ref.heard_here).map((ref) => ref.key);
   return format.sentences([t("voices.confirm.approve", { name: voiceName(voice),
@@ -771,7 +699,7 @@ function approvedText(answer) {
     parts.push(t("voices.approved.unheard", { keys: format.list(answer.unheard) }));
   }
   if (answer.blocks?.length) {
-    parts.push(t("voices.approved.blocks", { volumes: format.list(answer.blocks) }));
+    parts.push(t("voices.approved.blocks", { volumes: format.list(answer.blocks.map((name) => volumeName(name))) }));
   }
   // past the owner's reading: how many, never which (a spoiler)
   if (answer.blocks_past) {
@@ -816,7 +744,7 @@ async function decide(detail) {
   }
 }
 
-// -- the tab ------------------------------------------------------------------------------
+// -- the view -----------------------------------------------------------------------------
 
 function dropPage() {
   if (!page) return;
@@ -836,29 +764,33 @@ function render(panel, state) {
     buildPage(panel);
   }
   page.state = state;
+  followAddress();
   followFocus(state);
-  renderMediaVoices(state);
-  page.loading.hidden = !awaiting(state, "voices");
-  if (!data) page.audition.root.hidden = true; // shown once a voice is known to wait
-  if (!data || (chosen.volume && data.volume !== chosen.volume)) {
-    if (!loading && asked !== (chosen.volume ?? "")) {
-      asked = chosen.volume ?? "";
+  const other = data?.volume !== chosen.volume; // nothing fetched yet, or of the volume left
+  page.loading.hidden = !other || Boolean(state.failures?.voices) || !page.headError.hidden;
+  if (other) {
+    if (!loading && asked !== chosen.volume) {
+      asked = chosen.volume;
       reload(state);
     }
-    if (!data) return;
-    // another volume is on its way: nothing of the one shown stays meanwhile
+    // nothing of the volume left stays meanwhile
     dropDetail();
     page.detailBox.hidden = true;
+    updateUnvoiced({});
+    updateList({});
+    page.listEmpty.hidden = true;
+    setText(page.auditionState, "");
+    page.audition.root.hidden = true; // shown once a voice is known to wait
     return;
   }
+  asked = null;
   // arriving from a request: its voice, found by name in the volume read
-  if (arrived && !chosen.voice && data.volume === arrived.volume) {
+  if (arrived && !chosen.voice && [data.volume, null, undefined].includes(arrived.volume)) {
     const found = (data.voices ?? []).find((v) => v.name === arrived.voice);
     if (found) chosen.voice = found.id;
   }
   setText(page.headError, "");
-  updateHead(state, data);
-  updateCounts(data);
+  updateHead(data);
   updateUnvoiced(data);
   updateList(data);
   updateDetail(data);

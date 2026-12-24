@@ -1,34 +1,56 @@
-/* fullcast ui: sober and readable, light and dark from the system setting. */
+/* fullcast ui: sober and readable, light and dark (theme.js sets data-theme on <html>: the
+   system's theme, or the one chosen in the header). Every colour of the page is one of these
+   variables: a colour, its -soft for the ground it is written on, and -text where the colour
+   itself is too pale to be read in small letters. */
 
 :root {
-  color-scheme: light dark;
-  --bg: #ffffff;
-  --surface: #f4f5f7;
-  --text: #1c1e21;
-  --muted: #5a6069;
-  --border: #d5d8dd;
-  --accent: #1f5fbf;
-  --accent-text: #ffffff;
-  --warn: #9a3412;
-  --ok: #1d6b3a;
-  --bad: #b42318; /* a splice refused */
-  --focus: #1f5fbf;
+  color-scheme: light;
+  --bg: #f4f5f8;
+  --panel: #ffffff;
+  --raised: #eef0f4;
+  --line: #e0e3ea;
+  --text: #1a1d23;
+  --muted: #667085;
+  --accent: #4353d6;
+  --accent-soft: #e7eaff;
+  --on-accent: #fff;
+  --ok: #1c8748;
+  --ok-soft: #e1f4e8;
+  --ok-text: #17713c;
+  --warn: #ad6800;
+  --warn-soft: #fff0d2;
+  --warn-text: #8f5600;
+  --bad: #c0362c;
+  --bad-soft: #fde8e6;
+  --run: #0b72c1;
+  --run-soft: #e0effb;
+  --none: #c5cad5;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16181c;
-    --surface: #1f2228;
-    --text: #e6e8eb;
-    --muted: #a3a9b3;
-    --border: #3a3f47;
-    --accent: #7aa7f0;
-    --accent-text: #0d1117;
-    --warn: #f0a074;
-    --ok: #7fcf98;
-    --bad: #f28b82;
-    --focus: #9cc0ff;
-  }
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0f13;
+  --panel: #15181f;
+  --raised: #1c2029;
+  --line: #262b36;
+  --text: #e7e9ee;
+  --muted: #96a0b2;
+  --accent: #96a3ff;
+  --accent-soft: #222a55;
+  --on-accent: #0d1020;
+  --ok: #5fd08e;
+  --ok-soft: #12301f;
+  --ok-text: #5fd08e;
+  --warn: #f3b556;
+  --warn-soft: #38290b;
+  --warn-text: #f3b556;
+  --bad: #f58580;
+  --bad-soft: #3a1716;
+  --run: #6cc0f7;
+  --run-soft: #0f2a3d;
+  --none: #394050;
+  --shadow: none;
 }
 
 *,
@@ -37,27 +59,36 @@
   box-sizing: border-box;
 }
 
-html {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 100%;
-  line-height: 1.6;
+html,
+body {
+  height: 100%;
+}
+
+/* Three zones: the header, the left column, and the main part, which scrolls alone. */
+body {
+  margin: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
+  overflow: hidden;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
 }
 
-/* The header (title, volume, connection, tabs) stays in view: the page itself does not
-   scroll, the panels below it do. The head of an open folder then sticks to the top of the
-   panels (see the folders below). */
-body {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 :focus-visible {
-  outline: 3px solid var(--focus);
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -69,83 +100,280 @@ button {
 /* -- the header ------------------------------------------------------------------------ */
 
 .top {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  flex: none;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  padding: 0.75rem 1.5rem 0;
-}
-
-.top-line {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  max-width: 72rem;
-  margin: 0 auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
 }
 
 h1 {
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.1px;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.tool {
+  color: var(--muted);
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 6px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.icon-button {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  padding: 5px;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* the column's button: only where the column does not fit beside the page (below) */
+.menu-button {
+  display: none;
+}
+
+.work-notice {
+  flex-basis: 100%;
 }
 
 .connection {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: 6px;
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 12.5px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
 }
 
 .connection[data-state="connected"] {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .connection[data-state="disconnected"],
 .connection[data-state="failed"],
 .connection[data-state="page_fault"],
 .connection[data-state="unauthorized"] {
-  color: var(--warn);
+  color: var(--warn-text);
   font-weight: 600;
 }
 
 .retry {
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  padding: 2px 10px;
   cursor: pointer;
 }
 
-/* -- the tabs -------------------------------------------------------------------------- */
+/* -- the left column ------------------------------------------------------------------- */
 
-.tablist {
+.rail {
+  position: relative;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 10px 8px 20px;
+}
+
+.nav-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0;
+  padding: 12px 10px 6px;
+}
+
+.nav-note {
   display: flex;
-  gap: 0.25rem;
-  max-width: 72rem;
-  margin: 0.75rem auto 0;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  margin: 0;
+  padding: 8px 10px 2px;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.nav-link:focus-visible {
+  outline-offset: -3px;
+}
+
+.nav-link:hover {
+  background: var(--raised);
+}
+
+.nav-link.far {
+  color: var(--muted);
+}
+
+.nav-link[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nav-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nav-link > .badge,
+.nav-status {
+  margin-left: auto;
+}
+
+.nav-status {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.nav-link:hover .nav-status,
+.nav-link[aria-current="page"] .nav-status {
+  color: inherit;
+}
+
+.state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--none);
+}
+
+.state-dot[data-state="ok"] {
+  background: var(--ok);
+}
+
+.state-dot[data-state="run"] {
+  background: var(--run);
+  box-shadow: 0 0 0 3px var(--run-soft);
+}
+
+.state-dot[data-state="warn"] {
+  background: var(--warn);
+}
+
+/* a count that waits for the owner */
+.badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 9px;
+  padding: 0 7px;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+/* -- the page: its head, a volume's tabs ------------------------------------------------ */
+
+/* The main part scrolls alone. Its head stays at its top (--head: its height, set by app.js);
+   what the page brings into view is not left under it, nor under an open folder's head. */
+main {
+  position: relative; /* the hidden texts in it scroll with it, not with the page */
+  overflow: auto;
+  padding: 0 26px 60px;
+  scroll-padding-top: calc(var(--head, 0px) + var(--folder-head));
+}
+
+.wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.page-head {
+  position: sticky;
+  top: 0;
+  z-index: 7;
+  background: var(--bg);
+  padding: 18px 0 0;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.page-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+
+.page-head h2 {
+  font-size: 21px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.page-meta {
+  color: var(--muted);
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
   overflow-x: auto;
 }
 
 .tab {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 0.375rem 0.375rem 0 0;
-  background: transparent;
+  gap: 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
   color: var(--muted);
-  padding: 0.5rem 1rem;
+  padding: 8px 14px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.tab:focus-visible {
+  outline-offset: -3px;
 }
 
 .tab:hover {
@@ -153,24 +381,9 @@ h1 {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--bg);
-  border-color: var(--border);
-  color: var(--text);
+  color: var(--accent);
+  border-color: var(--accent);
   font-weight: 600;
-  box-shadow: inset 0 3px 0 var(--accent);
-  margin-bottom: -1px;
-}
-
-.badge {
-  min-width: 1.5rem;
-  border-radius: 0.75rem;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.5rem;
-  text-align: center;
-  padding: 0 0.375rem;
 }
 
 .visually-hidden {
@@ -185,26 +398,7 @@ h1 {
   border: 0;
 }
 
-/* -- the panels ------------------------------------------------------------------------ */
-
-/* the scrolling part of the page, its content 69rem wide at most; what the page brings
-   into view (an item presented, a field focused) is not left under a folder's head. Its
-   space at the top is content (::before), not padding: a folder's head then sticks flush
-   under the tabs, with nothing scrolling above it. */
-.panels {
-  --panels-top: 1.5rem;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 max(1.5rem, calc((100% - 69rem) / 2)) 1.5rem;
-  scroll-padding-top: 3.5rem;
-}
-
-.panels::before {
-  content: "";
-  display: block;
-  height: var(--panels-top);
-}
+/* -- the views ------------------------------------------------------------------------- */
 
 .panel {
   border-radius: 0.375rem;
@@ -216,7 +410,7 @@ h1 {
   margin: 2rem 0;
 }
 
-/* -- the Follow-up and Guard tabs ------------------------------------------------------ */
+/* -- the volumes' blocks, the journal, the guard ---------------------------------------- */
 
 h2 {
   font-size: 1.125rem;
@@ -235,9 +429,9 @@ h3 {
 .start,
 .journal-section,
 .guard-section {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
-  background: var(--surface);
+  background: var(--panel);
   padding: 1rem 1.25rem;
   margin: 0 0 1rem;
 }
@@ -271,9 +465,9 @@ h3 {
 
 .warning,
 .work-notice,
-.tab-failure,
+.view-failure,
 .action-error {
-  color: var(--warn);
+  color: var(--warn-text);
   font-weight: 600;
   margin: 0.5rem 0;
 }
@@ -354,7 +548,7 @@ progress {
 .action,
 select {
   font: inherit;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   color: var(--text);
@@ -371,7 +565,7 @@ select {
 }
 
 .action-stop {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 table {
@@ -395,7 +589,7 @@ thead th {
 .journal {
   max-height: 24rem;
   overflow-y: auto;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 .journal-lines {
@@ -432,9 +626,9 @@ thead th {
 
 .request-block,
 .done {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
-  background: var(--surface);
+  background: var(--panel);
   padding: 1rem 1.25rem;
   margin: 0 0 1rem;
 }
@@ -456,7 +650,7 @@ thead th {
 }
 
 .request-item {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   margin: 0.75rem 0;
@@ -480,7 +674,7 @@ thead th {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 1rem;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding: 0.5rem 0;
 }
 
@@ -497,7 +691,7 @@ thead th {
 }
 
 .player-play {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   color: var(--text);
@@ -541,7 +735,7 @@ thead th {
 }
 
 .player-error {
-  color: var(--warn);
+  color: var(--warn-text);
   margin: 0;
   flex-basis: 100%;
 }
@@ -579,7 +773,7 @@ thead th {
 .option-card {
   flex: 1 1 12rem;
   align-items: flex-start;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   padding: 0.5rem 0.75rem;
 }
@@ -606,7 +800,7 @@ thead th {
   font: inherit;
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   padding: 0.25rem 0.5rem;
 }
@@ -650,7 +844,7 @@ thead th {
 .action-submit {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-text);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -666,7 +860,7 @@ thead th {
 }
 
 .done-request {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding: 0.375rem 0;
 }
 
@@ -708,11 +902,11 @@ thead th {
 }
 
 .listen-entry {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   margin: 0 0 0.75rem;
-  background: var(--surface);
+  background: var(--panel);
 }
 
 .listen-rest {
@@ -737,7 +931,7 @@ thead th {
   overflow-y: auto;
   padding: 0.25rem;
   margin: 0.5rem 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   contain: content;
 }
@@ -748,7 +942,7 @@ thead th {
   font-variant-numeric: tabular-nums;
   min-width: 2.75rem;
   padding: 0.125rem 0.25rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.25rem;
   background: var(--bg);
   color: var(--text);
@@ -761,7 +955,7 @@ thead th {
 
 .take-cell.mark-below {
   border-color: var(--warn);
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 .take-cell.mark-below::after {
@@ -777,18 +971,18 @@ thead th {
 }
 
 .take-cell[aria-pressed="true"] {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 .take-cell.playing {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-text);
+  color: var(--on-accent);
 }
 
 .take-detail {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   margin-top: 1rem;
   padding-top: 0.5rem;
 }
@@ -828,10 +1022,6 @@ thead th {
 
 /* -- the Voices tab --------------------------------------------------------------------- */
 
-.voices-head label {
-  font-weight: 600;
-}
-
 .voices-list,
 .voice-detail {
   margin: 1.5rem 0;
@@ -856,7 +1046,7 @@ thead th {
   font: inherit;
   text-align: left;
   padding: 0.375rem 0.75rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   color: var(--text);
@@ -869,23 +1059,23 @@ thead th {
 }
 
 .voice-item[aria-pressed="true"] {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
-  background: var(--surface);
+  background: var(--panel);
 }
 
 .voice-detail {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding-top: 0.5rem;
 }
 
 .voice-ref,
 .voice-example {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   margin: 0 0 0.75rem;
-  background: var(--surface);
+  background: var(--panel);
   max-width: 48rem;
 }
 
@@ -914,37 +1104,48 @@ thead th {
   display: none !important;
 }
 
-@media (max-width: 720px) {
-  .top {
-    padding: 0.5rem 0.75rem 0;
+/* A narrow window: the column behind a button of the header, over the page. */
+@media (max-width: 999px) {
+  body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .panels {
-    --panels-top: 1rem;
-    padding: 0 0.75rem 1rem;
+  .menu-button {
+    display: inline-flex;
   }
 
-  .tab {
-    padding: 0.5rem 0.75rem;
+  .rail {
+    display: none;
+    grid-row: 2;
+    grid-column: 1;
+    width: 260px;
+    z-index: 9;
+    box-shadow: var(--shadow);
+  }
+
+  .rail.open {
+    display: block;
+  }
+
+  main {
+    grid-row: 2;
+    grid-column: 1;
+    padding: 0 14px 40px;
   }
 }
 
 /* -- the page's volume, in the header ----------------------------------------------------- */
 
-.page-volume-box {
-  margin-left: auto;
-}
-
 .page-volume {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 12.5px;
 }
 
 .page-volume input[type="range"] {
-  width: 8rem;
+  width: 120px;
   accent-color: var(--accent);
   cursor: pointer;
 }
@@ -997,15 +1198,15 @@ thead th {
 }
 
 .track-folder[open] > .folder-head {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   border-radius: 0.375rem 0.375rem 0 0;
 }
 
-/* the head of an open folder stays at the top of the panels while its content scrolls, and
+/* the head of an open folder stays under the head of the page while its content scrolls, and
    leaves with the end of its folder: its name, its count and where to fold it in view; a
    folder in an open folder (a collection's) sticks just under its parent's head, which stays
    above it. The heads keep one height (--folder-head) for that. */
-.panels {
+main {
   --folder-head: 3.25rem;
 }
 
@@ -1015,13 +1216,13 @@ thead th {
 
 .track-folder[open] > .folder-head {
   position: sticky;
-  top: 0;
+  top: var(--head, 0);
   z-index: 5;
-  background: var(--surface);
+  background: var(--panel);
 }
 
 .track-folder[open] .track-folder[open] > .folder-head {
-  top: var(--folder-head);
+  top: calc(var(--head, 0px) + var(--folder-head));
   z-index: 4;
 }
 
@@ -1039,7 +1240,7 @@ thead th {
 }
 
 .track-folder.folder-done .folder-count {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .folder-body {
@@ -1071,8 +1272,8 @@ thead th {
 /* -- one splice, compact ------------------------------------------------------------------ */
 
 .splice-item {
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--border);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   margin: 0.5rem 0;
@@ -1109,7 +1310,7 @@ thead th {
 }
 
 .is-keep .splice-state {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .is-refuse .splice-state {
@@ -1152,7 +1353,7 @@ thead th {
   border: none;
   background: none;
   padding: 0;
-  color: var(--warn);
+  color: var(--warn-text);
   font-weight: 600;
   text-decoration: underline dotted;
   cursor: pointer;
@@ -1165,7 +1366,7 @@ thead th {
 }
 
 .splice-answer {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   min-height: 2.25rem;
@@ -1276,7 +1477,7 @@ thead th {
   font: inherit;
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   padding: 0.375rem 0.75rem;
 }
@@ -1288,7 +1489,7 @@ thead th {
 }
 
 .music-quick-button {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
   background: var(--bg);
   padding: 0.25rem 0.75rem;
@@ -1303,9 +1504,9 @@ thead th {
 }
 
 .music-shelf > .music-collection {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
-  background: var(--surface);
+  background: var(--panel);
   margin-bottom: 0.5rem;
 }
 
@@ -1325,7 +1526,7 @@ thead th {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
 }
 
@@ -1338,7 +1539,7 @@ thead th {
 }
 
 .music-track + .music-track {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 .music-track[hidden] {
@@ -1360,7 +1561,7 @@ thead th {
 
 /* not analyzed is the usual state: muted like the rest; a degraded analysis stands out */
 .music-track-analysis[data-state="degraded"] {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 .music-track-sound {
@@ -1370,9 +1571,9 @@ thead th {
 .music-folders > .track-folder,
 .media-dubs > .track-folder,
 .media-groups > .track-folder {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
-  background: var(--surface);
+  background: var(--panel);
   margin-bottom: 0.5rem;
 }
 
@@ -1387,19 +1588,19 @@ thead th {
 /* the Volume part: a folder per chapter, its state in its head */
 
 .music-chapters > .track-folder {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 0.375rem;
-  background: var(--surface);
+  background: var(--panel);
   margin-bottom: 0.5rem;
 }
 
 .music-chapter[data-state="rendered"] .folder-count {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 
 .music-chapter[data-state="written"] .folder-count,
 .music-chapter[data-state="stale"] .folder-count {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 .music-cues,
@@ -1438,10 +1639,6 @@ thead th {
 }
 
 /* -- the voices found in media (Voices tab): a folder per dub, one per group in it ------- */
-
-.media-voices {
-  margin-top: 2rem;
-}
 
 .media-dubs {
   display: grid;
@@ -1504,7 +1701,7 @@ thead th {
 
 /* why a take is to listen to, beside its player: its words, never coloured alone */
 .take-check {
-  border-left: 3px solid var(--border);
+  border-left: 3px solid var(--line);
   margin: 0.5rem 0;
   padding: 0.125rem 0 0.125rem 0.625rem;
 }
@@ -1527,7 +1724,7 @@ thead th {
 }
 
 .word-replaced {
-  color: var(--warn);
+  color: var(--warn-text);
   text-decoration: underline wavy;
   text-underline-offset: 0.2em;
 }
@@ -1546,7 +1743,7 @@ thead th {
 
 .word-doubtful::after {
   content: "?";
-  color: var(--warn);
+  color: var(--warn-text);
   font-weight: 600;
 }
 
@@ -1555,4 +1752,18 @@ thead th {
   color: inherit;
   text-decoration: underline dotted var(--ok, currentColor);
   text-underline-offset: 0.2em;
+}
+
+/* -- a volume's Summary ----------------------------------------------------------------- */
+
+.summary-counts {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 14px 16px;
+  margin: 0 0 1rem;
+}
+
+.summary-counts > h3 {
+  margin-top: 0;
 }

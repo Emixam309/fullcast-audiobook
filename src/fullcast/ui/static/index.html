@@ -6,22 +6,37 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>fullcast</title>
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
 <header class="top">
-  <div class="top-line">
-    <h1 id="work-title" data-i18n="app.title"></h1>
-    <div id="page-volume" class="page-volume-box"></div>
-    <div id="connection" class="connection" role="status" aria-live="polite">
-      <span id="connection-text" data-i18n="connection.connecting"></span>
-      <button type="button" id="retry" class="retry" data-i18n="connection.retry" hidden></button>
-    </div>
+  <button type="button" id="menu" class="icon-button menu-button" data-i18n-label="rail.open" aria-controls="rail" aria-expanded="false"></button>
+  <h1 id="work-title" data-i18n="app.title"></h1>
+  <span class="tool" data-i18n="app.title"></span>
+  <span class="spacer"></span>
+  <div id="page-volume"></div>
+  <button type="button" id="theme" class="icon-button"></button>
+  <div id="connection" class="connection" role="status" aria-live="polite">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="connection-text" data-i18n="connection.connecting"></span>
+    <button type="button" id="retry" class="retry" data-i18n="connection.retry" hidden></button>
   </div>
   <p id="work-notice" class="work-notice" role="status" hidden></p>
-  <div id="tablist" class="tablist" role="tablist" data-i18n-label="tabs.label"></div>
 </header>
-<main id="panels" class="panels"></main>
+<nav id="rail" class="rail" data-i18n-label="rail.label"></nav>
+<main id="main">
+  <div class="wrap">
+    <div id="page-head" class="page-head">
+      <div class="page-head-row">
+        <h2 id="page-title" tabindex="-1"></h2>
+        <span id="page-meta" class="page-meta"></span>
+      </div>
+      <div id="volume-tabs" class="tabs" role="tablist" data-i18n-label="volume.tabs" hidden></div>
+    </div>
+    <div id="panels"></div>
+  </div>
+</main>
 </body>
 </html>

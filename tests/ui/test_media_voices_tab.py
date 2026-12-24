@@ -1,7 +1,7 @@
-"""The section of the Voices tab for the voices found in media (static/media_voices.js), run
+"""The Episode voices view, of the voices found in media (static/media_voices.js), run
 under node: a folder per dub, a folder per group named by its label (its id in small), one
-player per clip, the gestures sent with the table's stamp, a refusal said in the section, the
-fixed sentence while a line waits to be revealed, and nothing at all without ``media/``."""
+player per clip, the gestures sent with the table's stamp, a refusal said in the view, the
+fixed sentence while a line waits to be revealed, and one sentence without ``media/``."""
 
 from __future__ import annotations
 
@@ -59,18 +59,19 @@ def after_naming() -> dict:
 
 
 START = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
-const media = await import("./media_voices.mjs");
+await import("./media_voices.mjs");
+const view = tabs.listViews().find((item) => item.name === "media");
 const source = tabs.listSources().find(([key]) => key === "media_voices")[1];
 const state = {};
-const root = media.mountMediaVoices();
+const root = new El("section");
 document.body.append(root);
 const seen = {};
-tabs.setShownTab("voices");
+tabs.setShownView("media");
 const turn = async () => {
   state.media_voices = await source(api, state.media_voices, state);
-  media.renderMediaVoices(state);
+  view.render(root, state);
   await settle();
 };
 await turn();
@@ -84,7 +85,6 @@ const sent = () => calls.filter((c) => c.method === "POST");
 STEPS = (
     START
     + r"""
-seen.hidden = root.hidden;
 const [dub] = folders();
 seen.dubOpen = Boolean(dub.open);
 seen.dubCount = byClass(dub, "folder-count")[0].textContent;
@@ -142,7 +142,7 @@ def test_the_section_shows_each_group_and_sends_each_gesture_with_the_stamp(tmp_
     posts = {POST_1: [200, named], POST_2: [200, named]}
     seen = run_page(tmp_path / "page", STEPS, {PATH: VIEW}, posts)
 
-    assert seen["hidden"] is False and seen["dubOpen"] is True
+    assert seen["dubOpen"] is True
     assert seen["dubCount"] == "0 / 2 groups decided, 1 to listen to again"
     assert seen["facts"] == ("2 / 3 episodes prepared. Lines matched to a voice: 1; "
                              "not matched: 2. 1 alert.")  # fmt: skip
@@ -217,7 +217,7 @@ def test_a_line_waiting_to_be_revealed_asks_for_scout_speakers_and_stops_the_ges
 EMPTY = (
     START
     + r"""
-seen.hidden = root.hidden;
+seen.said = byClass(root, "empty").filter((n) => !n.hidden).map((n) => n.textContent);
 seen.folders = folders().length;
 console.log(JSON.stringify(seen));
 """
@@ -225,10 +225,10 @@ console.log(JSON.stringify(seen));
 
 
 @node
-def test_without_a_media_folder_the_section_shows_nothing(tmp_path):
+def test_without_a_media_folder_the_view_says_there_is_none(tmp_path):
     empty = {"stamp": "", "pending_reveal": False, "voices": ["Ada"], "dubs": []}
     seen = run_page(tmp_path / "page", EMPTY, {PATH: empty})
-    assert seen == {"hidden": True, "folders": 0}
+    assert seen == {"said": ["This work has no episode to take voices from."], "folders": 0}
 
 
 def test_every_refusal_of_the_routes_has_its_sentence_in_both_languages():
@@ -239,8 +239,6 @@ def test_every_refusal_of_the_routes_has_its_sentence_in_both_languages():
         for code in ERROR_CODES:
             assert f"media.error.{code}" in table[language], (language, code)
     assert "fullcast scout speakers" in table["en"]["media.error.media_reveal_pending"]
-    voices = static["voices.js"]
-    assert "panel.append(mountMediaVoices());" in voices and "renderMediaVoices(state);" in voices
 
 
 UNCHANGED = (

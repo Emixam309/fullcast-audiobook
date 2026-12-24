@@ -66,7 +66,7 @@ const PHRASES = {
     ["refused", "music.count.refused", "refused_text"], ["skipped", "music.count.skipped", "skipped_text"]],
 };
 // Codes in words, by field (a cancel's reason has words of its own; a blind reason is the
-// Guard tab's sentence for it).
+// Guard view's sentence for it).
 const WORDS = { step: "step", reason: "refusal", code: "refusal" };
 const REASON_WORDS = { request_cancel: "cancel", guard_blind: "guard.blind" };
 

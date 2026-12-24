@@ -1,0 +1,287 @@
+"""The page's addresses under ``node`` (skipped without it): what each one names
+(``routes.js``), and the whole page (``app.js``) that follows them: Back and Forward, an address
+that names nothing, the volume and the chapter taken from it, what a view opened by another
+shows; the left column, right on every view; the theme."""
+
+from __future__ import annotations
+
+import shutil
+from typing import Any
+
+import pytest
+import voices_builder
+from page_driver import run_page
+from test_closed_tabs import START
+from test_follow_tab import block, counts
+from test_page_opening import answers
+from ui_client import TOKEN, call
+
+from fullcast.ui.server import make_server
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+
+PARSE = r"""
+const { hashOf, parseRoute } = await import("./routes.mjs");
+const known = ["#/", "#/requests", "#/guard", "#/journal", "#/music", "#/media-voices",
+  "#/volume/vol07", "#/volume/vol07/takes", "#/volume/vol07/takes/02", "#/volume/vol07/voices",
+  "#/volume/vol07/music"];
+const unknown = ["#/nowhere", "#elsewhere", "#/volume", "#/volume/", "#/volume/vol07/cast",
+  "#/volume/vol07/voices/02", "#/volume/..%2Fx/takes", "#/volume/vol07/takes/x"];
+console.log(JSON.stringify({ same: known.filter((hash) => hashOf(parseRoute(hash)) !== hash),
+  chapter: parseRoute("#/volume/vol07/takes/02"), empty: parseRoute(""),
+  unknown: unknown.filter((hash) => parseRoute(hash) !== null) }));
+"""
+
+
+def test_each_view_has_its_address_and_no_other_is_known(tmp_path):
+    seen = run_page(tmp_path, PARSE, {})
+    assert seen["same"] == [] and seen["unknown"] == []
+    assert seen["chapter"] == {"view": "takes", "volume": "vol07", "chapter": "02"}
+    assert seen["empty"]["view"] == "home"
+
+
+def work_answers(**more: Any) -> dict[str, Any]:
+    """vol01 (its book made), vol02 (at work), vol05 past the reading, with no news."""
+    given = answers()
+    overview = given["/api/overview"]
+    overview["requests"] = {"answerable": 2, "transitions": 9}
+    overview.update(guard="paused", media_voices=True, at_work={"volume": "vol02", "what": "x"})
+    overview["volumes"].append({"volume": "vol05", "restricted": True, "activity": None,
+                                "events": {}, "steps_done": ["check"],
+                                "book_made": False})  # fmt: skip
+    whole = counts(planned=9, made=9, chapters=3, annotated=3, assembled=3)
+    given["/api/volumes"] = {"volumes": [
+        block("vol01", standing="book", complete=True, exists=whole,
+              book={"made": True, "stale": False, "path": "build/m4b/vol01.m4b",
+                    "library": "none", "library_path": None}),
+        block("vol02", at_work=True, exists=counts(chapters=4)),
+        {"volume": "vol05", "restricted": True, "followed": False}]}  # fmt: skip
+    for volume in ("vol01", "vol02"):
+        base = f"/api/volumes/{volume}"
+        chapters = [{"chapter": c, "state": "assembled", "takes": 1, "seconds": 2.0,
+                     "to_listen": 1, "version": 1, "revision": 1}
+                    for c in ("01", "02")]  # fmt: skip
+        given[f"{base}/chapters"] = {"chapters": chapters, "restricted": False}
+        for one in chapters:
+            given[f"{base}/chapters/{one['chapter']}"] = {**one, "takes": [], "audio": None,
+                                                          "other_remarks": []}  # fmt: skip
+        given[f"{base}/to-listen"] = {"count": 2, "entries": [], "chapters": []}
+    given["/api/volumes/vol05"] = block("vol05", restricted=True, exists=counts(chapters=2))
+    del given["/api/volumes/vol05"]["followed"]
+    given["/api/volumes/vol05/chapters"] = {"restricted": True, "chapters": [
+        {"chapter": "01", "state": "assembled", "takes": 7, "seconds": 61.0, "to_listen": 3},
+        {"chapter": "02", "state": "not_assembled"}]}  # fmt: skip
+    given["/api/volumes/vol05/voices"] = {"restricted": True,
+                                          "states": {"approved": 4, "to_approve": 1}}  # fmt: skip
+    given["/api/volumes/vol05/music"] = {"volume": "vol05", "restricted": True, "chapters": 9,
+                                         "bookends": 2, "plans": 3, "mixed": 2,
+                                         "fresh": 1}  # fmt: skip
+    return given | more
+
+
+LOOK = r"""
+const heading = () => parts.get("page-title").textContent;
+const open = () => parts.get("panels").children.filter((n) => n.className === "panel"
+  && !n.hidden).map((n) => n.id);
+const current = () => byClass(parts.get("rail"), "nav-link")
+  .filter((n) => n.getAttribute("aria-current") === "page").map((n) => n.getAttribute("href"));
+const tabs = () => parts.get("volume-tabs").hidden ? null : parts.get("volume-tabs").children
+  .filter((n) => !n.hidden).map((n) => [n.id, n.getAttribute("aria-selected"), n.tabIndex]);
+const look = () => ({ hash: location.hash, title: heading(), open: open(), current: current() });
+const go = async (hash) => { location.hash = hash; await settle(); };
+"""
+
+WALK = (
+    START
+    + LOOK
+    + r"""
+seen.start = look();
+await go("#/volume/vol01");
+seen.summary = { ...look(), tabs: tabs() };
+seen.meta = parts.get("page-meta").textContent;
+// the arrows go from tab to tab, by the address
+tabButton("summary").fire("keydown", tabButton("summary"), { key: "ArrowRight" });
+await settle();
+seen.takes = { ...look(), tabs: tabs(), focused: document.activeElement === tabButton("takes") };
+seen.count = tabButton("takes").textContent;
+// a chapter chosen: in the address, without taking the focus away
+const select = panel("takes").all().find((n) => n.tagName === "SELECT");
+select.value = "02";
+select.fire("change");
+await settle();
+seen.chapter = look();
+seen.focusKept = document.activeElement === tabButton("takes");
+asked();
+await go("#/volume/vol02/takes");
+seen.other = { ...look(), asked: asked(), shown: select.value };
+await go("#/requests");
+await back();
+seen.back = look();
+await back();
+await settle();
+seen.further = { ...look(), shown: select.value };
+// what names nothing, or a volume the work does not have: Home
+await go("#/nowhere");
+seen.nowhere = look();
+await go("#/volume/vol99/voices");
+seen.noVolume = look();
+// past the reading: its Summary only, and its counts
+asked();
+await go("#/volume/vol05/voices");
+seen.past = { ...look(), tabs: tabs(), asked: asked(), meta: parts.get("page-meta").textContent };
+const box = panel("summary");
+const shownText = (n) => (n.hidden ? "" : n.children.length ? n.children.map(shownText).join(" ")
+  : n.textContent);
+seen.counts = shownText(box);
+seen.actions = byClass(box, "action-produce").filter((n) => !n.hidden).length;
+await go("#/volume/vol01");
+seen.read = shownText(box);
+await turn();
+seen.steady = asked().slice(-3);
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_the_page_follows_its_address(tmp_path):
+    seen = run_page(tmp_path / "page", WALK, work_answers())
+    assert seen["start"] == {"hash": "", "title": "Home", "open": ["panel-home"],
+                             "current": ["#/"]}  # fmt: skip
+    summary = seen["summary"]
+    assert summary["title"] == "Volume 1" and summary["open"] == ["panel-summary"]
+    assert summary["current"] == ["#/volume/vol01"]
+    assert summary["tabs"] == [["tab-summary", "true", 0], ["tab-takes", "false", -1],
+                               ["tab-voices", "false", -1], ["tab-music", "false", -1]]  # fmt: skip
+    assert seen["meta"] == "3 chapters"
+    takes = seen["takes"]
+    assert takes["hash"] == "#/volume/vol01/takes" and takes["open"] == ["panel-takes"]
+    assert takes["focused"] is True and takes["tabs"][1] == ["tab-takes", "true", 0]
+    assert seen["count"].startswith("Takes2")
+    assert seen["chapter"]["hash"] == "#/volume/vol01/takes/02" and seen["focusKept"] is True
+    # another volume: its own data, asked at once; no other volume's
+    other = seen["other"]
+    assert other["title"] == "Volume 2" and other["shown"] == "01"
+    assert "/api/volumes/vol02/chapters" in other["asked"]
+    assert not any("vol01" in path for path in other["asked"])
+    assert seen["back"]["hash"] == "#/volume/vol02/takes"
+    assert seen["further"]["hash"] == "#/volume/vol01/takes/02"
+    assert seen["further"]["title"] == "Volume 1" and seen["further"]["shown"] == "02"
+    for name in ("nowhere", "noVolume"):
+        assert seen[name] == {"hash": "#/", "title": "Home", "open": ["panel-home"],
+                              "current": ["#/"]}, name  # fmt: skip
+
+
+def test_a_volume_past_the_reading_has_its_summary_only_with_every_count(tmp_path):
+    seen = run_page(tmp_path / "page", WALK, work_answers())
+    past = seen["past"]
+    assert past["hash"] == "#/volume/vol05" and past["open"] == ["panel-summary"]
+    assert past["tabs"] == [["tab-summary", "true", 0]]
+    assert "past what you have read" in past["meta"]
+    own = [path for path in past["asked"] if "vol05" in path]
+    assert sorted(own) == ["/api/volumes/vol05", "/api/volumes/vol05/chapters",
+                           "/api/volumes/vol05/music", "/api/volumes/vol05/voices"]  # fmt: skip
+    text = seen["counts"]
+    assert "Chapter 01 7 1 min 01 s 3" in text and "not assembled yet" in text
+    assert "approved 4" in text and "to approve 1" in text
+    assert "9 chapters, 2 of them bookends · 3 plans · 2 mixed · 1 mix up to date" in text
+    assert seen["actions"] == 1  # its production can be started from here
+    # a volume read: its card, no table of counts, and nothing of its own asked
+    assert "Volume 1" in seen["read"] and "bookends" not in seen["read"]
+    assert seen["steady"] == ["/api/overview", "/api/volumes", "/api/events"]
+
+
+COLUMN = (
+    START
+    + LOOK
+    + r"""
+const rail = parts.get("rail");
+const rows = () => byClass(rail, "nav-link").filter((n) => !n.parentElement.hidden).map((n) => ({
+  to: n.getAttribute("href"), label: byClass(n, "nav-label")[0].textContent,
+  badge: byClass(n, "badge")[0]?.textContent ?? "",
+  status: byClass(n, "nav-status")[0]?.textContent ?? "",
+  dot: byClass(n, "state-dot")[0]?.dataset.state ?? null, far: n.classList.contains("far") }));
+seen.home = rows();
+seen.spoken = entry("#/requests").textContent;
+seen.dotSaid = entry("#/volume/vol02").textContent;
+await go("#/guard");
+answers["/api/overview"].requests = { answerable: 0, transitions: 0 };
+answers["/api/overview"].guard = "on";
+answers["/api/overview"].media_voices = false;
+await turn();
+seen.guard = rows().slice(0, 6);
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_the_column_says_what_waits_and_the_state_of_each_volume_on_every_view(tmp_path):
+    seen = run_page(tmp_path / "page", COLUMN, work_answers())
+    rows = {row["to"]: row for row in seen["home"]}
+    assert [row["label"] for row in seen["home"]] == [
+        "Home", "Requests", "Guard", "Journal", "Tracks", "Episode voices",
+        "Volume 1", "Volume 2", "Volume 5"]  # fmt: skip
+    assert rows["#/requests"]["badge"] == "2" and rows["#/music"]["badge"] == "9"
+    assert rows["#/guard"]["status"] == "pausing"
+    assert (rows["#/volume/vol01"]["dot"], rows["#/volume/vol01"]["status"]) == ("ok", "3 ch.")
+    assert (rows["#/volume/vol02"]["dot"], rows["#/volume/vol02"]["status"]) == ("run", "at work")
+    # past the reading: its name and its dot, nothing else
+    past = rows["#/volume/vol05"]
+    assert past["far"] is True and past["dot"] == "warn" and past["status"] == ""
+    assert "waiting" in seen["spoken"] and "at work" in seen["dotSaid"]  # read, not only seen
+    # another view shown, the answers changed: the column follows
+    assert [row["label"] for row in seen["guard"]][4:] == ["Tracks", "Volume 1"]
+    assert all(row["badge"] == "" for row in seen["guard"])
+    assert seen["guard"][2]["status"] == "on"
+
+
+THEME = (
+    START
+    + r"""
+const mark = () => document.documentElement.dataset.theme;
+const press = () => { parts.get("theme").fire("click"); return [mark(),
+  keptLocal.get("fullcast.theme"), parts.get("theme").getAttribute("aria-label")]; };
+seen.start = mark();
+seen.pressed = [press(), press(), press()];
+// kept: read again when the page is opened
+keptLocal.set("fullcast.theme", "dark");
+await import("./theme.mjs?again");
+seen.kept = mark();
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_the_theme_is_chosen_in_the_header_and_kept(tmp_path):
+    seen = run_page(tmp_path / "page", THEME, answers())
+    assert seen["start"] == "light"  # as the system
+    assert seen["pressed"] == [["light", "light", "Theme: light"], ["dark", "dark", "Theme: dark"],
+                               ["light", "auto", "Theme: as the system"]]  # fmt: skip
+    assert seen["kept"] == "dark"
+
+
+OPENED = (
+    START
+    + LOOK
+    + r"""
+const { openView } = await import("./views.mjs");
+openView("takes", { volume: "vol01", list: "to-listen" });
+await settle();
+seen.list = { ...look(), focused: document.activeElement?.textContent };
+await go("#/requests");
+openView("voices", { voice: "Brann", volume: "vol02", request: { id: "r", title: "Approve?" } });
+await settle();
+seen.voice = { ...look(), item: byClass(panel("voices"), "voice-detail")[0].textContent };
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_a_view_opened_by_another_still_shows_what_it_was_opened_for(tmp_path):
+    with make_server(voices_builder.work(tmp_path / "work"), port=0, token=TOKEN) as server:
+        voices = call(server, "/api/volumes/vol01/voices").json()
+    given = work_answers(**{"/api/volumes/vol02/voices": voices})
+    seen = run_page(tmp_path / "page", OPENED, given)
+    assert seen["list"]["hash"] == "#/volume/vol01/takes"
+    assert seen["list"]["focused"] == "To listen to"
+    assert seen["voice"]["hash"] == "#/volume/vol02/voices"
+    assert seen["voice"]["item"].startswith("Brann")

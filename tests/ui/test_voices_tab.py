@@ -7,8 +7,8 @@ as one stop of the Tab key, the arrows moving the focus; no player before a voic
 then one per reference and audition file of that voice only; a refusal that needs a remark and
 is confirmed on the page; an approval confirmed on the page; an audition of the voice with its
 cost; a voice that cannot be approved is not offered approval; another voice opened lets the
-first one's players go; arriving from a request opens its voice and names the request; a
-restricted volume as counts only.
+first one's players go; arriving from a request opens its voice and names the request; another
+volume in the address, of which nothing is known yet.
 """
 
 import json
@@ -48,12 +48,12 @@ async function settle() {
   for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./voices.mjs");
-tabs.setShownTab("voices");
+tabs.setShownView("voices", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "voices")[1];
-const tab = tabs.listTabs().find((item) => item.name === "voices");
+const tab = tabs.listViews().find((item) => item.name === "voices");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false },
   { volume: "vol03", restricted: true }] } };
 const panel = new El("section");
@@ -164,13 +164,12 @@ seen.arrived = { title: byClass("voice-detail")[0].children[0].textContent,
   note: byClass("voice-detail")[0].all().map((n) => n.textContent)
     .filter((x) => x.includes("waits for this decision")) };
 
-// a restricted volume: counts only, nothing of the read volume left
-const select = all().find((n) => n.tagName === "SELECT");
-select.value = "vol03";
-select.fire("change");
-await settle();
-seen.restricted = { text: panel.textContent, audios: audios().length,
-  table: !all().find((n) => n.tagName === "TABLE").hidden };
+// another volume in the address: nothing of the one left, before its answer
+tabs.setShownView("voices", { volume: "vol02" });
+tab.render(panel, state);
+const textOf = (n) => (n.hidden ? "" : n.children.length ? n.children.map(textOf).join(" ")
+  : n.textContent);
+seen.elsewhere = { text: textOf(panel), audios: audios().length, badge: tab.badge(state) };
 console.log(JSON.stringify(seen));
 """
 )
@@ -194,10 +193,9 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
                                             "volume": "vol01", "voice": "Brann",
                                             "items": []})  # fmt: skip
     answers = {}
-    for path in ("/api/volumes/vol01/voices", "/api/volumes/vol03/voices"):
-        answer = call(server, path)
-        assert answer.status == 200, answer.body[:200]
-        answers[path] = answer.json()
+    answer = call(server, "/api/volumes/vol01/voices")
+    assert answer.status == 200, answer.body[:200]
+    answers["/api/volumes/vol01/voices"] = answer.json()
     answers["/api/gpu"] = {"project_guarded": True}
     answers["request"] = request
     (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
@@ -259,7 +257,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     assert seen["blocked"]["approveShown"] is False and seen["blocked"]["why"]
     assert seen["arrived"]["title"] == "Brann"
     assert seen["arrived"]["note"] and "Zq approve Brann?" in seen["arrived"]["note"][0]
-    restricted = seen["restricted"]
-    assert restricted["audios"] == 0 and restricted["table"] is True
+    left = seen["elsewhere"]
+    assert left["audios"] == 0 and left["badge"] is None and "Loading" in left["text"]
     for secret in ("Zq", "Ilse", "Brann", "narrator"):
-        assert secret not in restricted["text"], secret
+        assert secret not in left["text"], secret

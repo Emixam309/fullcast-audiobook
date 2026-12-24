@@ -36,12 +36,12 @@ const press = (key, target = document.body) => {
 };
 
 const answersJs = await import("./answers.mjs");
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./requests.mjs");
-tabs.setShownTab("requests");
+tabs.setShownView("requests");
 const source = tabs.listSources().find(([key]) => key === "requests")[1];
-const tab = tabs.listTabs().find((item) => item.name === "requests");
+const tab = tabs.listViews().find((item) => item.name === "requests");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -75,9 +75,9 @@ seen.unfocused = press("k").defaultPrevented;  // nothing focused: nothing answe
 byClass(panel, "action-submit")[0].focus();  // in the request, outside its items
 seen.elsewhere = press("r").defaultPrevented;
 play.focus();  // in the first item, but another tab shown
-tabs.setShownTab("voices");
+tabs.setShownView("voices");
 seen.otherTab = press("k").defaultPrevented;
-tabs.setShownTab("requests");
+tabs.setShownView("requests");
 await settle();
 seen.quietPuts = putsBefore() - quiet;
 seen.k = press("k").defaultPrevented;  // the item that holds the focus
@@ -154,12 +154,12 @@ DEFECT_STEPS = (
     + r"""
 const answersJs = await import("./answers.mjs");
 const { defectLabel } = await import("./transition.mjs");
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./requests.mjs");
-tabs.setShownTab("requests");
+tabs.setShownView("requests");
 const source = tabs.listSources().find(([key]) => key === "requests")[1];
-const tab = tabs.listTabs().find((item) => item.name === "requests");
+const tab = tabs.listViews().find((item) => item.name === "requests");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);

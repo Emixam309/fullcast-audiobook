@@ -14,12 +14,12 @@ from ui_client import TOKEN, call, post_json
 from fullcast.ui.server import make_server
 
 STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./takes.mjs");
-tabs.setShownTab("takes");
+tabs.setShownView("takes", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "takes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "takes");
+const tab = tabs.listViews().find((item) => item.name === "takes");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
 const panel = new El("section");
 document.body.append(panel);
@@ -98,12 +98,12 @@ def test_remarks_on_takes_made_again_or_gone_are_said_and_the_choice_follows_its
 
 
 ELSEWHERE = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./takes.mjs");
-tabs.setShownTab("takes");
+tabs.setShownView("takes", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "takes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "takes");
+const tab = tabs.listViews().find((item) => item.name === "takes");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
 const panel = new El("section");
 document.body.append(panel);
@@ -151,12 +151,12 @@ globalThis.fetch = (url, options) => {
   }
   return plainFetch(url, options);
 };
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./takes.mjs");
-tabs.setShownTab("takes");
+tabs.setShownView("takes", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "takes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "takes");
+const tab = tabs.listViews().find((item) => item.name === "takes");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
 const panel = new El("section");
 document.body.append(panel);

@@ -1,15 +1,15 @@
-// The Guard tab: the machine's switch (on, off, or never set), what the guard reads now
+// The Guard view: the machine's switch (on, off, or never set), what the guard reads now
 // (which process uses the GPU, how much), the thresholds in force, the GPU lock and its
 // queue, and the history of the guard's pauses. Names of processes come from the machine:
 // they are shown as text, never read as HTML.
 
 import { api, ApiError } from "./api.js";
 import { describe } from "./journal.js";
-import { format, isCommonWork, t, tn, whereName } from "./strings.js";
-import { awaiting, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
+import { format, isCommonWork, t, tn, volumeName, whereName } from "./strings.js";
+import { awaiting, leaveEmptyState, registerSource, registerView } from "./views.js";
 
-// The server reads the probe and the lock only while this tab is shown (live=1).
-registerSource("gpu", (client) => client.get("/api/gpu", { live: 1 }), { tab: "guard" });
+// The server reads the probe and the lock only while this view is shown (live=1).
+registerSource("gpu", (client) => client.get("/api/gpu", { live: 1 }), { view: "guard" });
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -154,7 +154,7 @@ function updateReading(reading) {
   }
   setText(page.readingSource, reading.source === "production"
     ? t(isCommonWork(reading.volume) ? "guard.reading.common" : "guard.reading.production", {
-      volume: reading.volume ?? "" })
+      volume: volumeName(reading.volume) })
     : t("guard.reading.server", { time: format.time(reading.at) }));
   const stateKey = `guard.state.${reading.state}`;
   // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
@@ -232,7 +232,7 @@ function updateLock(data) {
   }
   const work = data.work;
   setText(page.work, work ? t(isCommonWork(work.volume) ? "guard.lock.common" : "guard.lock.work", {
-    volume: work.volume ?? "",
+    volume: volumeName(work.volume),
     state: t(`state.${work.state}`) === `state.${work.state}` ? work.state : t(`state.${work.state}`),
   }) : "");
   const queue = lock?.queue ?? [];
@@ -278,4 +278,4 @@ function render(panel, state) {
   updateHistory(data.history ?? []);
 }
 
-registerTab("guard", render);
+registerView("guard", render);

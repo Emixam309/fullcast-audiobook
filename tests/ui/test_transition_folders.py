@@ -86,13 +86,13 @@ const kept = {};
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); } } });
 
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 const player = await import("./player.mjs");
 await import("./requests.mjs");
-tabs.setShownTab("requests");
+tabs.setShownView("requests");
 const source = tabs.listSources().find(([key]) => key === "requests")[1];
-const tab = tabs.listTabs().find((item) => item.name === "requests");
+const tab = tabs.listViews().find((item) => item.name === "requests");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);

@@ -1,4 +1,5 @@
-"""The Takes tab under ``node`` (skipped without it): the volume it opens on, the words heard
+"""The Takes tab under ``node`` (skipped without it): the volume and the chapter
+of the address, the words heard
 joined as they are written, and the legend of the marks said once for the list."""
 
 import shutil
@@ -11,12 +12,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./takes.mjs");
-tabs.setShownTab("takes");
+tabs.setShownView("takes", answers.shown);
 const source = tabs.listSources().find(([key]) => key === "takes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "takes");
+const tab = tabs.listViews().find((item) => item.name === "takes");
 const state = { overview: answers.overview, focus: answers.focus };
 const panel = new El("section");
 document.body.append(panel);
@@ -26,16 +27,14 @@ const turn = async () => {
   await settle();
 };
 await turn();
-const seen = { opened: state.takes.volume, gets: calls.map((c) => c.path),
+const seen = { opened: [state.takes.volume, state.takes.chapter?.chapter],
+  gets: calls.map((c) => c.path),
   lines: byClass(panel, "check-line").map((n) => n.textContent),
   legends: byClass(panel, "check-legend").filter((n) => !n.hidden).map((n) => n.textContent),
   inEntries: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "check-legend")).length };
-const select = all(panel).find((n) => n.tagName === "SELECT");
-select.value = "vol03";
-select.fire("change");
-await settle();
+tabs.setShownView("takes", { volume: "vol03" });
 await turn();
-seen.afterChoice = state.takes.volume;
+seen.after = [state.takes.volume, state.takes.chapter?.chapter];
 console.log(JSON.stringify(seen));
 """
 
@@ -47,13 +46,13 @@ def chapter(state="assembled", to_listen=0):
             "version": 1 if made else None, "revision": 1 if made else None}  # fmt: skip
 
 
-def pages(chapters, entries=()):
-    """``chapters``: volume -> its one chapter; vol09 is past the owner's reading."""
-    answers = {"overview": {"volumes": [{"volume": v, "restricted": v == "vol09"}
-                                        for v in chapters]}}  # fmt: skip
+def pages(chapters, entries=(), **shown):
+    """``chapters``: volume -> its one chapter. ``shown``: the address (vol01)."""
+    answers = {"shown": {"volume": "vol01", **shown}, "overview": {
+        "volumes": [{"volume": v, "restricted": False} for v in chapters]}}  # fmt: skip
     for volume, one in chapters.items():
         base = f"/api/volumes/{volume}"
-        answers[f"{base}/chapters"] = {"chapters": [one], "restricted": volume == "vol09"}
+        answers[f"{base}/chapters"] = {"chapters": [one], "restricted": False}
         answers[f"{base}/chapters/01"] = {**one, "takes": [], "audio": None, "other_remarks": []}
         answers[f"{base}/to-listen"] = {"count": len(entries), "entries": list(entries),
                                         "chapters": []}  # fmt: skip
@@ -63,31 +62,22 @@ def pages(chapters, entries=()):
 NOTHING = chapter("not_assembled")
 
 
-@pytest.mark.parametrize(
-    ("chapters", "opened"),
-    [
-        ({"vol01": chapter(), "vol02": chapter(to_listen=2), "vol03": chapter(to_listen=1)},
-         "vol02"),
-        ({"vol01": chapter(), "vol02": chapter(), "vol03": NOTHING}, "vol02"),
-        ({"vol01": NOTHING, "vol03": NOTHING}, "vol03"),
-    ],
-    ids=["something to hear", "only assembled", "nothing"],
-)  # fmt: skip
-def test_the_tab_opens_on_a_volume_with_something_to_hear(tmp_path, chapters, opened):
-    answers = pages({**chapters, "vol09": chapter(to_listen=5)})
+def test_the_volume_and_the_chapter_are_those_of_the_address(tmp_path):
+    answers = pages({"vol01": chapter(to_listen=2), "vol02": chapter(), "vol03": NOTHING},
+                    volume="vol02", chapter="02")  # fmt: skip
+    base = "/api/volumes/vol02/chapters"
+    answers[base]["chapters"].append({**chapter(), "chapter": "02"})
+    answers[f"{base}/02"] = {**answers[f"{base}/01"], "chapter": "02"}
     seen = run_page(tmp_path, STEPS, answers)
-    assert seen["opened"] == opened
-    assert not any("vol09" in path for path in seen["gets"])  # past the reading: never asked
-    assert seen["gets"].count(f"/api/volumes/{opened}/chapters") == 1
-    assert seen["afterChoice"] == "vol03"  # the owner's choice stays
+    assert seen["opened"] == ["vol02", "02"]
+    assert f"{base}/01" not in seen["gets"]
+    assert not any("vol01" in path for path in seen["gets"])  # no other volume is asked
+    assert seen["after"][0] == "vol03"
 
 
-def test_a_volume_already_chosen_is_kept(tmp_path):
-    answers = pages({"vol01": chapter(to_listen=2), "vol02": NOTHING, "vol03": NOTHING})
-    answers["focus"] = {"takes": {"volume": "vol02"}}
-    seen = run_page(tmp_path, STEPS, answers)
-    assert seen["opened"] == "vol02"
-    assert not any("vol01" in path for path in seen["gets"])
+def test_without_a_chapter_in_the_address_the_first_one_made_is_shown(tmp_path):
+    answers = pages({"vol01": chapter(), "vol03": NOTHING})
+    assert run_page(tmp_path, STEPS, answers)["opened"] == ["vol01", "01"]
 
 
 def words(*texts, mark="equal"):

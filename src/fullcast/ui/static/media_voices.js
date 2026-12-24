@@ -1,4 +1,4 @@
-// The voices found in media, a section of the Voices tab (ui/media_api.py, docs/ui.md).
+// The Episode voices view (#/media-voices): the voices found in media (ui/media_api.py).
 //
 // A folder per dub (transition.js createFolder): in its head the dub and how many of its
 // groups carry a decision, and how many are to listen to again; in it, its episodes prepared,
@@ -11,15 +11,15 @@
 // for a group whose tie is doubtful, its confirmation. Each gesture is written by the server in
 // media/speakers.tsv, refused if the table changed since the page read it (`stamp`).
 //
-// A group is the tool's guess: the section says so. A name being typed is kept in the page
+// A group is the tool's guess: the view says so. A name being typed is kept in the page
 // (answers.js tables), and a field is never written over under the owner's cursor. Every text
-// of the server is set as text. The section fetches only while the Voices tab is shown.
+// of the server is set as text. The view fetches only while it is shown.
 
 import { table, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, markGroup } from "./player.js";
 import { format, t, tn } from "./strings.js";
-import { awaiting, registerSource } from "./tabs.js";
+import { awaiting, registerSource, registerView } from "./views.js";
 import { createFolder, trackText } from "./transition.js";
 
 const MAX_LABEL = 200;
@@ -27,7 +27,7 @@ const MAX_LABEL = 200;
 const view = { root: null, state: null, dubs: new Map(), drafts: table(), opened: false,
   order: null };
 
-registerSource("media_voices", (client) => client.get("/api/media/voices"), { tab: "voices" });
+registerSource("media_voices", (client) => client.get("/api/media/voices"), { view: "media" });
 
 // -- small builders -----------------------------------------------------------------------
 
@@ -97,32 +97,33 @@ function stateWord(group, groups) {
   return t(nameOf(group) ? "media.group.state.named" : "media.group.state.unnamed");
 }
 
-// -- the section --------------------------------------------------------------------------
+// -- the view ------------------------------------------------------------------------------
 
-export function mountMediaVoices() {
+function mount() {
   if (view.root) return view.root;
   const root = element("section", "media-voices");
-  root.hidden = true;
-  const title = element("h2", null, t("media.title"));
-  title.id = nextId("media-title");
-  root.setAttribute("aria-labelledby", title.id);
   view.pending = element("p", "warning");
   view.pending.setAttribute("role", "status");
   view.pending.hidden = true;
   view.loading = element("p", "empty", t("follow.loading"));
   view.list = element("div", "media-dubs");
-  root.append(title, element("p", "hint", t("media.hint")), view.pending, view.loading, view.list);
+  view.hint = element("p", "hint", t("media.hint"));
+  view.nothing = element("p", "empty", t("empty.media"));
+  root.append(view.hint, view.pending, view.loading, view.nothing, view.list);
   view.root = root;
   return root;
 }
 
-export function renderMediaVoices(state) {
-  const root = mountMediaVoices();
+function render(panel, state) {
+  const root = mount();
+  if (!panel.contains(root)) panel.replaceChildren(root);
+  view.panel = panel;
   view.state = state;
   const data = state?.media_voices;
   const dubs = Array.isArray(data?.dubs) ? data.dubs : [];
   view.loading.hidden = !awaiting(state, "media_voices");
-  root.hidden = dubs.length === 0 && view.loading.hidden;
+  view.nothing.hidden = !data || dubs.length > 0;
+  view.hint.hidden = view.list.hidden = dubs.length === 0;
   if (!dubs.length) return;
   setText(view.pending, data.pending_reveal ? t("media.pending_reveal") : "");
   const blocks = dubs.map((dub) => updateDub(dub, data));
@@ -391,5 +392,7 @@ async function send(item, body) {
   } finally {
     item.busy = false;
   }
-  renderMediaVoices(view.state);
+  render(view.panel, view.state);
 }
+
+registerView("media", render);

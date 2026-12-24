@@ -1,7 +1,7 @@
 """The Requests tab run under plain ``node`` (skipped without it), on the views the real
 server gives, with a stand-in for the parts of the document it touches and for ``fetch``.
 
-What it walks through: the badge; a choice saved at once through the one write path; a text
+What it walks through: a choice saved at once through the one write path; a text
 typed and saved by the next turn of the polling loop, before it reads; a draft of another page
 taken without touching the field the owner is in; a submission refused on the page while an
 item lacks its answer, then confirmed on the page, after which the key shows beside the
@@ -154,13 +154,13 @@ async function settle() {
   for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./requests.mjs");
 let opened = null;
-tabs.setTabOpener((name, focus) => { opened = { name, focus }; });
+tabs.setViewOpener((name, focus) => { opened = { name, focus }; });
 const source = tabs.listSources().find(([key]) => key === "requests")[1];
-const tab = tabs.listTabs().find((item) => item.name === "requests");
+const tab = tabs.listViews().find((item) => item.name === "requests");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);
@@ -171,7 +171,6 @@ const turn = async () => {
 };
 const seen = {};
 await turn();
-seen.badge = tab.badge({ overview: { requests: { answerable: 3 } } });
 const [listen, choice, voice] = listing.open;
 const articles = panel.all().filter((n) => n.tagName === "ARTICLE");
 seen.articles = articles.length;
@@ -284,7 +283,7 @@ def test_the_requests_tab_saves_submits_and_shows_the_key(tmp_path, server, proj
     seen = run_tab(tmp_path, listing, DRIVER)
     view = listing["open"][0]
     media = [v["media"] for v in view["items"][0]["variants"]]
-    assert seen["badge"] == 3 and seen["articles"] == 3
+    assert seen["articles"] == 3
     assert seen["titles"][1] == "How to say the name of the river?"
     assert seen["variantNames"] == ["A", "B", "C", "A", "B"]
     assert set(seen["preload"]) == {"none"}

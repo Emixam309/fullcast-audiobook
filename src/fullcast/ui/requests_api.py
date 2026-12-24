@@ -304,14 +304,20 @@ def _waits(store: RequestStore, request: Request) -> bool:
     return displayable and store.state(request) == "open" and not _answered(store, request)
 
 
-def count_answerable(project: Project) -> int:
-    """The requests waiting for an answer that the page may show: the count on the Requests
-    tab, given by the overview so that it is right whatever the tab shown."""
+def count_waiting(project: Project) -> dict[str, int]:
+    """What waits for the owner, of what the page may show, in one read of the store:
+    ``answerable`` requests, and the ``transitions`` among them to hear (a request holds
+    several). Given by the overview: the left column says them whatever the view."""
     store = RequestStore(project)
-    requests = (_read(store, request_id) for request_id in store.ids())
-    return sum(1 for request in requests
-               if request is not None and not store.is_hidden(request)
-               and _waits(store, request))  # fmt: skip
+    answerable = transitions = 0
+    for request_id in store.ids():
+        request = _read(store, request_id)
+        if request is None or store.is_hidden(request) or not _waits(store, request):
+            continue
+        answerable += 1
+        if request.kind == "transition":
+            transitions += len(request.items)
+    return {"answerable": answerable, "transitions": transitions}
 
 
 def _view(http: HttpRequest, store: RequestStore, request: Request,

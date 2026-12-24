@@ -15,11 +15,16 @@ from fullcast.ui.routing import ROUTER
 from fullcast.ui.server import static_files
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "tabs.js", "style.css",
-            "sources.js", "journal.js", "follow.js", "guard.js", "requests.js", "player.js",
-            "playback.js", "answers.js", "takes.js", "voices.js", "transition.js",
-            "music.js", "media_voices.js"}  # fmt: skip
-TABS = ["followup", "requests", "takes", "voices", "music", "guard"]
+EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "views.js", "style.css",
+            "routes.js", "theme.js", "icons.js", "rail.js", "sources.js", "journal.js",
+            "volume_card.js", "home.js", "journal_view.js", "summary.js", "library.js",
+            "guard.js", "requests.js", "player.js", "playback.js", "answers.js", "takes.js",
+            "voices.js", "transition.js", "music.js", "media_voices.js"}  # fmt: skip
+# view -> the module that registers it
+VIEWS = {"home": "home.js", "requests": "requests.js", "guard": "guard.js",
+         "journal": "journal_view.js", "library": "library.js", "media": "media_voices.js",
+         "summary": "summary.js", "takes": "takes.js", "voices": "voices.js",
+         "music": "music.js"}  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +68,9 @@ def test_the_page_loads_nothing_from_elsewhere(static):
 def test_no_inline_script_or_style_and_no_eval(static):
     page = static["index.html"]
     for tag in re.findall(r"<script\b[^>]*>", page):
-        assert 'src="/static/' in tag and 'type="module"' in tag
+        # the theme alone is no module: it runs before the first display
+        assert 'type="module"' in tag or tag == '<script src="/static/theme.js">'
+        assert 'src="/static/' in tag
     assert not re.search(r"<script\b[^>]*>\s*[^<\s]", page)  # no code inside a script tag
     assert "<style" not in page and " style=" not in page
     assert not re.search(r"\son[a-z]+=", page)  # no onclick= and the like
@@ -115,7 +122,7 @@ def test_the_french_is_written_with_its_accents_and_spaces(static):
     for key, text in french.items():
         assert not re.search(r"\S[:;?!]", text.replace("\u00a0:", "").replace("…", "")), key
         assert "'" not in text, key  # the typographic apostrophe
-    assert french["tab.followup"] == "Suivi"
+    assert french["view.home"] == "Accueil"
 
 
 def test_every_string_the_page_uses_exists(static):
@@ -124,8 +131,7 @@ def test_every_string_the_page_uses_exists(static):
     for text in scripts(static).values():
         used.update(re.findall(r"\bt\(\s*\"([a-z_.]+)\"", code_of(text)))
     used.update(re.findall(r'data-i18n(?:-label)?="([a-z_.]+)"', static["index.html"]))
-    for name in TABS:
-        used.update({f"tab.{name}", f"empty.{name}"})
+    used.update(f"view.{name}" for name in VIEWS)
     for kind in ("connecting", "connected", "disconnected", "unauthorized"):
         used.add(f"connection.{kind}")
     assert used - set(strings) == set()
@@ -138,11 +144,11 @@ def test_no_visible_text_is_written_in_the_page_itself(static):
     assert text.split() == []
 
 
-def test_the_six_tabs_exist_with_their_empty_states(static):
-    tabs = static["tabs.js"]
-    listed = ", ".join(f'"{name}"' for name in TABS)
-    assert f"for (const name of [{listed}])" in tabs
-    assert "registerTab" in tabs and "registerSource" in tabs
+def test_every_view_registers_itself_and_has_its_address(static):
+    for name, module in VIEWS.items():
+        assert f'registerView("{name}", render' in static[module], name
+        assert f'import "./{module}";' in static["app.js"], module
+        assert re.search(rf"\b{name}\b", static["routes.js"]), name
     app = static["app.js"]
     needles = [
         'setAttribute("role", "tab")',
@@ -176,23 +182,58 @@ def test_the_count_on_a_tab_is_read_as_a_sentence(static):
     app = static["app.js"]
     assert "aria-label" not in app.split("function renderBadges", 1)[1].split("\n}\n", 1)[0]
     assert "visually-hidden" in app and "visually-hidden" in static["style.css"]
-    assert 'tn("tab.badge", count)' in app  # its plural forms (fix round 1)
+    assert 'tn("view.badge", count)' in app  # its plural forms (fix round 1)
 
 
 def test_an_empty_state_can_be_left(static):
-    tabs = static["tabs.js"]
-    assert "export function leaveEmptyState(panel)" in tabs
-    assert "delete panel.dataset.empty" in tabs
+    views = static["views.js"]
+    assert "export function leaveEmptyState(panel)" in views
+    assert "delete panel.dataset.empty" in views
 
 
-def test_the_look_follows_the_system_and_shows_the_focus(static):
+def variables(css, selector):
+    body = re.search(r"(?:^|\n)" + re.escape(selector) + r" \{([^}]*)\}", css).group(1)
+    return dict(re.findall(r"(--[a-z-]+): ([^;]+);", body))
+
+
+def test_the_look_follows_the_theme_and_shows_the_focus(static):
     css = static["style.css"]
-    assert "@media (prefers-color-scheme: dark)" in css
+    light, dark = variables(css, ":root"), variables(css, 'html[data-theme="dark"]')
+    assert set(light) == set(dark)  # every colour in both themes
+    assert "prefers-color-scheme: dark" in static["theme.js"]
     assert ":focus-visible" in css
     assert "system-ui" in css
-    assert "line-height: 1.6" in css
-    assert "@media (max-width: 720px)" in css
+    assert "@media (max-width: 999px)" in css  # the column goes behind its button
     assert "animation" not in css and "transition" not in css
+
+
+def test_every_colour_is_a_variable_that_exists(static):
+    css = static["style.css"]
+    colours = re.sub(r"(?s):root \{.*?\}|html\[data-theme=\"dark\"\] \{.*?\}", "", css, count=2)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*;)|rgba?\(", colours)
+    known = {*variables(css, ":root"), "--head", "--folder-head"}
+    assert set(re.findall(r"var\((--[a-z-]+)", css)) <= known
+
+
+def luminance(colour):
+    text = colour.lstrip("#")
+    text = "".join(c * 2 for c in text) if len(text) == 3 else text
+    parts = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = (p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+@pytest.mark.parametrize("selector", [":root", 'html[data-theme="dark"]'])
+def test_small_text_is_readable_on_its_ground(static, selector):
+    """AA (4.5 to 1), for the pairs the shell writes in small letters."""
+    colours = variables(static["style.css"], selector)
+    for text, grounds in {"--text": ("--bg", "--panel", "--raised"), "--muted": ("--bg", "--panel"),
+                          "--accent": ("--accent-soft", "--bg"), "--on-accent": ("--accent",),
+                          "--ok-text": ("--bg", "--panel", "--ok-soft"),
+                          "--warn-text": ("--bg", "--panel", "--warn-soft")}.items():  # fmt: skip
+        for ground in grounds:
+            high, low = sorted((luminance(colours[text]), luminance(colours[ground])), reverse=True)
+            assert (high + 0.05) / (low + 0.05) >= 4.5, (text, ground)
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv builds the wheel")
@@ -211,12 +252,12 @@ def test_the_built_wheel_holds_the_page(tmp_path):
         assert f"fullcast/ui/static/{name}" in names, name
 
 
-# -- the Follow-up and Guard tabs ----------------------------------------------------------
+# -- the views ----------------------------------------------------------
 
 
 def test_no_tab_runs_its_own_timer(static):
-    for name in ("follow.js", "guard.js", "journal.js", "sources.js", "requests.js",
-                 "answers.js", "takes.js", "voices.js", "media_voices.js"):  # fmt: skip
+    for name in {*VIEWS.values(), "volume_card.js", "journal.js", "sources.js", "answers.js",
+                 "rail.js"}:  # fmt: skip
         text = code_of(static[name])
         assert "setTimeout" not in text and "setInterval" not in text, name
     # one timer outside the loop: the end of a region (a take alone), armed from the sound's
@@ -227,15 +268,14 @@ def test_no_tab_runs_its_own_timer(static):
     playback = code_of(static["playback.js"])
     assert playback.count("setTimeout") == 1 and "timers.setTimeout(" in playback
     assert "setInterval" not in playback
-    assert "registerSource(" in static["follow.js"] and "registerSource(" in static["guard.js"]
+    assert "registerSource(" in static["sources.js"] and "registerSource(" in static["guard.js"]
 
 
 def test_the_tabs_are_imported_by_the_shell_after_the_sources(static):
     app = static["app.js"]
     order = [app.index(f'import "./{name}";')
-             for name in ("sources.js", "follow.js", "requests.js", "takes.js",
-                          "voices.js", "guard.js")]  # fmt: skip
-    assert order == sorted(order)
+             for name in ("sources.js", *VIEWS.values())]  # fmt: skip
+    assert order[0] == min(order)
 
 
 def test_every_event_kind_has_a_sentence_in_the_journal(static):
@@ -283,17 +323,10 @@ def test_the_book_of_a_restricted_volume_is_named_as_lot_1_names_it(static, proj
 
 
 def test_machine_text_is_never_read_as_html(static):
-    for name in (
-        "follow.js",
-        "guard.js",
-        "journal.js",
-        "requests.js",
-        "player.js",
-        "takes.js",
-        "voices.js",
-        "media_voices.js",
-    ):
-        assert "textContent" in static[name] or name == "journal.js"
+    for name in {*VIEWS.values(), "volume_card.js", "journal.js", "player.js", "rail.js"}:
+        assert "textContent" in static[name] or name not in (
+            "volume_card.js", "guard.js", "requests.js", "takes.js", "voices.js", "rail.js",
+        ), name  # fmt: skip
         assert "innerHTML" not in static[name]
 
 
@@ -379,12 +412,14 @@ def test_the_player_fetches_no_sound_before_it_is_played(static):
 
 def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
     requests = code_of(static["requests.js"])
-    assert 'openTab("voices"' in requests
+    assert 'openView("voices"' in requests
     app = static["app.js"]
-    assert "setTabOpener(" in app and "state.focus" in app
-    for name in ("requests.js", "tabs.js", "app.js"):
-        code = code_of(static[name])
-        assert "location.hash" not in code and "pushState" not in code, name
+    assert "setViewOpener(" in app and "state.focus" in app
+    # the shell alone reads and writes the address (and api.js, which takes the key out of it)
+    for name, text in scripts(static).items():
+        code = code_of(text)
+        assert "pushState" not in code, name
+        assert "location.hash" not in code or name in ("app.js", "api.js"), name
 
 
 def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
@@ -425,7 +460,7 @@ def test_the_takes_tab_fetches_a_chapter_once_per_version(static):
 def test_a_retake_is_confirmed_on_the_page_and_says_what_it_costs(static):
     takes = code_of(static["takes.js"])
     assert "api.post(`/api/volumes/${data.volume}/retake`" in takes
-    assert 'openTab("followup"' in takes
+    assert 'openView("summary"' in takes
     strings = string_table(static)
     for language in ("en", "fr"):
         for case in ("guarded", "unguarded", "unknown"):
@@ -439,21 +474,22 @@ def test_a_retake_is_confirmed_on_the_page_and_says_what_it_costs(static):
 
 
 def test_the_follow_up_sends_the_takes_below_the_threshold_to_the_takes_tab(static):
-    follow = code_of(static["follow.js"])
-    assert 'openTab("takes", { volume: block.name, list: "to-listen" })' in follow
+    follow = code_of(static["volume_card.js"])
+    assert 'openView("takes", { volume: block.name, list: "to-listen" })' in follow
     assert "belowList" not in follow and "line-more" not in follow  # listed once, in Takes
-    assert "journalEarlier" in follow and "eventsLog?.earlier" in follow
+    journal = code_of(static["journal_view.js"])
+    assert "journalEarlier" in journal and "eventsLog?.earlier" in journal
 
 
 def test_follow_up_retires_control_messages_when_the_report_catches_up(static):
-    update = code_of(static["follow.js"]).split("function updateControls(", 1)[1]
+    update = code_of(static["volume_card.js"]).split("function updateControls(", 1)[1]
     assert 'block.pending === "pause"' in update and 'activity?.state === "paused"' in update
     assert 'block.pending === "stop"' in update and "!data.at_work" in update
     assert 'setText(block.said, "")' in update
 
 
 def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(static):
-    follow = code_of(static["follow.js"])
+    follow = code_of(static["volume_card.js"])
     assert '"follow.fact.below"' not in follow  # the count is said above its button only
     assert "data.job?.retake === true" in follow and 't("follow.last_run.retake")' in follow
     strings = string_table(static)["en"]
@@ -464,15 +500,16 @@ def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(stat
 def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(static):
     """A/I-1: one failing tab source is said in its tab (fetchSources, run under node in
     test_poller.py), not as a lost server; an error answer of the server is not "no answer"."""
-    tabs = {"follow.js": "followup", "guard.js": "guard", "requests.js": "requests",
-            "takes.js": "takes", "voices.js": "voices"}  # fmt: skip
-    for name, tab in tabs.items():
-        assert f'{{ tab: "{tab}"' in static[name], name
-    assert "{ tab:" not in static["sources.js"]  # the overview and the events are shared
+    views = {"guard.js": "guard", "requests.js": "requests", "takes.js": "takes",
+             "voices.js": "voices", "summary.js": "summary", "music.js": "music",
+             "library.js": "library", "media_voices.js": "media"}  # fmt: skip
+    for name, view in views.items():
+        assert f'{{ view: "{view}"' in static[name], name
+    assert "{ view:" not in static["sources.js"]  # the overview, the volumes, the events: shared
     app = static["app.js"]
-    assert "fetchSources(listSources(), api, state, shared, state.failures, shownTab," in app
+    assert "fetchSources(listSources(), api, state, shared, state.failures, shownView," in app
     # the kinds of failure are told by api.failureKind (run under node by test_shell.py)
-    assert "showConnection(kind," in app and "tab-failure" in app
+    assert "showConnection(kind," in app and "view-failure" in app
 
 
 def test_the_requests_and_guard_tabs_take_their_separators_from_the_table(static):
@@ -491,7 +528,16 @@ def test_the_takes_voices_journal_and_follow_up_tabs_write_no_visible_sign_of_th
     aside, quoted)."""
     signs = ('join(", ")', 'join("; ")', 'join(" ")', "\\u2013", "\\u2014", "\u2013", "\u2014",
              "\\u201c", "\\u201d", "\u201c", "\u201d")  # fmt: skip
-    for name in ("takes.js", "voices.js", "journal.js", "follow.js"):
+    for name in (
+        "takes.js",
+        "voices.js",
+        "journal.js",
+        "volume_card.js",
+        "home.js",
+        "journal_view.js",
+        "summary.js",
+        "rail.js",
+    ):
         code = code_of(static[name])
         for sign in signs:
             assert sign not in code, (name, sign)

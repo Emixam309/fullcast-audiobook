@@ -9,12 +9,12 @@ import pytest
 from page_driver import run_page
 
 STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./guard.mjs");
-tabs.setShownTab("guard");
+tabs.setShownView("guard");
 const source = tabs.listSources().find(([key]) => key === "gpu")[1];
-const tab = tabs.listTabs().find((item) => item.name === "guard");
+const tab = tabs.listViews().find((item) => item.name === "guard");
 const state = {};
 const panel = new El("section");
 document.body.append(panel);

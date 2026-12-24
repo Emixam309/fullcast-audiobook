@@ -6,8 +6,8 @@ What it walks through: one cell per take; a click plays the take alone (a region
 chapter player) and shows its text, voice and verdict; the take playing highlighted, one cell
 at a time, the strip following it unless the owner scrolls by hand; "from here"; the list of
 what to listen to, each with its player, and "show in the chapter"; a remark sent and the
-chapter read again; a retake confirmed on the page, then the way to the Follow-up tab; the
-Follow-up's link to the list; a restricted volume as counts only.
+chapter read again; a retake confirmed on the page, then the way to the volume's Summary; a
+link to the list; another volume in the address, of which nothing is known yet.
 """
 
 import json
@@ -120,14 +120,14 @@ async function settle() {
   for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./takes.mjs");
 let opened = null;
-tabs.setTabOpener((name, focus) => { opened = { name, focus }; });
-tabs.setShownTab("takes");
+tabs.setViewOpener((name, focus) => { opened = { name, focus }; });
+tabs.setShownView("takes", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "takes")[1];
-const tab = tabs.listTabs().find((item) => item.name === "takes");
+const tab = tabs.listViews().find((item) => item.name === "takes");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false },
   { volume: "vol03", restricted: true }] } };
 const panel = new El("section");
@@ -200,7 +200,7 @@ await settle();
 seen.remark = calls.slice(before).map((c) => [c.method, c.path, c.body]);
 seen.remarkCleared = remark.value;
 
-// make it again: confirmed on the page, then the way to the Follow-up
+// make it again: confirmed on the page, then the way to the Summary
 const retakeButton = byClass("retake")[0].children[0];
 retakeButton.fire("click");
 const confirm = byClass("confirm")[0];
@@ -291,22 +291,22 @@ await turn();
 seen.listenAgain = byClass("listen-again")[0]?.hidden === false
   ? byClass("listen-again")[0].textContent : "";
 
-// the Follow-up's link: the list, in view
+// Home's link: the list, in view
 state.focus = { takes: { volume: "vol01", list: "to-listen" } };
 await turn();
 seen.listFocused = document.activeElement?.tagName === "H2";
 
-// a restricted volume: counts only
-const select = all().find((n) => n.tagName === "SELECT");
-select.value = "vol03";
-select.fire("change");
+// another volume in the address: nothing of the one left, before its answer nor after
+tabs.setShownView("takes", { volume: "vol02" });
+tab.render(panel, state);
+const textOf = (n) => (n.hidden ? "" : n.children.length ? n.children.map(textOf).join(" ")
+  : n.textContent);
+seen.other = { text: textOf(panel), badge: tab.badge(state) };
 await settle();
-seen.restricted = { text: panel.textContent, cellsShown: !strip.parentElement.hidden,
-  countsShown: !all().find((n) => n.tagName === "TABLE").hidden };
-// the tab emptied (no volume any more): its players stopped, none left sounding
-select.value = "vol01";
-select.fire("change");
-await settle();
+seen.otherAsked = calls.at(-1).path;
+// back, then the view emptied (no volume any more): its players stopped, none left sounding
+tabs.setShownView("takes", { volume: "vol01" });
+await turn();
 const playing = all().find((n) => n.tagName === "AUDIO" && n.src);
 await playing.play();
 tab.render(panel, { overview: { volumes: [] } });
@@ -331,10 +331,9 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
 ):
     project, server = takes_server
     assembled(project, verdicts={"0003": BELOW, "0006": TAG_ALONE})
-    assembled(project, volume="vol03")
     answers = {}
     for path in ("/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
-                 "/api/volumes/vol01/to-listen", "/api/volumes/vol03/chapters"):  # fmt: skip
+                 "/api/volumes/vol01/to-listen"):  # fmt: skip
         answer = call(server, path)
         assert answer.status == 200, answer.body[:200]
         answers[path] = answer.json()
@@ -400,7 +399,7 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["retake"] == [["POST", "/api/volumes/vol01/retake",
                                {"chapter": "01", "segment": takes[3]["segments"][0]}]]  # fmt: skip
     assert seen["followShown"] is True
-    assert seen["opened"] == {"name": "followup", "focus": None}
+    assert seen["opened"] == {"name": "summary", "focus": {"volume": "vol01"}}
     assert seen["shown"] >= 0
     assert seen["listFocused"] is True
     assert "guard is on" in seen["cost"]
@@ -417,6 +416,6 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["refolded"] == {"entries": 5, "audios": 5, "focus": True}
     assert "written again" in seen["listenAgain"]
     assert seen["dropped"] == {"paused": True, "src": ""}
-    restricted = seen["restricted"]
-    assert "Zq" not in restricted["text"] and restricted["countsShown"] is True
-    assert restricted["cellsShown"] is False
+    assert "Zq" not in seen["other"]["text"] and "Loading" in seen["other"]["text"]
+    assert seen["other"]["badge"] is None
+    assert seen["otherAsked"] == "/api/volumes/vol02/chapters"

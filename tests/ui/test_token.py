@@ -20,7 +20,8 @@ const listeners = {};
 const sent = [];
 globalThis.location = { hash: "#token=old-key", pathname: "/", search: "",
   origin: "http://127.0.0.1:1" };
-globalThis.history = { replaceState: (a, b, url) => { location.hash = ""; } };
+globalThis.history = { replaceState: (a, b, url) => {
+  location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
 globalThis.sessionStorage = {
   getItem: (k) => (stored.has(k) ? stored.get(k) : null),
   setItem: (k, v) => stored.set(k, v),
@@ -44,9 +45,12 @@ seen.changed = changed;
 seen.hashAfterChange = location.hash;
 seen.stored = stored.get("fullcast.token");
 await api.get("/api/overview");
-location.hash = "#elsewhere";
+location.hash = "#/guard";
 listeners.hashchange();
 seen.changedByOther = changed;
+location.hash = "#/volume/vol01/music&token=newer-key"; // a view and a key: the view stays
+listeners.hashchange();
+seen.route = [location.hash, stored.get("fullcast.token"), changed];
 seen.sent = sent.slice();
 reply = { status: 409, body: { error: "already_running", message: "a lock file says so" } };
 try { await api.post("/api/volumes/vol01/produce", {}); } catch (error) {
@@ -71,6 +75,7 @@ def test_a_new_key_in_the_address_wins_even_without_a_reload(tmp_path):
     assert seen["stored"] == "new-key"
     assert seen["kept"] is True  # the tab kept it: the page may be loaded again
     assert seen["sent"] == ["old-key", "new-key"]
+    assert seen["route"] == ["#/volume/vol01/music", "newer-key", 2]
     assert seen["changedByOther"] == 1  # a fragment without a key changes nothing
     assert seen["error"] == {"isApiError": True, "status": 409, "code": "already_running",
                              "message": "a lock file says so"}  # fmt: skip

@@ -13,12 +13,12 @@ from voices_builder import audition_files, work, write_wav
 from fullcast.ui.server import make_server
 
 STEPS = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./voices.mjs");
-tabs.setShownTab("voices");
+tabs.setShownView("voices", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "voices")[1];
-const tab = tabs.listTabs().find((item) => item.name === "voices");
+const tab = tabs.listViews().find((item) => item.name === "voices");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
 const panel = new El("section");
 document.body.append(panel);
@@ -96,16 +96,16 @@ def test_an_approval_names_what_was_heard_and_says_its_scope_first(tmp_path):
     (sent,) = seen["sent"]
     assert sent == {"revision": ilse["revision"], "sounds": ilse["sounds"]}
     assert sent["sounds"] != seen["loaded"]["sounds"]  # the sounds rebuilt, not the old ones
-    assert "vol02" in seen["said"] and "2 volumes" in seen["said"]
+    assert "Volume 2" in seen["said"] and "2 volumes" in seen["said"]
 
 
 UNREADABLE = r"""
-const tabs = await import("./tabs.mjs");
+const tabs = await import("./views.mjs");
 const { api } = await import("./api.mjs");
 await import("./voices.mjs");
-tabs.setShownTab("voices");
+tabs.setShownView("voices", { volume: "vol01" });
 const source = tabs.listSources().find(([key]) => key === "voices")[1];
-const tab = tabs.listTabs().find((item) => item.name === "voices");
+const tab = tabs.listViews().find((item) => item.name === "voices");
 const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
 const panel = new El("section");
 document.body.append(panel);

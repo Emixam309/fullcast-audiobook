@@ -616,7 +616,7 @@ def test_the_page_names_every_new_route(server):
 
 
 def test_the_overview_counts_the_requests_the_list_says_can_be_answered(server, project):
-    """The count on the Requests tab, from any tab: as many as ``GET /api/requests`` gives as
+    """The count beside Requests, from any view: as many as ``GET /api/requests`` gives as
     answerable, a voice request included; none hidden, closed, answered or not displayable."""
     store = RequestStore(project)
     blind_request(project)
@@ -630,4 +630,4 @@ def test_the_overview_counts_the_requests_the_list_says_can_be_answered(server, 
     unreadable.write_text("{not json", "utf-8")
 
     assert sum(r["answerable"] for r in listing(server)["open"]) == 2
-    assert call(server, "/api/overview").json()["requests"] == {"answerable": 2}
+    assert call(server, "/api/overview").json()["requests"] == {"answerable": 2, "transitions": 0}

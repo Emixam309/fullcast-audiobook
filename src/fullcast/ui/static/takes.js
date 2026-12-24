@@ -1,7 +1,8 @@
-// The Takes tab: a chapter heard take by take, what the tool says deserves an ear, a remark
+// The Takes view of a volume: a chapter heard take by take, what the tool says deserves an ear, a remark
 // left on a take, a take made again.
 //
-// A volume and one of its chapters are chosen at the top. Then "To listen": lot 1's three
+// The volume is the address's, and so is the chapter once one is chosen at the top
+// (views.js shownVolume, shownChapter). Then "To listen": lot 1's three
 // lists in one (extracts to relisten, takes kept under the threshold, speech tags spoken
 // alone), each place with why it is there and a player that plays it in context. Then the
 // chapter: one player for the whole chapter file (served in parts: seeking fetches only what
@@ -11,57 +12,44 @@
 // chapter, stopped on a timer: playback.createRegionStop) and shows it: its text, voice,
 // emotion, verdict and tries, the remarks left on it, a remark to leave, "Make it again now".
 //
-// A volume past the owner's reading shows its chapters and counts only. The tab fetches only
-// while it is shown; a chapter is fetched again only when it was assembled again (its
+// A volume past the owner's reading has no such view (its counts are on its Summary). The view
+// fetches only while it is shown; a chapter is fetched again only when it was assembled again (its
 // version) or after a remark. Every text of the book is set as text, never as HTML.
 
 import { api, ApiError } from "./api.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { format, refusalText, t, tn } from "./strings.js";
-import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
+import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
+  shownChapter, shownVolume, volumesOf } from "./views.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
 const LONG_PAUSE = 1.5; // seconds of silence before a take that the strip shows as a gap
 const LISTEN_SHOWN = 5; // places to listen to shown with their player; the others folded
 
-const chosen = { volume: null, chapter: null, take: null }; // what the owner chose
+const chosen = { volume: null, chapter: null, take: null }; // what is shown (followAddress)
+let address = null; // the last address acted on
 const stale = { listen: false, chapter: false }; // fetch again at the next load
 let followed = null; // the last state.focus.takes acted on
 let scrollTo = null; // a place of the tab to bring into view at the next render
 let page = null;
 let loading = null; // the load in flight (selection changes wait for it)
-let asked = null; // the volume the render last fetched by itself (once per choice)
+let asked = null; // what the render last fetched by itself (once per choice)
 
 // -- the data ------------------------------------------------------------------------------
 
-function volumesOf(overview) {
-  return (overview?.volumes ?? []).map((volume) => ({ name: volume.volume,
-    restricted: volume.restricted === true }));
-}
-
-// The volume to show, with its chapters when choosing it fetched them. Without a choice yet:
-// the first volume read with something to listen to, else the last one with an assembled
-// chapter, else the last one. A volume past the reading has nothing to hear here: never asked.
-async function pickVolume(client, overview) {
-  const volumes = volumesOf(overview);
-  if (!volumes.length) return { volume: null };
-  const made = () => volumes.some((v) => v.name === chosen.volume);
-  if (made()) return { volume: chosen.volume };
-  let assembled = null;
-  let last = { volume: volumes[0].name };
-  for (const { name } of volumes.filter((v) => !v.restricted)) {
-    const chapters = await client.get(`/api/volumes/${name}/chapters`);
-    if (made()) return { volume: chosen.volume }; // chosen while this was fetched
-    last = { volume: name, chapters };
-    const list = chapters.chapters ?? [];
-    if (list.some((c) => c.state === "assembled")) assembled = last;
-    if (list.some((c) => c.to_listen > 0)) break;
-  }
-  const found = assembled ?? last;
-  chosen.volume = found.volume;
-  return found;
+// The volume of the address and its chapter (none named: the first one made): acted on once per
+// address, so that the chapter shown without being named there stays.
+function followAddress() {
+  const now = `${shownVolume()}/${shownChapter() ?? ""}`;
+  if (now === address) return;
+  address = now;
+  if (page && shownVolume() !== chosen.volume) page.listenOpen = false;
+  if (shownVolume() === chosen.volume && shownChapter() === chosen.chapter) return;
+  chosen.volume = shownVolume();
+  chosen.chapter = shownChapter();
+  chosen.take = null;
 }
 
 function pickChapter(chapters) {
@@ -73,12 +61,12 @@ function pickChapter(chapters) {
   return chosen.chapter;
 }
 
-async function load(client, previous, overview) {
-  const picked = await pickVolume(client, overview);
-  const volume = picked.volume;
+async function load(client, previous) {
+  const { volume } = chosen;
   if (!volume) return { volume: null };
   const kept = previous && previous.volume === volume ? previous : {};
-  const chapters = picked.chapters ?? await client.get(`/api/volumes/${volume}/chapters`);
+  const chapters = await client.get(`/api/volumes/${volume}/chapters`);
+  if (chosen.volume !== volume) return load(client, previous); // another one meanwhile
   // a chapter assembled again (version), or what its view shows changed (revision)
   const versions = (chapters.chapters ?? [])
     .map((c) => `${c.chapter}:${c.version}:${c.revision}`).join(",");
@@ -100,31 +88,27 @@ async function load(client, previous, overview) {
 }
 
 registerSource("takes", async (client, previous, state) => {
+  followAddress();
   followFocus(state);
-  return loading ?? load(client, previous, state.overview); // the render may be fetching a choice already
-}, { tab: "takes" });
+  return loading ?? load(client, previous); // the render may be fetching a choice already
+}, { view: "takes" });
 
-registerTab("takes", render, {
-  badge: (state) => (state.takes?.listen?.count || null),
+registerView("takes", render, {
+  badge: (state) => (state.takes?.volume === shownVolume() && state.takes?.listen?.count) || null,
 });
 
-// What another tab asked this one to show first (state.focus.takes): a volume, its list.
+// What another view asked this one to show first (state.focus.takes): its list.
 function followFocus(state) {
   const focus = state.focus?.takes;
   if (!focus || focus === followed) return;
   followed = focus;
-  if (typeof focus.volume === "string" && focus.volume !== chosen.volume) {
-    chosen.volume = focus.volume;
-    chosen.chapter = null;
-    chosen.take = null;
-  }
   if (focus.list === "to-listen") scrollTo = "to-listen";
 }
 
 // A choice of the owner: fetch what it needs now, then show it (no wait for the next turn).
 async function reload(state) {
   if (loading) await loading.catch(() => {});
-  loading = load(api, state.takes, state.overview);
+  loading = load(api, state.takes);
   try {
     state.takes = await loading;
   } catch (error) {
@@ -206,53 +190,25 @@ function buildPage(panel) {
     cells: [], starts: [], playing: -1, lastManual: 0, players: [], restPlayers: [] };
 
   const head = element("section", "takes-head");
-  const volumeLabel = element("label", null, t("takes.volume"));
-  page.volumeSelect = element("select");
-  page.volumeSelect.id = nextId("takes-volume");
-  volumeLabel.htmlFor = page.volumeSelect.id;
   const chapterLabel = element("label", null, t("takes.chapter"));
   page.chapterSelect = element("select");
   page.chapterSelect.id = nextId("takes-chapter");
   chapterLabel.htmlFor = page.chapterSelect.id;
   const row = element("div", "controls");
-  row.append(volumeLabel, page.volumeSelect, chapterLabel, page.chapterSelect);
+  row.append(chapterLabel, page.chapterSelect);
   page.headError = element("p", "action-error");
   page.headError.setAttribute("role", "alert");
   page.headError.hidden = true;
-  page.restrictedNote = element("p", "hint", t("takes.restricted"));
-  page.restrictedNote.hidden = true;
   page.chapterState = element("p", "hint");
   page.chapterState.hidden = true;
   page.loading = element("p", "empty", t("follow.loading"));
-  head.append(row, page.headError, page.restrictedNote, page.chapterState, page.loading);
-  page.volumeSelect.addEventListener("change", () => {
-    page.listenOpen = false;
-    chosen.volume = page.volumeSelect.value;
-    chosen.chapter = null;
-    chosen.take = null;
-    reload(page.state);
-  });
+  head.append(row, page.headError, page.chapterState, page.loading);
   page.chapterSelect.addEventListener("change", () => {
     chosen.chapter = page.chapterSelect.value;
     chosen.take = null;
+    nameChapter();
     reload(page.state);
   });
-
-  // a restricted volume: its chapters as counts
-  page.counts = element("table", "steps takes-counts");
-  page.counts.append(element("caption", "visually-hidden", t("takes.counts.caption")));
-  const countsHead = element("tr");
-  for (const key of ["takes.counts.chapter", "takes.counts.takes", "takes.counts.length",
-    "takes.counts.listen"]) {
-    const cell = element("th", null, t(key));
-    cell.scope = "col";
-    countsHead.append(cell);
-  }
-  const thead = element("thead");
-  thead.append(countsHead);
-  page.countsBody = element("tbody");
-  page.counts.append(thead, page.countsBody);
-  page.counts.hidden = true;
 
   // to listen
   page.listen = element("section", "to-listen");
@@ -343,7 +299,7 @@ function buildPage(panel) {
     page.elsewhereList);
   page.elsewhere.hidden = true;
 
-  panel.replaceChildren(head, page.counts, page.listen, page.chapter, page.elsewhere,
+  panel.replaceChildren(head, page.listen, page.chapter, page.elsewhere,
     shortcutHelp());
 }
 
@@ -431,7 +387,7 @@ function buildDetail() {
     }
   });
   detail.confirmYes.addEventListener("click", askRetake);
-  detail.retakeFollow.addEventListener("click", () => openTab("followup", null));
+  detail.retakeFollow.addEventListener("click", () => openView("summary", { volume: page.state?.takes?.volume }));
 
   detail.root.append(detail.title, actions, detail.text, detail.facts, detail.remarksTitle,
     detail.remarks, detail.form, detail.retake);
@@ -462,36 +418,16 @@ function chapterOption(chapter) {
   return format.dashed([name, format.list(parts)]);
 }
 
-function updateHead(state, data) {
-  const volumes = volumesOf(state.overview);
-  fillSelect(page.volumeSelect, volumes.map((v) => [v.name, v.restricted
-    ? t("takes.volume_restricted", { volume: v.name }) : v.name]), data.volume);
+// The chapter chosen, in the address: Back and Forward go from chapter to chapter.
+function nameChapter() {
+  openView("takes", { volume: chosen.volume, chapter: chosen.chapter, quiet: true });
+}
+
+function updateHead(data) {
   const chapters = data.chapters?.chapters ?? [];
   fillSelect(page.chapterSelect, chapters.map((c) => [c.chapter, chapterOption(c)]),
     chosen.chapter);
   page.chapterSelect.disabled = data.chapters?.restricted === true || chapters.length === 0;
-  page.restrictedNote.hidden = data.chapters?.restricted !== true;
-}
-
-function updateCounts(data) {
-  const restricted = data.chapters?.restricted === true;
-  page.counts.hidden = !restricted;
-  if (!restricted) return;
-  const rows = data.chapters.chapters ?? [];
-  const key = JSON.stringify(rows);
-  if (page.countsKey === key) return;
-  page.countsKey = key;
-  page.countsBody.replaceChildren(...rows.map((c) => {
-    const row = element("tr");
-    const name = element("th", null, t("takes.chapter_name", { chapter: c.chapter }));
-    name.scope = "row";
-    const assembled = c.state === "assembled";
-    row.append(name,
-      element("td", null, assembled ? format.number(c.takes) : word("takes.state", c.state)),
-      element("td", null, assembled ? format.duration(c.seconds) : ""),
-      element("td", null, assembled ? format.number(c.to_listen ?? 0) : ""));
-    return row;
-  }));
 }
 
 // -- to listen ----------------------------------------------------------------------------
@@ -690,6 +626,7 @@ async function showInChapter(name, index) {
   scrollTo = "take";
   if (chosen.chapter !== name) {
     chosen.chapter = name;
+    nameChapter();
     await reload(page.state);
   } else render(page.panel, page.state);
 }
@@ -1002,7 +939,7 @@ function updateChapter(data) {
 
 // -- the owner's actions ------------------------------------------------------------------
 
-// What a retake costs, as the GPU guard that applies to this work stands now (the Guard tab's
+// What a retake costs, as the GPU guard that applies to this work stands now (the Guard view's
 // own read, without a live probe): it pauses for other programs only when the guard is on.
 // Then what else it makes: the chapter's other takes whose plan changed since it was
 // assembled (the server counts them; none: nothing more is said).
@@ -1088,9 +1025,9 @@ async function askRetake() {
   }
 }
 
-// -- the tab ------------------------------------------------------------------------------
+// -- the view -----------------------------------------------------------------------------
 
-// The page dropped (rebuilt, or the tab emptied): its players are stopped and let go, so that
+// The page dropped (rebuilt, or the view emptied): its players are stopped and let go, so that
 // none goes on sounding detached from the page.
 function dropPage() {
   if (!page) return;
@@ -1111,21 +1048,29 @@ function render(panel, state) {
     buildPage(panel);
   }
   page.state = state;
+  followAddress();
   followFocus(state);
   page.loading.hidden = !awaiting(state, "takes");
-  if (!data) page.listen.hidden = page.chapter.hidden = true; // nothing to say of them yet
-  if (!data || (chosen.volume && data.volume !== chosen.volume)) {
-    // a choice made elsewhere (another tab), or nothing fetched yet: fetch it now, once
-    // (a failure waits for the next turn of the loop)
-    if (!loading && asked !== (chosen.volume ?? "")) {
-      asked = chosen.volume ?? "";
+  const other = data?.volume !== chosen.volume; // nothing fetched yet, or of the volume left
+  const wanted = `${chosen.volume}/${chosen.chapter ?? ""}`;
+  if (other || (chosen.chapter && data.chapter && data.chapter.chapter !== chosen.chapter)) {
+    // chosen by the address: fetched now, once (a failure waits for the next turn of the loop)
+    if (!loading && asked !== wanted) {
+      asked = wanted;
       reload(state);
     }
-    if (!data) return;
+  } else asked = null;
+  if (other) {
+    // never another volume's takes, nor its sound
+    page.loading.hidden = Boolean(state.failures?.takes) || !page.headError.hidden;
+    updateHead({});
+    updateListen({ listen: null });
+    updateChapter({ chapter: null });
+    updateElsewhere({});
+    return;
   }
   setText(page.headError, "");
-  updateHead(state, data);
-  updateCounts(data);
+  updateHead(data);
   updateListen(data);
   updateChapter(data);
   updateElsewhere(data);

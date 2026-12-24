@@ -1,40 +1,32 @@
-// The Follow-up tab, the page's home: one block per volume of the work (its state: what the
-// production reports, then what exists on the disk; the actions that apply to it, its progress
-// or its totals and its book, how many takes were kept below the threshold with the way to the
-// Takes tab, where they are heard), the name alone of a volume past the boundary with no news,
-// a way to start one of those, then the journal of the work, folded by default.
-// Everything is built once and updated in place; the journal only ever appends lines (a
-// folded line of tries is updated in place, never written again).
+// What the page says of a volume's production, in one block: its state (what the production
+// reports, then what exists on the disk), the actions that apply to it, its progress or its
+// totals and its book, how many takes were kept below the threshold with the way to the
+// volume's Takes, where they are heard. And the block of a job common to the whole work.
+//
+//   const block = buildBlock(name, place)   built once; block.root goes in the page (place: a
+//                                           word that keeps its ids apart from another view's)
+//   updateBlock(block, card)                updated in place from a card of `volumes`
+//   buildCommon(), updateCommon(block, overview)
+// Home shows one per volume, a volume's Summary its own.
 
 import { api, ApiError } from "./api.js";
-import { createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
-  word } from "./journal.js";
-import { format, isCommonWork, refusalText, t, tn, whereName } from "./strings.js";
-import { awaiting, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
-
-const JOURNAL_LINES = 500;
-
-// Every volume (one request for all), the one at work first.
-registerSource("volumes", async (client) => {
-  const { volumes } = await client.get("/api/volumes");
-  const cards = [...volumes.filter((card) => card.at_work),
-    ...volumes.filter((card) => !card.at_work)];
-  return Object.fromEntries(cards.map((card) => [card.volume, card]));
-}, { tab: "followup" });
+import { word } from "./journal.js";
+import { format, refusalText, t, tn, volumeName } from "./strings.js";
+import { openView } from "./views.js";
 
 // A volume past the boundary with no news: its name only.
-const isBare = (card) => card.restricted && !card.followed;
+export const isBare = (card) => card.restricted && !card.followed;
 
 // -- small builders -----------------------------------------------------------------------
 
-function element(tag, className, text) {
+export function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-function setText(node, text) {
+export function setText(node, text) {
   const value = text ?? "";
   if (node.textContent !== value) node.textContent = value;
   node.hidden = value === "";
@@ -42,7 +34,7 @@ function setText(node, text) {
 
 // A refusal in words: the server's own message when it gave one (a volume read), the
 // sentence of its code otherwise.
-function errorText(error) {
+export function errorText(error) {
   if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
   const code = error instanceof ApiError ? error.code : "unreachable";
   const key = `error.${code}`;
@@ -208,15 +200,15 @@ function buildControls(block, offered) {
 const CONTROLS = [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
   ["stop", "follow.action.stop"]];
 
-function buildBlock(name) {
+export function buildBlock(name, place) {
   const block = { name, busy: false };
   const root = element("article", "volume-block");
   const heading = element("h2", "volume-name");
-  heading.id = `follow-${name}`;
+  heading.id = `${place}-${name}`;
   root.setAttribute("aria-labelledby", heading.id);
   block.tag = element("span", "tag", t("follow.restricted"));
   block.tag.hidden = true;
-  heading.append(element("span", null, name), " ", block.tag);
+  heading.append(element("span", null, volumeName(name)), " ", block.tag);
   block.state = element("p", "volume-state");
   block.warning = element("p", "warning");
   block.warning.hidden = true;
@@ -229,20 +221,20 @@ function buildBlock(name) {
   block.lastRun = element("p", "hint");
   block.lastRun.hidden = true;
 
-  // the takes kept under the threshold are listened to in the Takes tab (its "to listen"
+  // the takes kept under the threshold are listened to in the Takes view (its "to listen"
   // list, which holds them with the other places to hear): here, their count and the way
   block.below = element("div", "below");
   block.belowSummary = element("p");
   block.belowOpen = element("button", "action", t("follow.below.open"));
   block.belowOpen.type = "button";
   block.belowOpen.addEventListener("click", () =>
-    openTab("takes", { volume: block.name, list: "to-listen" }));
+    openView("takes", { volume: block.name, list: "to-listen" }));
   block.below.append(block.belowSummary, block.belowOpen);
   block.below.hidden = true;
 
   block.report = element("section", "report");
   const reportTitle = element("h3", null, t("follow.steps.title"));
-  reportTitle.id = `follow-${name}-steps`;
+  reportTitle.id = `${place}-${name}-steps`;
   block.stepsTable = element("table", "steps");
   // named by the heading above it: the same words are not written twice (P-4)
   block.stepsTable.setAttribute("aria-labelledby", reportTitle.id);
@@ -270,7 +262,7 @@ function buildBlock(name) {
 
 // The work common to all volumes, which has no block of its own: its sentence, its state and
 // the same Pause, Resume and Stop as a volume's.
-function buildCommon() {
+export function buildCommon() {
   const block = { common: true, busy: false };
   block.root = element("section", "common-work");
   block.root.setAttribute("aria-label", t("common.job"));
@@ -282,7 +274,7 @@ function buildCommon() {
   return block;
 }
 
-function updateCommon(block, overview) {
+export function updateCommon(block, overview) {
   const state = overview?.common_work ?? null;
   block.root.hidden = state === null;
   const data = { at_work: state !== null, activity: state && { state },
@@ -374,13 +366,13 @@ function bookText(data) {
     said.push(t(`follow.library.${key}`));
     if (book.library_path) said.push(t("follow.library.at", { path: book.library_path }));
   }
-  // a chapter made again since (a retake from the Takes tab): rebuilding the book stays the
+  // a chapter made again since (a retake from the Takes view): rebuilding the book stays the
   // owner's own action
   if (book.stale) said.push(t("follow.book.stale"));
   return format.sentences(said);
 }
 
-function updateBlock(block, data) {
+export function updateBlock(block, data) {
   block.tag.hidden = !data.restricted;
   const bare = isBare(data);
   block.root.classList.toggle("bare", bare);
@@ -422,7 +414,7 @@ function updateBlock(block, data) {
     ["follow.fact.book", bookText(data)],
   ]);
 
-  // the figures above are the last run's: a retake from the Takes tab made one take again
+  // the figures above are the last run's: a retake from the Takes view made one take again
   setText(block.lastRun, data.job?.retake === true && !data.at_work
     ? t("follow.last_run.retake") : "");
 
@@ -456,242 +448,3 @@ function updateBlock(block, data) {
   block.stepsTable.hidden = steps.length === 0;
   block.report.hidden = steps.length === 0 && !jobText;
 }
-
-// -- the tab ------------------------------------------------------------------------------
-
-let page = null;
-let journalView = { epoch: 0, last: 0 };
-let fold = createFold();
-const foldLines = new Map(); // id -> the <li> of a folded line, updated in place
-
-function buildPage(panel) {
-  leaveEmptyState(panel);
-  page = { blocks: new Map() };
-  page.volumes = element("div", "volumes");
-  page.nothing = element("p", "empty", t("empty.followup"));
-  page.loading = element("p", "empty", t("follow.loading"));
-
-  // outside the start section, which is hidden when every volume has its own buttons
-  page.common = buildCommon();
-  page.start = element("section", "start");
-  const startTitle = element("h2", null, t("follow.start.title"));
-  startTitle.id = "follow-start-title";
-  page.start.setAttribute("aria-labelledby", startTitle.id);
-  const label = element("label", null, t("follow.start.label"));
-  page.select = element("select");
-  page.select.id = "follow-start-volume";
-  label.htmlFor = page.select.id;
-  page.startButton = element("button", "action", t("follow.action.start"));
-  page.startButton.type = "button";
-  page.startSaid = element("p", "action-said");
-  page.startSaid.setAttribute("role", "status");
-  page.startError = element("p", "action-error");
-  page.startError.setAttribute("role", "alert");
-  page.startSaid.hidden = page.startError.hidden = true;
-  page.startButton.addEventListener("click", startChosen);
-  page.startRow = element("div", "controls");
-  page.startRow.append(label, page.select, page.startButton);
-  page.startHint = element("p", "hint", t("follow.start.hint"));
-  // another volume at work: no start offered meanwhile (one volume of the work at a time)
-  page.startBusy = element("p", "hint");
-  page.startBusy.hidden = true;
-  page.start.append(startTitle, page.startHint, page.startBusy, page.startRow, page.startSaid,
-    page.startError);
-
-  const journal = element("section", "journal-section");
-  const journalTitle = element("h2", null, t("follow.journal.title"));
-  journalTitle.id = "follow-journal-title";
-  journal.setAttribute("aria-labelledby", journalTitle.id);
-  const toggle = element("label", "choice");
-  page.showAll = element("input");
-  page.showAll.type = "checkbox";
-  page.showAll.addEventListener("change", () => {
-    page.folded.hidden = page.showAll.checked;
-    page.full.hidden = !page.showAll.checked;
-    updateJournalEmpty();
-    page.journalBox.scrollTop = page.journalBox.scrollHeight;
-  });
-  toggle.append(page.showAll, " ", t("follow.journal.all"));
-  page.journalBox = element("div", "journal");
-  page.journalBox.tabIndex = 0;
-  page.journalBox.setAttribute("aria-labelledby", journalTitle.id);
-  page.folded = element("ol", "journal-lines");
-  page.full = element("ol", "journal-lines");
-  page.full.hidden = true;
-  page.journalEmpty = element("p", "empty", t("follow.journal.empty"));
-  page.journalEarlier = element("p", "hint journal-earlier", t("follow.journal.earlier"));
-  page.journalEarlier.hidden = true;
-  page.journalBox.append(page.journalEarlier, page.folded, page.full);
-  journal.append(journalTitle, toggle, page.journalEmpty, page.journalBox);
-
-  panel.replaceChildren(page.volumes, page.common.root, page.start, journal);
-}
-
-async function startChosen() {
-  const name = page.select.value;
-  if (!name || page.starting === true) return;
-  page.starting = true;
-  page.startButton.disabled = true;
-  setText(page.startError, "");
-  setText(page.startSaid, "");
-  try {
-    await api.post(`/api/volumes/${name}/produce`, {});
-    page.started = name;
-    setText(page.startSaid, t("follow.said.produce"));
-  } catch (error) {
-    setText(page.startError, errorText(error));
-    page.startErrorKey = page.startKey + JSON.stringify(page.atWork ?? null);
-  } finally {
-    page.starting = false;
-    page.startButton.disabled = false;
-  }
-}
-
-// The volumes that show their name only: one place to start any of them.
-function updateStart(overview, shown, waiting) {
-  if (shown.includes(page.started)) {
-    page.started = null;
-    setText(page.startSaid, "");
-  }
-  const atWork = overview?.at_work ?? null;
-  page.atWork = atWork;
-  setText(page.startBusy, atWork ? refusalText("follow.start.busy", atWork) : "");
-  page.startRow.hidden = page.startHint.hidden = Boolean(atWork);
-  const names = (overview?.volumes ?? []).map((volume) => volume.volume)
-    .filter((name) => !shown.includes(name));
-  // which volumes have their own button is not known yet: none is offered
-  // the common work's own section says already why nothing can be started
-  page.start.hidden = waiting || names.length === 0
-    || (isCommonWork(atWork?.volume) && !page.common.root.hidden);
-  const key = names.join(",");
-  if (page.startErrorKey !== undefined && page.startErrorKey !== key + JSON.stringify(atWork)) {
-    page.startErrorKey = undefined; // what it refused changed: the refusal goes
-    setText(page.startError, "");
-  }
-  if (page.startKey === key) return;
-  page.startKey = key;
-  const chosen = page.select.value;
-  page.select.replaceChildren(...names.map((name) => element("option", null, name)));
-  if (names.includes(chosen)) page.select.value = chosen;
-}
-
-function lineOf(when, volume, text) {
-  const item = element("li");
-  const stamp = element("time", "when", format.time(when));
-  if (when) stamp.dateTime = when;
-  item.append(stamp, " ", element("span", "where", whereName(volume)), " ",
-    element("span", "line-text", text));
-  return item;
-}
-
-function updateFoldLine(entry) {
-  const item = foldLines.get(entry.id);
-  const text = item.querySelector(".line-text");
-  const sentence = describeFold(entry, t, format);
-  if (text.textContent !== sentence) text.textContent = sentence;
-  const stamp = item.querySelector("time");
-  stamp.textContent = format.time(entry.ts);
-  if (entry.ts) stamp.dateTime = entry.ts;
-}
-
-function trim(list, box, stick) {
-  while (list.childElementCount > JOURNAL_LINES) {
-    const before = box.scrollHeight;
-    list.firstElementChild.remove();
-    if (!stick) box.scrollTop -= before - box.scrollHeight; // the line read stays in place
-  }
-}
-
-// The list chosen has no line: a sentence says why, instead of an empty box.
-function updateJournalEmpty() {
-  const list = page.showAll.checked ? page.full : page.folded;
-  const empty = list.childElementCount === 0;
-  let said = "follow.journal.empty";
-  if (page.journalWaiting) said = "follow.loading";
-  else if (page.full.childElementCount > 0) said = "follow.journal.quiet";
-  if (page.journalEmpty.textContent !== t(said)) page.journalEmpty.textContent = t(said);
-  page.journalEmpty.hidden = !empty;
-  page.journalBox.hidden = empty;
-}
-
-function updateJournal(state) {
-  const box = page.journalBox;
-  page.journalWaiting = awaiting(state, "events");
-  updateJournalEmpty();
-  const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
-  journalView = update.view;
-  if (!update.clear && update.add.length === 0) return;
-  const stick = isAtBottom(box);
-  const earlier = state.eventsLog?.earlier === true;
-  if (update.clear || !fold.begun) {
-    if (update.clear) {
-      page.folded.replaceChildren();
-      page.full.replaceChildren();
-      foldLines.clear();
-    }
-    fold = createFold(earlier);
-    fold.begun = true;
-  }
-  // the journal starts after the log's beginning (only its tail was read): said above it
-  page.journalEarlier.hidden = !earlier;
-  page.full.append(...update.add.map((event) =>
-    lineOf(event.ts, event.volume, describe(event, t, format))));
-  const folded = foldAdd(fold, update.add);
-  for (const entry of folded.append) {
-    if (entry.type === "event") {
-      page.folded.append(lineOf(entry.event.ts, entry.volume, describe(entry.event, t, format)));
-    } else {
-      const item = lineOf(entry.ts, entry.volume, "");
-      item.className = "tries";
-      foldLines.set(entry.id, item);
-      page.folded.append(item);
-      updateFoldLine(entry);
-    }
-  }
-  for (const entry of folded.update) {
-    if (foldLines.get(entry.id)?.isConnected) updateFoldLine(entry);
-  }
-  trim(page.full, box, stick);
-  trim(page.folded, box, stick);
-  updateJournalEmpty(); // before the scroll: a hidden box does not scroll
-  if (stick) box.scrollTop = box.scrollHeight;
-}
-
-function render(panel, state) {
-  if (!page || !panel.contains(page.volumes)) buildPage(panel);
-  const details = state.volumes;
-  const names = details ? Object.keys(details) : [];
-  for (const [name, block] of page.blocks) {
-    if (!names.includes(name)) {
-      block.root.remove();
-      page.blocks.delete(name);
-    }
-  }
-  let previous = null;
-  for (const name of names) {
-    let block = page.blocks.get(name);
-    if (!block) {
-      block = buildBlock(name);
-      page.blocks.set(name, block);
-    }
-    const wanted = previous ? previous.nextSibling : page.volumes.firstChild;
-    if (block.root !== wanted) page.volumes.insertBefore(block.root, wanted);
-    updateBlock(block, details[name]);
-    previous = block.root;
-  }
-  const waiting = awaiting(state, "volumes");
-  if (waiting !== page.loading.isConnected) {
-    if (waiting) page.volumes.append(page.loading);
-    else page.loading.remove();
-  }
-  const nothing = Boolean(details) && names.length === 0;
-  if (nothing !== page.nothing.isConnected) {
-    if (nothing) page.volumes.append(page.nothing);
-    else page.nothing.remove();
-  }
-  updateCommon(page.common, state.overview);
-  updateStart(state.overview, names.filter((name) => !isBare(details[name])), waiting);
-  updateJournal(state);
-}
-
-registerTab("followup", render, { live: true }); // the journal and the start row

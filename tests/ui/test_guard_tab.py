@@ -167,6 +167,8 @@ def test_no_second_probe_while_a_production_runs(server, project, probe):
         assert reading["state"] == "busy" and reading["volume"] == "vol01"
         assert reading["pause"]["pid"] == 4242 and reading["pause"]["percent"] == 61.5
         assert reading["pause"]["name"] == "zqgame.exe"  # vol01 is read: its details show
+        machine.set_guard(True)
+        assert call(server, "/api/overview").json()["guard"] == "paused"  # said on every view
     finally:
         done.set()
         thread.join(10)
@@ -282,3 +284,11 @@ def test_one_reading_over_the_thresholds_is_not_busy_on_the_tab(server, probe, m
         assert reading["busy_process"] == "Game.exe"
         clock[0] += machine.INTERVAL_SECONDS
     assert states == ["clear", "clear", "busy"] and found.reads == 3
+
+
+def test_the_overview_says_where_the_guard_stands_without_reading_the_gpu(server, probe):
+    found = probe(None)
+    for value, word in ((False, "off"), (True, "on")):
+        machine.set_guard(value)
+        assert call(server, "/api/overview").json()["guard"] == word
+    assert found.reads == 0
