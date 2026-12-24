@@ -108,7 +108,7 @@ def plant(project, target, field, odd, volume):
 def test_an_odd_value_never_breaks_a_route(server, project, target, field, shape, volume):
     plant(project, target, field, ODD[shape], volume)
     routes = ("/api/overview", "/api/events", "/api/events?since=0", f"/api/volumes/{volume}",
-              "/api/gpu", "/api/gpu?live=1")  # fmt: skip
+              "/api/volumes", "/api/gpu", "/api/gpu?live=1")  # fmt: skip
     for path in routes:
         answer = call(server, path)
         assert answer.status == 200, (path, answer.body[:200])

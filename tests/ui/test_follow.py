@@ -226,6 +226,23 @@ def test_a_restricted_volume_shows_counts_and_fixed_words_only(server, project):
     assert "Zq" not in text and "zqhero" not in text and "narrator" not in text
 
 
+def test_every_volume_comes_in_one_answer_without_its_lines(server, project):
+    for volume in ("vol01", "vol03"):
+        below_threshold_setup(project, volume)
+    answer = call(server, "/api/volumes")
+    assert answer.status == 200, answer.body[:300]
+    cards = {card["volume"]: card for card in answer.json()["volumes"]}
+    assert list(cards) == sorted(cards)
+    # the same card as the volume's own route, but for the list
+    for name in ("vol01", "vol03"):
+        alone = detail(server, name)
+        alone["below"].pop("lines", None)
+        assert cards[name] == alone
+    assert cards["vol01"]["restricted"] is False and cards["vol03"]["restricted"] is True
+    text = answer.body.decode("utf-8")  # vol01's lines are left out, vol03's never read out
+    assert "Zq" not in text and "zqhero" not in text
+
+
 def test_an_unknown_volume_is_not_found(server, project):
     for name in ("vol09", "notavolume", "vol"):
         answer = call(server, f"/api/volumes/{name}")

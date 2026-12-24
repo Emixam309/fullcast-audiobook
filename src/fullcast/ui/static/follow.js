@@ -27,18 +27,14 @@ function followed(overview) {
     .map((volume) => volume.volume);
 }
 
-// Each followed volume in detail, only while this tab is shown.
+// The followed volumes in detail (one request for all), only while this tab is shown.
 registerSource("volumes", async (client, previous, state) => {
   if (shownTab() !== "followup") return previous ?? null;
-  const found = {};
-  for (const name of followed(state.overview)) {
-    try {
-      found[name] = await client.get(`/api/volumes/${name}`);
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 404) throw error;
-    }
-  }
-  return found;
+  const answer = await client.get("/api/volumes");
+  const cards = new Map(answer.volumes.map((card) => [card.volume, card]));
+  return Object.fromEntries(followed(state.overview)
+    .filter((name) => cards.has(name))
+    .map((name) => [name, cards.get(name)]));
 }, { tab: "followup" });
 
 // -- small builders -----------------------------------------------------------------------

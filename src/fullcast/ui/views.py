@@ -26,8 +26,8 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -194,11 +194,7 @@ def overview(project: Project) -> dict[str, Any]:
         shown = status_view(status, event_log._still_running(project, status))
     status_volume = status.volume if status else None
     all_events = event_cache(project).read()
-    by_volume: dict[str, list[dict[str, Any]]] = {}
-    for event in all_events:
-        volume = event.get("volume")
-        if isinstance(volume, str):
-            by_volume.setdefault(volume, []).append(event)
+    by_volume = _by_volume(all_events)
     volumes = []
     for name in known_volumes(project, status_volume):
         activity = shown if shown and status_volume == name else None
@@ -290,33 +286,44 @@ def at_work(status: event_log.Status | None, running: bool | None) -> bool:
 AT_WORK = ("production", "retake", "audition")
 
 
-def work_at_work(project: Project, besides: str | None = None) -> dict[str, Any] | None:
-    """What of this work is at work on a volume other than ``besides``: ``{"volume", "what"}``
-    (``what``: production, retake or audition), or None. One control file and one status
-    serve the whole work, so one volume at a time (C/I-2). Read from the page's own jobs, the
-    status (``at_work``) and the volumes' ``produce`` locks held by a live run."""
+def _work(
+    project: Project, status: event_log.Status | None, running: bool | None
+) -> Iterator[dict[str, Any]]:
+    """Everything of this work at work now, as ``{"volume", "what"}`` (``what``: production,
+    retake or audition): the page's own jobs, then the status (``at_work``; ``running``: its
+    ``_still_running``), then the volumes' ``produce`` locks held by a live run."""
     from fullcast.produce_state import VolumeLock
     from fullcast.ui import jobs
 
     for job in jobs.running_jobs(project):
         kind, _, volume = (job.key or "").partition(":")
-        if kind in ("produce", "audition") and is_volume_name(volume) and volume != besides:
+        if kind in ("produce", "audition") and is_volume_name(volume):
             what = (
                 "audition"
                 if kind == "audition"
                 else ("retake" if "--retake" in job.args else "production")
             )
-            return {"volume": volume, "what": Label(what)}
-    status = event_log.read_status(project)
-    if status is not None and is_volume_name(status.volume) and status.volume != besides:
-        if at_work(status, event_log._still_running(project, status)):
-            step = status.step or ""
-            what = "audition" if step.split(".")[0].split(":")[0] == "audition" else "production"
-            return {"volume": status.volume, "what": Label(what)}
+            yield {"volume": volume, "what": Label(what)}
+    if status is not None and is_volume_name(status.volume) and at_work(status, running):
+        step = status.step or ""
+        what = "audition" if step.split(".")[0].split(":")[0] == "audition" else "production"
+        yield {"volume": status.volume, "what": Label(what)}
     for volume in known_volumes(project, status.volume if status else None):
-        if volume != besides and VolumeLock(project.root, volume).holder_alive() is True:
-            return {"volume": volume, "what": Label("production")}
-    return None
+        if VolumeLock(project.root, volume).holder_alive() is True:
+            yield {"volume": volume, "what": Label("production")}
+
+
+def _elsewhere(work: Iterable[dict[str, Any]], besides: str | None) -> dict[str, Any] | None:
+    return next((found for found in work if found["volume"] != besides), None)
+
+
+def work_at_work(project: Project, besides: str | None = None) -> dict[str, Any] | None:
+    """What of this work is at work on a volume other than ``besides``: ``{"volume", "what"}``
+    (``_work``), or None. One control file and one status serve the whole work, so one volume
+    at a time (C/I-2)."""
+    status = event_log.read_status(project)
+    running = event_log._still_running(project, status) if status is not None else None
+    return _elsewhere(_work(project, status, running), besides)
 
 
 def _finite(value: object) -> float | None:
@@ -472,22 +479,75 @@ def _book_is_older(project: Project, volume: str, book: Path) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class _Shared:
+    """What every volume's detail reads of the work, read once for one answer."""
+
+    status: event_log.Status | None
+    running: bool | None
+    control: str
+    events: Mapping[str, list[dict[str, Any]]]  # by volume
+    work: list[dict[str, Any]]  # ``_work``
+
+
+def _by_volume(events: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        volume = event.get("volume")
+        if isinstance(volume, str):
+            found.setdefault(volume, []).append(event)
+    return found
+
+
+def _read_shared(project: Project) -> _Shared:
+    status = event_log.read_status(project)
+    running = event_log._still_running(project, status) if status is not None else None
+    return _Shared(
+        status=status,
+        running=running,
+        control=event_log.read_control(project),
+        events=_by_volume(event_cache(project).read()),
+        work=list(_work(project, status, running)),
+    )
+
+
+def volume_cards(
+    project: Project, job_of: Callable[[str], Mapping[str, Any] | None]
+) -> dict[str, Any]:
+    """Every known volume's ``volume_detail`` without the lines below the threshold (their
+    count only), in order, for the Follow-up tab's one request. ``job_of``: a volume's job."""
+    shared = _read_shared(project)
+    status_volume = shared.status.volume if shared.status else None
+    return {
+        "volumes": [
+            volume_detail(project, name, job_of(name), shared=shared, lines=False)
+            for name in known_volumes(project, status_volume)
+        ]
+    }
+
+
 def volume_detail(
-    project: Project, volume: str, job: Mapping[str, Any] | None = None
+    project: Project,
+    volume: str,
+    job: Mapping[str, Any] | None = None,
+    *,
+    shared: _Shared | None = None,
+    lines: bool = True,
 ) -> dict[str, Any]:
     """Where a volume's production stands (the Follow-up tab): its state, its steps and
     their times, its takes, the estimate, the takes kept below the threshold (a list with
     the text and the voice only for a volume read), its book, the job the page started.
-    ``job``: ``{"running", "code", "log", "retake"}`` of that job, or None."""
+    ``job``: ``{"running", "code", "log", "retake"}`` of that job, or None. ``shared``: the
+    work's part when the caller has read it already; ``lines=False`` leaves the list out."""
     from fullcast.assembly import m4b
 
-    status = event_log.read_status(project)
+    shared = shared or _read_shared(project)
+    status = shared.status
     activity = None
     working = False
     if status is not None and status.volume == volume:
-        running = event_log._still_running(project, status)
-        activity = status_view(status, running)
-        working = at_work(status, running)
+        activity = status_view(status, shared.running)
+        working = at_work(status, shared.running)
     state_file, recorded, chapters = _read_state(project, volume)
     steps = []
     for name in STEPS:
@@ -496,7 +556,7 @@ def volume_detail(
             steps.append({"step": name, "seconds": _finite(entry.get("seconds")),
                           "waited_seconds": _finite(entry.get("waited_seconds"))})  # fmt: skip
     planned = _files.get(project.root / STATE_DIR / f"{volume}.plan.json", _planned_keys)
-    run, info = _run(volume_events(project, volume))
+    run, info = _run(shared.events.get(volume, []))
     takes, estimate = _takes(run, planned)
     below: list[tuple[str, str]] = []
     for chapter, record in chapters.items():
@@ -509,7 +569,7 @@ def volume_detail(
     facts = fixed_only({
         "activity": activity,
         "at_work": working,
-        "control": event_log.read_control(project),
+        "control": shared.control,
         "state_file": state_file,
         "steps": steps,
         "working_seconds": round(sum(s["seconds"] or 0.0 for s in steps), 1),
@@ -521,21 +581,24 @@ def volume_detail(
         "job": {"running": job["running"], "code": job["code"],
                 "retake": job.get("retake") is True, "started": job.get("started")}
         if job else None,
-        "elsewhere": None if working else work_at_work(project, volume),
+        "elsewhere": None if working else _elsewhere(shared.work, volume),
     }, fields=DETAIL_FIELDS)  # fmt: skip
     made, copied = book.is_file(), bool(library and library.is_file())
     stale = made and _book_is_older(project, volume, book)
 
-    def readable() -> dict[str, Any]:
-        lines = []
+    def listed() -> list[dict[str, Any]]:
+        rows = []
         for chapter, segment in below:
             path = project.annotations_dir / volume / f"{chapter}.json"
             found = _files.get(path, _segments)
             text, voice = (found or {}).get(segment, (None, None))
-            lines.append({"chapter": chapter, "segment": segment, "text": text, "voice": voice})
+            rows.append({"chapter": chapter, "segment": segment, "text": text, "voice": voice})
+        return rows
+
+    def readable() -> dict[str, Any]:
         return {
             **facts,
-            "below": {"count": len(below), "lines": lines},
+            "below": {"count": len(below), **({"lines": listed()} if lines else {})},
             "book": {
                 "made": made,
                 "path": public_path(project, book),

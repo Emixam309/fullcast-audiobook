@@ -1,5 +1,8 @@
 """The routes of the Follow-up and Guard tabs.
 
+- ``GET /api/volumes``: ``{"volumes": [...]}``, every known volume as the next route gives it,
+  without the list of the takes below the threshold (``views.volume_cards``): the Follow-up
+  tab's one request per turn.
 - ``GET /api/volumes/<volume>``: where a volume's production stands (``views.volume_detail``).
 - ``POST /api/volumes/<volume>/control`` ``{"command": "run"|"pause"|"stop"}``: writes lot 1's
   control file (``events.write_control``), the work's own, read by whatever runs: so only
@@ -68,6 +71,12 @@ def _job_of(project: Project, volume: str) -> dict[str, Any] | None:
     retake = "--retake" in job.args
     return {"running": job.running(), "code": job.code(), "log": job.log, "retake": retake,
             "started": job.started}  # fmt: skip
+
+
+@route("GET", "/api/volumes")
+def get_volumes(request: Request) -> dict[str, Any]:
+    project = request.project
+    return views.volume_cards(project, lambda volume: _job_of(project, volume))
 
 
 @route("GET", "/api/volumes/<volume>")

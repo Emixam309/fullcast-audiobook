@@ -34,6 +34,7 @@ tabs.setShownTab("followup");
 const source = tabs.listSources().find(([key]) => key === "volumes")[1];
 const tab = tabs.listTabs().find((item) => item.name === "followup");
 const overview = answers["/api/overview"];
+const card = (name) => answers["/api/volumes"].volumes.find((v) => v.volume === name);
 const state = { overview, events: [] };
 const panel = new El("section");
 document.body.append(panel);
@@ -57,9 +58,9 @@ seen.start = { text: start.textContent,
 seen.book = byClass(blockOf("vol01"), "facts")[0].textContent;
 // vol01 ends; vol02 can start; a start refused (another_running) stays only while true
 answers["/api/overview"].at_work = null;
-answers["/api/volumes/vol01"].at_work = false;
-answers["/api/volumes/vol01"].activity = null;
-answers["/api/volumes/vol02"].elsewhere = null;
+card("vol01").at_work = false;
+card("vol01").activity = null;
+card("vol02").elsewhere = null;
 await turn();
 b2 = blockOf("vol02");
 seen.offered = !button(b2, "produce").hidden;
@@ -70,13 +71,13 @@ await settle();
 seen.refused = byClass(b2, "action-error")[0].textContent;
 await turn(); // nothing changed: the refusal stays
 seen.refusedKept = byClass(b2, "action-error")[0].textContent;
-answers["/api/volumes/vol02"].elsewhere = { volume: "vol04", what: "audition" };
+card("vol02").elsewhere = { volume: "vol04", what: "audition" };
 await turn(); // the state changed: the refusal goes (the block now says it in its own words)
 seen.refusedGone = { error: byClass(b2, "action-error")[0].hidden,
   hint: byClass(b2, "hint").map((n) => n.textContent).join("|") };
 // a start acknowledged: an earlier job of the volume, ended, does not clear it
-answers["/api/volumes/vol02"].elsewhere = null;
-answers["/api/volumes/vol02"].job = { running: false, code: 0, retake: true,
+card("vol02").elsewhere = null;
+card("vol02").job = { running: false, code: 0, retake: true,
   started: "2026-12-19T09:00:00+00:00", log: "build/jobs/a.log" };
 await turn();
 posts["/api/volumes/vol02/produce"] = [202, { started: true, volume: "vol02",
@@ -85,10 +86,10 @@ button(b2, "produce").fire("click");
 await settle();
 await turn(); // the poll still shows the earlier job (ended): the acknowledgement stays
 seen.saidKept = byClass(b2, "action-said")[0].textContent;
-answers["/api/volumes/vol02"].job = { running: true, code: null, retake: false,
+card("vol02").job = { running: true, code: null, retake: false,
   started: "2026-12-19T10:01:00+00:00", log: "build/jobs/b.log" };
-answers["/api/volumes/vol02"].job.running = false; // the new job, ended at once
-answers["/api/volumes/vol02"].job.code = 1;
+card("vol02").job.running = false; // the new job, ended at once
+card("vol02").job.code = 1;
 await turn();
 seen.saidGone = byClass(b2, "action-said")[0].hidden;
 console.log(JSON.stringify(seen));
@@ -112,12 +113,13 @@ def test_one_volume_at_a_time_a_stale_book_and_messages_that_follow_the_state(tm
     overview["volumes"][2]["events"] = {}  # not followed: offered in the start section
     answers = {
         "/api/overview": overview,
-        "/api/volumes/vol01": block("vol01", at_work=True, finished=True,
-                                    activity={"state": "running", "step": "produce.m4b"},
-                                    book={"made": True, "path": "build/m4b/vol01.m4b",
-                                          "copied": True, "library": "lib/vol01.m4b",
-                                          "stale": True}),
-        "/api/volumes/vol02": block("vol02", elsewhere=busy),
+        "/api/volumes": {"volumes": [
+            block("vol01", at_work=True, finished=True,
+                  activity={"state": "running", "step": "produce.m4b"},
+                  book={"made": True, "path": "build/m4b/vol01.m4b", "copied": True,
+                        "library": "lib/vol01.m4b", "stale": True}),
+            block("vol02", elsewhere=busy),
+        ]},
     }  # fmt: skip
     seen = run_page(tmp_path, STEPS, answers)
     assert seen["elsewhere"]["produceShown"] is False
@@ -190,14 +192,13 @@ def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
                 "volumes": volumes}  # fmt: skip
     answers = {
         "/api/overview": overview,
-        "/api/volumes/vol01": block("vol01", activity={"state": "running", "step": "generate",
-                                                       "running": None}),
-        "/api/volumes/vol02": block("vol02", activity={"state": "running", "step": "generate",
-                                                       "running": False},
-                                    steps=[{"step": "plan", "seconds": 1.0,
-                                            "waited_seconds": 0.0}],
-                                    book={"made": True, "path": "build/m4b/vol02.m4b",
-                                          "copied": False, "library": None, "stale": True}),
+        "/api/volumes": {"volumes": [
+            block("vol01", activity={"state": "running", "step": "generate", "running": None}),
+            block("vol02", activity={"state": "running", "step": "generate", "running": False},
+                  steps=[{"step": "plan", "seconds": 1.0, "waited_seconds": 0.0}],
+                  book={"made": True, "path": "build/m4b/vol02.m4b", "copied": False,
+                        "library": None, "stale": True}),
+        ]},
     }  # fmt: skip
     seen = run_page(tmp_path, UNKNOWN, answers)
     assert "cannot be told" in seen["unknown"] and "killed" not in seen["unknown"]
@@ -205,3 +206,45 @@ def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
     # P-4: the heading of the steps once; P-6: no cause the tool does not know
     assert seen["stepsTitles"] == 1
     assert "older than them" in seen["stale"] and "made again" not in seen["stale"]
+
+
+REQUESTS = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./follow.mjs");
+tabs.setShownTab("followup");
+const source = tabs.listSources().find(([key]) => key === "volumes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "followup");
+const panel = new El("section");
+document.body.append(panel);
+const seen = {};
+for (const [label, key] of [["few", "/api/overview"], ["many", "/many"]]) {
+  const state = { overview: answers[key], events: [] };
+  calls.length = 0;
+  state.volumes = await source(api, state.volumes, state);
+  tab.render(panel, state);
+  await settle();
+  seen[label] = { requests: calls.length, blocks: byClass(panel, "volume-block").length };
+}
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
+    names = [f"vol{n:02d}" for n in range(1, 7)]
+
+    def overview(volumes):
+        return {"project": {"title": "T", "author": "", "language": "en", "read_up_to": None},
+                "control": "run", "status": None, "events": {}, "at_work": None,
+                "volumes": [{"volume": v, "restricted": False, "activity": None,
+                             "events": {"last_at": NOW}} for v in volumes]}  # fmt: skip
+
+    answers = {
+        "/api/overview": overview(names[:2]),
+        "/many": overview(names),
+        "/api/volumes": {"volumes": [block(v) for v in names]},
+    }
+    seen = run_page(tmp_path, REQUESTS, answers)
+    assert seen["few"] == {"requests": 1, "blocks": 2}
+    assert seen["many"] == {"requests": 1, "blocks": 6}
