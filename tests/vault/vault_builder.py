@@ -522,15 +522,13 @@ def _names(part: str, volumes: list[str]) -> bool:
 
 
 def spoil(folder: Path) -> None:
-    """Every file of the folder made unreadable to the reader: garbage, and no rights. It
+    """Every file of the folder made unreadable to the reader: garbage, and no rights. The
+    folders keep theirs: one that cannot be listed reads as empty, not as unreadable. It
     destroys: only ever on a test's own work."""
-    for path in sorted(folder.rglob("*"), reverse=True):
+    for path in folder.rglob("*"):
         if path.is_file():
             path.write_bytes(b"\xff\xfe\x00 not a file of the work \x00")
             path.chmod(0)
-        elif path.is_dir():
-            path.chmod(0)
-    folder.chmod(0)
 
 
 def restore(path: Path) -> None:
