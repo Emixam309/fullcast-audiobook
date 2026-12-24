@@ -227,12 +227,12 @@ After writing the plans of your batch, run `fullcast music check --volume <vol>`
 line per finding, `<level> <code> <volume>/<chapter> cue <id>: <what>`. Fix every error of your
 chapters: an error stops the chapter's mix, and, in `fullcast produce`, the whole chain. The
 errors you will meet most: `plan_invalid`, `segment_unknown`, `why_empty`, `cue_without_at`,
-`transition_not_kept`, `transition_other_track`, `transition_to_relisten`, `path_impossible`,
+`transition_not_kept`, `transition_other_track`, `path_impossible`,
 `loop_repeats`, `enter_invalid`, `stop_invalid`, `cross_invalid`, `fade_incomplete`,
 `anchor_pass_missing`, `sung_not_whole`, `reserved_unexplained`, `forbidden_arrival`,
 `backward_on_forward_only`, `pin_missing`, `overlap`, `past_outro`, `sung_outside_voice`.
 Judge the warnings (`coverage_low`, `gap_short`, `moved`, `relaunch_soon`, `cover_to_short`,
-`repeated_in_volume`…): change the plan when the warning shows a real fault, else say why it
+`repeated_in_volume`, `transition_to_relisten`…): change the plan when the warning shows a real fault, else say why it
 stays. `mood_opposed` is not judged: it is a computed hint for the owner to hear, from the mood
 learned from a video source. Leave the plan as it is and only count it in your report. A finding
 marked `(estimated)` is made on guessed instants: it is only a warning until the chapter is

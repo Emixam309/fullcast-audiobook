@@ -1,16 +1,13 @@
 """Rendering plans that take kept transitions, against the fake worker: verified, then rendered
-as heard, or refused with the list of what no longer sounds as heard."""
+as heard; what no longer sounds as heard is played as it is, and said."""
 
 from __future__ import annotations
 
 import json
 
-import pytest
-
 from fullcast.music import paths, placing
 from fullcast.music.library import load_library
 from fullcast.music.mixes import is_fresh, read_mix
-from fullcast.music.paths import MusicError
 from fullcast.music.registry import load_registry, status
 from fullcast.music.render import render_volume
 from music_builder import (
@@ -93,45 +90,39 @@ def test_a_new_geometry_with_the_same_sound_is_verified_alone_and_rendered(proje
     assert report.rendered == ("07",) and len(fake.requests("music_render")) == 1
 
 
-def test_a_changed_sound_makes_the_transition_to_relisten_and_refuses_the_chapter(
+def test_a_changed_sound_makes_the_transition_to_relisten_and_the_chapter_is_still_mixed(
     project, tmp_path
 ):
     ready(project)
     render(project, FakeSessions(tmp_path / "first"))
-    mix = paths.mix_path(project, "vol01", "07")
-    before = mix.read_bytes(), paths.mix_info_path(project, "vol01", "07").read_text("utf-8")
     data = json.loads(paths.library_path(project).read_text(encoding="utf-8"))
     data["tracks"][0]["decoded"]["pcm_sha256"] = "e" * 64  # decoded again: another sound
     paths.library_path(project).write_text(json.dumps(data), encoding="utf-8")
     fake = FakeSessions(tmp_path / "second", "music-verify=failed")
     lines: list[str] = []
-    with pytest.raises(MusicError) as refused:
-        render_volume(project, "vol01", None, open_session=fake, out=lines.append)
-    said = "\n".join(lines) + refused.value.render()
-    assert f"transition_to_relisten vol01/07 cue mill: {LOOP}" in said
+    report = render_volume(project, "vol01", None, open_session=fake, out=lines.append)
+    said = "\n".join(lines)
+    assert f"warning transition_to_relisten vol01/07 cue mill: {LOOP}" in said
     entry = load_registry(project).get(LOOP)
     assert entry.state == "kept" and entry.failed["reason"]
     assert status(entry, load_library(project)) == "to_relisten"
-    assert not fake.requests("music_render")
-    after = mix.read_bytes(), paths.mix_info_path(project, "vol01", "07").read_text("utf-8")
-    assert after == before  # the old mix stays as it was
+    # one splice never stops a volume: it is played as it is, and said
+    assert report.rendered == ("07",) and is_fresh(project, "vol01", "07")
 
 
-def test_a_splice_the_worker_refuses_is_failed_and_refuses_the_chapter(project, tmp_path):
+def test_a_splice_the_worker_finds_not_as_heard_is_failed_said_and_mixed(project, tmp_path):
     ready(project)
     render(project, FakeSessions(tmp_path / "first"))
-    before = paths.mix_path(project, "vol01", "07").read_bytes()
     write_plan(project, plan_data(cue(path=[LOOP], gain_db=-2.0)))  # to render again
     lines: list[str] = []
-    with pytest.raises(MusicError) as refused:
-        render_volume(project, "vol01", None, open_session=FakeSessions(
-            tmp_path / "second", f"music-refuse={LOOP}"), out=lines.append)  # fmt: skip
-    assert LOOP in refused.value.render() and any(LOOP in line for line in lines)
+    report = render_volume(project, "vol01", None, open_session=FakeSessions(
+        tmp_path / "second", f"music-refuse={LOOP}"), out=lines.append)  # fmt: skip
+    assert any(line.startswith("warning transition_to_relisten") and LOOP in line
+               for line in lines)  # fmt: skip
     entry = load_registry(project).get(LOOP)
     assert entry.state == "kept" and entry.listen == kept(LOOP)["listen"]
     assert status(entry, load_library(project)) == "to_relisten"
-    assert paths.mix_path(project, "vol01", "07").read_bytes() == before
-    assert not is_fresh(project, "vol01", "07")
+    assert report.rendered == ("07",) and is_fresh(project, "vol01", "07")
 
 
 def test_a_plan_citing_an_entry_heard_again_and_kept_renders_the_new_one(project, tmp_path):

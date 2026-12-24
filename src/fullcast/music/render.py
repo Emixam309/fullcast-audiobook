@@ -4,11 +4,11 @@ The answers of the page are filed first (``asking.record``), then the sources ar
 (``fullcast.music.check``): an error stops everything before any rendering. The tracks they
 cite are decoded where needed. Then one worker session verifies the kept transitions the
 sources cite that are to verify (``proofs.verify``: a sound that differs makes the transition
-to hear again, and the check refuses its chapter, with the list), and renders each chapter
+to hear again, a warning of the check), and renders each chapter
 whose mix is not fresh (``mixes.is_fresh``), the worker writing the ``.part`` that
 ``mixes.write_mix`` renames. A splice the worker finds not as heard (``MusicRendered.refused``)
-is written ``failed`` in the register and refuses its chapter, its transitions named by their
-ids; nothing of that chapter is written, and a mix it had stays as it was.
+is written ``failed`` in the register and said in a warning, its transitions named by their
+ids; it is played as it is and the chapter is mixed: one splice never stops a volume.
 ``build/control.json`` is read between two chapters.
 
 No volume lock is taken here: ``produce`` holds it when its ``music`` step calls this, and
@@ -94,15 +94,20 @@ def _early_first(project: Any, volume: str, found: list[str], early: str | None)
 
 
 def _refuse_errors(project: Any, volume: str, targets: list[str], out: Callable[[str], None],
-                   events: Any, warn: bool = False) -> None:  # fmt: skip
+                   events: Any, warn: bool = False,
+                   changed: Sequence[str] = ()) -> None:  # fmt: skip
     """Check the plans of ``targets``; an error stops everything, its lines printed; with
-    ``warn``, the warnings are printed too."""
+    ``warn``, the warnings are printed too; with ``changed``, only those of the transitions
+    just found to hear again among these ids."""
     from fullcast.music.check import check_volume, has_errors
 
     findings = check_volume(project, volume, targets)
-    if warn:
+    if warn or changed:
         for finding in findings:
-            if finding.level == "warning":
+            again = (
+                finding.code == "transition_to_relisten" and finding.text.split(" ")[0] in changed
+            )
+            if finding.level == "warning" and (warn or again):
                 where = volume if finding.chapter is None else f"{volume}/{finding.chapter}"
                 if finding.cue:
                     where += f" cue {finding.cue}"
@@ -149,22 +154,15 @@ def _cues(project: Any, volume: str, chapter: str) -> tuple:
     return plan.cues if plan is not None else ()
 
 
-def _refused(project: Any, volume: str, chapter: str, ids: Sequence[str],
-             out: Callable[[str], None], events: Any) -> None:  # fmt: skip
-    """The worker found these splices not as heard: ``failed`` in the register, the chapter
-    refused with their list; its old mix, if any, is left as it was."""
+def _not_as_heard(project: Any, volume: str, chapter: str, ids: Sequence[str],
+                  out: Callable[[str], None]) -> None:  # fmt: skip
+    """The worker found these splices not as heard: ``failed`` in the register, and said; they
+    are played as they are, and ``fullcast music ask`` proposes them again."""
     from fullcast.music.proofs import record_failed
 
     record_failed(project, ids)
-    listed = " ".join(ids)
-    out(f"error transition_to_relisten {volume}/{chapter}: {listed} no longer sound(s) as "
-        "heard")  # fmt: skip
-    events.emit("music_plan_refused", volume=volume, chapter=int(chapter), errors=len(ids))
-    raise MusicError(f"{volume}/{chapter}: not mixed: {{count}} transition(s) no longer sound "
-                     f"as heard: {listed}; hear them again (fullcast music ask), then: "
-                     f"{_resume(volume)}; or make the book without music: fullcast produce "
-                     f"{volume} --no-music", project=project, volume=volume,
-                     count=len(ids))  # fmt: skip
+    out(f"warning transition_to_relisten {volume}/{chapter}: {' '.join(ids)} no longer "
+        "sound(s) as heard: played as it is; to hear again (fullcast music ask)")  # fmt: skip
 
 
 def mixes_estimate(project: Any, volume: str, chapters: Sequence[str]) -> int:
@@ -260,7 +258,8 @@ def render_volume(
             from fullcast.music.proofs import verify
 
             verify(project, session_(), checking, out=out)
-            _refuse_errors(project, volume, targets, out, events)  # a sound changed: refused
+            # a sound changed: said, and played as it is
+            _refuse_errors(project, volume, targets, out, events, changed=checking)
         kept = [c for c in sources if mixes.is_fresh(project, volume, c)]
         todo = [c for c in sources if c not in kept]
         # the ending goes on from the last chapter: judged once that chapter is mixed again
@@ -295,7 +294,10 @@ def render_volume(
                                      f"then: fullcast music render {volume}",
                                      project=project, volume=volume)  # fmt: skip
                 if result.data.refused:
-                    _refused(project, volume, chapter, result.data.refused, out, events)
+                    _not_as_heard(project, volume, chapter, result.data.refused, out)
+                    # the register changed: the mix is the one of the chapter as it now stands
+                    fingerprint = mixes.chapter_print(project, volume, chapter)
+                    assert fingerprint is not None
                 info = mixes.write_mix(project, volume, chapter, result.data, fingerprint)
                 events.emit("music_chapter_done", volume=volume, chapter=int(chapter),
                             cues=len(info.cues), coverage=info.coverage,

@@ -335,16 +335,15 @@ a cue by itself: music more than `outro_max_s` after the last sentence is an err
   `cover_to` on that sentence, and the `fade` end above.
 
 **What refuses a chapter.** An error of the check (below) refuses the chapter before anything is
-mixed. A kept transition the chapter takes is checked against the sound you heard when it is to
-verify (the decodings or the geometry changed since): a sound that differs makes it to hear again
-(`transition_to_relisten`), and the chapter is refused with the list of those transitions; the
-rendering compares each splice it lays once more, and a splice that does not sound as heard is
-written as failed and refuses the chapter the same way. A transition kept without a sound heard
-(a decision imported without it) has nothing to be compared with: it is played as it is, and the
-check says so at each cue that takes it (`transition_to_verify`). A chapter refused keeps the
-mix it had.
-`fullcast music ask` proposes those transitions again; `fullcast produce vol03 --no-music` makes
-the book of the voice alone meanwhile.
+mixed; a chapter refused keeps the mix it had. A kept transition the chapter takes is checked
+against the sound you heard when it is to verify (the decodings or the geometry changed since): a
+sound that differs makes it to hear again (`transition_to_relisten`). That is a warning, not an
+error: the transition is played as it is and the chapter is mixed, since one splice should not
+stop a whole volume. The rendering compares each splice it lays once more, and a splice that does
+not sound as heard is written as failed and said the same way. A transition kept without a sound
+heard (a decision imported without it) has nothing to be compared with: it is played as it is,
+and the check says so at each cue that takes it (`transition_to_verify`).
+`fullcast music ask` proposes the transitions to hear again; the next rendering takes your answer.
 
 **Fade shapes of a change.** A change's fade (`samples` long, `N`) takes one of four shapes:
 `linear` and `power` (an even `N`, centred on the splice, `x = (k + 0.5) / N`), and `ramp`
@@ -439,7 +438,7 @@ Static rules, always:
 | `transition_unknown` | error | a transition not in the register |
 | `transition_other_track` | error | a transition of another track (a crossing entered: one that does not lead to the cue's track) |
 | `transition_not_kept` | error | a transition not `kept` |
-| `transition_to_relisten` | error | a kept transition that no longer sounds as heard (`failed`): to hear again |
+| `transition_to_relisten` | warning | a kept transition that no longer sounds as heard (`failed`): played as it is, to hear again |
 | `path_kind` | error | a `path` taking anything else than a `loop` or a `jump` |
 | `path_impossible` | error | a transition leaving from behind the position reached (a stop included); an `until_s` past the end of the track, or not more than `fade_s` after the position reached |
 | `loop_repeats` | error | the same `loop` taken more than `max_loop_repeats` times in a row |

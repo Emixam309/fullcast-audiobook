@@ -21,9 +21,10 @@ A job may take kept transitions (``transitions``, ``proofs``): what is validated
 rendered. Each splice laid is compared (``music_listen.compare_window``) to the sound the owner
 listened to (``proofs``), on the window the route really plays around it, bounded by the
 neighbouring splices and by the edges of both; a ``failed`` verdict names the transition in
-``MusicRendered.refused`` and then nothing is written. Without the kept file the whole listening
-sound is made again and its digest compared to the proof's (``same`` only). The sounds listened
-to are read, never written. An excerpt is written for each transition taken (``NN-splice``).
+``MusicRendered.refused``: the splice is played as it is and the chapter is written all the
+same (one splice never stops a volume). Without the kept file the whole listening sound is made
+again and its digest compared to the proof's (``same`` only). The sounds listened to are read,
+never written. An excerpt is written for each transition taken (``NN-splice``).
 A transition the job names in ``unheard`` (kept without a sound listened to: a decision imported
 without it) carries no proof: nothing is compared for it, and it is played as it is.
 
@@ -599,12 +600,6 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
         if not isinstance(entry.get("pcm_sha256"), str) or entry.get("estimated"):
             raise _Refused("bad_request", f"not_decoded:{track_id}")
     audio, refused = _chain_audio(ctx, job, chains, decoded, proof_paths, io)
-    if refused:  # a splice not proved: the chapter is not written
-        return MusicRendered(
-            output=item.output, samples=placement.length, voice_offset=placement.voice_offset,
-            tail=placement.tail, cues=(), coverage=placing.coverage(voice, placement),
-            warnings=(), relisten=(), refused=tuple(refused),
-        )  # fmt: skip
     mixed_with = placement
     if early is not None:  # the ending's track, from its first sample to the end of the voice
         track_id, at, wanted = early
@@ -648,6 +643,7 @@ def _render(ctx: Any, item: Any, io: Any) -> MusicRendered:
         coverage=placing.coverage(voice, placement),
         warnings=warnings,
         relisten=tuple((PurePosixPath(job["relisten"]) / name).as_posix() for name in names),
+        refused=tuple(refused),  # played as they are: the caller says them, to hear again
     )
 
 

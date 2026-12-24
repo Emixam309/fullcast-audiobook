@@ -84,7 +84,7 @@ RULES: dict[str, str] = {
     "transition_unknown": "error",
     "transition_other_track": "error",
     "transition_not_kept": "error",
-    "transition_to_relisten": "error",
+    "transition_to_relisten": "warning",
     "path_kind": "error",
     "path_impossible": "error",
     "loop_repeats": "error",
@@ -763,7 +763,8 @@ def _known(state: _Chapter, index: int, cue: Cue, registry: Registry, library: L
             "transition_to_relisten",
             index,
             cue,
-            f"{entry.id} no longer sounds as heard: hear it again (fullcast music ask)",
+            f"{entry.id} no longer sounds as heard: it is played as it is; to hear again "
+            "(fullcast music ask)",
         )
     elif seen == "to_verify" and entry.listen is None:
         state.add("transition_to_verify", index, cue,

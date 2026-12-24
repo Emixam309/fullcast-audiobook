@@ -169,4 +169,4 @@ def test_a_decoding_changed_since_the_sound_was_heard_is_refused_by_its_id(proje
     job, rendered = render(project, files)
     assert job["proofs"]["x00001"]["decode_changed"] is True
     assert rendered.refused == ("x00001",)
-    assert OUTPUT not in files.written
+    assert OUTPUT in files.written  # played as it is, and named

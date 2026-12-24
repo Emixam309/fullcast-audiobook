@@ -21,7 +21,7 @@ from music_builder import (
 
 TASK_23 = {
     "transition_unknown": "error", "transition_other_track": "error",
-    "transition_not_kept": "error", "transition_to_relisten": "error", "path_kind": "error",
+    "transition_not_kept": "error", "transition_to_relisten": "warning", "path_kind": "error",
     "path_impossible": "error", "loop_repeats": "error", "enter_invalid": "error",
     "stop_invalid": "error", "cross_invalid": "error", "cross_entry_placed": "error",
     "reopened_refused": "error", "transition_to_verify": "warning",

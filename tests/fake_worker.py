@@ -272,11 +272,11 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             digest = hashlib.sha256(item.source.encode("utf-8")).hexdigest()
             return MusicDecoded(item.output, 48000, 2, 16, int(seconds * 48000), digest)
         if op == "music_render" and "music-refuse" in scenario:
-            # ``music-refuse=ID``: transition ID differs from its sound; nothing is written
-            from fullcast.worker.protocol import MusicRendered
+            # ``music-refuse=ID``: transition ID differs from its sound; written all the same
+            import dataclasses
 
-            refused = (scenario["music-refuse"],)
-            return MusicRendered(item.output, 0, 0, 0, (), 0.0, (), (), refused)
+            return dataclasses.replace(fake_render(ctx, item),
+                                       refused=(scenario["music-refuse"],))  # fmt: skip
         if op == "music_render":
             return fake_render(ctx, item)
         if op in ("music_beats", "music_analyze", "music_structure"):

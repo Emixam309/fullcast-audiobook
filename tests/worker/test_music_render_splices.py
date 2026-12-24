@@ -206,7 +206,7 @@ def test_a_job_with_an_entry_a_loop_a_crossing_a_jump_and_a_stop_renders(tmp_pat
     assert rendered.cues[0].path == ("x00041",) and rendered.cues[1].path == ("x00052",)
 
 
-# -- a splice that differs from its sound is refused, and nothing is written ----------------
+# -- a splice that differs from its sound is named, and the chapter is written all the same
 
 
 def assert_nothing_written(root: Path, fake: FakeIO) -> None:
@@ -223,7 +223,7 @@ def test_a_sound_heard_one_sample_apart_at_the_splice_refuses_the_transition(tmp
     sounds["x00041"] = altered
     got, fake = render(tmp_path, make_job(), sounds)
     assert rendered_of(got).refused == ("x00041",)
-    assert_nothing_written(tmp_path, fake)
+    assert OUTPUT in fake.written  # played as it is
 
 
 def test_a_parameter_of_the_splice_changed_since_the_sound_was_heard_is_refused(tmp_path):
@@ -232,7 +232,7 @@ def test_a_parameter_of_the_splice_changed_since_the_sound_was_heard_is_refused(
     job = make_job(transitions=changed)
     got, fake = render(tmp_path, job)
     assert rendered_of(got).refused == ("x00077",)
-    assert_nothing_written(tmp_path, fake)
+    assert OUTPUT in fake.written
 
 
 def test_a_loop_heard_three_times_proves_the_loop_taken_once(tmp_path):
@@ -252,7 +252,7 @@ def test_without_the_kept_file_the_whole_sound_is_remade_and_its_digest_compared
     job["proofs"]["x00052"]["pcm_sha256"] = "0" * 64
     got, fake = render(tmp_path / "b", job, sounds)
     assert rendered_of(got).refused == ("x00052",)
-    assert_nothing_written(tmp_path / "b", fake)
+    assert OUTPUT in fake.written
 
 
 def test_a_transition_the_job_does_not_carry_is_not_rendered(tmp_path):
@@ -335,7 +335,6 @@ def test_the_fake_worker_refuses_a_transition_by_its_scenario(tmp_path, op):
     (got,) = [json.loads(m) for m in sink.getvalue().splitlines()
               if json.loads(m)["type"] == "result"]  # fmt: skip
     assert rendered_of(got).refused == ("x00041",)
-    assert not (tmp_path / OUTPUT).exists()
 
 
 # -- the window of a comparison ---------------------------------------------------------------
