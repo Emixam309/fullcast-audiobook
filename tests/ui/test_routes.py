@@ -9,6 +9,7 @@ import shutil
 from typing import Any
 
 import pytest
+import takes_builder
 import voices_builder
 from page_driver import run_page
 from test_closed_tabs import START
@@ -285,3 +286,119 @@ def test_a_view_opened_by_another_still_shows_what_it_was_opened_for(tmp_path):
     assert seen["list"]["focused"] == "To listen to"
     assert seen["voice"]["hash"] == "#/volume/vol02/voices"
     assert seen["voice"]["item"].startswith("Brann")
+
+
+KEPT = (
+    START
+    + LOOK
+    + r"""
+El.prototype.scrollIntoView = () => {};
+const typed = (name) => panel(name).all().find((n) => n.tagName === "TEXTAREA");
+await go("#/volume/vol01/voices");
+byClass(panel("voices"), "voice-items")[0].fire("click",
+  byClass(panel("voices"), "voice-item")[1]);
+await settle();
+typed("voices").value = "half a voice";
+await go("#/volume/vol01/takes/01");
+byClass(panel("takes"), "take-strip")[0].fire("click", byClass(panel("takes"), "take-cell")[2]);
+await settle();
+typed("takes").value = "half a take";
+const sound = panel("takes").all().find((n) => n.tagName === "AUDIO" && !n.paused);
+await go("#/volume/vol01/music");
+const folder = byClass(panel("music"), "music-chapter")[0];
+folder.open = true;
+for (const hash of ["#/guard", "#/", "#/volume/vol01", "#/requests"]) {
+  await go(hash);
+  await turn();
+}
+seen.playing = Boolean(sound) && !sound.paused;
+await go("#/volume/vol01/voices");
+seen.voice = [typed("voices").value, byClass(panel("voices"), "voice-detail")[0].hidden];
+await go("#/volume/vol01/takes/01");
+seen.take = [typed("takes").value, byClass(panel("takes"), "take-detail")[0].hidden];
+await go("#/volume/vol01/music");
+seen.folder = byClass(panel("music"), "music-chapter")[0] === folder && folder.open;
+// another volume, even after a view of the work: nothing of the first one
+await go("#/guard");
+await go("#/volume/vol02/takes");
+seen.other = [typed("takes").value, sound.paused];
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_what_was_typed_open_or_playing_in_a_volume_stays_while_the_work_is_looked_at(tmp_path):
+    given = work_answers()
+    project = voices_builder.work(tmp_path / "voices")
+    with make_server(project, port=0, token=TOKEN) as server:
+        given["/api/volumes/vol01/voices"] = call(server, "/api/volumes/vol01/voices").json()
+    project = takes_builder.work(tmp_path / "takes")
+    takes_builder.assembled(project)
+    with make_server(project, port=0, token=TOKEN) as server:
+        for path in ("chapters", "chapters/01", "to-listen"):
+            path = f"/api/volumes/vol01/{path}"
+            given[path] = call(server, path).json()
+    given["/api/volumes/vol01/music"] = {"volume": "vol01", "restricted": False, "chapters": [
+        {"chapter": "01", "plan": "none", "coverage": None, "warnings": 0, "errors": 0,
+         "cues": [], "relisten": []}]}  # fmt: skip
+    seen = run_page(tmp_path / "page", KEPT, given)
+    assert seen["voice"] == ["half a voice", False]
+    assert seen["take"] == ["half a take", False]
+    assert seen["playing"] is True and seen["folder"] is True
+    assert seen["other"] == ["", True]
+
+
+DOTS = r"""
+const { volumeState } = await import("./rail.mjs");
+const { t } = await import("./strings.mjs");
+const seen = Object.fromEntries(["empty", "library", "checking", "unknown", "uncounted", "takes"]
+  .map((standing) => [standing, volumeState({ standing, exists: {}, book: {} }, null, false)]));
+seen.unanswered = volumeState(null, null, false);
+seen.noNews = volumeState({ followed: false }, { steps_done: [], book_made: false }, false);
+seen.words = [t("rail.state.none"), t("rail.state.unknown")];
+console.log(JSON.stringify(seen));
+"""
+
+
+def test_a_dot_says_nothing_made_only_when_it_is_known(tmp_path):
+    seen = run_page(tmp_path, DOTS, {})
+    assert (seen["empty"], seen["library"], seen["takes"]) == ("none", "none", "warn")
+    for name in ("checking", "unknown", "uncounted", "unanswered", "noNews"):
+        assert seen[name] == "unknown", name
+    assert seen["words"] == ["nothing made here yet", "not known yet"]
+
+
+PARTS = (
+    START.split("await import(", 1)[0]
+    + LOOK
+    + r"""
+fragment = "#/volume/vol05&token=abc";
+let release;
+held.set("/api/volumes/vol05/voices", new Promise((resolve) => { release = resolve; }));
+const shownText = (n) => (n.hidden ? "" : n.children.length ? n.children.map(shownText).join(" ")
+  : n.textContent);
+const part = (index) => shownText(byClass(panel("summary"), "summary-counts")[index]);
+await import("./theme.mjs");
+await import("./app.mjs");
+await settle();
+seen.before = [part(0), part(1), part(2), byClass(panel("summary"), "volume-block").length];
+release();
+await settle();
+seen.after = part(1);
+const boxes = parts.get("panels").children;
+seen.failure = shownText(boxes[boxes.indexOf(panel("summary")) - 1]);
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+def test_each_count_of_a_volume_past_the_reading_comes_at_its_own_answer(tmp_path):
+    """The voices late, the music refused: the card and the chapters are there."""
+    given = work_answers()
+    del given["/api/volumes/vol05/music"]
+    seen = run_page(tmp_path / "page", PARTS, given)
+    takes, voices, music, cards = seen["before"]
+    assert "Chapter 01 7" in takes and cards == 1
+    assert "Loading" in voices and "Loading" not in music
+    assert "approved 4" in seen["after"] and "Loading" not in seen["after"]
+    assert seen["failure"].startswith("This view could not be brought up to date")

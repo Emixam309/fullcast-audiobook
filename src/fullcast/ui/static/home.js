@@ -4,8 +4,8 @@
 
 import { api } from "./api.js";
 import { isCommonWork, refusalText, t, volumeName } from "./strings.js";
-import { awaiting, leaveEmptyState, registerView } from "./views.js";
-import { buildBlock, buildCommon, element, errorText, isBare, setText, updateBlock,
+import { leaveEmptyState, registerView } from "./views.js";
+import { awaitingCards, buildBlock, buildCommon, element, errorText, isBare, setText, updateBlock,
   updateCommon } from "./volume_card.js";
 
 let page = null;
@@ -122,7 +122,7 @@ function render(panel, state) {
     updateBlock(block, details[name]);
     previous = block.root;
   }
-  const waiting = awaiting(state, "volumes");
+  const waiting = awaitingCards(state);
   if (waiting !== page.loading.isConnected) {
     if (waiting) page.volumes.append(page.loading);
     else page.loading.remove();
@@ -133,7 +133,7 @@ function render(panel, state) {
     else page.nothing.remove();
   }
   updateCommon(page.common, state.overview);
-  updateStart(state.overview, names.filter((name) => !isBare(details[name])), waiting);
+  updateStart(state.overview, names.filter((name) => !isBare(details[name])), !details);
 }
 
 registerView("home", render, { live: true }); // the start row

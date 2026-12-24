@@ -21,7 +21,7 @@ import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { format, refusalText, t, tn } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
-  shownChapter, shownVolume, volumesOf } from "./views.js";
+  shownChapter, shownView, shownVolume, volumesOf } from "./views.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
@@ -42,6 +42,7 @@ let asked = null; // what the render last fetched by itself (once per choice)
 // The volume of the address and its chapter (none named: the first one made): acted on once per
 // address, so that the chapter shown without being named there stays.
 function followAddress() {
+  if (shownView() !== "takes") return; // left meanwhile: what is shown here stays
   const now = `${shownVolume()}/${shownChapter() ?? ""}`;
   if (now === address) return;
   address = now;

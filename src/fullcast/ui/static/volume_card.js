@@ -14,6 +14,11 @@ import { word } from "./journal.js";
 import { format, refusalText, t, tn, volumeName } from "./strings.js";
 import { openView } from "./views.js";
 
+// Whether the cards are still to come: not once their first request failed (the header says it).
+export function awaitingCards(state) {
+  return !state.volumes && ["connecting", "connected", undefined].includes(state.connection);
+}
+
 // A volume past the boundary with no news: its name only.
 export const isBare = (card) => card.restricted && !card.followed;
 

@@ -36,6 +36,7 @@ const state = { overview: null, volumes: null, events: null, eventsNext: null,
   connection: "connecting",
   failures: {} }; // what a view's source failed with in the last turn, by key (fetchSources)
 let route = null; // the address shown: { view, volume, chapter }
+let volumeShown = null; // the last volume shown: its data stays while a view of the work is
 let arriving = null; // the address openView asked for: its view then takes the focus
 let rail = null;
 let leaving = false; // the page is being loaded again: nothing more is asked
@@ -226,7 +227,10 @@ function show(wanted, focus) {
   if (route.view === "takes") chapters.set(route.volume, route.chapter);
   setShownView(route.view, route);
   const elsewhere = left?.view !== route.view || left?.volume !== route.volume;
-  if (left && left.volume !== route.volume) forgetVolume();
+  if (route.volume && route.volume !== volumeShown) {
+    if (volumeShown) forgetVolume();
+    volumeShown = route.volume;
+  }
   for (const [name, panel] of panels) panel.hidden = name !== route.view;
   closeRail();
   if (elsewhere) part("main").scrollTop = 0; // before the render, which may go further down
@@ -238,7 +242,8 @@ function show(wanted, focus) {
   if (left) poller.soon();
 }
 
-// Another volume: nothing of the one left is shown, nor said to have failed, in its place.
+// Another volume (never a view of the work: what was typed, open or playing in a volume is found
+// again on coming back): nothing of the one left is shown, nor said to have failed, in its place.
 function forgetVolume() {
   for (const [key] of listSources()) {
     if (!VOLUME_VIEWS.includes(sourceView(key))) continue;

@@ -220,3 +220,20 @@ console.log(JSON.stringify(seen));
     )
     seen = run_page(tmp_path / "page", steps, answers())
     assert seen["unkept"] == 0 and seen["goesOn"] is True and seen["shown"] is True
+
+
+def test_home_does_not_say_loading_once_the_volumes_are_refused(tmp_path):
+    steps = (
+        HOLD
+        + OPEN
+        + r"""
+await turn();
+seen.home = [shown(panel("home")), connection()];
+console.log(JSON.stringify(seen));
+"""
+    )
+    given = answers()
+    del given["/api/volumes"]
+    home, connection = run_page(tmp_path / "page", steps, given)["home"]
+    assert connection == "failed"
+    assert "Loading" not in home and "Start" not in home  # nor offers what it does not know

@@ -3,21 +3,28 @@
 // state, its music. Numbers and fixed words only, as the server gives them.
 //
 // A volume read asks nothing of its own: its card is in the shared source `volumes`. One past
-// the reading asks its own four answers (the shared source may give its name only).
+// the reading asks four answers of its own (the shared source may give its name only), each a
+// source, shown when it comes: one that is slow or fails holds back no other.
 
 import { format, t, tn, volumeName } from "./strings.js";
 import { awaiting, registerSource, registerView, shownVolume, volumesOf } from "./views.js";
-import { buildBlock, element, setText, updateBlock } from "./volume_card.js";
+import { awaitingCards, buildBlock, element, setText, updateBlock } from "./volume_card.js";
 
-registerSource("summary", async (client, previous, state) => {
-  const volume = shownVolume();
-  const known = volumesOf(state.overview).find((one) => one.name === volume);
-  if (!known?.restricted) return { volume };
-  const base = `/api/volumes/${volume}`;
-  const [card, takes, voices, music] = await Promise.all([client.get(`/api/volumes/${volume}`),
-    client.get(`${base}/chapters`), client.get(`${base}/voices`), client.get(`${base}/music`)]);
-  return { volume, card: { ...card, followed: true }, takes, voices, music };
-}, { view: "summary" });
+const isPast = (state, volume) => volumesOf(state.overview)
+  .find((one) => one.name === volume)?.restricted === true;
+
+// state[key]: { volume, data }, data null for a volume read (nothing asked)
+function registerPart(key, path) {
+  registerSource(key, async (client, previous, state) => {
+    const volume = shownVolume();
+    return { volume, data: isPast(state, volume)
+      ? await client.get(`/api/volumes/${volume}${path}`) : null };
+  }, { view: "summary" });
+}
+registerPart("summaryCard", "");
+registerPart("summaryTakes", "/chapters");
+registerPart("summaryVoices", "/voices");
+registerPart("summaryMusic", "/music");
 
 const blocks = new Map(); // volume -> its block: what an action answered stays with it
 let page = null;
@@ -51,13 +58,17 @@ function fill(found, rows) {
   }));
 }
 
-function section(view, ...content) {
+// One part of the counts: its title, why only counts, then its content once it has answered.
+function section(view, hint, ...content) {
   const root = element("section", "summary-counts");
   const title = element("h3", null, t(`view.${view}`));
   title.id = `summary-${view}`;
   root.setAttribute("aria-labelledby", title.id);
-  root.append(title, ...content);
-  return root;
+  const loading = element("p", "hint", t("follow.loading"));
+  const body = element("div");
+  body.append(...content);
+  root.append(title, element("p", "hint", t(hint)), loading, body);
+  return { root, loading, body };
 }
 
 function buildPage(panel) {
@@ -71,11 +82,13 @@ function buildPage(panel) {
   page.castNote.hidden = true;
   page.music = element("p", "music-counts");
   page.far = element("div", "summary-far");
-  page.far.append(
-    section("takes", element("p", "hint", t("takes.restricted")), page.takes.root),
-    section("voices", element("p", "hint", t("voices.restricted")), page.castNote,
-      page.voices.root),
-    section("music", element("p", "hint", t("music.volume.restricted")), page.music));
+  page.parts = {
+    summaryTakes: { ...section("takes", "takes.restricted", page.takes.root), fill: fillTakes },
+    summaryVoices: { ...section("voices", "voices.restricted", page.castNote, page.voices.root),
+      fill: fillVoices },
+    summaryMusic: { ...section("music", "music.volume.restricted", page.music), fill: fillMusic },
+  };
+  page.far.append(...Object.values(page.parts).map((one) => one.root));
   page.root.append(page.loading, page.card, page.far);
   panel.replaceChildren(page.root);
 }
@@ -85,16 +98,22 @@ function word(prefix, code) {
   return text === `${prefix}.${code}` ? code : text;
 }
 
-function updateFar({ takes, voices, music }) {
+function fillTakes(takes) {
   fill(page.takes, (takes.chapters ?? []).map((c) => {
     const made = c.state === "assembled";
     return [t("takes.chapter_name", { chapter: c.chapter }),
       made ? format.number(c.takes) : word("takes.state", c.state),
       made ? format.duration(c.seconds) : "", made ? format.number(c.to_listen ?? 0) : ""];
   }));
+}
+
+function fillVoices(voices) {
   fill(page.voices, Object.entries(voices.states ?? {})
     .map(([state, count]) => [word("voices.state", state), format.number(count)]));
   setText(page.castNote, voices.cast === "unreadable" ? t("voices.cast_unreadable") : "");
+}
+
+function fillMusic(music) {
   const chapters = tn("music.count.chapters", music.chapters ?? 0);
   setText(page.music, [
     music.bookends ? t("music.count.with_bookends", { chapters_text: chapters,
@@ -106,13 +125,21 @@ function updateFar({ takes, voices, music }) {
 function render(panel, state) {
   if (!page || !panel.contains(page.root)) buildPage(panel);
   const volume = shownVolume();
-  const own = state.summary?.volume === volume ? state.summary : null;
-  const restricted = volumesOf(state.overview).find((one) => one.name === volume)?.restricted;
-  const card = restricted ? own?.card : state.volumes?.[volume];
-  page.far.hidden = !own?.card;
+  const past = isPast(state, volume);
+  const own = (key) => (state[key]?.volume === volume ? state[key].data : null);
+  const expected = (key) => awaiting(state, key) || (!own(key) && !state.failures?.[key]);
+  page.far.hidden = !past;
+  for (const [key, part] of Object.entries(page.parts)) {
+    const data = past ? own(key) : null;
+    part.body.hidden = !data;
+    part.loading.hidden = !expected(key);
+    if (data) part.fill(data);
+  }
+  const card = past ? own("summaryCard") && { ...own("summaryCard"), followed: true }
+    : state.volumes?.[volume];
   page.card.hidden = !card;
-  page.loading.hidden = Boolean(card) || !(restricted === undefined || awaiting(state, "summary")
-    || awaiting(state, "volumes"));
+  page.loading.hidden = Boolean(card)
+    || !(past ? expected("summaryCard") : !state.overview || awaitingCards(state));
   if (!card) return;
   if (!blocks.has(volume)) blocks.set(volume, buildBlock(volume, "summary"));
   const block = blocks.get(volume);
@@ -122,7 +149,6 @@ function render(panel, state) {
     block.root.setAttribute("aria-label", volumeName(volume));
   }
   updateBlock(block, card);
-  if (own?.card) updateFar(own);
 }
 
 registerView("summary", render, { live: true });

@@ -17,8 +17,8 @@
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, refusalText, t, tn, volumeInline, volumeName } from "./strings.js";
-import { awaiting, emptyState, leaveEmptyState, registerSource, registerView, shownVolume,
-  volumesOf } from "./views.js";
+import { awaiting, emptyState, leaveEmptyState, registerSource, registerView, shownView,
+  shownVolume, volumesOf } from "./views.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 
@@ -33,6 +33,7 @@ let asked = null;
 
 // Another volume in the address: no voice of it is open yet.
 function followAddress() {
+  if (shownView() !== "voices") return; // left meanwhile: what is shown here stays
   if (shownVolume() === chosen.volume) return;
   chosen.volume = shownVolume();
   chosen.voice = null;

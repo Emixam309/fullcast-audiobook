@@ -29,24 +29,24 @@ function setText(node, text) {
 }
 
 // The state of a volume as its dot says it: run (at work), ok (its book is made, nothing known
-// to be missing or older), warn (begun, or something to look at), none (nothing made, or not
-// known yet). `card`: the volume's card (null: not answered); `fact`: its line of the overview,
+// to be missing or older), warn (begun, or something to look at), none (nothing made here),
+// unknown (not answered, still looked at, not counted, or no news of it). `card`: the volume's card (null: not answered); `fact`: its line of the overview,
 // all there is of a volume past the reading with no news.
 export function volumeState(card, fact, atWork) {
   if (atWork || card?.at_work) return "run";
   const { exists, book } = card ?? {};
   if (!exists) {
-    if (!card) return "none";
+    if (!card) return "unknown";
     if (fact?.book_made) return "ok";
-    return fact?.steps_done?.length ? "warn" : "none";
+    return fact?.steps_done?.length ? "warn" : "unknown";
   }
-  if (card.standing === "library") return "ok";
   if (card.standing === "book") {
     const missing = book?.stale || exists.made < exists.planned
       || exists.assembled < exists.chapters || exists.mixed < exists.to_mix;
     return missing ? "warn" : "ok";
   }
-  return ["mixed", "assembled", "takes"].includes(card.standing) ? "warn" : "none";
+  if (["mixed", "assembled", "takes"].includes(card.standing)) return "warn";
+  return ["empty", "library"].includes(card.standing) ? "none" : "unknown";
 }
 
 function entry(className) {
