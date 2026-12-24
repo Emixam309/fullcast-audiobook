@@ -238,7 +238,8 @@ const seen = {};
 const part = byClass(panel, "music-volume")[0];
 seen.counts = byClass(part, "music-counts")[0].textContent;
 seen.chapters = byClass(part, "music-chapter").map((f) => ({
-  name: byClass(f, "track-name")[0].textContent, head: byClass(f, "folder-count")[0].textContent,
+  name: byClass(f, "track-name")[0].textContent, head: [byClass(f, "folder-count")[0].textContent,
+    ...byClass(f, "folder-marks")[0].children.map((n) => `${n.dataset.state}: ${n.textContent}`)],
   open: Boolean(f.open), state: f.dataset.state }));
 const mixed = byClass(part, "music-chapter")[1];
 seen.cues = byClass(mixed, "music-cue").map((n) => [byClass(n, "track-label")[0].textContent,
@@ -283,15 +284,17 @@ def test_the_volume_part(tmp_path):
 
     assert seen["counts"] == "5 chapters, 3 of them bookends · 1 plan · 1 mixed"
     assert seen["chapters"] == [
-        {"name": "Chapter 01", "head": "no plan", "open": False, "state": "none"},
-        {"name": "Chapter 04", "head": "mixed · 25 % covered · 2 warnings", "open": False,
-         "state": "rendered"},
-        {"name": "Chapter 70", "head": "opening · mixed, out of date · 100 % covered",
+        {"name": "Chapter 01", "head": ["", "none: no plan"], "open": False, "state": "none"},
+        {"name": "Chapter 04", "head": ["25 % covered", "warn: 2 warnings", "ok: mixed"],
+         "open": False, "state": "rendered"},
+        {"name": "Chapter 70", "head": ["100 % covered", "none: opening",
+                                         "warn: mixed, out of date"],
          "open": False, "state": "stale"},
-        {"name": "Chapter 81", "head": "opening quote · voice alone", "open": False,
-         "state": "silent"},
-        {"name": "Chapter 95", "head": "ending · track not found · 1 error", "open": False,
-         "state": "written"}]  # fmt: skip
+        {"name": "Chapter 81", "head": ["", "none: opening quote", "none: voice alone"],
+         "open": False, "state": "silent"},
+        {"name": "Chapter 95", "head": ["", "bad: 1 error", "none: ending",
+                                         "warn: track not found"],
+         "open": False, "state": "written"}]  # fmt: skip
     label, ident, start, end = seen["cues"][0]
     assert (label, ident, end) == ("The Mill on the Hill", "t0012", "to the track\u2019s end")
     assert start

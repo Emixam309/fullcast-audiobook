@@ -1,20 +1,22 @@
 // The Voices view of a volume: its voices heard, approved or refused, and an audition launched.
 //
-// The volume is the address's (views.js shownVolume). Its voices come in the order of the cast, each with its state
-// in words (approved on a date, to approve, changed since its approval, cannot be approved yet
-// and why). The list is one stop of the Tab key: the arrows move from voice to voice, Enter or
-// a click opens one. An open voice shows its references by key, each with a player, its
-// transcript and what `fullcast cast check` says of it; its audition examples with their
-// players; one remark; Approve and Refuse, each confirmed on the page (a refusal needs the
-// remark); and an audition of this voice. Above the list, an audition of every voice still to
-// approve, with what it costs (the GPU, as the guard stands). Arriving from a request (the
-// Requests view) opens that voice and says which requests its decision answers.
+// The volume is the address's (views.js shownVolume). Its voices come in the order of the cast,
+// each with its state in words (approved on a date, to approve, changed since its approval,
+// cannot be approved yet and why). The list is one stop of the Tab key: the arrows move from
+// voice to voice, Enter or a click opens one. An open voice shows its references by key, each
+// with a player, its transcript and what `fullcast cast check` says of it; its audition examples
+// with their players; one remark; Approve and Refuse, each confirmed on the page (a refusal
+// needs the remark); and an audition of this voice. Above the list, an audition of every voice
+// still to approve, with what it costs (the GPU, as the guard stands). Arriving from a request
+// (the Requests view) opens that voice and says which requests its decision answers.
 //
 // Only the open voice has players: a cast of 60 voices builds no other <audio> element. A
-// volume past the owner's reading has no such view (its counts are on its Summary). Every text of the book or
-// of the cast is set as text, never as HTML. The view fetches only while it is shown.
+// volume past the owner's reading has no such view (its counts are on its Summary). Every text
+// of the book or of the cast is set as text, never as HTML. The view fetches only while it is
+// shown.
 
 import { api, ApiError } from "./api.js";
+import { pill } from "./components.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, refusalText, t, tn, volumeInline, volumeName } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, registerSource, registerView, shownView,
@@ -347,6 +349,15 @@ function itemLabel(voice) {
   return format.dashed(parts);
 }
 
+// Its state as a pill, with whether its approval is needed.
+function itemState(voice) {
+  const asked = voice.required && voice.state !== "approved";
+  const state = voice.state === "approved" ? "ok"
+    : asked || ["changed", "blocked"].includes(voice.state) ? "warn" : "none";
+  const said = word("voices.state", voice.state);
+  return pill(state, asked ? format.list([said, t("voices.required")]) : said);
+}
+
 function updateList(data) {
   const voices = data.restricted ? [] : data.voices ?? [];
   page.list.hidden = data.restricted === true;
@@ -357,7 +368,10 @@ function updateList(data) {
   if (page.listKey !== key) {
     page.listKey = key;
     page.buttons = voices.map((voice) => {
-      const item = button(itemLabel(voice), `voice-item state-${voice.state}`);
+      const item = button("", "voice-item");
+      item.append(element("span", "voice-item-name", voiceName(voice)),
+        element("span", "voice-item-lines", tn("count.lines", voice.lines)), itemState(voice));
+      item.setAttribute("aria-label", itemLabel(voice));
       item.dataset.id = voice.id;
       item.tabIndex = -1;
       return item;
@@ -522,7 +536,7 @@ function updateSounds(detail, voice) {
     detail.refNodes = [];
     detail.exampleNotes = [];
     detail.refs.replaceChildren(...voice.refs.map((ref) => {
-      const item = element("section", "voice-ref");
+      const item = element("section", "voice-ref card pad");
       const nodes = { facts: element("p", "voice-ref-facts"),
         transcript: element("p", "line-text voice-transcript"),
         findings: element("ul", "voice-ref-findings") };
@@ -533,7 +547,7 @@ function updateSounds(detail, voice) {
       return item;
     }));
     detail.examples.replaceChildren(...voice.examples.map((example) => {
-      const item = element("section", "voice-example");
+      const item = element("section", "voice-example card pad");
       item.append(element("h4", null, example.key));
       if (example.from) { // the example of a fallback: a line of another key, read with this one
         item.append(element("p", "hint", t("voices.example.fallback", { from: example.from })),

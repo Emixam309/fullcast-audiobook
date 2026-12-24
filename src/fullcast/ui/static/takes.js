@@ -1,5 +1,5 @@
-// The Takes view of a volume: a chapter heard take by take, what the tool says deserves an ear, a remark
-// left on a take, a take made again.
+// The Takes view of a volume: a chapter heard take by take, what the tool says deserves an ear,
+// a remark left on a take, a take made again.
 //
 // The volume is the address's, and so is the chapter once one is chosen at the top
 // (views.js shownVolume, shownChapter). Then "To listen": lot 1's three
@@ -17,6 +17,7 @@
 // version) or after a remark. Every text of the book is set as text, never as HTML.
 
 import { api, ApiError } from "./api.js";
+import { pill } from "./components.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { format, refusalText, t, tn } from "./strings.js";
@@ -248,7 +249,8 @@ function buildPage(panel) {
     if (!page.listenOpen) page.listenMore.focus(); // folded: the focus stays on the control
   });
   page.listen.append(page.listenTitle, page.listenHint, page.listenWhole, page.listenAgain,
-    page.listenEmpty, page.checkLegend, page.checkExcused, page.listenList, page.listenRest, page.listenMore);
+    page.listenEmpty, page.checkLegend, page.checkExcused, page.listenList, page.listenRest,
+    page.listenMore);
 
   // the chapter
   page.chapter = element("section", "chapter");
@@ -436,19 +438,23 @@ function updateHead(data) {
 // A place to listen to, with its player. Only the first LISTEN_SHOWN are in the page until
 // the owner asks for the others.
 function listenItem(entry, players) {
-  const item = element("li", "listen-entry");
+  const item = element("li", "listen-entry card pad");
   const time = clock(entry.at ?? entry.start); // the take's own start, where "show" leads
-  const why = element("p", "listen-why", reasonsText(entry.reasons));
+  const why = element("p", "listen-why");
+  why.append(...(entry.reasons ?? []).map((reason) => pill(
+    reason === "below_threshold" ? "warn" : "none", word("takes.reason", reason))));
   const where = element("p", "hint", t("takes.listen.where", {
     chapter: entry.chapter, time, voice: voiceName(entry.voice) }));
   const text = element("p", "line-text", short(entry.text));
-  const show = element("button", "action", t("takes.listen.show"));
+  const head = element("div", "listen-head");
+  head.append(why, where);
+  const show = element("button", "action small", t("takes.listen.show"));
   show.type = "button";
   show.addEventListener("click", () => showInChapter(entry.chapter, entry.takes[0]));
   const player = createPlayer({ url: entry.audio, region: entry.region,
     label: t("takes.listen.player", { chapter: entry.chapter, time }) });
   players.push(player);
-  item.append(why, where, text, player.element);
+  item.append(head, text, player.element);
   // beside the player, without a click: each take of the place, why the tool sent it here
   for (const check of entry.checks ?? []) item.append(checkBlock(check));
   item.append(show);

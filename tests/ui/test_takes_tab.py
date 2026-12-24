@@ -98,6 +98,7 @@ class Audio extends El {
   removeAttribute(k) { super.removeAttribute(k); if (k === "src") this.src = ""; }
 }
 globalThis.document = { createElement: (t) => (t === "audio" ? new Audio(t) : new El(t)),
+  createElementNS: (ns, t) => new El(t),
   body: new El("body"), activeElement: null, hidden: false, addEventListener() {} };
 globalThis.location = { origin: "http://127.0.0.1:1", hash: "", pathname: "/", search: "" };
 Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"], language: "en" },

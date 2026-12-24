@@ -1,7 +1,12 @@
 /* fullcast ui: sober and readable, light and dark (theme.js sets data-theme on <html>: the
    system's theme, or the one chosen in the header). Every colour of the page is one of these
    variables: a colour, its -soft for the ground it is written on, and -text where the colour
-   itself is too pale to be read in small letters. */
+   itself is too pale to be read in small letters.
+
+   This file: the theme, the base, the three zones and the head of a page. components.css: what
+   every view is made of. Then a file per view (home.css holds a volume's block, on Home and on
+   its Summary; voices.css the voices of the episodes too; music.css the tracks and a splice;
+   guard.css the journal too), for its own layout only. */
 
 :root {
   color-scheme: light;
@@ -11,6 +16,8 @@
   --line: #e0e3ea;
   --text: #1a1d23;
   --muted: #667085;
+  --muted-text: #566074;
+  --track: #dce0e8;
   --accent: #4353d6;
   --accent-soft: #e7eaff;
   --on-accent: #fff;
@@ -24,6 +31,7 @@
   --bad-soft: #fde8e6;
   --run: #0b72c1;
   --run-soft: #e0effb;
+  --run-text: #0a62a6;
   --none: #c5cad5;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
 }
@@ -36,6 +44,8 @@ html[data-theme="dark"] {
   --line: #262b36;
   --text: #e7e9ee;
   --muted: #96a0b2;
+  --muted-text: #a5aec0;
+  --track: #2f3744;
   --accent: #96a3ff;
   --accent-soft: #222a55;
   --on-accent: #0d1020;
@@ -49,6 +59,7 @@ html[data-theme="dark"] {
   --bad-soft: #3a1716;
   --run: #6cc0f7;
   --run-soft: #0f2a3d;
+  --run-text: #6cc0f7;
   --none: #394050;
   --shadow: none;
 }
@@ -92,9 +103,61 @@ body {
   outline-offset: 2px;
 }
 
-button {
+button,
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+p,
+ul,
+ol,
+dl {
+  margin: 0 0 8px;
+}
+
+/* a line that has nothing to say yet */
+p:empty {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding-left: 20px;
+}
+
+/* the title of a part of a view */
+h2,
+h3,
+h4 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 22px 0 10px;
+}
+
+.panel > :first-child > :is(h2, h3):first-child,
+.card > :is(h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* movement: a colour that changes, a sign that turns, for whoever did not ask for less */
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .nav-link,
+  .folder-head,
+  .folder-head::before {
+    transition: background-color 0.12s, border-color 0.12s, color 0.12s, rotate 0.12s;
+  }
 }
 
 /* -- the header ------------------------------------------------------------------------ */
@@ -137,7 +200,6 @@ h1 {
   background: none;
   color: var(--muted);
   padding: 5px;
-  cursor: pointer;
 }
 
 .icon-button:hover {
@@ -188,7 +250,31 @@ h1 {
   border-radius: 7px;
   background: var(--panel);
   padding: 2px 10px;
+}
+
+.retry:hover {
+  background: var(--raised);
+}
+
+/* the sound of the whole page */
+.page-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.page-volume input {
+  width: 120px;
+  margin: 0;
+  accent-color: var(--accent);
   cursor: pointer;
+}
+
+.page-volume-value {
+  min-width: 42px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* -- the left column ------------------------------------------------------------------- */
@@ -314,9 +400,11 @@ h1 {
 /* The main part scrolls alone. Its head stays at its top (--head: its height, set by app.js);
    what the page brings into view is not left under it, nor under an open folder's head. */
 main {
+  --folder-head: 46px; /* the height of a folder's head (components.css) */
+  --foot: 60px; /* the room left below the last thing */
   position: relative; /* the hidden texts in it scroll with it, not with the page */
   overflow: auto;
-  padding: 0 26px 60px;
+  padding: 0 26px var(--foot);
   scroll-padding-top: calc(var(--head, 0px) + var(--folder-head));
 }
 
@@ -332,6 +420,7 @@ main {
   background: var(--bg);
   padding: 18px 0 0;
   margin-bottom: 16px;
+  box-shadow: -6px 0 0 var(--bg), 6px 0 0 var(--bg); /* over the shadows of the cards */
   border-bottom: 1px solid var(--line);
 }
 
@@ -368,7 +457,6 @@ main {
   background: none;
   color: var(--muted);
   padding: 8px 14px;
-  cursor: pointer;
   white-space: nowrap;
 }
 
@@ -398,712 +486,6 @@ main {
   border: 0;
 }
 
-/* -- the views ------------------------------------------------------------------------- */
-
-.panel {
-  border-radius: 0.375rem;
-}
-
-.empty {
-  max-width: 40rem;
-  color: var(--muted);
-  margin: 2rem 0;
-}
-
-/* -- the volumes' blocks, the journal, the guard ---------------------------------------- */
-
-h2 {
-  font-size: 1.125rem;
-  font-weight: 600;
-  margin: 0 0 0.5rem;
-}
-
-h3 {
-  font-size: 1rem;
-  font-weight: 600;
-  margin: 0.75rem 0 0.25rem;
-}
-
-.volume-block,
-.common-work,
-.start,
-.journal-section,
-.guard-section {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--panel);
-  padding: 1rem 1.25rem;
-  margin: 0 0 1rem;
-}
-
-.volume-name {
-  overflow-wrap: anywhere;
-}
-
-/* a volume that shows its name only */
-.volume-block.bare {
-  padding: 0.5rem 1.25rem;
-  margin-bottom: 0.5rem;
-}
-
-.volume-block.bare .volume-name {
-  margin: 0;
-}
-
-.tag {
-  font-size: 0.8125rem;
-  font-weight: 400;
-  color: var(--muted);
-}
-
-.volume-state,
-.switch-state,
-.reading-state {
-  font-weight: 600;
-  margin: 0 0 0.5rem;
-}
-
-.warning,
-.work-notice,
-.view-failure,
-.action-error {
-  color: var(--warn-text);
-  font-weight: 600;
-  margin: 0.5rem 0;
-}
-
-.action-said,
-.hint {
-  color: var(--muted);
-  margin: 0.5rem 0;
-}
-
-.facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1rem;
-  margin: 0.5rem 0;
-}
-
-.facts dt {
-  color: var(--muted);
-}
-
-.facts dd {
-  margin: 0;
-}
-
-.progress-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-}
-
-progress {
-  width: 12rem;
-  max-width: 100%;
-  accent-color: var(--accent);
-}
-
-.below {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  margin: 0.5rem 0;
-}
-
-.below > p {
-  margin: 0;
-}
-
-.journal-lines .tries {
-  color: var(--muted);
-}
-
-.journal-earlier {
-  margin: 0 0 0.5rem;
-}
-
-.where,
-.when,
-.voice {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.line-text {
-  overflow-wrap: anywhere;
-}
-
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0.75rem 0 0;
-}
-
-.action,
-select {
-  font: inherit;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  color: var(--text);
-  padding: 0.25rem 0.75rem;
-}
-
-.action {
-  cursor: pointer;
-}
-
-.action:disabled {
-  cursor: progress;
-  opacity: 0.6;
-}
-
-.action-stop {
-  color: var(--warn-text);
-}
-
-table {
-  border-collapse: collapse;
-  margin: 0.25rem 0 0.5rem;
-}
-
-th,
-td {
-  text-align: left;
-  padding: 0.125rem 1rem 0.125rem 0;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-thead th {
-  color: var(--muted);
-  font-weight: 400;
-}
-
-.journal {
-  max-height: 24rem;
-  overflow-y: auto;
-  border-top: 1px solid var(--line);
-}
-
-.journal-lines {
-  list-style: none;
-  margin: 0;
-  padding: 0.25rem 0;
-}
-
-.journal-lines li {
-  padding: 0.125rem 0;
-}
-
-.switch {
-  border: none;
-  display: flex;
-  gap: 1.5rem;
-  margin: 0.5rem 0;
-  padding: 0;
-}
-
-.choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  cursor: pointer;
-}
-
-.rule {
-  margin: 0;
-  padding-left: 1.25rem;
-}
-
-/* -- the Requests tab and the player --------------------------------------------------- */
-
-.request-block,
-.done {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--panel);
-  padding: 1rem 1.25rem;
-  margin: 0 0 1rem;
-}
-
-/* an open request is a folder: its head is its title */
-.request-block {
-  padding: 0;
-  margin-bottom: 0.5rem;
-}
-
-.request-title,
-.item-question,
-.request-block p,
-.request-answered p,
-.option-card,
-.variant-said,
-.done summary {
-  overflow-wrap: anywhere;
-}
-
-.request-item {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  margin: 0.75rem 0;
-  padding: 0.75rem 1rem;
-  min-width: 0;
-}
-
-.item-question {
-  font-weight: 600;
-  padding: 0 0.25rem;
-}
-
-.variants {
-  list-style: none;
-  margin: 0.5rem 0;
-  padding: 0;
-}
-
-.variant {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  border-top: 1px solid var(--line);
-  padding: 0.5rem 0;
-}
-
-.variant-name {
-  font-weight: 600;
-  min-width: 1.5rem;
-}
-
-.player {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-}
-
-.player-play {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  color: var(--text);
-  cursor: pointer;
-  min-width: 4.5rem;
-  padding: 0.125rem 0.75rem;
-}
-
-.player-seek {
-  width: 12rem;
-  max-width: 100%;
-  accent-color: var(--accent);
-}
-
-/* the slider with a line across it at each mark (player.js: an SVG drawn by its attributes),
-   inset by half a thumb so that a line falls where the thumb's middle passes */
-.player-seek-box {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.seek-marks {
-  position: absolute;
-  top: 0;
-  left: 0.5rem;
-  width: calc(100% - 1rem);
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.seek-mark {
-  stroke: var(--warn);
-  stroke-width: 3px;
-}
-
-.player-time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.player-error {
-  color: var(--warn-text);
-  margin: 0;
-  flex-basis: 100%;
-}
-
-.defects {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.defects legend {
-  color: var(--muted);
-  float: left;
-  margin-right: 0.5rem;
-}
-
-.check,
-.option-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  cursor: pointer;
-}
-
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
-}
-
-.option-card {
-  flex: 1 1 12rem;
-  align-items: flex-start;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  padding: 0.5rem 0.75rem;
-}
-
-.option-card input[type="radio"],
-.option-card input[type="checkbox"] {
-  margin-top: 0.375rem;
-}
-
-.other-text {
-  font: inherit;
-  flex: 1 1 10rem;
-  min-width: 0;
-}
-
-.remark-label {
-  display: block;
-  margin: 0.5rem 0 0.125rem;
-  color: var(--muted);
-}
-
-.remark,
-.other-text {
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  padding: 0.25rem 0.5rem;
-}
-
-.remark {
-  display: block;
-  width: 100%;
-  resize: vertical;
-}
-
-.request-footer,
-.confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  margin-top: 0.75rem;
-}
-
-.request-footer p {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.send-all {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  margin: 0 0 1rem;
-}
-
-.send-all p {
-  margin: 0;
-}
-
-.send-all .action:disabled {
-  cursor: default;
-}
-
-.action-submit {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-
-.confirm p {
-  flex-basis: auto;
-  font-weight: 600;
-}
-
-.done-list {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
-}
-
-.done-request {
-  border-top: 1px solid var(--line);
-  padding: 0.375rem 0;
-}
-
-.done > summary,
-.done-request summary,
-.shortcuts summary {
-  cursor: pointer;
-}
-
-.options-said .chosen {
-  font-weight: 600;
-}
-
-.shortcuts {
-  color: var(--muted);
-  margin: 0 0 1rem;
-}
-
-.shortcuts ul {
-  margin: 0.25rem 0;
-  padding-left: 1.25rem;
-}
-
-/* -- the Takes tab ---------------------------------------------------------------------- */
-
-.takes-head label {
-  font-weight: 600;
-}
-
-.to-listen,
-.chapter {
-  margin: 1.5rem 0;
-}
-
-.listen-list {
-  list-style: none;
-  margin: 0.5rem 0;
-  padding: 0;
-}
-
-.listen-entry {
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  margin: 0 0 0.75rem;
-  background: var(--panel);
-}
-
-.listen-rest {
-  margin-top: 0;
-}
-
-.listen-entry > p {
-  margin: 0.125rem 0;
-}
-
-.listen-why {
-  font-weight: 600;
-}
-
-/* the cells are placed in the strip: their offsetTop is measured from it (takes.js) */
-.take-strip {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  max-height: 14rem;
-  overflow-y: auto;
-  padding: 0.25rem;
-  margin: 0.5rem 0;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  contain: content;
-}
-
-.take-cell {
-  font: inherit;
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
-  min-width: 2.75rem;
-  padding: 0.125rem 0.25rem;
-  border: 1px solid var(--line);
-  border-radius: 0.25rem;
-  background: var(--bg);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.take-cell.after-gap {
-  margin-left: 0.75rem;
-}
-
-.take-cell.mark-below {
-  border-color: var(--warn);
-  color: var(--warn-text);
-}
-
-.take-cell.mark-below::after {
-  content: "!";
-}
-
-.take-cell.mark-listen::before {
-  content: "\2022";
-}
-
-.take-cell.mark-remark::after {
-  content: "\270e";
-}
-
-.take-cell[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.take-cell.playing {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.take-detail {
-  border-top: 1px solid var(--line);
-  margin-top: 1rem;
-  padding-top: 0.5rem;
-}
-
-.take-text {
-  font-size: 1.0625rem;
-  overflow-wrap: anywhere;
-}
-
-.take-detail textarea {
-  display: block;
-  width: 100%;
-  max-width: 40rem;
-  font: inherit;
-  margin: 0.25rem 0;
-}
-
-.remarks {
-  margin: 0.25rem 0 0.75rem;
-  padding-left: 1.25rem;
-}
-
-.retake {
-  margin-top: 1rem;
-}
-
-.confirm {
-  border: 1px solid var(--warn);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  max-width: 40rem;
-}
-
-.confirm .action {
-  margin-right: 0.5rem;
-}
-
-/* -- the Voices tab --------------------------------------------------------------------- */
-
-.voices-list,
-.voice-detail {
-  margin: 1.5rem 0;
-}
-
-.voices-cast-message {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 0.875rem;
-}
-
-.voice-items {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.25rem;
-  max-width: 48rem;
-  margin: 0.5rem 0;
-}
-
-.voice-item {
-  font: inherit;
-  text-align: left;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.voice-item.state-blocked,
-.voice-item.state-changed {
-  border-color: var(--warn);
-}
-
-.voice-item[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-  background: var(--panel);
-}
-
-.voice-detail {
-  border-top: 1px solid var(--line);
-  padding-top: 0.5rem;
-}
-
-.voice-ref,
-.voice-example {
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  margin: 0 0 0.75rem;
-  background: var(--panel);
-  max-width: 48rem;
-}
-
-.voice-ref h4,
-.voice-example h4 {
-  margin: 0 0 0.25rem;
-}
-
-.voice-transcript {
-  overflow-wrap: anywhere;
-}
-
-.voice-detail textarea {
-  display: block;
-  width: 100%;
-  max-width: 40rem;
-  font: inherit;
-  margin: 0.25rem 0;
-}
-
-.voices-audition {
-  margin: 0.75rem 0;
-}
-
-[hidden] {
-  display: none !important;
-}
-
 /* A narrow window: the column behind a button of the header, over the page. */
 @media (max-width: 999px) {
   body {
@@ -1130,640 +512,7 @@ thead th {
   main {
     grid-row: 2;
     grid-column: 1;
-    padding: 0 14px 40px;
+    --foot: 40px;
+    padding: 0 14px var(--foot);
   }
-}
-
-/* -- the page's volume, in the header ----------------------------------------------------- */
-
-.page-volume {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
-.page-volume input[type="range"] {
-  width: 120px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.page-volume-value {
-  min-width: 3.5rem;
-  font-variant-numeric: tabular-nums;
-}
-
-/* -- a folder per track (requests of splices; the shared item module) --------------------- */
-
-.folders-line {
-  color: var(--muted);
-  margin: 0 0 0.75rem;
-}
-
-.track-folder > .folder-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  cursor: pointer;
-  padding: 0.75rem 1.25rem;
-  font-weight: 600;
-  list-style: none;
-  border-radius: 0.375rem;
-}
-
-.track-folder > .folder-head::-webkit-details-marker {
-  display: none;
-}
-
-/* the sign that it unfolds: a triangle turned down once open */
-.track-folder > .folder-head::before {
-  content: "";
-  flex: none;
-  align-self: center;
-  width: 0;
-  height: 0;
-  border-top: 0.35rem solid transparent;
-  border-bottom: 0.35rem solid transparent;
-  border-left: 0.5rem solid var(--muted);
-}
-
-.track-folder[open] > .folder-head::before {
-  transform: rotate(90deg);
-}
-
-.track-folder > .folder-head:hover {
-  background: var(--bg);
-}
-
-.track-folder[open] > .folder-head {
-  border-bottom: 1px solid var(--line);
-  border-radius: 0.375rem 0.375rem 0 0;
-}
-
-/* the head of an open folder stays under the head of the page while its content scrolls, and
-   leaves with the end of its folder: its name, its count and where to fold it in view; a
-   folder in an open folder (a collection's) sticks just under its parent's head, which stays
-   above it. The heads keep one height (--folder-head) for that. */
-main {
-  --folder-head: 3.25rem;
-}
-
-.track-folder > .folder-head {
-  min-height: var(--folder-head);
-}
-
-.track-folder[open] > .folder-head {
-  position: sticky;
-  top: var(--head, 0);
-  z-index: 5;
-  background: var(--panel);
-}
-
-.track-folder[open] .track-folder[open] > .folder-head {
-  top: calc(var(--head, 0px) + var(--folder-head));
-  z-index: 4;
-}
-
-.track-folder[open] > .folder-head:hover {
-  background: var(--bg);
-}
-
-.folder-count {
-  flex: none;
-  margin-left: auto;
-  color: var(--muted);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.track-folder.folder-done .folder-count {
-  color: var(--ok-text);
-}
-
-.folder-body {
-  padding: 0.5rem 1.25rem 1rem;
-}
-
-.track-name {
-  overflow-wrap: anywhere;
-}
-
-/* in a folder's head, the name holds one line (cut with an ellipsis, whole in its title):
-   the head keeps its height (--folder-head) and its count stays whole */
-.track-folder > .folder-head > .track-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.track-id {
-  margin-left: 0.5rem;
-  color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-/* -- one splice, compact ------------------------------------------------------------------ */
-
-.splice-item {
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  min-width: 0;
-}
-
-.splice-item.is-keep {
-  border-left-color: var(--ok);
-}
-
-.splice-item.is-refuse {
-  border-left-color: var(--bad);
-}
-
-.splice-head {
-  display: flex;
-  gap: 1rem;
-  float: left; /* the legend in the flow of the box, as wide as it */
-  width: 100%;
-  padding: 0;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.splice-head + * {
-  clear: left;
-}
-
-.splice-state {
-  margin-left: auto;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.is-keep .splice-state {
-  color: var(--ok-text);
-}
-
-.is-refuse .splice-state {
-  color: var(--bad);
-}
-
-.is-skipped .splice-state {
-  color: var(--muted);
-  font-weight: 400;
-}
-
-.splice-track {
-  margin: 0.25rem 0 0;
-  font-weight: 600;
-}
-
-.splice-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  margin: 0.375rem 0;
-}
-
-.splice-row .player-seek {
-  width: 18rem;
-}
-
-/* where the splices fall, beside the player: each time a small button */
-.splice-times {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 0.375rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.splice-time {
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--warn-text);
-  font-weight: 600;
-  text-decoration: underline dotted;
-  cursor: pointer;
-}
-
-.splice-answers {
-  display: flex;
-  gap: 0.5rem;
-  margin-left: auto;
-}
-
-.splice-answer {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  min-height: 2.25rem;
-  padding: 0.25rem 1rem;
-}
-
-.splice-keep.chosen {
-  border-color: var(--ok);
-  background: var(--ok);
-  color: var(--bg);
-  font-weight: 600;
-}
-
-.splice-refuse.chosen {
-  border-color: var(--bad);
-  background: var(--bad);
-  color: var(--bg);
-  font-weight: 600;
-}
-
-/* why it was refused: the legend alone on its line, the boxes in a regular grid */
-.splice-item .defects {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: 0.25rem 1.5rem;
-  margin: 0.25rem 0 0.5rem;
-}
-
-.splice-item .defects legend {
-  float: none;
-  grid-column: 1 / -1;
-  margin: 0 0 0.25rem;
-  padding: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.splice-item .defects .check {
-  align-items: flex-start;
-}
-
-.splice-item .defects input {
-  margin-top: 0.2rem;
-}
-
-.splice-details > summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 0.9375rem;
-  padding: 0.25rem 0;
-}
-
-.splice-details[open] {
-  padding-bottom: 0.25rem;
-}
-
-.splice-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.125rem 1rem;
-  margin: 0.25rem 0 0.5rem;
-  font-size: 0.9375rem;
-}
-
-.splice-facts dt {
-  color: var(--muted);
-}
-
-.splice-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-/* -- the Music tab: a compact line per track, then the folders to hear ------------------- */
-
-.music-tab > section + section {
-  margin-top: 1.5rem;
-}
-
-.music-counts {
-  color: var(--muted);
-  margin: 0 0 0.5rem;
-}
-
-.music-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  margin-bottom: 0.75rem;
-}
-
-.music-search {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex: 1 1 22rem;
-  max-width: 36rem;
-}
-
-.music-search-label {
-  color: var(--muted);
-}
-
-.music-filter {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.75rem;
-}
-
-.music-quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-
-.music-quick-button {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--bg);
-  padding: 0.25rem 0.75rem;
-  cursor: pointer;
-}
-
-.music-quick-button[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--bg);
-  font-weight: 600;
-}
-
-.music-shelf > .music-collection {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--panel);
-  margin-bottom: 0.5rem;
-}
-
-.music-shelf > .music-collection[hidden] {
-  display: none;
-}
-
-.music-collection .music-tracks {
-  border: 0;
-}
-
-.music-tracks[hidden] {
-  display: none;
-}
-
-.music-tracks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-}
-
-.music-track {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  padding: 0.375rem 0.75rem;
-}
-
-.music-track + .music-track {
-  border-top: 1px solid var(--line);
-}
-
-.music-track[hidden] {
-  display: none;
-}
-
-.music-track-name {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-
-.music-track-length,
-.music-track-analysis,
-.music-track-facts {
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-/* not analyzed is the usual state: muted like the rest; a degraded analysis stands out */
-.music-track-analysis[data-state="degraded"] {
-  color: var(--warn-text);
-}
-
-.music-track-sound {
-  margin-left: auto;
-}
-
-.music-folders > .track-folder,
-.media-dubs > .track-folder,
-.media-groups > .track-folder {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--panel);
-  margin-bottom: 0.5rem;
-}
-
-.music-record {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  margin-top: 0.75rem;
-}
-
-/* the Volume part: a folder per chapter, its state in its head */
-
-.music-chapters > .track-folder {
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
-  background: var(--panel);
-  margin-bottom: 0.5rem;
-}
-
-.music-chapter[data-state="rendered"] .folder-count {
-  color: var(--ok-text);
-}
-
-.music-chapter[data-state="written"] .folder-count,
-.music-chapter[data-state="stale"] .folder-count {
-  color: var(--warn-text);
-}
-
-.music-cues,
-.music-extracts {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.music-cue,
-.music-extract {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  padding: 0.25rem 0;
-}
-
-.music-cue .track-name {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-
-.music-cue-start,
-.music-cue-end,
-.music-extract-name {
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.music-extracts-title {
-  font-size: 0.875rem;
-  font-weight: 600;
-  margin: 0.75rem 0 0.25rem;
-}
-
-/* -- the voices found in media (Voices tab): a folder per dub, one per group in it ------- */
-
-.media-dubs {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.media-groups {
-  display: grid;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.media-dub-facts,
-.media-group-facts {
-  color: var(--muted);
-  margin: 0 0 0.5rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.media-recheck {
-  border-left: 3px solid var(--warn);
-  padding: 0.25rem 0 0.25rem 0.75rem;
-  margin: 0.5rem 0;
-}
-
-.media-clips {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0.5rem 0 0.75rem;
-}
-
-.media-clip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-}
-
-.media-clip > .player {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.media-clip-length {
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.media-name,
-.media-merge,
-.media-gestures {
-  margin: 0.5rem 0;
-}
-
-.media-name input {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-
-/* why a take is to listen to, beside its player: its words, never coloured alone */
-.take-check {
-  border-left: 3px solid var(--line);
-  margin: 0.5rem 0;
-  padding: 0.125rem 0 0.125rem 0.625rem;
-}
-
-.take-check > p {
-  margin: 0.125rem 0;
-}
-
-.check-head {
-  font-weight: 600;
-}
-
-.check-line {
-  overflow-wrap: anywhere;
-}
-
-.check-label {
-  color: var(--muted);
-  margin-right: 0.5rem;
-}
-
-.word-replaced {
-  color: var(--warn-text);
-  text-decoration: underline wavy;
-  text-underline-offset: 0.2em;
-}
-
-.word-missing {
-  color: var(--bad);
-  text-decoration: line-through;
-}
-
-.word-extra {
-  color: var(--bad);
-  font-style: italic;
-  text-decoration: underline dotted;
-  text-underline-offset: 0.2em;
-}
-
-.word-doubtful::after {
-  content: "?";
-  color: var(--warn-text);
-  font-weight: 600;
-}
-
-/* Whisper's spelling of a word said right: not counted (task G2) */
-.word-excused {
-  color: inherit;
-  text-decoration: underline dotted var(--ok, currentColor);
-  text-underline-offset: 0.2em;
-}
-
-/* -- a volume's Summary ----------------------------------------------------------------- */
-
-.summary-counts {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  padding: 14px 16px;
-  margin: 0 0 1rem;
-}
-
-.summary-counts > h3 {
-  margin-top: 0;
 }

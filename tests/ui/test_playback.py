@@ -8,6 +8,7 @@ few parts of the document and of ``<audio>`` the player touches.
 """
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -108,6 +109,7 @@ class Node {
       if (typeof n === "object") { n.parentElement = this; this.children.push(n); }
     }
   }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   getAttribute(k) { return this.attributes[k] ?? null; }
   removeAttribute(k) { delete this.attributes[k]; if (k === "src") this.src = ""; }
@@ -125,6 +127,7 @@ class Audio extends Node {
 const listeners = {};
 globalThis.document = {
   createElement: (tag) => (tag === "audio" ? new Audio() : new Node(tag)),
+  createElementNS: (ns, tag) => new Node(tag),
   activeElement: null,
   body: new Node("body"),
   addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
@@ -226,10 +229,9 @@ console.log(JSON.stringify(seen));
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's player")
 def test_the_player_plays_one_sound_at_a_time_and_its_shortcuts_spare_typing(tmp_path):
     files = static_files()
-    for name in ("playback", "player", "strings"):
+    for name in ("playback", "player", "strings", "components", "icons"):
         text = files[f"{name}.js"].decode("utf-8")
-        text = text.replace('from "./playback.js"', 'from "./playback.mjs"')
-        text = text.replace('from "./strings.js"', 'from "./strings.mjs"')
+        text = re.sub(r'from "\./([a-z]+)\.js"', r'from "./\1.mjs"', text)
         (tmp_path / f"{name}.mjs").write_text(text, encoding="utf-8")
     (tmp_path / "driver.mjs").write_text(DRIVER, encoding="utf-8")
     result = subprocess.run(

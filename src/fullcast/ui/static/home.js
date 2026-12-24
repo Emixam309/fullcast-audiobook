@@ -18,7 +18,7 @@ function buildPage(panel) {
 
   // outside the start section, which is hidden when every volume has its own buttons
   page.common = buildCommon();
-  page.start = element("section", "start");
+  page.start = element("section", "start card pad");
   const startTitle = element("h2", null, t("follow.start.title"));
   startTitle.id = "follow-start-title";
   page.start.setAttribute("aria-labelledby", startTitle.id);

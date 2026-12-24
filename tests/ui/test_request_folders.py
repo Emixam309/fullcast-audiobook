@@ -1,7 +1,7 @@
 """Every open request is a folder in the Requests tab, whatever its kind (createFolder of
 transition.js): its title and how many of its items have an answer in its head; the first
 waiting opens by itself; open or closed holds across renders; the count follows an answer.
-The page's header and the head of an open folder stay in view (style.css)."""
+The page's header and the head of an open folder stay in view (style.css, components.css)."""
 
 from __future__ import annotations
 
@@ -92,6 +92,12 @@ def test_every_request_is_a_folder_with_its_count(tmp_path, server, project):
     assert seen["same"] is True and seen["openAfter"] == [False, True, False]
 
 
+def styles() -> str:
+    """Every stylesheet of the page, one after the other."""
+    files = static_files().items()
+    return "\n".join(data.decode("utf-8") for name, data in files if name.endswith(".css"))
+
+
 def rule(css: str, selector: str) -> str:
     """Every declaration given to ``selector``, its rules put together."""
     found = re.findall(r"(?:^|\n)" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
@@ -100,7 +106,7 @@ def rule(css: str, selector: str) -> str:
 
 
 def test_the_header_and_the_head_of_an_open_folder_stay_in_view():
-    css = static_files()["style.css"].decode("utf-8")
+    css = styles()
     # the header and the column stay put: the main part alone scrolls, under its own head
     assert "overflow: hidden" in rule(css, "body")
     main = rule(css, "main")
@@ -113,7 +119,7 @@ def test_the_header_and_the_head_of_an_open_folder_stay_in_view():
 
 
 def test_a_folder_in_an_open_folder_sticks_under_its_parents_head():
-    css = static_files()["style.css"].decode("utf-8")
+    css = styles()
     inner = rule(css, ".track-folder[open] .track-folder[open] > .folder-head")
     assert "top: calc(var(--head, 0px) + var(--folder-head))" in inner and "z-index: 4" in inner
     assert "z-index: 5" in rule(css, ".track-folder[open] > .folder-head")
@@ -158,7 +164,7 @@ def test_the_splices_are_written_beside_the_player_and_marked_on_its_slider(tmp_
 
 
 def test_a_head_sticks_flush_under_the_tabs_and_holds_one_line():
-    css = static_files()["style.css"].decode("utf-8")
+    css = styles()
     assert re.search(r"\nmain \{[^}]*padding: 0 ", css)  # nothing scrolls above a head
     name = rule(css, ".track-folder > .folder-head > .track-name")
     assert "white-space: nowrap" in name and "text-overflow: ellipsis" in name

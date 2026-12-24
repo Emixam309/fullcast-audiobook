@@ -5,7 +5,8 @@
 // as a mark), the tracks for a crossing, one player for the listening sound with a line across
 // its slider at each splice, the splice times beside it (a click plays from just before one),
 // the two answers as buttons, the defects heard (once refused, optional); folded under
-// "Details": the other facts, "skip for now" and a remark. A track is named by the label the server gives (`{ id, label }`, the titles rule).
+// "Details": the other facts, "skip for now" and a remark. A track is named by the label the
+// server gives (`{ id, label }`, the titles rule).
 // createFolder makes a folder (its head: a track or a title, the count answered).
 //
 //   const node = renderTransitionItem(item, entry, onChange);
@@ -21,6 +22,7 @@
 //                                    // a skipped point.
 
 import { decide, markDefect, TRANSITION_CHOICES } from "./answers.js";
+import { setPill } from "./components.js";
 import { formatClock } from "./playback.js";
 import { createPlayer } from "./player.js";
 import { format, LANGUAGE, t, tn } from "./strings.js";
@@ -122,20 +124,24 @@ export function answered(entry) {
 
 // A folder: its head always shown (a track or a title, how many points have an answer),
 // closed until opened. The one folder of the page: a track's in the Requests and Tracks views,
-// every request of the Requests view, a collection of the Tracks view, a chapter of the Music view. While open,
-// its head stays at the top of the panel as its content scrolls (style.css); folded from
-// there, the page comes back to it instead of leaving it far above.
+// every request of the Requests view, a collection of the Tracks view, a chapter of the Music
+// view. While open, its head stays at the top of the panel as its content scrolls
+// (components.css); folded from there, the page comes back to it instead of leaving it far above.
 //   const folder = createFolder(track);   // { id, label } or null (then `title`)
 //   folder.root;  folder.body;            // the <details>, where its content goes
-//   folder.setCount(answered, total, key); // "7 / 20 transitions answered" (key: its string)
-//   folder.setCountText(text);            // another count in its head (a collection's tracks)
+//   folder.setCount(answered, total, key); // "7 / 20 transitions answered" (key: its string),
+//                                         // a pill: to see, then done
+//   folder.setCountText(text, state);     // another count in its head (a collection's
+//                                         // tracks); with a state (components.js), a pill
+//   folder.marks;                         // the end of its head, for pills of the view's own
 export function createFolder(track, title = "") {
   const root = element("details", "track-folder");
   const summary = element("summary", "folder-head");
   const name = track ? trackNode(track) : element("span", "track-name", title);
   name.setAttribute("title", track ? trackText(track) : title); // whole, when cut to a line
   const count = element("span", "folder-count");
-  summary.append(name, count);
+  const marks = element("span", "folder-marks");
+  summary.append(name, count, marks);
   const body = element("div", "folder-body");
   root.append(summary, body);
   // folded by the owner while its head was held at the top (away from its place)
@@ -149,23 +155,32 @@ export function createFolder(track, title = "") {
     if (back && !root.open) root.scrollIntoView?.({ block: "start" });
     back = false;
   });
+  function setCountText(text, state = null) {
+    count.classList.toggle("pill", state !== null);
+    if (state !== null) {
+      setPill(count, state, text);
+      return;
+    }
+    delete count.dataset.state;
+    if (count.textContent !== text) count.textContent = text;
+  }
   return {
     root,
     summary,
     body,
+    marks,
     // the track by its label, once it is known
     setTrack(named) {
       name.replaceChildren(...trackNode(named).childNodes);
       name.setAttribute("title", trackText(named));
     },
     setCount(done, total, key = "music.folder.count") {
-      const text = tn(key, total, { answered: format.number(done) });
-      if (count.textContent !== text) count.textContent = text;
-      root.classList.toggle("folder-done", total > 0 && done >= total);
+      const all = total > 0 && done >= total;
+      const state = all ? "ok" : total > 0 ? "warn" : "none";
+      setCountText(tn(key, total, { answered: format.number(done) }), state);
+      root.classList.toggle("folder-done", all);
     },
-    setCountText(text) {
-      if (count.textContent !== text) count.textContent = text;
-    },
+    setCountText,
   };
 }
 
@@ -185,7 +200,7 @@ export function renderTransitionItem(item, entry, onChange) {
   const box = element("fieldset", "splice-item");
   // the head line: kind, points, length (the question is the request's, said once above)
   const legend = element("legend", "splice-head");
-  const state = element("span", "splice-state");
+  const state = element("span", "splice-state pill");
   legend.append(element("span", "splice-headline", headLine(item.facts) || item.question), state);
   box.append(legend);
   // the tracks, when the item names more than the folder's one (a crossing)
@@ -298,7 +313,9 @@ export function renderTransitionItem(item, entry, onChange) {
     if (group) group.hidden = current.skipped || !current.chosen.includes("refuse");
     const said = current.skipped ? "skipped" : TRANSITION_CHOICES.find((c) => current.chosen.includes(c));
     const word = said ? t(`music.transition.state.${said}`) : "";
-    if (state.textContent !== word) state.textContent = word;
+    if (state.textContent !== word) state.textContent = word; // the word has its own sign
+    state.dataset.state = { keep: "ok", refuse: "bad" }[said] ?? "none";
+    state.hidden = word === "";
     for (const name of ["keep", "refuse", "skipped"]) box.classList.toggle(`is-${name}`, said === name);
     skip.checked = current.skipped;
     skip.disabled = remark.disabled = locked;

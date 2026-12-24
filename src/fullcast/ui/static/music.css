@@ -1,0 +1,289 @@
+/* The Tracks view (a line per track), the Music view of a volume (a folder per chapter), and one
+   splice to keep or refuse, which the Requests view shows too. */
+
+/* -- one splice --------------------------------------------------------------------------- */
+
+.splice-item {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  min-width: 0;
+}
+
+.splice-item:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+.splice-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  float: left; /* the legend in the flow of the box, as wide as it */
+  width: 100%;
+  padding: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.splice-head + * {
+  clear: left;
+}
+
+.splice-state {
+  margin-left: auto;
+}
+
+.splice-track {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+
+.splice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 0;
+}
+
+/* where the splices fall, beside the player: each time a small button */
+.splice-times {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  color: var(--warn-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.splice-time {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-weight: 600;
+  text-decoration: underline dotted;
+}
+
+.splice-answers {
+  display: flex;
+  gap: 8px;
+}
+
+.splice-keep.chosen,
+.splice-keep.chosen:hover {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.splice-refuse.chosen,
+.splice-refuse.chosen:hover {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* why it was refused: the legend alone on its line, the boxes in a regular grid */
+.splice-item .defects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 4px 24px;
+  margin: 4px 0 8px;
+}
+
+.splice-item .defects legend {
+  float: none;
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+}
+
+.splice-item .defects .check {
+  align-items: flex-start;
+}
+
+.splice-item .defects input {
+  margin-top: 2px;
+}
+
+.splice-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12.5px;
+  width: fit-content;
+}
+
+.splice-details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.splice-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 16px;
+  font-size: 12.5px;
+}
+
+.splice-facts dt {
+  color: var(--muted);
+}
+
+.splice-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* -- the tracks of the work --------------------------------------------------------------- */
+
+.music-counts {
+  color: var(--muted);
+}
+
+.music-search {
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+
+.music-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.music-tracks {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.music-collection > .folder-body {
+  padding: 0;
+}
+
+.music-collection .music-tracks {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.music-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 7px 0;
+}
+
+.music-track + .music-track {
+  border-top: 1px solid var(--line);
+}
+
+.music-track-name {
+  flex: 1 1 224px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.music-track-length,
+.music-track-analysis,
+.music-track-facts {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* not analyzed is the usual state: muted like the rest; a degraded analysis stands out */
+.music-track-analysis[data-state="degraded"] {
+  color: var(--warn-text);
+}
+
+.music-track-sound {
+  display: flex;
+}
+
+.music-track-sound > .player {
+  width: 340px;
+  flex: 0 1 auto;
+}
+
+.music-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+}
+
+.music-record > p {
+  margin: 0;
+}
+
+/* -- the music of a volume ---------------------------------------------------------------- */
+
+/* the name in a column, its coverage beside it, the pills at the end */
+.music-chapter > .folder-head > .track-name {
+  flex: 0 1 150px;
+}
+
+.music-chapter > .folder-head > .folder-count {
+  margin-left: 0;
+}
+
+.music-chapter > .folder-head > .folder-marks {
+  margin-left: auto;
+}
+
+.music-cues,
+.music-extracts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.music-cue,
+.music-extract {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 7px 0;
+}
+
+.music-cue + .music-cue,
+.music-extract + .music-extract {
+  border-top: 1px solid var(--line);
+}
+
+.music-cue .track-name {
+  flex: 1 1 224px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.music-cue-start,
+.music-cue-end,
+.music-extract-name {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-extract-name {
+  min-width: 90px;
+}
+
+.music-extracts-title {
+  border-top: 1px solid var(--line);
+  margin: 7px 0 4px;
+  padding-top: 14px;
+}

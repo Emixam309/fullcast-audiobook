@@ -24,6 +24,7 @@
 import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefect, payloadOf,
   problemOf, problemsOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
+import { keyLine } from "./components.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn, volumeInline, whereName } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
@@ -532,7 +533,7 @@ function onTransitionKey(event) {
 // The shortcuts of the page with this tab's own: k and r act here only.
 function transitionHelp(help) {
   const list = [...help.children].find((node) => node.tagName === "UL");
-  list?.append(element("li", null, t("music.transition.keys")));
+  list?.append(keyLine(element("li"), t("music.transition.keys")));
   return help;
 }
 
@@ -632,6 +633,7 @@ function showSendAll() {
   const stay = blocks.size && left ? tn("requests.send_all.left", left) : "";
   if (view.sendLeft.textContent !== stay) view.sendLeft.textContent = stay;
   view.sendLeft.hidden = !stay;
+  view.sendRow.hidden = !blocks.size && view.sendSaid.hidden;
 }
 
 // Every ready request, one after the other; one that fails does not stop the others.
@@ -813,7 +815,8 @@ function buildView(panel) {
   parts.transitions = element("p", "folders-line");
   parts.transitions.hidden = true;
   parts.openList = element("div", "request-list");
-  const sendRow = element("div", "send-all");
+  const sendRow = element("div", "send-all card pad");
+  parts.sendRow = sendRow;
   parts.sendButton = element("button", "action action-submit");
   parts.sendButton.type = "button";
   parts.sendButton.hidden = true;
@@ -824,7 +827,7 @@ function buildView(panel) {
   parts.sendSaid.setAttribute("role", "status");
   parts.sendSaid.hidden = true;
   sendRow.append(parts.sendButton, parts.sendLeft, parts.sendSaid);
-  parts.done = element("details", "done");
+  parts.done = element("details", "done card");
   parts.doneSummary = element("summary");
   parts.doneList = element("ul", "done-list");
   parts.done.append(parts.doneSummary, parts.doneList);

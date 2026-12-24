@@ -7,6 +7,7 @@
 // transitions to hear are in library.js.
 
 import { api, ApiError } from "./api.js";
+import { pill, playButton } from "./components.js";
 import { createPlayer } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
 import { createFolder, trackNode } from "./transition.js";
@@ -46,15 +47,23 @@ function errorText(error) {
   return text === `error.${code}` ? t("error.generic", { code }) : text;
 }
 
-function chapterHead(chapter) {
-  const parts = chapter.bookend ? [t(`music.bookend.${chapter.bookend}`)] : [];
-  parts.push(t(chapter.problem ? `music.problem.${chapter.problem}` : `music.plan.${chapter.plan}`));
-  if (chapter.coverage != null) {
-    parts.push(t("music.volume.coverage", { percent: format.number(Math.round(chapter.coverage * 100)) }));
-  }
-  if (chapter.errors) parts.push(tn("music.count.errors", chapter.errors));
-  if (chapter.warnings) parts.push(tn("music.count.warnings", chapter.warnings));
-  return parts.join(t("music.transition.sep"));
+const PLAN_STATES = { rendered: "ok", written: "warn", stale: "warn" }; // the others: none
+
+// A chapter's head: its coverage, then as pills its errors and warnings, which bookend it is
+// and the state of its plan.
+function updateHead(folder, chapter) {
+  folder.setCountText(chapter.coverage == null ? "" : t("music.volume.coverage",
+    { percent: format.number(Math.round(chapter.coverage * 100)) }));
+  const marks = [];
+  if (chapter.errors) marks.push(["bad", tn("music.count.errors", chapter.errors)]);
+  if (chapter.warnings) marks.push(["warn", tn("music.count.warnings", chapter.warnings)]);
+  if (chapter.bookend) marks.push(["none", t(`music.bookend.${chapter.bookend}`)]);
+  marks.push(chapter.problem ? ["warn", t(`music.problem.${chapter.problem}`)]
+    : [PLAN_STATES[chapter.plan] ?? "none", t(`music.plan.${chapter.plan}`)]);
+  const key = JSON.stringify(marks);
+  if (folder.marks.dataset.key === key) return;
+  folder.marks.dataset.key = key;
+  folder.marks.replaceChildren(...marks.map(([state, text]) => pill(state, text)));
 }
 
 function cueLine(cue) {
@@ -69,8 +78,7 @@ function cueLine(cue) {
 function extractLine(extract) {
   const node = element("li", "music-extract");
   const slot = element("span", "music-track-sound");
-  const play = element("button", "action music-extract-play", t("music.library.play"));
-  play.type = "button";
+  const play = playButton(t("music.library.play"), "music-extract-play");
   play.hidden = !extract.url;
   play.addEventListener("click", () => {
     const player = createPlayer({ url: extract.url, label: t("music.volume.extract_player",
@@ -167,7 +175,7 @@ function renderVolume(data) {
     }
     if (entry.folder.root.parentElement !== view.chapters) view.chapters.append(entry.folder.root);
     entry.folder.root.dataset.state = chapter.plan;
-    entry.folder.setCountText(chapterHead(chapter));
+    updateHead(entry.folder, chapter);
     fillChapter(entry, data.volume, chapter);
   }
   for (const [id, entry] of chapterFolders) {

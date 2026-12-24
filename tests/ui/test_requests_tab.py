@@ -105,6 +105,7 @@ class Audio extends El {
   load() {}
 }
 globalThis.document = { createElement: (t) => (t === "audio" ? new Audio(t) : new El(t)),
+  createElementNS: (ns, t) => new El(t),
   body: new El("body"), activeElement: null, hidden: false, addEventListener() {} };
 globalThis.location = { origin: "http://127.0.0.1:1", hash: "", pathname: "/", search: "" };
 
@@ -239,7 +240,7 @@ yes.fire("click");
 await settle();
 seen.posted = calls.at(-1);
 seen.blockGone = !panel.contains(lBlock);
-const done = panel.all().find((n) => n.className === "done");
+const done = panel.all().find((n) => n.className === "done card");
 seen.doneOpen = done.open && !done.hidden;
 seen.doneText = done.textContent;
 
@@ -326,7 +327,7 @@ seen.saved = calls.at(-1).body.items;
 article.all().find((n) => n.className === "action action-submit").fire("click");
 article.all().find((n) => n.className === "confirm").children[1].fire("click");
 await settle();
-const done = panel.all().find((n) => n.className === "done");
+const done = panel.all().find((n) => n.className === "done card");
 seen.done = { players: done.all().filter((n) => n.tagName === "AUDIO").length,
   said: done.all().filter((n) => n.className === "variant-said").map((n) => n.textContent),
   chosen: done.all().filter((n) => n.className === "chosen").map((n) => n.textContent) };
@@ -356,7 +357,7 @@ def test_a_choice_with_sounds_has_players_then_options(tmp_path, server, project
 SEND_ALL_STEPS = r"""
 const [listen, first, voice, second] = listing.open;
 const [, firstBlock, , secondBlock] = panel.all().filter((n) => n.tagName === "ARTICLE");
-const box = panel.all().find((n) => n.className === "send-all");
+const box = panel.all().find((n) => n.className === "send-all card pad");
 const [button, left, said] = box.children;
 const shown = () => ({ label: button.textContent, disabled: button.disabled,
   hidden: button.hidden, left: left.hidden ? "" : left.textContent,
@@ -423,7 +424,7 @@ def test_send_all_sends_the_finished_requests_and_leaves_the_others(tmp_path, se
 # an item without choices asks for nothing to be submitted, yet waits until something is entered
 UNANSWERED_STEPS = r"""
 const [article] = panel.all().filter((n) => n.tagName === "ARTICLE");
-const box = panel.all().find((n) => n.className === "send-all");
+const box = panel.all().find((n) => n.className === "send-all card pad");
 const [button, left] = box.children;
 const shown = () => ({ label: button.textContent, disabled: button.disabled,
   left: left.hidden ? "" : left.textContent });

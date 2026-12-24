@@ -10,6 +10,7 @@
 // Home shows one per volume, a volume's Summary its own.
 
 import { api, ApiError } from "./api.js";
+import { pill } from "./components.js";
 import { word } from "./journal.js";
 import { format, refusalText, t, tn, volumeName } from "./strings.js";
 import { openView } from "./views.js";
@@ -207,11 +208,11 @@ const CONTROLS = [["pause", "follow.action.pause"], ["run", "follow.action.resum
 
 export function buildBlock(name, place) {
   const block = { name, busy: false };
-  const root = element("article", "volume-block");
+  const root = element("article", "volume-block card pad");
   const heading = element("h2", "volume-name");
   heading.id = `${place}-${name}`;
   root.setAttribute("aria-labelledby", heading.id);
-  block.tag = element("span", "tag", t("follow.restricted"));
+  block.tag = pill("none", t("follow.restricted"));
   block.tag.hidden = true;
   heading.append(element("span", null, volumeName(name)), " ", block.tag);
   block.state = element("p", "volume-state");
@@ -230,7 +231,7 @@ export function buildBlock(name, place) {
   // list, which holds them with the other places to hear): here, their count and the way
   block.below = element("div", "below");
   block.belowSummary = element("p");
-  block.belowOpen = element("button", "action", t("follow.below.open"));
+  block.belowOpen = element("button", "action small", t("follow.below.open"));
   block.belowOpen.type = "button";
   block.belowOpen.addEventListener("click", () =>
     openView("takes", { volume: block.name, list: "to-listen" }));
@@ -269,7 +270,7 @@ export function buildBlock(name, place) {
 // the same Pause, Resume and Stop as a volume's.
 export function buildCommon() {
   const block = { common: true, busy: false };
-  block.root = element("section", "common-work");
+  block.root = element("section", "common-work card pad");
   block.root.setAttribute("aria-label", t("common.job"));
   block.text = element("p", "hint", t("follow.start.busy.common"));
   block.state = element("p", "volume-state");

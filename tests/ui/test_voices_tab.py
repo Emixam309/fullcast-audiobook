@@ -74,7 +74,8 @@ const strings = JSON.parse(readFileSync("strings.json", "utf-8"));
 const named = (text) => all().find((n) => n.tagName === "BUTTON" && n.textContent === text
   && !n.hidden);
 
-seen.items = items().map((n) => n.textContent);
+seen.items = items().map((n) => n.getAttribute("aria-label"));
+seen.pills = items().map((n) => n.children.at(-1).textContent);
 seen.stops = items().map((n) => n.tabIndex);
 seen.audiosClosed = audios().length;
 seen.badge = tab.badge(state);
@@ -219,6 +220,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
         "Ilse \u2014 to approve \u2014 its approval is needed \u2014 3 lines",
         "Brann \u2014 to approve \u2014 1 line",
     ]
+    assert seen["pills"][0] == "approved" and "to approve" in seen["pills"][2]
     assert seen["stops"] == [0, -1, -1]  # one stop of the Tab key
     assert seen["audiosClosed"] == 0  # no player before a voice is opened
     assert seen["badge"] == 1  # one voice whose approval is needed

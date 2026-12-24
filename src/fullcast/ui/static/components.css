@@ -1,0 +1,759 @@
+/* What every view is made of. The states (data-state) are the same everywhere: ok, warn (to
+   see), run (at work), none, bad (refused). components.js builds the pill, the step's square,
+   the card of a figure and a line of the shortcuts; player.js the player; transition.js
+   (createFolder) the folder; the others are a class alone. */
+
+/* -- the card --------------------------------------------------------------------------- */
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  margin: 0 0 12px;
+}
+
+.pad {
+  padding: 14px 16px;
+}
+
+.pad > :last-child {
+  margin-bottom: 0;
+}
+
+/* the card of one figure */
+.stat-name {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.stat-figure {
+  display: block;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.stat-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* -- buttons ---------------------------------------------------------------------------- */
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 5px 12px;
+  text-align: left;
+}
+
+.action:hover:not(:disabled) {
+  background: var(--raised);
+}
+
+.action:disabled {
+  opacity: 0.55;
+}
+
+.action.small {
+  padding: 2px 9px;
+  font-size: 12.5px;
+}
+
+/* the main one of its place */
+.action-submit {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.action-submit:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+/* a filter pressed or not, in a row of them */
+.chip {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  padding: 3px 12px;
+  font-size: 12.5px;
+}
+
+.chip:hover {
+  background: var(--raised);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+/* -- a state in a word ------------------------------------------------------------------ */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 20px;
+  padding: 1px 9px;
+  white-space: nowrap;
+  background: var(--raised);
+  color: var(--muted-text);
+}
+
+.pill[data-state="ok"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.pill[data-state="warn"] {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.pill[data-state="run"] {
+  background: var(--run-soft);
+  color: var(--run-text);
+}
+
+.pill[data-state="bad"] {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.pill .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+/* a step of a volume, as a square; one not begun is a ring */
+.step-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.step-mark .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.6;
+}
+
+.step-mark[data-state="ok"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.step-mark[data-state="run"] {
+  background: var(--run-soft);
+  color: var(--run);
+}
+
+.step-mark[data-state="warn"] {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.step-mark[data-state="none"] {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--none);
+  border-radius: 50%;
+}
+
+/* -- how far a work is ------------------------------------------------------------------ */
+
+progress {
+  appearance: none;
+  width: 192px;
+  max-width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--track);
+}
+
+progress::-webkit-progress-value {
+  background: var(--run);
+  border-radius: 3px;
+}
+
+progress::-moz-progress-bar {
+  background: var(--run);
+  border-radius: 3px;
+}
+
+/* -- the player ------------------------------------------------------------------------- */
+
+.player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 460px;
+}
+
+.player-play {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.player-play:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.player-play:disabled {
+  opacity: 0.45;
+}
+
+.player-play .icon {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* the bar: a slider whose played part (--at, from 0 to 1: player.js) is filled up to the
+   middle of its thumb, 12 px wide */
+.player-seek {
+  appearance: none;
+  flex: 1 1 120px;
+  min-width: 0;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.player-seek:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.player-seek::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) calc(6px + (100% - 12px) * var(--at, 0)),
+    var(--track) 0);
+}
+
+.player-seek::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) calc(6px + (100% - 12px) * var(--at, 0)),
+    var(--track) 0);
+}
+
+.player-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.player-seek::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* the slider with a line across it at each mark (player.js: an SVG drawn by its attributes),
+   inset by half a thumb so that a line falls where the thumb's middle passes */
+.player-seek-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.seek-marks {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  width: calc(100% - 12px);
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.seek-mark {
+  stroke: var(--warn);
+  stroke-width: 3px;
+  stroke-linecap: round;
+}
+
+.player-time {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.player-error {
+  color: var(--warn-text);
+  margin: 0;
+  flex-basis: 100%;
+}
+
+/* -- the folder ------------------------------------------------------------------------- */
+
+.track-folder {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  margin: 0 0 8px;
+}
+
+.track-folder .track-folder {
+  box-shadow: none;
+}
+
+.track-folder > .folder-head,
+.done > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  cursor: pointer;
+  padding: 6px 16px;
+  font-weight: 600;
+  list-style: none;
+  border-radius: 9px;
+}
+
+.track-folder > .folder-head::-webkit-details-marker,
+.done > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* the sign that it unfolds, turned down once open */
+.track-folder > .folder-head::before,
+.done > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 0;
+  border-right: 1.8px solid var(--muted);
+  border-bottom: 1.8px solid var(--muted);
+  rotate: -45deg;
+}
+
+.track-folder[open] > .folder-head::before,
+.done[open] > summary::before {
+  rotate: 45deg;
+}
+
+.track-folder > .folder-head:hover,
+.done > summary:hover {
+  background: var(--raised);
+}
+
+.track-folder > .folder-head:focus-visible,
+.done > summary:focus-visible {
+  outline-offset: -3px;
+}
+
+.track-folder[open] > .folder-head,
+.done[open] > summary {
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+}
+
+/* the head of an open folder stays under the head of the page while its content scrolls, and
+   leaves with the end of its folder: its name, its count and where to fold it in view; a
+   folder in an open folder (a collection's) sticks just under its parent's head, which stays
+   above it. The heads keep one height (--folder-head) for that. */
+.done > summary,
+.track-folder > .folder-head {
+  min-height: var(--folder-head);
+}
+
+.track-folder[open] > .folder-head {
+  position: sticky;
+  top: var(--head, 0);
+  z-index: 5;
+  background: var(--panel);
+}
+
+.track-folder[open] .track-folder[open] > .folder-head {
+  top: calc(var(--head, 0px) + var(--folder-head));
+  z-index: 4;
+}
+
+.track-folder[open] > .folder-head:hover {
+  background: var(--raised);
+}
+
+.folder-count {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.folder-count:not(.pill) {
+  color: var(--muted-text);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.folder-marks {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.folder-marks:empty {
+  display: none;
+}
+
+.folder-body {
+  padding: 12px 16px 14px;
+}
+
+.folder-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* in a folder's head, the name holds one line (cut with an ellipsis, whole in its title):
+   the head keeps its height (--folder-head) and its count stays whole */
+.track-folder > .folder-head > .track-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folders-line {
+  color: var(--muted);
+}
+
+/* a track: its name, its id in small */
+.track-name {
+  overflow-wrap: anywhere;
+}
+
+.track-id {
+  margin-left: 6px;
+  color: var(--muted-text);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- tables, names and values ----------------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 10px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 7px 16px 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+thead th {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+tbody th {
+  font-weight: 600;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 10px 0;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 21px;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* -- fields ----------------------------------------------------------------------------- */
+
+select,
+textarea,
+input[type="text"],
+input[type="search"] {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 5px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.check,
+.choice,
+.option-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+/* a search: its sign and its field in one frame */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+  padding: 0 10px;
+}
+
+.search > input[type="search"] {
+  flex: 1;
+  border: 0;
+  background: none;
+  padding: 5px 0;
+}
+
+.search:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.search > input:focus-visible {
+  outline: none;
+}
+
+/* what an action will do, asked before it is done */
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+
+.confirm p {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 600;
+}
+
+/* -- words ------------------------------------------------------------------------------ */
+
+.hint,
+.action-said {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.warning,
+.work-notice,
+.action-error {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+/* a view that could not be brought up to date: said above it */
+.view-failure {
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-weight: 600;
+  padding: 10px 16px;
+  margin: 0 0 12px;
+}
+
+/* nothing to show, and why */
+.empty {
+  max-width: 640px;
+  color: var(--muted);
+  margin: 16px 0;
+}
+
+.card .empty {
+  margin: 0;
+}
+
+kbd {
+  font: inherit;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0 5px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.shortcuts {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin: 18px 0;
+}
+
+.shortcuts summary {
+  cursor: pointer;
+}
+
+.shortcuts ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.shortcuts li {
+  margin-bottom: 4px;
+}
+
+/* -- lines of the journal ---------------------------------------------------------------- */
+
+/* the time, whose line it is, the sentence: in columns, the same down the list */
+.journal-lines {
+  display: grid;
+  grid-template-columns: max-content fit-content(120px) minmax(0, 1fr);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.log {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 16px;
+  align-items: baseline;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.log:last-child {
+  border-bottom: 0;
+}
+
+.when {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the work common to several volumes names them all: on several lines */
+.log > .where {
+  border-radius: 12px;
+  white-space: normal;
+}
+
+.line-text {
+  overflow-wrap: anywhere;
+}

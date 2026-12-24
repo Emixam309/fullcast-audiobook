@@ -4,6 +4,7 @@
 // they are shown as text, never read as HTML.
 
 import { api, ApiError } from "./api.js";
+import { pill, setPill } from "./components.js";
 import { describe } from "./journal.js";
 import { format, isCommonWork, t, tn, volumeName, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerSource, registerView } from "./views.js";
@@ -25,7 +26,7 @@ function setText(node, text) {
 }
 
 function section(parent, key, id) {
-  const box = element("section", "guard-section");
+  const box = element("section", "guard-section card pad");
   const title = element("h2", null, t(key));
   title.id = id;
   box.setAttribute("aria-labelledby", id);
@@ -139,16 +140,20 @@ function blindText(reason) {
   return text === key ? t("guard.blind.unknown") : text;
 }
 
+const READING_STATES = { clear: "ok", busy: "warn", blind: "warn" }; // the others: none
+
 function updateReading(reading) {
   if (!reading) {
     setText(page.readingSource, t("guard.reading.none"));
-    for (const node of [page.readingState, page.blind, page.message, page.engine]) setText(node, "");
+    setPill(page.readingState, "none", "");
+    for (const node of [page.blind, page.message, page.engine]) setText(node, "");
     page.processes.hidden = true;
     return;
   }
   if (reading.source === "skipped") {
     setText(page.readingSource, t("guard.reading.skipped"));
-    for (const node of [page.readingState, page.blind, page.message, page.engine]) setText(node, "");
+    setPill(page.readingState, "none", "");
+    for (const node of [page.blind, page.message, page.engine]) setText(node, "");
     page.processes.hidden = true;
     return;
   }
@@ -160,8 +165,9 @@ function updateReading(reading) {
   // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
   // (never "nothing else uses the GPU")
   const seen = reading.state === "clear" && reading.busy_process;
-  setText(page.readingState, seen ? t("guard.state.seen", { name: reading.busy_process })
-    : t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
+  setPill(page.readingState, seen ? "warn" : READING_STATES[reading.state] ?? "none",
+    seen ? t("guard.state.seen", { name: reading.busy_process })
+      : t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
   setText(page.blind, reading.blind ? blindText(reading.blind) : "");
   setText(page.message, reading.message ?? "");
   const processes = reading.processes ?? [];
@@ -247,10 +253,10 @@ function updateHistory(history) {
   if (page.historyKey === key) return;
   page.historyKey = key;
   page.history.replaceChildren(...history.slice().reverse().map((event) => {
-    const item = element("li");
+    const item = element("li", "log");
     const when = element("time", "when", format.time(event.ts));
     if (event.ts) when.dateTime = event.ts;
-    item.append(when, " ", element("span", "where", whereName(event.volume)), " ",
+    item.append(when, " ", pill("none", whereName(event.volume), "where"), " ",
       element("span", "line-text", describe(event, t, format)));
     return item;
   }));

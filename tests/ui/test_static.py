@@ -19,7 +19,9 @@ EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "views.
             "routes.js", "theme.js", "icons.js", "rail.js", "sources.js", "journal.js",
             "volume_card.js", "home.js", "journal_view.js", "summary.js", "library.js",
             "guard.js", "requests.js", "player.js", "playback.js", "answers.js", "takes.js",
-            "voices.js", "transition.js", "music.js", "media_voices.js"}  # fmt: skip
+            "voices.js", "transition.js", "music.js", "media_voices.js", "components.js",
+            "icon.svg", "components.css", "home.css", "requests.css", "takes.css", "voices.css",
+            "music.css", "guard.css"}  # fmt: skip
 # view -> the module that registers it
 VIEWS = {"home": "home.js", "requests": "requests.js", "guard": "guard.js",
          "journal": "journal_view.js", "library": "library.js", "media": "media_voices.js",
@@ -34,6 +36,11 @@ def static():
 
 def scripts(static):
     return {name: text for name, text in static.items() if name.endswith(".js")}
+
+
+def styles(static):
+    """Every stylesheet, one after the other."""
+    return "\n".join(text for name, text in static.items() if name.endswith(".css"))
 
 
 def code_of(text):
@@ -60,9 +67,17 @@ def test_every_file_is_lf_and_utf8_without_bom():
 
 def test_the_page_loads_nothing_from_elsewhere(static):
     for name, text in static.items():
+        if name.endswith(".svg"):  # the name of its format, never fetched
+            text = text.replace('xmlns="http://www.w3.org/2000/svg"', "")
         assert not re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", text, re.I), name
         assert "@import" not in text, name
         assert not re.search(r"url\(", text), name
+
+
+def test_every_stylesheet_is_loaded_by_the_page(static):
+    loaded = re.findall(r'<link rel="stylesheet" href="/static/([^"]+)">', static["index.html"])
+    assert loaded[:2] == ["style.css", "components.css"]  # the common ones, then the views'
+    assert sorted(loaded) == sorted(name for name in static if name.endswith(".css"))
 
 
 def test_no_inline_script_or_style_and_no_eval(static):
@@ -204,14 +219,19 @@ def test_the_look_follows_the_theme_and_shows_the_focus(static):
     assert ":focus-visible" in css
     assert "system-ui" in css
     assert "@media (max-width: 999px)" in css  # the column goes behind its button
-    assert "animation" not in css and "transition" not in css
+    # what moves is only for who did not ask for less movement
+    everything = re.sub(r"(?s)/\*.*?\*/", "", styles(static))
+    motion = r"(?ms)^@media \(prefers-reduced-motion: no-preference\) \{.*?^\}"
+    assert "transition:" in "".join(re.findall(motion, everything))
+    still = re.sub(motion, "", everything)
+    assert "animation" not in still and "transition" not in still
 
 
 def test_every_colour_is_a_variable_that_exists(static):
-    css = static["style.css"]
+    css = styles(static)
     colours = re.sub(r"(?s):root \{.*?\}|html\[data-theme=\"dark\"\] \{.*?\}", "", css, count=2)
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*;)|rgba?\(", colours)
-    known = {*variables(css, ":root"), "--head", "--folder-head"}
+    known = {*variables(css, ":root"), "--head", "--folder-head", "--foot", "--at"}
     assert set(re.findall(r"var\((--[a-z-]+)", css)) <= known
 
 
@@ -225,10 +245,12 @@ def luminance(colour):
 
 @pytest.mark.parametrize("selector", [":root", 'html[data-theme="dark"]'])
 def test_small_text_is_readable_on_its_ground(static, selector):
-    """AA (4.5 to 1), for the pairs the shell writes in small letters."""
+    """AA (4.5 to 1), for the pairs the page writes in small letters (its pills included)."""
     colours = variables(static["style.css"], selector)
     for text, grounds in {"--text": ("--bg", "--panel", "--raised"), "--muted": ("--bg", "--panel"),
                           "--accent": ("--accent-soft", "--bg"), "--on-accent": ("--accent",),
+                          "--muted-text": ("--panel", "--raised"),
+                          "--run-text": ("--run-soft",), "--bad": ("--panel", "--bad-soft"),
                           "--ok-text": ("--bg", "--panel", "--ok-soft"),
                           "--warn-text": ("--bg", "--panel", "--warn-soft")}.items():  # fmt: skip
         for ground in grounds:

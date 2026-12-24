@@ -20,6 +20,8 @@
 
 import { draftKey, draftMark, entriesFrom, payloadOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
+import { playButton } from "./components.js";
+import { icon } from "./icons.js";
 import { createPlayer } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
 import { answered, createFolder, renderTransitionItem, trackNode, transitionKeys } from "./transition.js";
@@ -88,12 +90,11 @@ function buildRow(track) {
   row.length = element("span", "music-track-length");
   row.analysis = element("span", "music-track-analysis");
   row.facts = element("span", "music-track-facts");
-  row.hear = element("button", "action music-track-hear");
+  row.hear = element("button", "action small music-track-hear");
   row.hear.type = "button";
   row.hear.addEventListener("click", () => openFolder(row.track.id));
   row.slot = element("span", "music-track-sound");
-  row.play = element("button", "action music-track-play", t("music.library.play"));
-  row.play.type = "button";
+  row.play = playButton(t("music.library.play"), "music-track-play");
   row.play.addEventListener("click", () => {
     // the player made at the first click: a long list does not hold a player per track
     const player = createPlayer({ url: row.track.url, label: t("music.library.player") });
@@ -477,21 +478,22 @@ function buildView(panel) {
   const library = element("section", "music-library");
   library.append(element("h2", null, t("music.library.title")));
   view.counts = element("p", "music-counts");
-  const tools = element("div", "music-toolbar");
-  const search = element("label", "music-search");
+  const tools = element("div", "toolbar");
+  const search = element("label", "search music-search");
   view.filter = element("input", "music-filter");
   view.filter.type = "search";
   view.filter.placeholder = t("music.library.filter");
   view.filter.addEventListener("input", () => {
     if (view.library) renderLibrary(view.library, true);
   });
-  search.append(element("span", "music-search-label", t("music.library.search")), view.filter);
+  search.append(icon("search"), element("span", "visually-hidden", t("music.library.search")),
+    view.filter);
   const buttons = element("div", "music-quick");
   buttons.setAttribute("role", "group");
   buttons.setAttribute("aria-label", t("music.filter.label"));
   view.quickButtons = new Map();
   for (const name of QUICK) {
-    const button = element("button", "music-quick-button", t(`music.filter.${name}`));
+    const button = element("button", "chip music-quick-button", t(`music.filter.${name}`));
     button.type = "button";
     button.dataset.filter = name;
     button.setAttribute("aria-pressed", String(name === quick));

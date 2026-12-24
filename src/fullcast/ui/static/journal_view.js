@@ -2,6 +2,7 @@
 // asked for. It only ever appends lines (a folded line of tries is updated in place, never
 // written again). What a line says and how lines fold is in journal.js.
 
+import { pill } from "./components.js";
 import { createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate } from "./journal.js";
 import { format, t, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerView } from "./views.js";
@@ -17,8 +18,8 @@ const foldLines = new Map(); // id -> the <li> of a folded line, updated in plac
 function buildPage(panel) {
   leaveEmptyState(panel);
   page = {};
-  const journal = element("section", "journal-section");
-  const journalTitle = element("h2", null, t("follow.journal.title"));
+  const journal = element("section", "journal-section card");
+  const journalTitle = element("h2", "visually-hidden", t("follow.journal.title"));
   journalTitle.id = "journal-title";
   journal.setAttribute("aria-labelledby", journalTitle.id);
   const toggle = element("label", "choice");
@@ -48,10 +49,10 @@ function buildPage(panel) {
 }
 
 function lineOf(when, volume, text) {
-  const item = element("li");
+  const item = element("li", "log");
   const stamp = element("time", "when", format.time(when));
   if (when) stamp.dateTime = when;
-  item.append(stamp, " ", element("span", "where", whereName(volume)), " ",
+  item.append(stamp, " ", pill("none", whereName(volume), "where"), " ",
     element("span", "line-text", text));
   return item;
 }
@@ -114,7 +115,7 @@ function updateJournal(state) {
       page.folded.append(lineOf(entry.event.ts, entry.volume, describe(entry.event, t, format)));
     } else {
       const item = lineOf(entry.ts, entry.volume, "");
-      item.className = "tries";
+      item.className = "log tries";
       foldLines.set(entry.id, item);
       page.folded.append(item);
       updateFoldLine(entry);

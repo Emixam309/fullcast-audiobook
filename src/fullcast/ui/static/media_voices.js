@@ -170,7 +170,7 @@ function updateDub(dub, data) {
   const recheck = groups.filter((g) => g.recheck).length;
   if (recheck) {
     block.folder.setCountText(format.list([tn("media.folder.count", groups.length,
-      { answered: format.number(done) }), tn("media.folder.recheck", recheck)]));
+      { answered: format.number(done) }), tn("media.folder.recheck", recheck)]), "warn");
   }
   const items = groups.map((group) => updateGroup(block, group, groups, data));
   for (const [id, item] of block.groups) {
@@ -293,7 +293,8 @@ function updateGroup(block, group, groups, data) {
   const label = head?.children[0];
   if (label && label.textContent !== shown.label) label.textContent = shown.label;
   head?.setAttribute("title", trackText(shown));
-  item.folder.setCountText(stateWord(group, groups));
+  item.folder.setCountText(stateWord(group, groups), group.recheck ? "warn"
+    : nameOf(group) && !group.same_as && group.split !== "yes" && group.use !== "no" ? "ok" : "none");
   item.folder.root.classList.toggle("folder-done", decided(group) && !group.recheck);
 
   setText(item.facts, format.sentences([

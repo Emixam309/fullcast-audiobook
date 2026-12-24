@@ -1,0 +1,185 @@
+/* The Requests view: a folder per request (components.css), what it asks, the row that sends. */
+
+/* the count follows the title */
+.request-block .folder-head > .track-name {
+  flex: 0 1 auto;
+}
+
+.request-block .folder-head > .folder-count {
+  margin-left: 0;
+}
+
+.request-block p,
+.request-answered p,
+.option-card,
+.variant-said,
+.done summary {
+  overflow-wrap: anywhere;
+}
+
+/* one thing asked: the next one below a line */
+.request-item {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  min-width: 0;
+}
+
+.item-question {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+/* a legend is laid on the border of its box: in the flow of it instead */
+legend.item-question {
+  float: left;
+  width: 100%;
+}
+
+legend.item-question + * {
+  clear: left;
+}
+
+.facts-table {
+  width: auto;
+}
+
+.variants {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.variant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 7px 0;
+}
+
+.variant-name {
+  font-weight: 600;
+  min-width: 18px;
+}
+
+.defects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.defects legend {
+  color: var(--muted);
+  float: left;
+  margin-right: 8px;
+  padding: 0;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.option-card {
+  flex: 1 1 200px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.option-card:hover {
+  background: var(--raised);
+}
+
+.option-card:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.other-text {
+  flex: 1 1 160px;
+}
+
+.remark-label {
+  display: block;
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.request-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+.request-footer > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.request-footer > .confirm {
+  margin: 0;
+}
+
+/* sending all: in view at the bottom while the requests scroll */
+.send-all {
+  position: sticky;
+  bottom: calc(12px - var(--foot)); /* over the room left below */
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 16px 0;
+}
+
+.send-all p {
+  margin: 0;
+}
+
+.done > summary {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.done-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+}
+
+.done-request {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+}
+
+.done-request:first-child {
+  border-top: 0;
+}
+
+.done-request summary {
+  cursor: pointer;
+}
+
+.request-answered {
+  padding: 8px 0 4px 16px;
+}
+
+.options-said .chosen {
+  font-weight: 600;
+}

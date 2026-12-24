@@ -27,6 +27,8 @@ def test_the_page_loads_with_its_module_and_style(server):
     assert script.header("Content-Type") == "text/javascript; charset=utf-8"
     style = call(server, "/static/style.css", token=None)
     assert style.header("Content-Type") == "text/css; charset=utf-8"
+    sign = call(server, "/static/icon.svg", token=None)
+    assert sign.header("Content-Type").startswith("image/svg+xml")
 
 
 def test_the_server_can_be_queried_with_urllib(server):

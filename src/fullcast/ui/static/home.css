@@ -1,0 +1,53 @@
+/* A volume's block (Home, and the Summary of a volume), the work common to all, the start of
+   another volume, the counts of a volume past the reading. */
+
+.volume-name {
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.volume-name > .pill {
+  vertical-align: 1px;
+  margin-left: 6px;
+}
+
+/* a volume that shows its name only */
+.volume-block.bare {
+  padding: 8px 16px;
+  margin-bottom: 8px;
+}
+
+.volume-block.bare .volume-name {
+  margin: 0;
+}
+
+.volume-state {
+  font-weight: 600;
+}
+
+.progress-line,
+.below {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.below {
+  margin: 10px 0;
+}
+
+.below > p {
+  margin: 0;
+}
+
+.report > .steps {
+  max-width: 560px;
+}
+
+.job-log {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  margin: 0;
+}

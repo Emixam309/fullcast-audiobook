@@ -14,6 +14,7 @@ const SHAPES = {
   lock: [["rect", { x: "5", y: "11", width: "14", height: "9", rx: "2" }],
     ["path", { d: "M8 11V8a4 4 0 0 1 8 0v3" }]],
   play: [["path", { d: "M7 4.5v15l12.5-7.5z" }]],
+  pause: [["path", { d: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" }]],
   ear: [["path", { d: "M7 10a5 5 0 0 1 10 0c0 3-3 3.5-3 6.5a3 3 0 0 1-5.5 1.5" }],
     ["path", { d: "M10 10a2 2 0 0 1 4 0" }]],
   music: [["path", { d: "M9 18V6l10-2v12" }],

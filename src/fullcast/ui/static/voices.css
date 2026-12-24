@@ -1,0 +1,127 @@
+/* The Voices view of a volume, then the voices of the episodes. */
+
+.voices-cast-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+
+.voices-audition {
+  margin: 10px 0;
+}
+
+.voice-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.voice-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  text-align: left;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.voice-item:hover {
+  background: var(--raised);
+}
+
+.voice-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.voice-item-lines {
+  color: var(--muted-text);
+  font-size: 12.5px;
+}
+
+.voice-item > .pill {
+  margin-left: auto;
+}
+
+.voice-item[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.voice-detail {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+.voice-detail > h2 {
+  font-size: 15px;
+  margin-top: 0;
+}
+
+.voice-ref,
+.voice-example {
+  max-width: 640px;
+}
+
+.voice-ref h4,
+.voice-example h4 {
+  font-size: 14px;
+}
+
+.voice-ref > .player,
+.voice-example > .player {
+  margin-bottom: 8px;
+}
+
+/* -- the voices found in the episodes: a folder per dub, one per group in it -------------- */
+
+.media-dub-facts,
+.media-group-facts {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-recheck {
+  border-left: 3px solid var(--warn);
+  padding: 2px 0 2px 12px;
+  margin: 10px 0;
+}
+
+.media-clips {
+  margin: 10px 0;
+}
+
+.media-clip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 5px 0;
+}
+
+.media-clip > .track-id {
+  margin-left: 0;
+}
+
+.media-clip-length {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-name label,
+.media-merge label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.media-name input {
+  flex: 0 1 260px;
+}

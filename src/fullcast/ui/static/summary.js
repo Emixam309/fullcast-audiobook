@@ -60,7 +60,7 @@ function fill(found, rows) {
 
 // One part of the counts: its title, why only counts, then its content once it has answered.
 function section(view, hint, ...content) {
-  const root = element("section", "summary-counts");
+  const root = element("section", "summary-counts card pad");
   const title = element("h3", null, t(`view.${view}`));
   title.id = `summary-${view}`;
   root.setAttribute("aria-labelledby", title.id);

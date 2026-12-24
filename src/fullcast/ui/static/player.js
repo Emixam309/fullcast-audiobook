@@ -38,6 +38,8 @@
 //   header.append(volumeControl());  // the slider, 0 to 100 %
 //   setVolume(0.5); pageVolume();    // the same, from code
 
+import { keyLine, playButton } from "./components.js";
+import { icon } from "./icons.js";
 import { clampTime, clock, createHub, createRegionStop, formatClock, normalRegion,
   pastRegionEnd, regionStopAction, shortcutFor, startPoint } from "./playback.js";
 import { t } from "./strings.js";
@@ -167,8 +169,7 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   audio.preload = "none";
   audio.volume = volume;
   audios.add(audio);
-  const button = element("button", "player-play");
-  button.type = "button";
+  const button = playButton(t("player.play"));
   const slider = document.createElement("input");
   slider.type = "range";
   slider.className = "player-seek";
@@ -241,7 +242,15 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
     if (document.activeElement !== slider || !audio.paused) slider.value = String(audio.currentTime || low);
     const playing = !audio.paused;
     const word = t(playing ? "player.pause" : "player.play");
-    if (button.textContent !== word) button.textContent = word;
+    if (button.title !== word) {
+      button.title = word;
+      button.setAttribute("aria-label", word);
+      button.replaceChildren(icon(playing ? "pause" : "play"));
+    }
+    // the part played, filled by the style sheet: a share of the bar from 0 to 1
+    const share = high > low ? (Number(slider.value) - low) / (high - low) : 0;
+    const { style } = slider;
+    style?.setProperty("--at", String(Math.min(Math.max(share, 0), 1)));
     slider.disabled = button.disabled = !shownUrl;
   }
 
@@ -424,7 +433,7 @@ export function shortcutHelp() {
   const list = element("ul");
   for (const key of ["player.keys.space", "player.keys.arrows", "player.keys.digits",
     "player.keys.typing"]) {
-    list.append(element("li", null, t(key)));
+    list.append(keyLine(element("li"), t(key)));
   }
   box.append(list);
   return box;
