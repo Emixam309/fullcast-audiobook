@@ -205,5 +205,5 @@ def test_the_volume_part_shows_labels_by_the_titles_rule_and_numbers_past_the_bo
         return
     for word in ("Quokkatitle", "t0001", "001-entry", "track_end"):
         assert word not in beyond, word
-    assert json.loads(beyond) == {"chapters": 1, "plans": 1, "mixed": 0, "fresh": 0,
-                                  "volume": "vol05", "restricted": True}  # fmt: skip
+    assert json.loads(beyond) == {"chapters": 1, "bookends": 0, "plans": 1, "mixed": 0,
+                                  "fresh": 0, "volume": "vol05", "restricted": True}  # fmt: skip

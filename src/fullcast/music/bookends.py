@@ -228,6 +228,11 @@ def load_bookends(project: Project, *, check_tracks: bool = True) -> Bookends | 
     """``music/bookends.toml`` read and checked, every fault named at once
     (``MusicError.problems``); None without the file. Without ``check_tracks`` a track missing
     from the catalogue is let through (``fullcast music check`` names it as a finding)."""
+    return filememo.once(("bookends", str(project.root), str(check_tracks)),
+                         lambda: _load_bookends(project, check_tracks))  # fmt: skip
+
+
+def _load_bookends(project: Project, check_tracks: bool) -> Bookends | None:
     path = paths.bookends_path(project)
     try:
         data = filememo.read(

@@ -9,8 +9,11 @@ the music of a volume's chapters.
 - ``GET /api/volumes/<volume>/music``: per chapter, the state of its plan (``none``,
   ``written``: its check has an error, ``checked``, ``rendered``: its mix is fresh, ``stale``),
   coverage, counts of warnings and errors, cues (track, label, start in the mix, way of
-  ending) and extracts to hear again; through ``views.volume_view``, so a volume past the
-  boundary gets counts only (chapters, plans, mixes, fresh mixes);
+  ending) and extracts to hear again; a chapter of ``music/bookends.toml`` has its kind in
+  ``bookend`` (``opening``, ``quote``, ``ending``), its state by its part of the bookends plan
+  (``silent``: a quote, which has no music) and the code of its first error in ``problem``;
+  through ``views.volume_view``, so a volume past the
+  boundary gets counts only (chapters, bookends among them, plans, mixes, fresh mixes);
 - ``POST /api/volumes/<volume>/music/render`` (``{"chapter": "07"}``): start ``fullcast music
   render <volume> <chapter>``; 409 ``another_running`` as above.
 
@@ -32,14 +35,15 @@ from __future__ import annotations
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from fullcast.media.files import natural_order
 from fullcast.music import paths
 from fullcast.music.analysis import is_current, load_analysis
-from fullcast.music.check import check_chapter, has_errors
+from fullcast.music.bookends import bookend_chapters, parts_of
+from fullcast.music.check import Finding, check_bookends, check_chapter, has_errors
 from fullcast.music.labels import detail_open, track_label
 from fullcast.music.library import Library, Track, load_library
 from fullcast.music.mixes import MixInfo, is_fresh, read_mix
@@ -61,7 +65,9 @@ LIBRARY_FIELDS = ("counts", "id", "analysis", "sheet", "sung", "to_listen", "to_
                   "uses", "analyzed", "with_sheet", "collection")  # fmt: skip
 ANALYSIS_STATES = ("none", "full", "manual", "degraded")
 # the restricted Volume part's field names (``volume_view(fields=...)``)
-VOLUME_FIELDS = ("chapters", "plans", "mixed", "fresh")
+VOLUME_FIELDS = ("chapters", "bookends", "plans", "mixed", "fresh")
+# the finding a bookend is told by when it has several: what must be put right first
+FIRST_PROBLEMS = ("bookend_track_unknown", "bookends_plan_missing", "bookends_plan_stale")
 RECORD_KEY = "music:record"
 RENDER_KEY = "music:render"  # one remix at a time, of any volume
 _CHAPTER = re.compile(r"[0-9]{1,4}")
@@ -316,13 +322,22 @@ def _known(project: Project, volume: str) -> str:
     return volume
 
 
-def _chapters(project: Project, volume: str) -> list[str]:
-    """The chapters read of ``volume`` and those with a plan, in number order."""
+def _bookends(project: Project, volume: str) -> dict[str, str]:
+    """``{chapter: kind}`` of the volume's bookends; none when their file cannot be read."""
+    try:
+        return bookend_chapters(project, volume)
+    except MusicError:
+        return {}
+
+
+def _chapters(project: Project, volume: str, bookends: Iterable[str]) -> list[str]:
+    """The chapters read of ``volume``, those with a plan and its bookends (one not written yet
+    too), in number order."""
     try:
         read = volume_chapters(project, volume)
     except (MusicError, ValueError, OSError):
         read = []
-    found = set(read) | set(planned_chapters(project, volume))
+    found = set(read) | set(planned_chapters(project, volume)) | set(bookends)
     return sorted(found, key=lambda n: (int(n), n) if n.isdigit() else (1 << 30, n))
 
 
@@ -341,6 +356,65 @@ def _mix(project: Project, volume: str, chapter: str) -> tuple[MixInfo | None, b
         return info, True, False
 
 
+def _judged(line: dict[str, Any], findings: Sequence[Finding] | None, exists: bool,
+            fresh: bool) -> None:  # fmt: skip
+    """Put in ``line`` its state and its counts of findings (None: they could not be made)."""
+    line["errors"] = 1 if findings is None else sum(f.level == "error" for f in findings)
+    line["warnings"] = 0 if findings is None else sum(f.level == "warning" for f in findings)
+    if findings is None or has_errors(findings):
+        line["plan"] = "written"
+    else:
+        line["plan"] = "rendered" if fresh else ("stale" if exists else "checked")
+
+
+def _bookend_findings(project: Project, volume: str,
+                      bookends: Mapping[str, str]) -> list[Finding] | None:  # fmt: skip
+    try:
+        return check_bookends(project, volume, list(bookends)) if bookends else []
+    except (MusicError, ValueError, OSError):
+        return None
+
+
+def _bookend_state(project: Project, volume: str, chapter: str, kind: str,
+                   findings: list[Finding] | None) -> dict[str, Any]:  # fmt: skip
+    """The line of a bookend: as a chapter's, its music being its part of the bookends plan.
+    ``findings``: those of the volume's bookends; one without a chapter is of the bookends plan,
+    so of each of them that has music."""
+    music = kind != "quote"
+    if findings is not None:
+        findings = [f for f in findings if f.chapter == chapter or (music and f.chapter is None)]
+    line: dict[str, Any] = {"chapter": chapter, "bookend": kind, "coverage": None, "cues": []}
+    info, exists, fresh = _mix(project, volume, chapter) if music else (None, False, False)
+    _judged(line, findings, exists, fresh)
+    codes = [f.code for f in findings or () if f.level == "error"]
+    line["problem"] = next((c for c in (*FIRST_PROBLEMS, *codes) if c in codes), None)
+    if not music and line["plan"] == "checked":
+        line["plan"] = "silent"
+    if info is not None:
+        line["coverage"] = info.coverage
+    try:  # a plan made from other settings may name another track than the one set now
+        parts = () if line["problem"] in FIRST_PROBLEMS else parts_of(project, volume, chapter)
+    except MusicError:
+        parts = ()
+    starts = {c.get("id"): c.get("start_sample") for c in info.cues} if info and fresh else {}
+    for part in parts:  # played whole, to its last sample
+        line["cues"].append(_cue(project, part["track"], starts.get(part["kind"]), info,
+                                 "track_end"))  # fmt: skip
+    return line
+
+
+def _cue(project: Project, ident: str, start: Any, info: MixInfo | None,
+         end: str) -> dict[str, Any]:  # fmt: skip
+    """A cue's line; its track is named under the titles rule."""
+    track = next((t for t in load_library(project).tracks if t.id == ident), None)
+    return {
+        "track": ident,
+        "label": track_label(project, load_settings(project), track) if track else ident,
+        "start_s": round(start / info.rate, 2) if info and isinstance(start, int) else None,
+        "end": end,
+    }
+
+
 def _plan_state(project: Project, volume: str, chapter: str) -> dict[str, Any]:
     """A chapter's state, coverage, counts of findings and cues (track, label, start in the
     mix, way of ending); never a ``why``, a cue's name or a plan's notes."""
@@ -352,13 +426,8 @@ def _plan_state(project: Project, volume: str, chapter: str) -> dict[str, Any]:
         findings = check_chapter(project, volume, chapter)
     except MusicError:
         findings = None
-    line["errors"] = 1 if findings is None else sum(f.level == "error" for f in findings)
-    line["warnings"] = 0 if findings is None else sum(f.level == "warning" for f in findings)
     info, exists, fresh = _mix(project, volume, chapter)
-    if findings is None or has_errors(findings):
-        line["plan"] = "written"
-    else:
-        line["plan"] = "rendered" if fresh else ("stale" if exists else "checked")
+    _judged(line, findings, exists, fresh)
     if info is not None:
         line["coverage"] = info.coverage
     try:
@@ -367,18 +436,9 @@ def _plan_state(project: Project, volume: str, chapter: str) -> dict[str, Any]:
         plan = None
     if plan is None:
         return line
-    settings = load_settings(project)
-    tracks = {t.id: t for t in load_library(project).tracks}
     starts = {c.get("id"): c.get("start_sample") for c in info.cues} if info and fresh else {}
     for cue in plan.cues:
-        track = tracks.get(cue.track)
-        start = starts.get(cue.id)
-        line["cues"].append({
-            "track": cue.track,
-            "label": track_label(project, settings, track) if track else cue.track,
-            "start_s": round(start / info.rate, 2) if info and isinstance(start, int) else None,
-            "end": cue.end.how,
-        })  # fmt: skip
+        line["cues"].append(_cue(project, cue.track, starts.get(cue.id), info, cue.end.how))
     return line
 
 
@@ -393,16 +453,25 @@ def volume_music(project: Project, volume: str, url_of: UrlOf) -> dict[str, Any]
 
     def readable() -> dict[str, Any]:
         chapters = []
-        for chapter in _chapters(project, volume):
-            line = _plan_state(project, volume, chapter)
+        bookends = _bookends(project, volume)
+        findings = _bookend_findings(project, volume, bookends)
+        for chapter in _chapters(project, volume, bookends):
+            kind = bookends.get(chapter)
+            own = kind == "quote" and paths.plan_path(project, volume, chapter).is_file()
+            if kind is None or own:  # a quote has music only by a plan of its own
+                line = {**_plan_state(project, volume, chapter), "bookend": kind}
+            else:
+                line = _bookend_state(project, volume, chapter, kind, findings)
             line["relisten"] = _relisten(project, volume, chapter, url_of)
             chapters.append(line)
         return {"chapters": chapters}
 
     def restricted() -> dict[str, Any]:
-        chapters = _chapters(project, volume)
+        bookends = _bookends(project, volume)
+        chapters = _chapters(project, volume, bookends)
+        plans = set(planned_chapters(project, volume)) - set(bookends)
         mixes = [_mix(project, volume, c) for c in chapters]
-        return {"chapters": len(chapters), "plans": len(planned_chapters(project, volume)),
+        return {"chapters": len(chapters), "bookends": len(bookends), "plans": len(plans),
                 "mixed": sum(m[1] for m in mixes), "fresh": sum(m[2] for m in mixes)}  # fmt: skip
 
     return views.volume_view(project, volume, readable, restricted, fields=VOLUME_FIELDS)

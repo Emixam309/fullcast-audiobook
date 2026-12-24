@@ -403,6 +403,11 @@ def _volume_pass(project: Project, volume: str, chapters: Sequence[str] | None) 
     return found
 
 
+def check_bookends(project: Project, volume: str, chapters: Sequence[str]) -> list[Finding]:
+    """What the volume pass says of the bookends ``chapters`` (``bookends.bookend_chapters``)."""
+    return _bookends(project, volume, set(chapters))
+
+
 def _bookends(project: Project, volume: str, wanted: set[str] | None) -> list[Finding]:
     """The volume's part of ``bookends.toml`` and its plan: the plan there and made from the
     settings in place, each bookend's number free and read line by line, its tracks in the

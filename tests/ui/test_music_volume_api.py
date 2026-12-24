@@ -3,7 +3,7 @@ counts only past the boundary, and the start of ``fullcast music render``."""
 
 from __future__ import annotations
 
-from music_ui_builder import post
+from music_ui_builder import bookend_volume, post
 from ui_client import call
 
 from fullcast.music import paths
@@ -72,11 +72,52 @@ def test_the_five_states_the_cues_and_the_extracts(server, project):
     assert chapters["01"]["cues"] == [] and chapters["01"]["relisten"] == []
 
 
+def music_of(server, volume: str = "vol01") -> dict:
+    return {
+        c["chapter"]: c for c in call(server, f"/api/volumes/{volume}/music").json()["chapters"]
+    }
+
+
+def test_a_bookend_is_shown_as_one_with_its_state(server, project):
+    project = bookend_volume(project)
+    rendered(project, "vol01", "70")
+    found = music_of(server)
+    assert {n: (c["bookend"], c["plan"]) for n, c in found.items()} == {
+        "01": (None, "checked"), "02": (None, "none"), "70": ("opening", "rendered"),
+        "81": ("quote", "silent"), "95": ("ending", "checked")}  # fmt: skip
+    assert [c["track"] for c in found["70"]["cues"]] == ["t0001"]
+    assert found["70"]["coverage"] == 0.25 and found["70"]["problem"] is None
+
+    write_voice(project, [(0, 120000, ["0001"])], rate=48000, chapter="70")  # assembled again
+    assert music_of(server)["70"]["plan"] == "stale"
+
+    settings = paths.bookends_path(project)
+    text = settings.read_text("utf-8")
+    settings.write_text(text.replace("Quollannounce", "Another announce"), "utf-8")
+    found = music_of(server)
+    changed = "bookends_plan_stale"
+    assert [found[n]["problem"] for n in ("70", "81", "95")] == [changed, None, changed]
+    assert found["70"]["plan"] == "written" and found["01"]["plan"] == "checked"
+    assert found["70"]["cues"] == []  # its plan may name another track than the one set
+
+    settings.write_text(text.replace('ending_track = "t0001"', 'ending_track = "t0099"'), "utf-8")
+    assert music_of(server)["95"]["problem"] == "bookend_track_unknown"
+
+
+def test_the_bookends_past_the_boundary_are_a_count(server, project):
+    project = bookend_volume(project, "vol05")
+    rendered(project, "vol05", "70")
+    answer = call(server, "/api/volumes/vol05/music")
+    assert answer.json() == {"chapters": 5, "bookends": 3, "plans": 1, "mixed": 1, "fresh": 1,
+                             "volume": "vol05", "restricted": True}  # fmt: skip
+    assert b"uoll" not in answer.body and b"t0001" not in answer.body
+
+
 def test_past_the_boundary_counts_only(server, project):
     five_chapters(project, "vol05", why="kiwiwhy")
     body = call(server, "/api/volumes/vol05/music").json()
-    assert body == {"chapters": 5, "plans": 4, "mixed": 2, "fresh": 1, "volume": "vol05",
-                    "restricted": True}  # fmt: skip
+    assert body == {"chapters": 5, "bookends": 0, "plans": 4, "mixed": 2, "fresh": 1,
+                    "volume": "vol05", "restricted": True}  # fmt: skip
 
 
 def test_render_starts_the_command_and_is_refused_while_a_production_runs(

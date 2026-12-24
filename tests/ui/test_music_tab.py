@@ -226,8 +226,8 @@ const { api } = await import("./api.mjs");
 await import("./music.mjs");
 tabs.setShownTab("music");
 const tab = tabs.listTabs().find((item) => item.name === "music");
-const state = { overview: { volumes: [{ volume: "vol01", restricted: false },
-  { volume: "vol05", restricted: true }] } };
+const state = { overview: { volumes: [{ volume: "vol02", restricted: false },
+  { volume: "vol01", restricted: false }, { volume: "vol05", restricted: true }] } };
 const panel = new El("section");
 document.body.append(panel);
 for (const [key, fetch] of tabs.listSources()) state[key] = await fetch(api, state[key], state);
@@ -257,6 +257,16 @@ pick.fire("change");
 await settle();
 seen.restricted = [byClass(part, "music-counts")[0].textContent,
   byClass(part, "music-chapter").length];
+// back to the first, then one that cannot be loaded: the chapters shown before are gone
+pick.value = "vol01";
+pick.fire("change");
+await settle();
+seen.back = byClass(part, "music-chapter").length;
+pick.value = "vol02";
+pick.fire("change");
+await settle();
+seen.failed = [pick.value, byClass(part, "music-chapter").length,
+  byClass(part, "music-counts")[0].textContent, byClass(part, "action-error")[0].hidden];
 console.log(JSON.stringify(seen));
 """
 
@@ -266,7 +276,14 @@ VOLUME = {"volume": "vol01", "restricted": False, "chapters": [
     {"chapter": "04", "plan": "rendered", "coverage": 0.25, "warnings": 2, "errors": 0,
      "cues": [{"track": "t0012", "label": "The Mill on the Hill", "start_s": 2.0,
                "end": "track_end"}],
-     "relisten": [{"name": "001-entry.flac", "url": "/media/z"}]}]}  # fmt: skip
+     "relisten": [{"name": "001-entry.flac", "url": "/media/z"}]},
+    {"chapter": "70", "bookend": "opening", "problem": None, "plan": "stale", "coverage": 1.0,
+     "warnings": 0, "errors": 0, "relisten": [],
+     "cues": [{"track": "t0013", "label": "Rain", "start_s": None, "end": "track_end"}]},
+    {"chapter": "81", "bookend": "quote", "problem": None, "plan": "silent", "coverage": None,
+     "warnings": 0, "errors": 0, "relisten": [], "cues": []},
+    {"chapter": "95", "bookend": "ending", "problem": "bookend_track_unknown", "plan": "written",
+     "coverage": None, "warnings": 0, "errors": 1, "relisten": [], "cues": []}]}  # fmt: skip
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
@@ -274,16 +291,23 @@ def test_the_volume_part(tmp_path):
     answers = {"/api/music/library": LIBRARY, "/api/music/to-listen": TO_LISTEN,
                "/api/volumes/vol01/music": VOLUME,
                "/api/volumes/vol05/music": {"volume": "vol05", "restricted": True, "chapters": 9,
-                                            "plans": 3, "mixed": 2, "fresh": 1}}  # fmt: skip
+                                            "bookends": 2, "plans": 3, "mixed": 2,
+                                            "fresh": 1}}  # fmt: skip
     posts = {"/api/volumes/vol01/music/render": [202, {"started": True}]}
     seen = run_page(tmp_path / "page", VOLUME_STEPS, answers, posts)
 
     assert seen["sections"] == ["To listen", "Volume", "Library"]
-    assert seen["counts"] == "2 chapters · 1 plan · 1 mixed"
+    assert seen["counts"] == "5 chapters, 3 of them bookends · 1 plan · 1 mixed"
     assert seen["chapters"] == [
-        {"name": "Chapter 01", "head": "no plan", "open": True, "state": "none"},
-        {"name": "Chapter 04", "head": "mixed · 25 % covered · 2 warnings", "open": True,
-         "state": "rendered"}]  # fmt: skip
+        {"name": "Chapter 01", "head": "no plan", "open": False, "state": "none"},
+        {"name": "Chapter 04", "head": "mixed · 25 % covered · 2 warnings", "open": False,
+         "state": "rendered"},
+        {"name": "Chapter 70", "head": "opening · mixed, out of date · 100 % covered",
+         "open": False, "state": "stale"},
+        {"name": "Chapter 81", "head": "opening quote · voice alone", "open": False,
+         "state": "silent"},
+        {"name": "Chapter 95", "head": "ending · track not found · 1 error", "open": False,
+         "state": "written"}]  # fmt: skip
     label, ident, start, end = seen["cues"][0]
     assert (label, ident, end) == ("The Mill on the Hill", "t0012", "to the track\u2019s end")
     assert start
@@ -291,4 +315,6 @@ def test_the_volume_part(tmp_path):
     assert seen["posts"] == [["/api/volumes/vol01/music/render", {"chapter": "04"}]]
     assert seen["status"].startswith("Remix started")
     assert seen["restricted"] == [
-        "9 chapters · 3 plans · 2 mixed · 1 mix up to date", 0]  # fmt: skip
+        "9 chapters, 2 of them bookends · 3 plans · 2 mixed · 1 mix up to date", 0]  # fmt: skip
+    assert seen["back"] == 5
+    assert seen["failed"] == ["vol02", 0, "", False]

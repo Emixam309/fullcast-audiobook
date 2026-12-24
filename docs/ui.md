@@ -380,12 +380,18 @@ when every one of its tracks may show its title, else "Collection 1", "Collectio
 first): a folder per chapter, closed when the volume has more than four chapters, its head
 saying the state of the chapter's plan (no plan; written, with errors by `fullcast music
 check`; checked, not mixed; mixed; mixed but out of date), the coverage of its mix and its
-counts of warnings and errors. Inside: its cues (the track by its label under the titles rule,
+counts of warnings and errors. A chapter of `music/bookends.toml` is shown as the opening, the
+quote or the ending, never as a chapter without a plan: its state is that of its part of the
+bookends plan, in the same words, or what keeps it from being mixed (its track is not in the
+library, the bookends plan is missing or out of date…); a quote is said by the voice alone. The
+counts at the head say how many of the chapters are bookends, and count none as a plan. While
+the volume chosen is loading, or when it could not be loaded, no other volume's chapters show.
+Inside: its cues (the track by its label under the titles rule,
 its id in small, where it starts in the mix, how it ends), its extracts to hear again
 (`build/music/relisten/<vol>/<CC>/`, each played on the page's one volume) and a button,
 "Remix this chapter", that starts `fullcast music render <vol> <CC>`; the button is refused
 while a production of the work runs, or while another remix runs. A volume past the owner's
-reading shows counts only: chapters, plans, mixes and mixes up to date; never a cue, a plan's
+reading shows counts only: chapters, bookends among them, plans, mixes and mixes up to date; never a cue, a plan's
 reason or notes, or an extract.
 
 The library's routes are not by volume: their filter (`music_api.library_view`) keeps to a

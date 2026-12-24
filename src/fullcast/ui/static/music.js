@@ -20,7 +20,8 @@
 // Volume (between the two, chosen at its head; the last volume read first): a folder per
 // chapter, its head saying the state of its plan, its coverage and its warnings and errors
 // (closed when the volume has many chapters); inside, its cues (the track by its label and id,
-// where it starts in the mix, how it ends), its extracts to hear again (a player made at the
+// where it starts in the mix, how it ends; a chapter of music/bookends.toml says which one it
+// is and the state of its music), its extracts to hear again (a player made at the
 // first click: the page's one volume) and "Remix this chapter". A volume past the owner's
 // reading shows its counts only.
 
@@ -247,13 +248,17 @@ function pickVolume(overview) {
 }
 
 async function loadVolume(client, overview) {
-  const volume = pickVolume(overview);
-  if (!volume) return { volume: null };
-  return client.get(`/api/volumes/${volume}/music`);
+  for (;;) {
+    const volume = pickVolume(overview);
+    if (!volume) return { volume: null };
+    const data = await client.get(`/api/volumes/${volume}/music`);
+    if (volume === chosenVolume.name) return data; // else another was chosen meanwhile
+  }
 }
 
 function chapterHead(chapter) {
-  const parts = [t(`music.plan.${chapter.plan}`)];
+  const parts = chapter.bookend ? [t(`music.bookend.${chapter.bookend}`)] : [];
+  parts.push(t(chapter.problem ? `music.problem.${chapter.problem}` : `music.plan.${chapter.plan}`));
   if (chapter.coverage != null) {
     parts.push(t("music.volume.coverage", { percent: format.number(Math.round(chapter.coverage * 100)) }));
   }
@@ -311,9 +316,12 @@ function fillChapter(entry, volume, chapter) {
   entry.sign = sign;
   const body = [];
   const cues = chapter.cues ?? [];
+  if (chapter.problem) body.push(element("p", "hint", t("music.volume.bookend_problem")));
   if (chapter.plan === "none") body.push(element("p", "hint", t("music.volume.no_plan")));
-  else if (!cues.length) body.push(element("p", "hint", t("music.volume.no_cue")));
-  else {
+  else if (chapter.plan === "silent") body.push(element("p", "hint", t("music.volume.silent")));
+  else if (!cues.length && !chapter.problem) {
+    body.push(element("p", "hint", t("music.volume.no_cue")));
+  } else if (cues.length) {
     const list = element("ul", "music-cues");
     list.append(...cues.map(cueLine));
     body.push(list);
@@ -328,13 +336,19 @@ function fillChapter(entry, volume, chapter) {
   const actions = element("div", "music-record");
   entry.remix = element("button", "action", t("music.volume.render"));
   entry.remix.type = "button";
-  entry.remix.disabled = chapter.plan === "none" || chapter.plan === "written";
+  entry.remix.disabled = ["none", "written", "silent"].includes(chapter.plan);
   entry.remix.addEventListener("click", () => remix(volume, chapter.chapter, entry));
   entry.status = element("p", "hint");
   entry.status.setAttribute("role", "status");
   actions.append(entry.remix, entry.status);
   body.push(actions);
   entry.folder.body.replaceChildren(...body);
+}
+
+function chaptersText(chapters, bookends) {
+  const text = tn("music.count.chapters", chapters);
+  return bookends ? t("music.count.with_bookends", { chapters_text: text,
+    bookends_text: tn("music.count.bookends", bookends) }) : text;
 }
 
 function renderVolume(data) {
@@ -366,10 +380,19 @@ function renderVolume(data) {
     setText(view.volumeCounts, t("follow.loading"));
     return;
   }
+  if (data.volume !== shown) { // on its way, or it failed: never another volume's chapters
+    setText(view.volumeCounts, view.volumeError.textContent ? "" : t("follow.loading"));
+    view.volumeNote.hidden = true;
+    view.chapters.replaceChildren();
+    chapterFolders.clear();
+    return;
+  }
+  setText(view.volumeError, "");
+  view.volumeError.hidden = true;
   const restricted = data.restricted === true;
   view.volumeNote.hidden = !restricted;
   if (restricted) {
-    setText(view.volumeCounts, [tn("music.count.chapters", data.chapters ?? 0),
+    setText(view.volumeCounts, [chaptersText(data.chapters ?? 0, data.bookends),
       tn("music.count.plans", data.plans ?? 0), tn("music.count.mixed", data.mixed ?? 0),
       tn("music.count.fresh", data.fresh ?? 0)].join(t("music.transition.sep")));
     view.chapters.replaceChildren();
@@ -377,8 +400,9 @@ function renderVolume(data) {
     return;
   }
   const chapters = data.chapters ?? [];
-  setText(view.volumeCounts, chapters.length ? [tn("music.count.chapters", chapters.length),
-    tn("music.count.plans", chapters.filter((c) => c.plan !== "none").length),
+  setText(view.volumeCounts, chapters.length ? [
+    chaptersText(chapters.length, chapters.filter((c) => c.bookend).length),
+    tn("music.count.plans", chapters.filter((c) => !c.bookend && c.plan !== "none").length),
     tn("music.count.mixed", chapters.filter((c) => c.plan === "rendered").length),
   ].join(t("music.transition.sep")) : t("music.volume.empty"));
   const seen = new Set();
@@ -409,14 +433,19 @@ function renderVolume(data) {
 async function chooseVolume(name) {
   chosenVolume.name = name;
   if (!lastState) return;
+  setText(view.volumeError, "");
+  view.volumeError.hidden = true;
+  renderVolume(lastState.musicVolume); // the chapters of the one before leave at once
+  let failed = "";
   try {
     lastState.musicVolume = await loadVolume(api, lastState.overview);
-    setText(view.volumeError, "");
   } catch (error) {
-    setText(view.volumeError, errorText(error));
+    failed = errorText(error);
   }
-  view.volumeError.hidden = !view.volumeError.textContent;
-  if (view) renderVolume(lastState.musicVolume);
+  if (!view || chosenVolume.name !== name) return; // the last one chosen says how it went
+  setText(view.volumeError, failed);
+  view.volumeError.hidden = !failed;
+  renderVolume(lastState.musicVolume);
 }
 
 function buildVolume() {
