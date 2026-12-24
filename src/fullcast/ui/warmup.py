@@ -59,7 +59,8 @@ def _say(runs: Sequence[Run], lexicon: Lexicon, language: Language) -> None:
             speak(piece, lexicon, language, line.pronounce, following=following)
 
 
-def _lines(project: Project, volume: str, chapter: str) -> Iterator[Callable[[], object]]:
+def lines(project: Project, volume: str, chapter: str) -> Iterator[Callable[[], object]]:
+    """The lines of a chapter made ready, a few at each step."""
     lexicon, language = Lexicon.load(project), get_language(project.language)
     merge = PlanSettings.for_volume(project, volume).merges(chapter)
     runs = merge_runs(chapter_annotation(project, volume, chapter).segments, language, merge=merge)
@@ -77,7 +78,7 @@ def steps(app: App, volume: str) -> Iterator[Callable[[], object]]:
         if judge is None or judge.planner.rules != fresh.planner.rules:
             judge = fresh
         _, audit = takes_api.audit_of(project, volume)
-        yield from _lines(project, volume, name)
+        yield from lines(project, volume, name)
         chapter = takes_api.load_chapter(project, volume, name)
         if not chapter.assembled:
             continue

@@ -28,7 +28,7 @@ import re
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from fullcast.produce_state import STATE_DIR, STATE_FORMAT, State
 from fullcast.project import Project
 from fullcast.quality.report import summarize_takes
 from fullcast.spoilers import Label, is_hidden, is_label, public_path, volume_number
+from fullcast.ui import standing
 from fullcast.ui.vocabulary import EVENT_KINDS, is_fixed_key, is_fixed_value
 
 EVENTS_LIMIT = 500  # events in one answer at most
@@ -243,12 +244,15 @@ def overview(project: Project) -> dict[str, Any]:
 # the field names of ``volume_detail`` beyond ``vocabulary.FIELDS``
 DETAIL_FIELDS = (
     "control", "state_file", "steps", "working_seconds", "waiting_seconds", "run", "started_at",
-    "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "finished", "book",
-    "copied", "job", "at_work", "generating", "retake", "elsewhere", "what", "stale",
+    "ended_at", "planned", "to_make", "failed", "estimate_seconds", "below", "book", "job",
+    "at_work", "generating", "retake", "elsewhere", "what", "stale", "standing", "complete",
+    "exists", "plan", "chapters", "annotated", "assembled", "to_mix", "mixed", "library",
+    "followed",
 )  # fmt: skip
 # the boundary of a work whose project.toml cannot be read now: it compares with no volume,
 # so every volume is restricted (``server.ProjectFile``)
 UNREADABLE_BOUNDARY = "unreadable"
+RECENT = timedelta(days=3)  # a volume whose last event is older has no news (``_is_followed``)
 STALE_STATUS = 600.0  # seconds: a status of a command whose run cannot be told alive
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # a chapter key as lot 1 writes it (``CC``)
 STATE_NONE, STATE_OK, STATE_UNREADABLE = Label("none"), Label("ok"), Label("unreadable")
@@ -367,16 +371,6 @@ def _read_state(project: Project, volume: str) -> tuple[Label, dict[str, Any], d
     return STATE_OK, steps, chapters
 
 
-def _planned_keys(path: Path) -> int | None:
-    """The takes of a recorded plan (``build/produce/<vol>.plan.json``), or None."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        keys = {take[0] for chapter in data["chapters"] for take in chapter["takes"]}
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        return None
-    return len(keys) if all(isinstance(k, str) for k in keys) else None
-
-
 def _segments(path: Path) -> dict[str, tuple[str, str | None]]:
     """Each segment of an annotation: its text and its voice (empty when unreadable)."""
     from fullcast.annotation.model import load_annotation
@@ -484,19 +478,6 @@ def _run(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, 
     return run, info
 
 
-def _book_is_older(project: Project, volume: str, book: Path) -> bool:
-    """Whether a chapter of the volume was assembled after its book was made (a retake from
-    the Takes tab assembles its chapter only): the book no longer holds what is heard."""
-    from fullcast.assembly.chapter import CHAPTERS_DIR
-
-    try:
-        made = book.stat().st_mtime_ns
-        chapters = list((project.root / CHAPTERS_DIR / volume).glob("*.wav"))
-        return any(path.stat().st_mtime_ns > made for path in chapters)
-    except OSError:
-        return False
-
-
 @dataclass(frozen=True)
 class _Shared:
     """What every volume's detail reads of the work, read once for one answer."""
@@ -529,19 +510,40 @@ def _read_shared(project: Project) -> _Shared:
     )
 
 
+def _is_followed(shared: _Shared, volume: str, job: Mapping[str, Any] | None) -> bool:
+    """Whether the volume is at work or has news: it wrote the last status, or it has an event
+    or a start from the page of the last ``RECENT``."""
+    if (shared.status is not None and shared.status.volume == volume) or (job and job["running"]):
+        return True
+    last = event_log._event_summary(shared.events.get(volume, []))["last_at"]
+    times = (_when(last), _when(job.get("started")) if job else None)
+    return any(when is not None and datetime.now(UTC) - when < RECENT for when in times)
+
+
 def volume_cards(
-    project: Project, job_of: Callable[[str], Mapping[str, Any] | None]
+    project: Project,
+    job_of: Callable[[str], Mapping[str, Any] | None],
+    busy: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Every known volume's ``volume_detail`` without the lines below the threshold (their
-    count only), in order, for the Follow-up tab's one request. ``job_of``: a volume's job."""
+    count only), in order, for the Follow-up tab's one request. A volume past the boundary
+    that is not ``followed`` gives its name only. ``job_of``: a volume's job; ``busy``: whether
+    a request is being answered."""
     shared = _read_shared(project)
-    status_volume = shared.status.volume if shared.status else None
-    return {
-        "volumes": [
-            volume_detail(project, name, job_of(name), shared=shared, lines=False)
-            for name in known_volumes(project, status_volume)
-        ]
-    }
+    names = known_volumes(project, shared.status.volume if shared.status else None)
+    jobs = {name: job_of(name) for name in names}
+    followed = {name: _is_followed(shared, name, jobs[name]) for name in names}
+    whole = [name for name in names if followed[name] or not project.is_restricted(name)]
+    standing.look_at_library(project, whole)
+    cards = []
+    for name in names:
+        fact = {"followed": followed[name]}
+        if name in whole:
+            card = volume_detail(project, name, jobs[name], shared=shared, lines=False, busy=busy)
+            cards.append({**card, **fact})
+        else:
+            cards.append(volume_view(project, name, dict, lambda f=fact: f, fields=DETAIL_FIELDS))
+    return {"volumes": cards}
 
 
 def volume_detail(
@@ -551,15 +553,19 @@ def volume_detail(
     *,
     shared: _Shared | None = None,
     lines: bool = True,
+    busy: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
-    """Where a volume's production stands (the Follow-up tab): its state, its steps and
-    their times, its takes, the estimate, the takes kept below the threshold (a list with
-    the text and the voice only for a volume read), its book, the job the page started.
+    """Where a volume's production stands (the Follow-up tab): what exists of it on the disk
+    (``standing``), its state, its steps and their times, its takes, the estimate, the takes
+    kept below the threshold (a list with the text and the voice only for a volume read), its
+    book, the job the page started.
     ``job``: ``{"running", "code", "log", "retake"}`` of that job, or None. ``shared``: the
     work's part when the caller has read it already; ``lines=False`` leaves the list out."""
     from fullcast.assembly import m4b
 
-    shared = shared or _read_shared(project)
+    if shared is None:
+        shared = _read_shared(project)
+        standing.look_at_library(project, [volume])
     status = shared.status
     activity = None
     working = False
@@ -573,7 +579,8 @@ def volume_detail(
         if isinstance(entry, dict) and entry.get("fingerprint"):
             steps.append({"step": name, "seconds": _finite(entry.get("seconds")),
                           "waited_seconds": _finite(entry.get("waited_seconds"))})  # fmt: skip
-    planned = _files.get(project.root / STATE_DIR / f"{volume}.plan.json", _planned_keys)
+    plan = _files.get(project.root / STATE_DIR / f"{volume}.plan.json", standing.read_plan)
+    planned = None if plan is None else len(standing.all_keys(plan))
     run, info = _run(shared.events.get(volume, []))
     takes, estimate = _takes(run, planned)
     below: list[tuple[str, str]] = []
@@ -581,9 +588,9 @@ def volume_detail(
         ids = record.get("below") if isinstance(record, dict) else None
         if isinstance(chapter, str) and _CHAPTER.fullmatch(chapter) and isinstance(ids, list):
             below.extend((chapter, i) for i in ids if isinstance(i, str))
-    done = {s["step"] for s in steps}
-    book = m4b.book_path(project, volume)
-    library = m4b.library_path(project, volume)
+    plannable = not working and not project.is_restricted(volume)
+    stands = standing.standing(project, volume, plan, plannable=plannable, busy=busy)
+    book, library = m4b.book_path(project, volume), m4b.library_path(project, volume)
     facts = fixed_only({
         "activity": activity,
         "at_work": working,
@@ -595,14 +602,14 @@ def volume_detail(
         "run": info,
         "takes": takes,
         "estimate_seconds": estimate,
-        "finished": info["ok"] is True or "m4b" in done,
+        "standing": stands.word,
+        "complete": stands.complete,
+        "exists": stands.exists,
         "job": {"running": job["running"], "code": job["code"],
                 "retake": job.get("retake") is True, "started": job.get("started")}
         if job else None,
         "elsewhere": None if working else _elsewhere(shared.work, volume),
     }, fields=DETAIL_FIELDS)  # fmt: skip
-    made, copied = book.is_file(), bool(library and library.is_file())
-    stale = made and _book_is_older(project, volume, book)
 
     def listed() -> list[dict[str, Any]]:
         rows = []
@@ -618,11 +625,11 @@ def volume_detail(
             **facts,
             "below": {"count": len(below), **({"lines": listed()} if lines else {})},
             "book": {
-                "made": made,
+                **stands.book,
                 "path": public_path(project, book),
-                "copied": copied,
-                "library": str(library) if copied else None,
-                "stale": stale,
+                "library_path": str(library)
+                if stands.book["library"] in standing.IN_LIBRARY
+                else None,
             },  # fmt: skip
             "job": {**facts["job"], "log": public_path(project, Path(job["log"]))}
             if job and facts["job"]
@@ -630,8 +637,7 @@ def volume_detail(
         }
 
     def restricted() -> dict[str, Any]:
-        return {**facts, "below": {"count": len(below)},
-                "book": {"made": made, "copied": copied, "stale": stale}}  # fmt: skip
+        return {**facts, "below": {"count": len(below)}, "book": stands.book}
 
     return volume_view(project, volume, readable, restricted, fields=DETAIL_FIELDS)
 

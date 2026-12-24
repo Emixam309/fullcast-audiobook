@@ -456,14 +456,19 @@ class Listen:
 _listens: dict[tuple[str, str, str], tuple[tuple[Any, ...], Listen]] = {}
 
 
+def rules_files(project: Project, volume: str) -> tuple[Path, ...]:
+    """The files the plan of a chapter reads besides its annotation: the lexicon, the cast, the
+    volume's retakes."""
+    root = Path(project.root)
+    return (root / LEXICON_FILE, root / CAST_FILE, root / CHARACTERS_FILE,
+            root / NUANCES_FILE, Retakes.path_for(project, volume))  # fmt: skip
+
+
 def _rules_stamp(project: Project, volume: str) -> tuple[Any, ...]:
     """What the plan of a chapter reads besides its annotation (``Planner.readings``): the
-    settings themselves (``project`` may be older than its file), then by size and time the
-    lexicon, the cast, the volume's retakes."""
-    root = Path(project.root)
-    files = (root / LEXICON_FILE, root / CAST_FILE, root / CHARACTERS_FILE,
-             root / NUANCES_FILE, Retakes.path_for(project, volume))  # fmt: skip
-    return (project, *(_stat(p) for p in files))
+    settings themselves (``project`` may be older than its file), then ``rules_files`` by size
+    and time."""
+    return (project, *(_stat(p) for p in rules_files(project, volume)))
 
 
 def _listen_stamp(project: Project, volume: str, chapter: Chapter,

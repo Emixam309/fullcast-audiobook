@@ -246,6 +246,16 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* a volume that shows its name only */
+.volume-block.bare {
+  padding: 0.5rem 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.volume-block.bare .volume-name {
+  margin: 0;
+}
+
 .tag {
   font-size: 0.8125rem;
   font-weight: 400;

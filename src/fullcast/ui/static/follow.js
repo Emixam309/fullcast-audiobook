@@ -1,40 +1,29 @@
-// The Follow-up tab, the page's home: one block per volume that runs or ran recently (its
-// state as the production reports it, the actions that apply to that state, its progress
-// or, once finished, its totals and its book, how many takes were kept below the threshold
-// with the way to the Takes tab, where they are heard), a way to start another volume, then
-// the journal of the work, folded by default.
+// The Follow-up tab, the page's home: one block per volume of the work (its state: what the
+// production reports, then what exists on the disk; the actions that apply to it, its progress
+// or its totals and its book, how many takes were kept below the threshold with the way to the
+// Takes tab, where they are heard), the name alone of a volume past the boundary with no news,
+// a way to start one of those, then the journal of the work, folded by default.
 // Everything is built once and updated in place; the journal only ever appends lines (a
 // folded line of tries is updated in place, never written again).
 
 import { api, ApiError } from "./api.js";
-import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
+import { createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
 import { format, isCommonWork, refusalText, t, tn, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
-const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
 const JOURNAL_LINES = 500;
 
-const startedHere = new Set(); // volumes started from this page: followed whatever their age
-
-function followed(overview) {
-  const now = Date.now();
-  return (overview?.volumes ?? [])
-    .filter((volume) => {
-      const last = Date.parse(volume.events?.last_at ?? "");
-      return volume.activity || startedHere.has(volume.volume) || now - last < RECENT_MS;
-    })
-    .map((volume) => volume.volume);
-}
-
-// The followed volumes in detail (one request for all).
-registerSource("volumes", async (client, previous, state) => {
-  const answer = await client.get("/api/volumes");
-  const cards = new Map(answer.volumes.map((card) => [card.volume, card]));
-  return Object.fromEntries(followed(state.overview)
-    .filter((name) => cards.has(name))
-    .map((name) => [name, cards.get(name)]));
+// Every volume (one request for all), the one at work first.
+registerSource("volumes", async (client) => {
+  const { volumes } = await client.get("/api/volumes");
+  const cards = [...volumes.filter((card) => card.at_work),
+    ...volumes.filter((card) => !card.at_work)];
+  return Object.fromEntries(cards.map((card) => [card.volume, card]));
 }, { tab: "followup" });
+
+// A volume past the boundary with no news: its name only.
+const isBare = (card) => card.restricted && !card.followed;
 
 // -- small builders -----------------------------------------------------------------------
 
@@ -88,17 +77,48 @@ function updateFacts(list, rows) {
 
 // -- one volume ---------------------------------------------------------------------------
 
-function stateText(data) {
-  const activity = data.activity;
-  if (activity && (data.at_work || !["running", "waiting_gpu", "paused", "paused_game"]
-    .includes(activity.state))) {
-    const text = t(`state.${activity.state}`);
-    return text === `state.${activity.state}` ? t("state.unknown") : text;
+const ACTIVE = ["running", "waiting_gpu", "paused", "paused_game"];
+
+const outOf = (key, made, total) => (typeof total === "number"
+  ? t(`follow.made.${key}`, { done: format.number(made), whole: format.number(total) })
+  : t(`follow.made.${key}_only`, { done: format.number(made) }));
+
+// How far the volume is, by what exists on the disk (the server's `standing`): the furthest
+// thing made, and what is known to be missing before it. `alone`: no run's end is said first.
+function standingText(data, alone) {
+  const { exists } = data;
+  const missing = exists.planned - exists.made; // 0 while the takes planned are not known
+  switch (data.standing) {
+    case "book":
+      if (data.complete) return t(alone ? "follow.state.finished" : "follow.state.book");
+      return format.sentences([t("follow.state.book"),
+        missing > 0 ? tn("follow.missing.takes", missing) : "",
+        exists.assembled < exists.chapters
+          ? outOf("assembled", exists.assembled, exists.chapters) : ""]);
+    case "mixed": return outOf("mixed", exists.mixed, exists.to_mix);
+    case "assembled": return outOf("assembled", exists.assembled, exists.chapters);
+    case "takes": return outOf("takes", exists.made, exists.planned);
+    case "library": case "checking": case "unknown": return t(`follow.state.${data.standing}`);
+    default:
+      return alone ? t(hasRun(data) ? "follow.state.resting" : "follow.state.never") : "";
   }
-  if (data.finished) return t("follow.state.finished");
-  if (data.run?.ok === false || activity) return t("follow.state.ended");
-  if (data.steps?.length) return t("follow.state.resting");
-  return t("follow.state.never");
+}
+
+const hasRun = (data) => Boolean(data.steps?.length || data.run?.started_at);
+
+function stateText(data) {
+  const state = data.activity?.state;
+  const active = ACTIVE.includes(state);
+  // a run going on, or ended before the end of the chain, is said first
+  let run = "";
+  if (state && (active ? data.at_work : !["idle", "finished"].includes(state))) {
+    run = t(`state.${state}`);
+    if (run === `state.${state}`) run = t("state.unknown");
+  } else if (data.run?.ok === false || active) {
+    run = t("follow.state.ended");
+  }
+  if (data.at_work) return run;
+  return format.sentences([run, standingText(data, run === "")]);
 }
 
 // What can be done in the state the production reports, and the line that says what the
@@ -116,18 +136,22 @@ function actions(data) {
   if (data.elsewhere) {
     return { shown: [], hintText: refusalText("error.another_running", data.elsewhere) };
   }
-  if (data.finished) return { shown: ["produce"], label: "follow.action.again", hint: "follow.hint.again" };
-  if (data.steps?.length || data.run?.started_at) {
-    return { shown: ["produce"], label: "follow.action.continue", hint: "follow.hint.continue" };
+  const label = data.standing === "book" ? "follow.action.again" : "follow.action.continue";
+  // made by another tool, or by hand: no run here to go on from, so nothing is "unchanged"
+  if (!hasRun(data)) {
+    const made = ["book", "mixed", "assembled", "takes"].includes(data.standing);
+    return made ? { shown: ["produce"], label, hint: "follow.hint.first_run" }
+      : { shown: ["produce"], label: "follow.action.start", hint: "follow.hint.start" };
   }
-  return { shown: ["produce"], label: "follow.action.start", hint: "follow.hint.start" };
+  return { shown: ["produce"], label,
+    hint: data.standing === "book" ? "follow.hint.again" : "follow.hint.continue" };
 }
 
 // What the block's actions depend on: a refusal shown stays only while it does not change.
 function stateKey(data) {
   return JSON.stringify([data.at_work, data.activity?.state ?? null, data.control ?? null,
     data.job?.running ?? null, data.job?.started ?? null, data.elsewhere?.volume ?? null,
-    data.finished ?? null]);
+    data.standing ?? null]);
 }
 
 function progressNode(block, takes) {
@@ -228,8 +252,10 @@ function buildBlock(name) {
   block.report.append(reportTitle, block.stepsTable, block.log);
   block.report.hidden = true;
 
-  root.append(heading, block.state, block.warning, controls, block.hint, block.said, block.error,
+  block.body = element("div");
+  block.body.append(block.state, block.warning, controls, block.hint, block.said, block.error,
     block.lastRun, block.facts, block.below, block.report);
+  root.append(heading, block.body);
   block.root = root;
   return block;
 }
@@ -267,7 +293,6 @@ async function act(block, action) {
   try {
     if (action === "produce") {
       await api.post(`/api/volumes/${block.name}/produce`, {});
-      startedHere.add(block.name);
       setText(block.said, t("follow.said.produce"));
       // the job shown before the click (an earlier one, ended): not the one just started
       block.jobBefore = block.lastJob ?? null;
@@ -315,15 +340,50 @@ function updateControls(block, data) {
   return offer;
 }
 
+// What exists on the disk, whole or not: each count beside its total.
+function existsText(exists) {
+  const parts = [];
+  if (exists.annotated < exists.chapters) {
+    parts.push(outOf("annotated", exists.annotated, exists.chapters));
+  }
+  if (exists.planned) parts.push(outOf("takes", exists.made, exists.planned));
+  else if (exists.planned === null) parts.push(t("follow.made.takes_unknown"));
+  if (exists.chapters) parts.push(outOf("assembled", exists.assembled, exists.chapters));
+  if (exists.to_mix || exists.mixed) parts.push(outOf("mixed", exists.mixed, exists.to_mix));
+  return format.sentences(parts);
+}
+
+// The book made, and the library's beside it.
+function bookText(data) {
+  const { book } = data;
+  const said = [];
+  if (book.made) {
+    said.push(data.restricted ? t("follow.book.at_restricted", { volume: data.volume })
+      : t("follow.book.at", { path: book.path }));
+  }
+  if (book.library && (book.made || !["none", "checking"].includes(book.library))) {
+    const key = !book.made && book.library !== "unreachable" ? "alone" : book.library;
+    said.push(t(`follow.library.${key}`));
+    if (book.library_path) said.push(t("follow.library.at", { path: book.library_path }));
+  }
+  // a chapter made again since (a retake from the Takes tab): rebuilding the book stays the
+  // owner's own action
+  if (book.stale) said.push(t("follow.book.stale"));
+  return format.sentences(said);
+}
+
 function updateBlock(block, data) {
   block.tag.hidden = !data.restricted;
+  const bare = isBare(data);
+  block.root.classList.toggle("bare", bare);
+  block.body.hidden = bare;
+  if (bare) return;
   setText(block.state, stateText(data));
   const activity = data.activity;
   const offer = updateControls(block, data);
   const warnings = [];
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
-  if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
-    .includes(activity.state)) {
+  if (activity && !data.at_work && ACTIVE.includes(activity.state)) {
     // a run that cannot be told alive (another machine, an older status) is not said dead:
     // it no longer holds back a start after ten minutes without news, its state is unknown
     warnings.push(t(activity.running === null ? "follow.warning.unknown_run"
@@ -341,33 +401,17 @@ function updateBlock(block, data) {
   // the volume's count (the relisten step's) is said once, above its button; a run's own
   // count only when the volume has none yet
   const runBelow = data.below?.count ? 0 : (takes.below_threshold || 0);
-  const book = data.book ?? {};
-  let bookText = null;
-  if (book.made) {
-    bookText = data.restricted ? t("follow.book.at_restricted", { volume: data.volume })
-      : t("follow.book.at", { path: book.path });
-    const more = [bookText];
-    if (book.copied) {
-      more.push(book.library ? t("follow.book.library", { path: book.library })
-        : t("follow.book.copied"));
-    }
-    // a chapter assembled again since (a retake from the Takes tab): rebuilding the book
-    // stays the owner's own action
-    if (book.stale) more.push(t("follow.book.stale"));
-    bookText = format.sentences(more);
-  }
   updateFacts(block.facts, [
     ["follow.fact.step", data.at_work ? stepName(activity?.step) : null],
     ["follow.fact.takes", running ? progressNode(block, takes) : null],
-    ["follow.fact.planned", typeof takes.planned === "number"
-      ? counted(t, format, "count.takes_planned", takes.planned) : null],
+    ["follow.fact.exists", existsText(data.exists)],
     ["follow.fact.below_run", runBelow ? tn("count.below", runBelow) : null],
     ["follow.fact.tries", typeof tries === "number" ? format.number(tries) : null],
     ["follow.fact.working", data.working_seconds ? format.duration(data.working_seconds) : null],
     ["follow.fact.waiting", data.waiting_seconds ? format.duration(data.waiting_seconds) : null],
     ["follow.fact.estimate", running && typeof data.estimate_seconds === "number"
       ? t("follow.estimate", { time: format.duration(data.estimate_seconds) }) : null],
-    ["follow.fact.book", bookText],
+    ["follow.fact.book", bookText(data)],
   ]);
 
   // the figures above are the last run's: a retake from the Takes tab made one take again
@@ -419,7 +463,7 @@ function buildPage(panel) {
   page.nothing = element("p", "empty", t("empty.followup"));
   page.loading = element("p", "empty", t("follow.loading"));
 
-  // outside the start section, which is hidden when every volume has its block
+  // outside the start section, which is hidden when every volume has its own buttons
   page.common = buildCommon();
   page.start = element("section", "start");
   const startTitle = element("h2", null, t("follow.start.title"));
@@ -483,7 +527,6 @@ async function startChosen() {
   setText(page.startSaid, "");
   try {
     await api.post(`/api/volumes/${name}/produce`, {});
-    startedHere.add(name);
     page.started = name;
     setText(page.startSaid, t("follow.said.produce"));
   } catch (error) {
@@ -495,7 +538,7 @@ async function startChosen() {
   }
 }
 
-// The other volumes (those without a block): one place to start any of them.
+// The volumes that show their name only: one place to start any of them.
 function updateStart(overview, shown, waiting) {
   if (shown.includes(page.started)) {
     page.started = null;
@@ -507,7 +550,7 @@ function updateStart(overview, shown, waiting) {
   page.startRow.hidden = page.startHint.hidden = Boolean(atWork);
   const names = (overview?.volumes ?? []).map((volume) => volume.volume)
     .filter((name) => !shown.includes(name));
-  // which volumes have a block is not known yet: none is offered
+  // which volumes have their own button is not known yet: none is offered
   // the common work's own section says already why nothing can be started
   page.start.hidden = waiting || names.length === 0
     || (isCommonWork(atWork?.volume) && !page.common.root.hidden);
@@ -626,7 +669,7 @@ function render(panel, state) {
     else page.nothing.remove();
   }
   updateCommon(page.common, state.overview);
-  updateStart(state.overview, names, waiting);
+  updateStart(state.overview, names.filter((name) => !isBare(details[name])), waiting);
   updateJournal(state);
 }
 

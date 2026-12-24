@@ -47,19 +47,34 @@ anywhere inside.
 
 ## Follow-up
 
-The page opens on this tab. Each volume at work, or with news in the last three days, has a
-block: its state as the production reports it (at work, waiting for the GPU, paused, paused
-by the guard, stopped, finished), the step it is on, the takes made out of those to make in
-this generation and in the volume's whole plan, the tries per take and the takes below the
+The page opens on this tab. Every volume of the work has a block, the one at work first. Its
+state comes from the production while it runs (at work, waiting for the GPU, paused, paused by
+the guard) or when its last run ended early; then from **what exists on the disk**, whatever
+made it, a run of `produce` or another tool: the book, else the chapters mixed, else the
+chapters assembled, else the takes made, each out of those planned. "Not started yet" is said
+only when nothing exists. The takes planned are those of the plan `produce` recorded; without
+one, or when an annotation, the lexicon, the cast or the retakes changed after it, the server
+plans the volume again in the background, in memory (until then, or when it cannot be planned,
+the count is said unknown or the recorded plan stands). A reference recording replaced under
+the same name is only seen by the next run.
+
+The block also shows the step the volume is on, the takes made out of those to make in
+this generation, the tries per take and the takes below the
 threshold of the last run (after a retake, those of that one take: the block says so; `fullcast
 status` counts the volume's whole history), its working and waiting time, an estimate of the
 time left at the pace of the generation so far (once ten takes are made; working time only:
 the stretches that hold a pause, a pause of the GPU guard or a wait for the GPU lock are left
 out), and the number of takes kept below the threshold, with a button that opens them in the
-Takes tab. A finished volume shows its steps with their times and where its book is; when a
-chapter was assembled again after the book was made (a retake from the Takes tab), it says
-that the book is older than its chapters: running the production again rebuilds it and copies
-it.
+Takes tab. A volume `produce` ran on shows its steps with their times. A volume with a book
+says where it is; when a chapter was assembled or mixed again after the book was made (a retake
+from the Takes tab), it says that the book is older than its chapters: running the production
+again rebuilds it and copies it. With a library (`output_dir`), it says how the library's file
+stands beside that book, by size and date: none, this very book, an older one, or another more
+recent one. The library is looked at in the background, at most every fifteen seconds; a drive
+that is absent or does not answer is said unreachable and delays nothing.
+
+A volume past `read_up_to` shows its name only, unless it is at work or had news in the last
+three days: it then has its block, in numbers.
 
 Each block offers only the actions that apply to the state the production reports:
 
@@ -68,8 +83,11 @@ Each block offers only the actions that apply to the state the production report
   block shows what the production then reports, not the button pressed: a pause shows once
   the production has paused.
 - **Stopped before the end:** Continue the production, which picks up where it stopped (the
-  steps done and the takes made are kept). **Finished:** Run the production again, which redoes
-  only the steps whose inputs changed since. **Never run:** Start the production. Each runs
+  steps done and the takes made are kept). **With a book:** Run the production again, which
+  redoes only the steps whose inputs changed since. **Nothing made:** Start the production. A
+  volume made by another tool is offered to continue or to run again too, and the line below
+  says that the chain never ran on it here: its takes are kept, the other steps are done again.
+  Each runs
   `fullcast produce <vol>`, the whole chain, as you would type it, on its own and without a
   window: closing the page or stopping `fullcast ui` does not stop it. Its output goes to
   `build/jobs/` ([formats](formats.md), section 16). A second start while a production of the
@@ -85,8 +103,8 @@ Each block offers only the actions that apply to the state the production report
   work's, not a volume's: while a volume is at work (a production, a retake, an audition,
   started from the page or from a terminal), the page offers no start for another one, says
   which volume is at work and why, and refuses such a start (and a retake or an audition of
-  another volume) with that sentence. A volume without a block can be started from the section
-  under the blocks once nothing is at work. From the page it is still one volume at a time: a
+  another volume) with that sentence. A volume that shows its name only can be started from the
+  section under the blocks once nothing is at work. From the page it is still one volume at a time: a
   [queue of several volumes](produce.md#several-volumes-in-a-row) is started from the command
   line, and while one runs, the page shows the volume that wrote the status last, and Stop or
   Pause there acts on every volume in flight.

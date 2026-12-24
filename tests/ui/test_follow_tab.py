@@ -16,14 +16,25 @@ from fullcast.ui import views
 NOW = datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def counts(**found):
+    return {"plan": "known", "planned": 0, "made": 0, "chapters": 0, "annotated": 0,
+            "assembled": 0, "to_mix": 0, "mixed": 0, **found}  # fmt: skip
+
+
+def bare(volume):
+    """A volume past the boundary with no news, as the server gives it."""
+    return {"volume": volume, "restricted": True, "followed": False}
+
+
 def block(volume, **fields):
     data = {"volume": volume, "restricted": False, "activity": None, "at_work": False,
             "control": "run", "state_file": "ok", "steps": [], "working_seconds": 0,
             "waiting_seconds": 0, "run": {"started_at": None, "ended_at": None, "ok": None,
                                           "step": None},
-            "takes": {}, "estimate_seconds": None, "finished": False, "job": None,
+            "takes": {}, "estimate_seconds": None, "job": None, "followed": True,
             "elsewhere": None, "below": {"count": 0, "lines": []},
-            "book": {"made": False, "path": "", "copied": False, "library": None,
+            "standing": "empty", "complete": False, "exists": counts(),
+            "book": {"made": False, "path": "", "library": None, "library_path": None,
                      "stale": False}}  # fmt: skip
     data.update(fields)
     return data
@@ -113,22 +124,22 @@ def test_one_volume_at_a_time_a_stale_book_and_messages_that_follow_the_state(tm
             for v in ("vol01", "vol02", "vol03")
         ],
     }
-    overview["volumes"][2]["events"] = {}  # not followed: offered in the start section
     answers = {
         "/api/overview": overview,
         "/api/volumes": {"volumes": [
-            block("vol01", at_work=True, finished=True,
+            block("vol01", at_work=True, standing="book",
                   activity={"state": "running", "step": "produce.m4b"},
-                  book={"made": True, "path": "build/m4b/vol01.m4b", "copied": True,
-                        "library": "lib/vol01.m4b", "stale": True}),
+                  book={"made": True, "path": "build/m4b/vol01.m4b", "library": "older",
+                        "library_path": "lib/vol01.m4b", "stale": True}),
             block("vol02", elsewhere=busy),
+            bare("vol03"),
         ]},
     }  # fmt: skip
     seen = run_page(tmp_path, STEPS, answers)
     assert seen["elsewhere"]["produceShown"] is False
     assert "vol01 is at work (a production)" in seen["elsewhere"]["hint"]
     assert "vol01 is at work" in seen["start"]["text"] and seen["start"]["selectShown"] is False
-    assert "older than them" in seen["book"] and "Copied to the library" in seen["book"]
+    assert "older than them" in seen["book"] and "an older book" in seen["book"]
     assert seen["offered"] is True
     assert seen["refused"].startswith("vol04 is at work (an audition)")
     assert seen["refusedKept"] == seen["refused"]
@@ -199,8 +210,8 @@ def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
             block("vol01", activity={"state": "running", "step": "generate", "running": None}),
             block("vol02", activity={"state": "running", "step": "generate", "running": False},
                   steps=[{"step": "plan", "seconds": 1.0, "waited_seconds": 0.0}],
-                  book={"made": True, "path": "build/m4b/vol02.m4b", "copied": False,
-                        "library": None, "stale": True}),
+                  book={"made": True, "path": "build/m4b/vol02.m4b", "library": "none",
+                        "library_path": None, "stale": True}),
         ]},
     }  # fmt: skip
     seen = run_page(tmp_path, UNKNOWN, answers)
@@ -223,6 +234,7 @@ document.body.append(panel);
 const seen = {};
 for (const [label, key] of [["few", "/api/overview"], ["many", "/many"]]) {
   const state = { overview: answers[key], events: [] };
+  if (label === "many") answers["/api/volumes"] = answers["/six"];
   calls.length = 0;
   state.volumes = await source(api, state.volumes, state);
   tab.render(panel, state);
@@ -246,7 +258,8 @@ def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
     answers = {
         "/api/overview": overview(names[:2]),
         "/many": overview(names),
-        "/api/volumes": {"volumes": [block(v) for v in names]},
+        "/api/volumes": {"volumes": [block(v) for v in names[:2]]},
+        "/six": {"volumes": [block(v) for v in names]},
     }
     seen = run_page(tmp_path, REQUESTS, answers)
     assert seen["few"] == {"requests": 1, "blocks": 2}
@@ -362,3 +375,78 @@ def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_bloc
     assert seen["paused"]["shown"] and seen["paused"]["said"] == ""
     assert seen["serving"]["shown"] and seen["serving"]["buttons"] == ["pause", "stop"]
     assert not seen["ended"]["shown"]
+
+
+STATES = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./follow.mjs");
+tabs.setShownTab("followup");
+const source = tabs.listSources().find(([key]) => key === "volumes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "followup");
+const state = { overview: answers["/api/overview"], events: [] };
+const panel = new El("section");
+document.body.append(panel);
+state.volumes = await source(api, undefined, state);
+tab.render(panel, state);
+await settle();
+const seen = { order: [], offered: byClass(panel, "start")[0].all()
+  .filter((n) => n.tagName?.toLowerCase() === "option").map((n) => n.textContent) };
+for (const root of byClass(panel, "volume-block")) {
+  const name = byClass(root, "volume-name")[0].textContent.slice(0, 5);
+  const button = byClass(root, "action-produce")[0];
+  seen.order.push(name);
+  seen[name] = { bare: root.classList.contains("bare"), state:
+    byClass(root, "volume-state")[0].textContent, facts: byClass(root, "facts")[0].textContent,
+    button: button.hidden ? null : button.textContent,
+    hint: byClass(root, "hint")[0].textContent };
+}
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
+    whole = counts(planned=5300, made=5300, chapters=24, annotated=24, assembled=24, to_mix=23,
+                   mixed=23)  # fmt: skip
+    book = {"made": True, "path": "build/m4b/v.m4b", "stale": False, "library_path": None}
+    failed = {"started_at": NOW, "ended_at": NOW, "ok": False, "step": "generate"}
+    volumes = [
+        block("vol01", standing="book", complete=True, exists=whole,
+              book={**book, "library": "same"}),
+        block("vol02", standing="assembled", exists={**whole, "mixed": 0}),
+        block("vol03", standing="takes", exists={**whole, "made": 5210, "assembled": 0},
+              run=failed),
+        block("vol04"),
+        block("vol05", standing="book", exists={**whole, "made": 5299},
+              book={**book, "library": "unreachable"}),
+        block("vol06", standing="checking", exists=counts(planned=None, made=None)),
+        bare("vol07"),
+        block("vol08", restricted=True, at_work=True, activity={"state": "running"}),
+    ]  # fmt: skip
+    answers = {
+        "/api/overview": {"at_work": None, "volumes": [{"volume": v["volume"]} for v in volumes]},
+        "/api/volumes": {"volumes": volumes},
+    }
+    seen = run_page(tmp_path, STATES, answers)
+    assert seen["order"] == ["vol08", *(f"vol{n:02d}" for n in range(1, 8))]  # at work: first
+    assert seen["vol01"]["state"] == "Finished: the book is made."
+    assert "this very book" in seen["vol01"]["facts"]
+    assert "Takes made: 5,300 of 5,300." in seen["vol01"]["facts"]
+    # nothing says "start" where something is made, nor "unchanged" where nothing ever ran
+    assert seen["vol01"]["button"] == "Run the production again"
+    assert "never ran" in seen["vol01"]["hint"]
+    assert seen["vol02"]["state"] == "Chapters assembled: 24 of 24."
+    assert seen["vol02"]["button"] == "Continue the production"
+    assert seen["vol03"]["state"].startswith("Not running: its last run ended")
+    assert seen["vol03"]["state"].endswith("Takes made: 5,210 of 5,300.")
+    assert seen["vol04"]["state"] == "Not started yet."
+    assert seen["vol04"]["button"] == "Start the production"
+    assert seen["vol05"]["state"] == "The book is made. 1 take planned is not made."
+    assert "The library cannot be reached." in seen["vol05"]["facts"]
+    assert (
+        seen["vol06"]["state"].startswith("Looking at") and "not counted" in seen["vol06"]["facts"]
+    )
+    assert seen["vol07"]["bare"] and seen["vol07"]["state"] == "" and seen["vol07"]["facts"] == ""
+    assert seen["vol08"]["state"] == "At work." and not seen["vol08"]["bare"]
+    assert seen["offered"] == ["vol07"]  # the only one without its own button

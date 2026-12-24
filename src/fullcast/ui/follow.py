@@ -2,8 +2,9 @@
 
 - ``GET /api/volumes``: ``{"volumes": [...]}``, every known volume as the next route gives it,
   without the list of the takes below the threshold (``views.volume_cards``): the Follow-up
-  tab's one request per turn.
-- ``GET /api/volumes/<volume>``: where a volume's production stands (``views.volume_detail``).
+  tab's one request per turn. A volume past the boundary with no news: its name only.
+- ``GET /api/volumes/<volume>``: where a volume's production stands (``views.volume_detail``),
+  by what exists on the disk first (``standing``).
 - ``POST /api/volumes/<volume>/control`` ``{"command": "run"|"pause"|"stop"}``: writes lot 1's
   control file (``events.write_control``), the work's own, read by whatever runs: so only
   for the volume at work (409 ``not_running`` otherwise). The answer says what was asked;
@@ -78,13 +79,16 @@ def _job_of(project: Project, volume: str) -> dict[str, Any] | None:
 @route("GET", "/api/volumes")
 def get_volumes(request: Request) -> dict[str, Any]:
     project = request.project
-    return views.volume_cards(project, lambda volume: _job_of(project, volume))
+    return views.volume_cards(
+        project, lambda volume: _job_of(project, volume), lambda: request.app.answering
+    )
 
 
 @route("GET", "/api/volumes/<volume>")
 def get_volume(request: Request) -> dict[str, Any]:
     volume = _volume(request)
-    return views.volume_detail(request.project, volume, _job_of(request.project, volume))
+    job = _job_of(request.project, volume)
+    return views.volume_detail(request.project, volume, job, busy=lambda: request.app.answering)
 
 
 def _control(request: Request, volume: str) -> Label:

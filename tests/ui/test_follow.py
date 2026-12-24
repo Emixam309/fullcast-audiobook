@@ -16,6 +16,7 @@ import sys
 import textwrap
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -226,7 +227,8 @@ def test_a_restricted_volume_shows_counts_and_fixed_words_only(server, project):
     assert "Zq" not in text and "zqhero" not in text and "narrator" not in text
 
 
-def test_every_volume_comes_in_one_answer_without_its_lines(server, project):
+def test_every_volume_comes_in_one_answer_without_its_lines(server, project, monkeypatch):
+    monkeypatch.setattr(views, "RECENT", timedelta(days=36500))  # the events' date is fixed
     for volume in ("vol01", "vol03"):
         below_threshold_setup(project, volume)
     answer = call(server, "/api/volumes")
@@ -237,7 +239,7 @@ def test_every_volume_comes_in_one_answer_without_its_lines(server, project):
     for name in ("vol01", "vol03"):
         alone = detail(server, name)
         alone["below"].pop("lines", None)
-        assert cards[name] == alone
+        assert cards[name] == {**alone, "followed": True}
     assert cards["vol01"]["restricted"] is False and cards["vol03"]["restricted"] is True
     text = answer.body.decode("utf-8")  # vol01's lines are left out, vol03's never read out
     assert "Zq" not in text and "zqhero" not in text
@@ -276,13 +278,13 @@ def test_a_finished_volume_shows_its_report_and_where_its_book_is(server, projec
             {"ts": TS.format(9), "kind": "produce_end", "volume": volume, "ok": True},
         ])  # fmt: skip
     read = detail(server, "vol01")
-    assert read["finished"] is True and read["run"]["ok"] is True
+    assert read["standing"] == "book" and read["run"]["ok"] is True
     assert read["run"]["ended_at"] == TS.format(9)
-    assert read["book"] == {"made": True, "path": "build/m4b/vol01.m4b", "copied": False,
-                            "library": None, "stale": False}  # fmt: skip
+    assert read["book"] == {"made": True, "path": "build/m4b/vol01.m4b", "library": None,
+                            "library_path": None, "stale": False}  # fmt: skip
     hidden = detail(server, "vol03")
-    assert hidden["finished"] is True
-    assert hidden["book"] == {"made": True, "copied": False, "stale": False}
+    assert hidden["standing"] == "book"
+    assert hidden["book"] == {"made": True, "library": None, "stale": False}
 
 
 def test_a_book_older_than_a_chapter_assembled_since_is_said(server, project):

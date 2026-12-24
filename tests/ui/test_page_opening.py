@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from page_driver import run_page
 from test_closed_tabs import MUSIC, START
+from test_follow_tab import bare, block
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 
@@ -48,7 +49,7 @@ def answers(**more: Any) -> dict[str, Any]:
                         {"volume": "vol02", "restricted": False, "activity": None, "events": {}}]},
         "/api/events": {"events": [{"ts": now, "kind": "produce_start", "volume": "vol01"}],
                         "next": 1, "earlier": False},
-        "/api/volumes": {"volumes": [{"volume": "vol01", "restricted": False, "steps": []}]},
+        "/api/volumes": {"volumes": [block("vol01"), bare("vol02")]},
         "/api/music/library": {"counts": {"tracks": 1}, "tracks": [
             {"id": "t0012", "label": "The Mill", "seconds": 60, "analysis": "full", "kept": 0,
              "refused": 0, "to_listen": 1, "to_relisten": 0, "uses": 0, "url": "/media/y"}]},
@@ -82,12 +83,12 @@ console.log(JSON.stringify(seen));
     seen = run_page(tmp_path / "page", steps, answers())
     tabs, text = seen["shell"]
     assert tabs == 6
-    assert "Loading" in text and "Nothing to follow" not in text
+    assert "Loading" in text and "No volume yet" not in text
     *drawn, text = seen["overview"]
     assert drawn == ["The Work", "2", "connecting", 0, True]
-    assert "Loading" in text and "Nothing to follow" not in text
+    assert "Loading" in text and "No volume yet" not in text
     *drawn, journal = seen["volumes"]
-    assert drawn == [1, "connecting", False, True]  # one turn at a time: no timer yet
+    assert drawn == [2, "connecting", False, True]  # one turn at a time: no timer yet
     assert "Loading" in journal
     connection, armed, journal = seen["events"]
     assert (connection, armed) == ("connected", True)
