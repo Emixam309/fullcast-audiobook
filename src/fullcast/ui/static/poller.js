@@ -90,20 +90,29 @@ export function createPoller({ turn, onError, isHidden, base = 2000, max = 30000
   };
 }
 
-// One turn's data (sources: [key, fetch(client, previous, state), { tab, flush }]): the sources
-// of no tab first, then those of the tab shown (shownTab()), in order. A source of a closed tab
-// is not asked: its last value is kept, and flush() saves what was typed there and not sent
-// yet. A tab opened or left during the turn is left to the next one (soon() above).
+// One turn's data (sources: [key, fetch(client, previous, state), { tab, flush, first }]): the
+// sources of no tab, all at once, then those of the tab shown (shownTab()), all at once as well
+// and as soon as the sources marked `first` (the overview, which they read) have answered: a
+// slow one holds back no other. drawn(key) is called at each answer, or failure kept for a tab:
+// the page shows it without waiting for the rest. The turn ends once every answer is in.
+// A source of a closed tab is not asked: its last value is kept, and flush() saves what was
+// typed there and not sent yet, before the open tab is read. A tab opened or left during the
+// turn is left to the next one (soon() above).
 // A source in `shared` (the overview, the events: every tab needs them) must answer, and so
 // must the server: a failure of a shared source, no answer at all (status 0) or a refused key
 // (401) fails the turn. Any other failure of a tab's source (a 404, a 500, no answer in time
 // from that route, a fault of the page's own code) is that tab's: its last value is kept, the
-// error is kept in failures[key] for its tab to show, and the next sources are still fetched. A
-// source that answers again, or whose tab is closed, has its failure removed.
-export async function fetchSources(sources, client, state, shared, failures, shownTab = () => null) {
+// error is kept in failures[key] for its tab to show, and the other sources are still fetched. A
+// source that answers again, or whose tab is closed, has its failure removed. A fault of
+// drawn() fails the turn too, once everything was fetched.
+export async function fetchSources(sources, client, state, shared, failures,
+  shownTab = () => null, drawn = () => {}) {
   const shown = shownTab();
   const tabOf = ([, , options]) => options?.tab ?? null;
+  let lost = null; // why the turn fails: the first failure that is not a tab's own
+  let fault = null;
 
+  // never rejects: true once the source has answered, or failed for its tab only
   async function ask([key, fetch]) {
     try {
       state[key] = await fetch(client, state[key], state);
@@ -111,19 +120,35 @@ export async function fetchSources(sources, client, state, shared, failures, sho
     } catch (error) {
       const status = error?.status;
       const silent = status === 0 && error?.code !== "timeout"; // the server is gone
-      if (shared.has(key) || silent || status === 401) throw error;
+      if (shared.has(key) || silent || status === 401) {
+        lost ??= error;
+        return false;
+      }
       failures[key] = error;
     }
+    try {
+      drawn(key);
+    } catch (error) {
+      fault ??= error;
+    }
+    return true;
   }
 
-  for (const source of sources) if (tabOf(source) === null) await ask(source);
-  for (const source of sources) {
-    const [key, , options] = source;
-    if (tabOf(source) === null || tabOf(source) === shown) continue;
-    delete failures[key];
-    await options.flush?.();
+  const common = sources.filter((source) => tabOf(source) === null)
+    .map((source) => ({ first: source[2]?.first === true, answered: ask(source) }));
+  const read = await Promise.all(common.filter((one) => one.first).map((one) => one.answered));
+  if (read.every(Boolean)) {
+    for (const source of sources) {
+      const [key, , options] = source;
+      if (tabOf(source) === null || tabOf(source) === shown) continue;
+      delete failures[key];
+      await options.flush?.();
+    }
+    if (shownTab() === shown) {
+      await Promise.all(sources.filter((source) => tabOf(source) !== null
+        && tabOf(source) === shown).map(ask));
+    }
   }
-  for (const source of sources) {
-    if (tabOf(source) !== null && tabOf(source) === shown && shownTab() === shown) await ask(source);
-  }
+  await Promise.all(common.map((one) => one.answered));
+  if (lost !== null || fault !== null) throw lost ?? fault;
 }

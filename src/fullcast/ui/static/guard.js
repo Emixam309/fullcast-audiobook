@@ -6,7 +6,7 @@
 import { api, ApiError } from "./api.js";
 import { describe } from "./journal.js";
 import { format, t, tn } from "./strings.js";
-import { leaveEmptyState, registerSource, registerTab } from "./tabs.js";
+import { awaiting, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
 
 // The server reads the probe and the lock only while this tab is shown (live=1).
 registerSource("gpu", (client) => client.get("/api/gpu", { live: 1 }), { tab: "guard" });
@@ -259,7 +259,7 @@ function updateHistory(history) {
 function render(panel, state) {
   if (!page || !panel.contains(page.root)) buildPage(panel);
   const data = state.gpu;
-  page.loading.hidden = Boolean(data);
+  page.loading.hidden = !awaiting(state, "gpu");
   page.root.hidden = !data;
   if (!data) return;
   setText(page.switchState, switchText(data));

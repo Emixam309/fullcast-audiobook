@@ -140,7 +140,7 @@ def test_a_closed_tab_is_not_asked_and_an_opened_one_is_at_once(tmp_path):
     assert seen["followup"] == [*SHARED, "/api/volumes"] * 2
     assert (seen["badge"], seen["newBadge"]) == ("1", "3")
     assert seen["loading"].startswith("Loading the music")
-    assert seen["music"] == [*SHARED, *MUSIC]
+    assert seen["music"][:2] == SHARED and sorted(seen["music"][2:]) == sorted(MUSIC)
     assert "/api/requests" not in seen["during"]
     assert seen["after"][-3:] == [*SHARED, "/api/requests"]
     assert seen["typing"] == []

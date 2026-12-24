@@ -10,7 +10,7 @@ import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
+import { awaiting, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
 const JOURNAL_LINES = 500;
@@ -452,7 +452,7 @@ async function startChosen() {
 }
 
 // The other volumes (those without a block): one place to start any of them.
-function updateStart(overview, shown) {
+function updateStart(overview, shown, waiting) {
   if (shown.includes(page.started)) {
     page.started = null;
     setText(page.startSaid, "");
@@ -463,7 +463,8 @@ function updateStart(overview, shown) {
   page.startRow.hidden = page.startHint.hidden = Boolean(atWork);
   const names = (overview?.volumes ?? []).map((volume) => volume.volume)
     .filter((name) => !shown.includes(name));
-  page.start.hidden = names.length === 0;
+  // which volumes have a block is not known yet: none is offered
+  page.start.hidden = waiting || names.length === 0;
   const key = names.join(",");
   if (page.startErrorKey !== undefined && page.startErrorKey !== key + JSON.stringify(atWork)) {
     page.startErrorKey = undefined; // what it refused changed: the refusal goes
@@ -505,6 +506,8 @@ function trim(list, box, stick) {
 
 function updateJournal(state) {
   const box = page.journalBox;
+  const said = t(awaiting(state, "events") ? "follow.loading" : "follow.journal.empty");
+  if (page.journalEmpty.textContent !== said) page.journalEmpty.textContent = said;
   const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
   journalView = update.view;
   if (!update.clear && update.add.length === 0) return;
@@ -566,18 +569,18 @@ function render(panel, state) {
     updateBlock(block, details[name]);
     previous = block.root;
   }
-  const waiting = details === null || details === undefined;
+  const waiting = awaiting(state, "volumes");
   if (waiting !== page.loading.isConnected) {
     if (waiting) page.volumes.append(page.loading);
     else page.loading.remove();
   }
-  const nothing = !waiting && names.length === 0;
+  const nothing = Boolean(details) && names.length === 0;
   if (nothing !== page.nothing.isConnected) {
     if (nothing) page.volumes.append(page.nothing);
     else page.nothing.remove();
   }
-  updateStart(state.overview, names);
+  updateStart(state.overview, names, waiting);
   updateJournal(state);
 }
 
-registerTab("followup", render);
+registerTab("followup", render, { live: true }); // the journal and the start row

@@ -18,7 +18,7 @@ import { api, ApiError } from "./api.js";
 import { mountMediaVoices, renderMediaVoices } from "./media_voices.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
+import { awaiting, emptyState, leaveEmptyState, registerSource, registerTab } from "./tabs.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 
@@ -234,6 +234,7 @@ function buildPage(panel) {
   page.listHelp.id = nextId("voices-list-help");
   page.listEmpty = element("p", "empty", t("voices.list.empty"));
   page.listEmpty.hidden = true;
+  page.loading = element("p", "empty", t("follow.loading"));
   page.items = element("div", "voice-items");
   page.items.setAttribute("role", "group");
   page.items.setAttribute("aria-labelledby", page.listTitle.id);
@@ -242,7 +243,7 @@ function buildPage(panel) {
   page.items.addEventListener("click", onListClick);
   page.buttons = [];
   page.list.append(page.listTitle, page.listHelp, page.auditionState, page.audition.root,
-    page.listEmpty, page.items);
+    page.loading, page.listEmpty, page.items);
 
   page.detailBox = element("section", "voice-detail");
   page.detailBox.hidden = true;
@@ -827,7 +828,7 @@ function render(panel, state) {
   const data = state.voices;
   if (!volumesOf(state.overview).length) {
     dropPage();
-    emptyState(panel, "empty.voices");
+    emptyState(panel, "empty.voices", awaiting(state, "overview"));
     return;
   }
   if (!page || !panel.contains(page.list)) {
@@ -837,6 +838,8 @@ function render(panel, state) {
   page.state = state;
   followFocus(state);
   renderMediaVoices(state);
+  page.loading.hidden = !awaiting(state, "voices");
+  if (!data) page.audition.root.hidden = true; // shown once a voice is known to wait
   if (!data || (chosen.volume && data.volume !== chosen.volume)) {
     if (!loading && asked !== (chosen.volume ?? "")) {
       asked = chosen.volume ?? "";

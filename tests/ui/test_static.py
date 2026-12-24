@@ -470,7 +470,7 @@ def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(stati
         assert f'{{ tab: "{tab}"' in static[name], name
     assert "{ tab:" not in static["sources.js"]  # the overview and the events are shared
     app = static["app.js"]
-    assert "fetchSources(listSources(), api, state, shared, failures, shownTab)" in app
+    assert "fetchSources(listSources(), api, state, shared, state.failures, shownTab," in app
     # the kinds of failure are told by api.failureKind (run under node by test_shell.py)
     assert "showConnection(kind," in app and "tab-failure" in app
 

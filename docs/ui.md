@@ -33,7 +33,9 @@ status (a second or two).
 The page has five tabs: Follow-up, Requests, Takes, Voices and Guard. It asks the server for
 news every two seconds while it is shown, pauses while it is hidden, and says when the server
 no longer answers, or answers with an error. It asks only for the tab you look at: another tab
-keeps what it showed last and is brought up to date as soon as you open it. The count on the
+keeps what it showed last and is brought up to date as soon as you open it. Each part is
+shown when its own answer comes, without waiting for the others; until its first answer, it
+says that it is loading. The count on the
 Requests tab stays right from any tab; those on Takes and Voices are the last ones read.
 When only one tab's data cannot be read (a volume
 the route refuses, an error on the server), that tab says so above what it showed last, and
@@ -404,7 +406,8 @@ size or its times change; it writes nothing in the work for that. For about a mi
 starts, it also reads the volumes you have read, one after the other and starting with the one
 you open, so that their Voices and Takes tabs show at once; it stops for every request of the
 page. A tab opened before its volume's turn can take one to three seconds, longer when the
-disk has not read these files since the computer started.
+disk has not read these files since the computer started; the rest of the page shows
+meanwhile.
 
 ## Security
 

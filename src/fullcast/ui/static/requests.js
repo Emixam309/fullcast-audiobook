@@ -26,7 +26,7 @@ import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefe
 import { api, ApiError } from "./api.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, openTab, registerSource, registerTab,
+import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab,
   shownTab } from "./tabs.js";
 import { answered, createFolder, defectLabel, headLine, renderTransitionItem, trackText,
   transitionKeys } from "./transition.js";
@@ -839,7 +839,7 @@ function buildView(panel) {
 function render(panel, state) {
   const data = state.requests;
   if (!data) {
-    emptyState(panel, "requests.loading");
+    emptyState(panel, null, awaiting(state, "requests"), "requests.loading");
     return;
   }
   const nothing = !data.open.length && !data.done.length && !data.hidden.count;

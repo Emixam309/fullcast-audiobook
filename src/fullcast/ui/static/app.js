@@ -19,10 +19,10 @@ const POLL_MS = 2000;
 const MAX_POLL_MS = 30000;
 const TAB_STORAGE_KEY = "fullcast.tab";
 
-const state = { overview: null, events: [], eventsNext: null, connection: "connecting" };
+const state = { overview: null, events: null, eventsNext: null, connection: "connecting",
+  failures: {} }; // what a tab's source failed with in the last turn, by key (fetchSources)
 let active = null;
-// what a tab's source failed with in the last turn, by source key (fetchSources)
-const failures = {};
+const answered = new Set(); // the sources that have answered since the page was opened
 
 // -- tabs ---------------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ function errorText(error) {
 // A tab's own source failed: said above its panel, its last data still shown below.
 function renderFailures() {
   for (const [name, box] of failureBoxes) {
-    const failed = Object.entries(failures).find(([key]) => sourceTab(key) === name);
+    const failed = Object.entries(state.failures).find(([key]) => sourceTab(key) === name);
     const text = name === active && failed ? t("tab.failed", { reason: errorText(failed[1]) }) : "";
     if (box.textContent !== text) box.textContent = text;
     box.hidden = text === "";
@@ -171,14 +171,23 @@ function showWork() {
 // -- the polling loop ---------------------------------------------------------------------
 
 // The shared sources (overview, events) and the server itself must answer; a tab's own
-// source that fails is that tab's failure (fetchSources in poller.js).
+// source that fails is that tab's failure (fetchSources in poller.js). Each answer is shown as
+// it comes; the tab shown is drawn again only for what it shows: its own sources, the first
+// answer of a shared one, or each of them when it is a live tab.
 async function turn() {
   const shared = new Set(listSources().map(([key]) => key).filter((key) => !sourceTab(key)));
-  await fetchSources(listSources(), api, state, shared, failures, shownTab);
+  await fetchSources(listSources(), api, state, shared, state.failures, shownTab, (key) => {
+    const first = !answered.has(key);
+    answered.add(key);
+    if (state.connection === "connecting" && [...shared].every((one) => answered.has(one))) {
+      showConnection("connected"); // without waiting for a slow source of the tab
+    }
+    if (shared.has(key)) showWork();
+    renderBadges();
+    const live = listTabs().find((tab) => tab.name === active)?.live;
+    if (shared.has(key) ? first || live : sourceTab(key) === active) renderActive();
+  });
   showConnection("connected");
-  showWork();
-  renderBadges();
-  renderActive();
 }
 
 // "Disconnected" only when the server gave no answer (in time); an error answer says its code;

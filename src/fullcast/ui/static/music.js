@@ -28,7 +28,7 @@ import { draftKey, draftMark, entriesFrom, payloadOf, remoteEntries, withEntry }
 import { api, ApiError } from "./api.js";
 import { createPlayer } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
+import { awaiting, emptyState, leaveEmptyState, registerSource, registerTab, shownTab } from "./tabs.js";
 import { answered, createFolder, renderTransitionItem, trackNode, transitionKeys } from "./transition.js";
 
 registerSource("musicLibrary", (client) => client.get("/api/music/library"), { tab: "music" });
@@ -350,14 +350,21 @@ function renderVolume(data) {
       return option;
     }));
   }
-  if (data?.volume && view.volumeSelect.value !== data.volume) view.volumeSelect.value = data.volume;
+  // what was chosen, even while its data is on its way
+  const shown = chosenVolume.name ?? data?.volume;
+  if (shown && view.volumeSelect.value !== shown) view.volumeSelect.value = shown;
   // the part shows only once a volume exists (no heading without content)
-  if (!data?.volume) {
+  const waiting = volumes.length > 0 && awaiting(lastState, "musicVolume");
+  if (!data?.volume && !waiting) {
     view.volumeSection.remove();
     return;
   }
   if (view.volumeSection.parentElement !== view.root) {
     view.root.insertBefore(view.volumeSection, view.librarySection);
+  }
+  if (waiting) {
+    setText(view.volumeCounts, t("follow.loading"));
+    return;
   }
   const restricted = data.restricted === true;
   view.volumeNote.hidden = !restricted;
@@ -589,12 +596,14 @@ function renderToListen(data) {
   for (const track of data.tracks ?? []) {
     seen.add(track.id);
     let found = folders.get(track.id);
+    const label = track.label && track.label !== track.id ? track.label : libraryLabel(track.id);
     if (!found) {
-      const named = track.label && track.label !== track.id ? track
-        : { id: track.id, label: libraryLabel(track.id) };
-      found = { folder: createFolder(named), blocks: new Map() };
+      found = { folder: createFolder({ id: track.id, label }), blocks: new Map(), label };
       folders.set(track.id, found);
       view.folders.append(found.folder.root);
+    } else if (found.label !== label) { // the library answered after the transitions
+      found.label = label;
+      found.folder.setTrack({ id: track.id, label });
     }
     const ids = new Set();
     for (const request of track.requests ?? []) {
@@ -742,15 +751,14 @@ function render(panel, state) {
   const toListen = state.musicToListen;
   const volume = state.musicVolume;
   lastState = state;
-  if (!library && !toListen && !volume) { // the tab just opened: nothing has answered yet
-    emptyState(panel, "music.loading");
-    return;
-  }
   const planned = Array.isArray(volume?.chapters) ? volume.chapters.some((c) => c.plan !== "none")
     : Boolean(volume?.plans);
   const empty = !library?.tracks?.length && !toListen?.tracks?.length && !planned;
   if (empty) {
-    emptyState(panel, "empty.music");
+    // "no music" only once all three have answered; one that failed is said above the panel
+    emptyState(panel, library && toListen && volume ? "empty.music" : null,
+      ["musicLibrary", "musicToListen", "musicVolume"].some((key) => awaiting(state, key)),
+      "music.loading");
     view = null;
     rows.clear();
     shelves.clear();
@@ -760,8 +768,10 @@ function render(panel, state) {
   }
   leaveEmptyState(panel);
   if (!view || !panel.contains(view.root)) buildView(panel);
-  view.library = library ?? { counts: {}, tracks: [] };
-  renderLibrary(view.library);
-  renderToListen(toListen ?? { tracks: [] });
+  view.library = library ?? null;
+  if (library) renderLibrary(library);
+  else setText(view.counts, awaiting(state, "musicLibrary") ? t("follow.loading") : "");
+  if (toListen) renderToListen(toListen);
+  else setText(view.waiting, awaiting(state, "musicToListen") ? t("follow.loading") : "");
   renderVolume(volume);
 }

@@ -78,7 +78,8 @@ seen.submit = calls.filter((c) => c.method === "POST").map((c) => c.path);
 
 // nothing in the library, nothing to hear: the empty state
 const empty = new El("section");
-tab.render(empty, { musicLibrary: { counts: {}, tracks: [] }, musicToListen: { tracks: [] } });
+tab.render(empty, { musicLibrary: { counts: {}, tracks: [] }, musicToListen: { tracks: [] },
+  musicVolume: { volume: null } });
 seen.empty = byClass(empty, "empty").map((n) => n.textContent);
 console.log(JSON.stringify(seen));
 """

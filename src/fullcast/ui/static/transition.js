@@ -153,6 +153,11 @@ export function createFolder(track, title = "") {
     root,
     summary,
     body,
+    // the track by its label, once it is known
+    setTrack(named) {
+      name.replaceChildren(...trackNode(named).childNodes);
+      name.setAttribute("title", trackText(named));
+    },
     setCount(done, total, key = "music.folder.count") {
       const text = tn(key, total, { answered: format.number(done) });
       if (count.textContent !== text) count.textContent = text;

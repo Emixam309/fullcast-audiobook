@@ -19,7 +19,7 @@ import { table, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
 import { createPlayer, markGroup } from "./player.js";
 import { format, t, tn } from "./strings.js";
-import { registerSource } from "./tabs.js";
+import { awaiting, registerSource } from "./tabs.js";
 import { createFolder, trackText } from "./transition.js";
 
 const MAX_LABEL = 200;
@@ -109,8 +109,9 @@ export function mountMediaVoices() {
   view.pending = element("p", "warning");
   view.pending.setAttribute("role", "status");
   view.pending.hidden = true;
+  view.loading = element("p", "empty", t("follow.loading"));
   view.list = element("div", "media-dubs");
-  root.append(title, element("p", "hint", t("media.hint")), view.pending, view.list);
+  root.append(title, element("p", "hint", t("media.hint")), view.pending, view.loading, view.list);
   view.root = root;
   return root;
 }
@@ -120,7 +121,8 @@ export function renderMediaVoices(state) {
   view.state = state;
   const data = state?.media_voices;
   const dubs = Array.isArray(data?.dubs) ? data.dubs : [];
-  root.hidden = dubs.length === 0;
+  view.loading.hidden = !awaiting(state, "media_voices");
+  root.hidden = dubs.length === 0 && view.loading.hidden;
   if (!dubs.length) return;
   setText(view.pending, data.pending_reveal ? t("media.pending_reveal") : "");
   const blocks = dubs.map((dub) => updateDub(dub, data));

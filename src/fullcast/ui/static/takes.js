@@ -19,7 +19,7 @@ import { api, ApiError } from "./api.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
-import { emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
+import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
@@ -223,7 +223,8 @@ function buildPage(panel) {
   page.restrictedNote.hidden = true;
   page.chapterState = element("p", "hint");
   page.chapterState.hidden = true;
-  head.append(row, page.headError, page.restrictedNote, page.chapterState);
+  page.loading = element("p", "empty", t("follow.loading"));
+  head.append(row, page.headError, page.restrictedNote, page.chapterState, page.loading);
   page.volumeSelect.addEventListener("change", () => {
     page.listenOpen = false;
     chosen.volume = page.volumeSelect.value;
@@ -1102,7 +1103,7 @@ function render(panel, state) {
   const data = state.takes;
   if (!volumesOf(state.overview).length) {
     dropPage();
-    emptyState(panel, "empty.takes");
+    emptyState(panel, "empty.takes", awaiting(state, "overview"));
     return;
   }
   if (!page || !panel.contains(page.chapter)) {
@@ -1111,6 +1112,8 @@ function render(panel, state) {
   }
   page.state = state;
   followFocus(state);
+  page.loading.hidden = !awaiting(state, "takes");
+  if (!data) page.listen.hidden = page.chapter.hidden = true; // nothing to say of them yet
   if (!data || (chosen.volume && data.volume !== chosen.volume)) {
     // a choice made elsewhere (another tab), or nothing fetched yet: fetch it now, once
     // (a failure waits for the next turn of the loop)
