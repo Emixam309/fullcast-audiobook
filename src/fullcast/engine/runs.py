@@ -77,7 +77,8 @@ def _joins(run: Run, segment: Segment) -> bool:
 
 def _single(segment: Segment, language: Language) -> Run:
     words = spoken_words(segment, language) if segment.kind == "quote" else segment.text.strip()
-    return Run((segment,), dataclasses.replace(segment, text=words), segment)
+    said = segment if words == segment.text else dataclasses.replace(segment, text=words)
+    return Run((segment,), said, segment)
 
 
 def merge_runs(

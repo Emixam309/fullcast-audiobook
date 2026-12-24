@@ -35,7 +35,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from fullcast import spoilers
+from fullcast import filememo, spoilers
 from fullcast.engine.plan import chapter_annotation
 from fullcast.music import moods, paths, placing
 from fullcast.music.jobs import chain_of, cited, grouped, played_as, tracks_of, transition_of
@@ -338,6 +338,10 @@ def check_volume(
 
 def _valid_sheets(project: Project) -> dict[str, Any]:
     """The sheets that can be read, by track id (a refused one is ``check_library``'s)."""
+    return filememo.once(("valid sheets", str(project.root)), lambda: _read_sheets(project))
+
+
+def _read_sheets(project: Project) -> dict[str, Any]:
     from fullcast.music.sheets import read_sheet, sheet_files
 
     found = {}

@@ -117,6 +117,11 @@ def test_compiled_once_and_fast_on_a_large_lexicon(project):
         "\\b(L|l)'Oasis\t\\1'Oh-asis",
         "Ve+lkra\tAlkra",
         "(?:Ma|Pa)rrow\tX",
+        "\\b(?:Velkra|Parrow)\\b\tX",
+        "(?:Velkra|(?i:parrow))\tX",
+        "(?:Velkra|)yz\tX",
+        "(?:Velkra|Marrow)?yz\tX",
+        "(?!Velkra|Marrow)[VP]\\w+\tX",
         "x{2}yz\tQ",
         "[Vv]elkra\tAlkra",
         "(?x) V e l\tW",
@@ -130,6 +135,12 @@ def test_skipping_rules_whose_words_are_absent_changes_no_result(project, rule):
     source, replacement = rule.split("\t")
     for text in ("Velkra and VELKRA", "velkra", "Veeelkra", "l'Oasis, L'Oasis", "Parrow xxyz Vel"):
         assert lexicon.apply(text) == re.sub(source, replacement, text)
+
+
+def test_a_rule_of_choices_only_runs_where_one_of_them_is(project):
+    write_lexicon(project, "\\b(?:Velkra|Parrow)\\b\tX\n")
+    rule = Lexicon.load(project).rules[0]
+    assert [rule.may_match(t) for t in ("Velkra", "a Parrow", "Marrow")] == [True, True, False]
 
 
 def test_a_case_insensitive_rule_is_never_skipped(project):

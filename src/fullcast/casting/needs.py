@@ -204,9 +204,14 @@ def _shown(cast: Cast, path: Path) -> str:
         return path.as_posix()
 
 
-def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
+def missing_needs(
+    annotations: Iterable[Annotation],
+    cast: Cast,
+    reads: Callable[[Segment], bool] | None = None,
+) -> list[Need]:
     """Every need of the lines of ``annotations`` (one volume), grouped by kind, voice and
-    key, most lines first within a kind. Empty when the volume can be generated."""
+    key, most lines first within a kind. Empty when the volume can be generated. ``reads``:
+    ``readable`` of these same annotations, when several passes share it."""
     tallies: dict[tuple[str, str | None, str | None], _Tally] = {}
     files: dict[tuple[Path, bool], tuple[str, Path, str] | None] = {}
     loras: dict[Path, str | None] = {}
@@ -218,7 +223,7 @@ def missing_needs(annotations: Iterable[Annotation], cast: Cast) -> list[Need]:
         tally.add(ident, text, hint)
 
     annotations = list(annotations)
-    reads = readable(cast, annotations)
+    reads = reads or readable(cast, annotations)
     for annotation in annotations:
         for segment in annotation.segments:
             if not reads(segment):
@@ -284,11 +289,16 @@ def speaking_voices(annotations: Iterable[Annotation], cast: Cast) -> set[str]:
     return {entry[0] for entry in found if entry}
 
 
-def fallback_lines(annotations: Iterable[Annotation], cast: Cast) -> Counter[str]:
-    """Lines that use a fallback written in cast.json, by the voice that carries them."""
+def fallback_lines(
+    annotations: Iterable[Annotation],
+    cast: Cast,
+    reads: Callable[[Segment], bool] | None = None,
+) -> Counter[str]:
+    """Lines that use a fallback written in cast.json, by the voice that carries them
+    (``reads``: as ``missing_needs``)."""
     counts: Counter[str] = Counter()
     annotations = list(annotations)
-    reads = readable(cast, annotations)
+    reads = reads or readable(cast, annotations)
     for annotation in annotations:
         for segment in annotation.segments:
             if not reads(segment):

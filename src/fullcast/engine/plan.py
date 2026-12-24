@@ -70,6 +70,7 @@ class PlanContext:
     hashes: FileHashes
     retake_of: Callable[[str], int] = lambda _line: 0
     _transcripts: dict[Path, str] = field(default_factory=dict)
+    _shown: dict[Path, str] = field(default_factory=dict)
 
     @classmethod
     def load(
@@ -88,10 +89,13 @@ class PlanContext:
 
     def shown(self, path: Path) -> str:
         """A path as the plan gives it: relative to the project (POSIX) when inside it."""
-        try:
-            return path.resolve().relative_to(self.root.resolve()).as_posix()
-        except ValueError:
-            return path.as_posix()
+        if path not in self._shown:
+            try:
+                shown = path.resolve().relative_to(self.root.resolve()).as_posix()
+            except ValueError:
+                shown = path.as_posix()
+            self._shown[path] = shown
+        return self._shown[path]
 
     def transcript(self, path: Path) -> str:
         if path not in self._transcripts:

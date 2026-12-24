@@ -46,6 +46,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.casting.needs import LORA_CONFIG
 from fullcast.engine import settings
 from fullcast.engine.settings import ENGINE_IDENTITY, KEY_VERSION, SEED_RULE_VERSION, TAG_CUT
@@ -180,9 +181,16 @@ def _without_paths(value: Any, *, top: bool = False) -> Any:
     return value
 
 
+# digests made in a ``filememo.keeping`` block, for the life of the process: name -> entry
+_KEPT: dict[str, list[Any]] = {}
+
+
 class FileHashes:
     """SHA-256 of files, cached by path, size, modification and change time and file id in
-    ``store`` (None: in memory only); ``rehash``: read every file again. Call ``save``."""
+    ``store`` (None: in memory only); ``rehash``: read every file again. Call ``save``.
+
+    In a ``filememo.keeping`` block (the page's answers) the store is read, never written:
+    what it lacks is kept in memory, and ``save`` does nothing."""
 
     def __init__(self, store: Path | None, *, rehash: bool = False) -> None:
         self.store = store
@@ -190,6 +198,8 @@ class FileHashes:
         self.entries: dict[str, list[Any]] = {}
         self.changed = False
         self._loras: dict[Path, str] = {}
+        self._names: dict[Path, tuple[Path, str]] = {}  # each path resolved once
+        self._kept = _KEPT if filememo.active() else None
         if store is not None and store.is_file():
             try:
                 data = json.loads(store.read_text(encoding="utf-8"))
@@ -211,15 +221,22 @@ class FileHashes:
         return digest.hexdigest()
 
     def file(self, path: Path) -> str:
-        resolved = Path(path).resolve()
-        name = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()
+        path = Path(path)
+        if path not in self._names:
+            found = path.resolve()
+            self._names[path] = found, hashlib.sha256(str(found).encode("utf-8")).hexdigest()
+        resolved, name = self._names[path]
         stat = resolved.stat()
         # a file replaced by another of the same size and time has another id or change time
         seen = [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino]
-        cached = self.entries.get(name)
-        if not self.rehash and cached and cached[:4] == seen:
-            return str(cached[4])
+        for entries in (self.entries, self._kept or {}):
+            cached = entries.get(name)
+            if not self.rehash and cached and cached[:4] == seen:
+                return str(cached[4])
         digest = self._digest(resolved)
+        if self._kept is not None:
+            self._kept[name] = [*seen, digest]
+            return digest
         self.entries[name] = [*seen, digest]
         self.changed = True
         return digest

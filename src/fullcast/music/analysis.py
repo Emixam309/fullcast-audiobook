@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.library import Track
 from fullcast.music.paths import MusicError
@@ -322,6 +323,10 @@ def parse_analysis(data: object, problems: list[str]) -> Analysis | None:
 
 def read_analysis(path: Path) -> tuple[Analysis | None, list[str]]:
     """The analysis at ``path`` and the faults of its file: ``(None, [])`` without a file."""
+    return filememo.read("music analysis", path, lambda: _read_analysis(path))
+
+
+def _read_analysis(path: Path) -> tuple[Analysis | None, list[str]]:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

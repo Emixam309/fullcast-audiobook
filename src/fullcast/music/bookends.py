@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.annotation.model import (
     NARRATOR,
     Annotation,
@@ -229,11 +230,11 @@ def load_bookends(project: Project, *, check_tracks: bool = True) -> Bookends | 
     from the catalogue is let through (``fullcast music check`` names it as a finding)."""
     path = paths.bookends_path(project)
     try:
-        text = path.read_text(encoding="utf-8")
+        data = filememo.read(
+            "bookends.toml", path, lambda: tomllib.loads(path.read_text(encoding="utf-8"))
+        )
     except FileNotFoundError:
         return None
-    try:
-        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise MusicError("{path}: not valid TOML", [str(error)], project=project,
                          path=path) from None  # fmt: skip

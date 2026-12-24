@@ -7,7 +7,7 @@ each reference (``casting.prepare``), and its transcript.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,17 +34,22 @@ class RefFinding:
     finding: Finding
 
 
-def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> list[RefFinding]:
+def reference_findings(
+    project: Any,
+    annotations: Iterable[Any],
+    cast: Any,
+    reads: Callable[[Any], bool] | None = None,
+) -> list[RefFinding]:
     """What ``cast check`` says about the references the lines of a volume use. Read on the
     host, without any audio library: the record ``cast add`` stored next to each reference
     (missing: never measured; another content: changed since), and its transcript (it must
-    end on a sentence end of the project's language)."""
+    end on a sentence end of the project's language). ``reads``: as ``needs.missing_needs``."""
     from fullcast.casting.errors import CastingError
     from fullcast.casting.needs import readable
     from fullcast.casting.resolve import resolve
 
     annotations = list(annotations)
-    reads = readable(cast, annotations)
+    reads = reads or readable(cast, annotations)
     language = get_language(project.language)
     used: dict[Path, tuple[str, str, bool]] = {}
     names: set[str] = set()  # by name: a Windows path compares without case
@@ -112,7 +117,7 @@ def reference_findings(project: Any, annotations: Iterable[Any], cast: Any) -> l
                     "(the model continues the end of its reference)")  # fmt: skip
             elif text[:1].islower():
                 add("warning", "starts_mid_sentence", "the transcript starts lowercase")
-    out += approval_findings(annotations, cast)
+    out += approval_findings(annotations, cast, reads)
     out += spelling_findings(project, cast, names)
     return out
 
@@ -144,14 +149,16 @@ def spelling_findings(project: Any, cast: Any, names: set[str]) -> list[RefFindi
     return out
 
 
-def approval_findings(annotations: Iterable[Any], cast: Any) -> list[RefFinding]:
+def approval_findings(
+    annotations: Iterable[Any], cast: Any, reads: Callable[[Any], bool] | None = None
+) -> list[RefFinding]:
     """Voices of the volume approved without a record (``"approved": true`` written by hand,
     or by an older tool): a change of their files cannot be seen. They stay approved."""
     from fullcast.casting.audition import approve_command
     from fullcast.casting.needs import readable
 
     annotations = list(annotations)
-    reads = readable(cast, annotations)
+    reads = reads or readable(cast, annotations)
     names: list[str] = []
     for annotation in annotations:
         for segment in annotation.segments:

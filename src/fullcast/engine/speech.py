@@ -185,6 +185,9 @@ def unmatched(segment: Segment, lexicon: Lexicon, language: Language) -> list[st
     return found + [written for written in gave_up if written not in found]
 
 
+MAX_SAID = 200_000  # lines remembered per lexicon (all forgotten past it)
+
+
 def speak(
     text: str,
     lexicon: Lexicon,
@@ -199,7 +202,30 @@ def speak(
     an empty string when nothing sayable is left. ``gave_up`` receives the written forms of
     the overrides the line could not take (said as before them): ``unmatched`` reports
     them, so that no override is ever dropped in silence. ``from_book`` receives the spoken
-    forms of the overrides taken on the book's words (a carrier keeps them: ``prepare_again``)."""
+    forms of the overrides taken on the book's words (a carrier keeps them: ``prepare_again``).
+    What a lexicon made of a line is remembered with it (``Lexicon.said``)."""
+    if gave_up is not None or from_book is not None:
+        return _speak(text, lexicon, language, pronounce, following, gave_up, from_book)
+    pronounce = tuple(map(tuple, pronounce))
+    key = (language.code, text, following, pronounce)
+    said = lexicon.said.get(key)
+    if said is None:
+        if len(lexicon.said) >= MAX_SAID:
+            lexicon.said.clear()
+        said = _speak(text, lexicon, language, pronounce, following, None, None)
+        lexicon.said[key] = said
+    return said
+
+
+def _speak(
+    text: str,
+    lexicon: Lexicon,
+    language: Language,
+    pronounce: Iterable[tuple[str, str]],
+    following: str,
+    gave_up: list[str] | None,
+    from_book: list[str] | None,
+) -> str:
     overrides = [(w, s) for w, s in pronounce if w]
     said = _prepare(said_at_cut(text, following, language), lexicon, language)
     if said:
@@ -218,7 +244,7 @@ def speak(
         if from_book is not None:
             from_book.extend(s for w, s in missed if w not in given_up and s)
     said = said.strip()
-    return said if language.tokens(said) else ""
+    return said if language.sayable(said) else ""
 
 
 def _spans(text: str, overrides: list[tuple[str, str]]) -> list[tuple[int, int, int, str]]:

@@ -17,7 +17,9 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
+from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.paths import MusicError
 from fullcast.project import Project
@@ -281,6 +283,10 @@ def load_plan(project: Project, volume: str, chapter: str) -> Plan | None:
     the file. A project without ``music/`` is refused (``paths.require_music``)."""
     paths.require_music(project)
     path = paths.plan_path(project, volume, chapter)
+    return filememo.read("music plan", path, lambda: _plan_at(project, volume, chapter, path))
+
+
+def _plan_at(project: Project, volume: str, chapter: str, path: Path) -> Plan | None:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

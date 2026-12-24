@@ -15,8 +15,10 @@ import math
 import re
 import tomllib
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.paths import MusicError
 from fullcast.project import Project
@@ -305,6 +307,10 @@ def _titles_all(value: object) -> bool:
 def load_settings(project: Project) -> Settings:
     """``music/music.toml`` read and checked; ``MusicError`` names every fault."""
     path = paths.settings_path(project)
+    return filememo.read("music settings", path, lambda: _settings_at(project, path))
+
+
+def _settings_at(project: Project, path: Path) -> Settings:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

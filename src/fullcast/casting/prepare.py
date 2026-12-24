@@ -51,6 +51,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from fullcast import filememo
 from fullcast.languages import get_language
 from fullcast.languages.base import Language
 from fullcast.quality.text_check import text_verdict
@@ -615,11 +616,14 @@ def reference_record(reference: Path) -> dict[str, Any] | None:
 
 
 def file_sha(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while block := handle.read(1 << 20):
-            digest.update(block)
-    return digest.hexdigest()
+    def digest_of() -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while block := handle.read(1 << 20):
+                digest.update(block)
+        return digest.hexdigest()
+
+    return filememo.read("sha256", path, digest_of)
 
 
 def transcript_sha(text: str) -> str:

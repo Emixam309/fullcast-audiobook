@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fullcast import spoilers
+from fullcast import filememo, spoilers
 from fullcast.languages import Language, get_language
 from fullcast.project import ConfigError, Project
 from fullcast.spoilers import FullcastError, atomic_write_text
@@ -164,6 +164,11 @@ def volume_chapters(project: Project, volume: str, *, checking: bool = False) ->
     ``kept = false`` is never planned (``fullcast check`` warns about it). Without one, every
     annotated chapter. The steps that make sound take the annotated chapters among those;
     ``checking`` (``fullcast check``) also lists the read chapters not annotated yet."""
+    key = ("volume chapters", str(project.root), volume, str(checking))
+    return list(filememo.once(key, lambda: _volume_chapters(project, volume, checking)))
+
+
+def _volume_chapters(project: Project, volume: str, checking: bool) -> list[str]:
     project.volume_settings(volume)  # validates the name
     folder = project.text_dir / volume
     annotated = {p.stem for p in (project.annotations_dir / volume).glob("*.json")}

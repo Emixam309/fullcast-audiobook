@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fullcast import spoilers
+from fullcast import filememo, spoilers
 from fullcast.music import paths, placing, sessions
 from fullcast.music.labels import detail_open
 from fullcast.music.library import load_library
@@ -375,6 +375,10 @@ def pending(project: Project) -> dict[str, tuple[str, ...]]:
     """The ``transition`` requests answered in the page and not filed yet (``answer.json``
     there, the request not closed): for each, the transitions it bears on. ``record`` files
     them; until then a chapter citing one of them is not fresh (``mixes.chapter_print``)."""
+    return filememo.once(("pending answers", str(project.root)), lambda: _pending(project))
+
+
+def _pending(project: Project) -> dict[str, tuple[str, ...]]:
     from fullcast.review.requests import RequestStore
 
     store = RequestStore(project)

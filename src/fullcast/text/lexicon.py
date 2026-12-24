@@ -26,10 +26,11 @@ import dataclasses
 import functools
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.spoilers import FullcastError
 
 LEXICON_FILE = "lexicon.tsv"
@@ -58,6 +59,9 @@ class Rule:
     # words every match contains (see ``_required_literal``): when absent from a text, the
     # rule cannot match it and is skipped without running the expression
     literal: str = ""
+    # as ``literal``, for the choices of the expression: every match contains one of them at
+    # least (see ``_one_of``); empty: nothing known
+    one_of: tuple[str, ...] = ()
     # file the rule comes from: "" for the project's lexicon.tsv, else a language's table
     origin: str = ""
 
@@ -70,10 +74,19 @@ class Rule:
         """``rule line N``, with the table's file name for a rule of a language's table."""
         return f"rule line {self.line}" + (f" of {self.origin}" if self.origin else "")
 
-    def sub(self, text: str) -> str:
+    def may_match(self, text: str) -> bool:
+        """False only for a text the expression cannot match, told without running it."""
         if self.literal not in text:
-            return text
-        return self.pattern.sub(self.replacement, text)
+            return False
+        if not self.one_of:
+            return True
+        for word in self.one_of:  # a loop: this runs for every rule and every line
+            if word in text:
+                return True
+        return False
+
+    def sub(self, text: str) -> str:
+        return self.pattern.sub(self.replacement, text) if self.may_match(text) else text
 
 
 @dataclass(frozen=True)
@@ -120,6 +133,42 @@ def _literal_of(parsed: Any, literal: Any) -> str:
         else:
             run = ""
     return best
+
+
+def _choices(parsed: Any) -> tuple[str, ...]:
+    """Words of which every match holds one at least: the plain characters of the expression, or
+    of each branch of one of its choices; the most telling (whose shortest is the longest).
+    Empty when there is none."""
+    constants = re._constants  # type: ignore[attr-defined]
+    found: list[tuple[str, ...]] = []
+    literal = _literal_of(parsed, constants.LITERAL)
+    if literal:
+        found.append((literal,))
+    for op, value in parsed:
+        if op == constants.SUBPATTERN:
+            _group, added, removed, inner = value
+            if not added and not removed:  # no flag of its own: (?i:...)
+                found.append(_choices(inner))
+        elif op == constants.BRANCH:
+            branches = [_choices(branch) for branch in value[1]]
+            if all(branches):
+                found.append(tuple(dict.fromkeys(w for words in branches for w in words)))
+    return max((w for w in found if w), key=lambda words: min(map(len, words)), default=())
+
+
+def _one_of(source: str) -> tuple[str, ...]:
+    """``_choices`` of the expression when they tell more than its literal; empty otherwise, as
+    for ``_required_literal`` (case-insensitive, no parser)."""
+    if not _parser_works():
+        return ()
+    try:
+        parsed = _PARSER.parse(source)
+        if parsed.state.flags & re.IGNORECASE:
+            return ()
+        words = _choices(parsed)
+        return words if words and words != (_literal_of(parsed, _LITERAL),) else ()
+    except Exception:  # noqa: BLE001
+        return ()
 
 
 def _required_literal(source: str) -> str:
@@ -198,12 +247,21 @@ def _parse_line(number: int, line: str) -> tuple[Rule | None, tuple[int, str, st
     problem = _replacement_problem(pattern, replacement)
     if problem is not None:
         return None, (number, "bad_replacement", f"{source} -> {replacement}: {problem}")
-    return Rule(number, source, pattern, replacement, note, _required_literal(source)), None
+    return (
+        Rule(
+            number, source, pattern, replacement, note, _required_literal(source), _one_of(source)
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True)
 class Lexicon:
     rules: tuple[Rule, ...] = ()
+    # what ``engine.speech.speak`` made of a text with these rules: the needs, the plan and the
+    # checks of a volume ask for the same lines several times over
+    said: dict[tuple[Any, ...], str] = field(default_factory=dict, compare=False, repr=False)
+    _chains: list[Lexicon] = field(default_factory=list, compare=False, repr=False)
 
     @classmethod
     def load(cls, project: Any) -> Lexicon:
@@ -213,7 +271,9 @@ class Lexicon:
         path = Path(project.root) / LEXICON_FILE
         if not path.is_file():
             return table
-        return cls(cls._read(path, project).rules + table.rules)
+        own = filememo.read("lexicon", path, lambda: cls._read(path, project))
+        # the chain is made once per pair: what is remembered of it (``said``) is found again
+        return own.followed_by(table)
 
     @classmethod
     def _read(cls, path: Path, project: Any = None, origin: str = "") -> Lexicon:
@@ -251,10 +311,19 @@ class Lexicon:
             )
         return cls(tuple(rules))
 
+    def followed_by(self, table: Lexicon) -> Lexicon:
+        """These rules, then those of ``table``; the same object while asked with the same."""
+        rules = self.rules + table.rules
+        if not self._chains or self._chains[0].rules != rules:
+            self._chains[:] = [Lexicon(rules)]
+        return self._chains[0]
+
     def apply(self, text: str) -> str:
         """``text`` respelt by every rule, in file order."""
         for rule in self.rules:
-            text = rule.sub(text)
+            # ``literal`` looked at here first: no call per rule and per line for most rules
+            if rule.literal in text and rule.may_match(text):
+                text = rule.pattern.sub(rule.replacement, text)
         return text
 
     def trace(self, text: str) -> Iterator[Step]:
@@ -264,7 +333,7 @@ class Lexicon:
         result after the last step equals ``apply(text)``.
         """
         for rule in self.rules:
-            if rule.literal not in text:
+            if not rule.may_match(text):
                 continue
             matches = tuple(rule.pattern.finditer(text))
             if not matches:

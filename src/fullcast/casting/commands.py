@@ -11,16 +11,17 @@ import argparse
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fullcast import spoilers
-from fullcast.annotation.model import NARRATOR, Annotation, load_annotation
+from fullcast.annotation.model import NARRATOR, Annotation, Segment, load_annotation
 from fullcast.casting.cast import Cast, check_cast_file
 from fullcast.casting.cast_file import Voice
 from fullcast.casting.errors import CastingError
-from fullcast.casting.needs import KINDS, Need, fallback_lines, missing_needs
+from fullcast.casting.needs import KINDS, Need, fallback_lines, missing_needs, readable
 from fullcast.project import Project
 from fullcast.spoilers import volume_number
 
@@ -63,15 +64,22 @@ class CastCheck:
     strays: list[str]
 
 
-def check_volume_cast(project: Project, volume: str, annotations: list[Annotation]) -> CastCheck:
+def check_volume_cast(
+    project: Project,
+    volume: str,
+    annotations: list[Annotation],
+    reads: Callable[[Segment], bool] | None = None,
+) -> CastCheck:
     """The voice part of the checks before generation, shared by ``fullcast cast check`` and
-    ``fullcast check``. Raises ``CastingError`` for a malformed casting file."""
+    ``fullcast check``. Raises ``CastingError`` for a malformed casting file. ``reads``: as
+    ``needs.missing_needs``."""
     blocks = check_cast_file(project)  # every volume's block, errors hidden past the boundary
     cast = Cast.load(project, volume)
     have = {volume_number(v) for v in project.volumes()}
+    reads = reads or readable(cast, annotations)
     return CastCheck(
-        needs=missing_needs(annotations, cast),
-        fallbacks=fallback_lines(annotations, cast),
+        needs=missing_needs(annotations, cast, reads),
+        fallbacks=fallback_lines(annotations, cast, reads),
         strays=[b for b in blocks if volume_number(b) not in have],
     )
 
@@ -222,10 +230,9 @@ def _visible_voices(project: Project, volume: str | None, cast: Cast) -> set[str
         if project.is_restricted(name):
             continue
         known = Cast(project=project, volume=name, characters=cast.characters)
-        for annotation in volume_annotations(project, name):
-            seen.update(
-                v for s in annotation.segments if s.voice and (v := known.voice_name(s.voice))
-            )
+        # each annotated name once: a volume has thousands of lines and a few dozen voices
+        annotated = {s.voice for a in volume_annotations(project, name) for s in a.segments}
+        seen.update(v for n in annotated if n and (v := known.voice_name(n)))
     lenders = {cast.voices[v].same_as for v in seen if v in cast.voices}
     return seen | {v for v in lenders if v}
 

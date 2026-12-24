@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.paths import MusicError
 from fullcast.project import Project
@@ -200,6 +201,10 @@ def parse_sheet(data: object, problems: list[str]) -> Sheet:
 def read_sheet(path: Path) -> tuple[Sheet | None, list[str]]:
     """The sheet at ``path`` and the faults of its file: ``(None, [])`` without a file,
     ``(None, problems)`` for a file refused."""
+    return filememo.read("music sheet", path, lambda: _read_sheet(path))
+
+
+def _read_sheet(path: Path) -> tuple[Sheet | None, list[str]]:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

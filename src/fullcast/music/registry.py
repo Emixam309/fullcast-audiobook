@@ -28,8 +28,10 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.music import paths, placing
 from fullcast.music.library import Library, load_library
 from fullcast.music.lock import music_lock
@@ -469,6 +471,10 @@ def load_registry(project: Project) -> Registry:
     """``music/transitions.json`` read and checked (an empty register while there is none);
     ``MusicError`` names every fault of the file, which is left as it is."""
     path = paths.registry_path(project)
+    return filememo.read("music registry", path, lambda: _registry_at(project, path))
+
+
+def _registry_at(project: Project, path: Path) -> Registry:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

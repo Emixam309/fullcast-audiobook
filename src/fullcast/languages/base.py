@@ -49,6 +49,7 @@ _OPTIONAL_MARKS = re.compile(
 )
 # Invisible characters that join rather than separate: soft hyphen, zero-width (non-)joiner,
 # word joiner, byte order mark.
+_PLAIN_WORD = re.compile("[0-9A-Za-z]")  # always a token of ``Language.tokens``
 _INVISIBLE_JOINERS = re.compile("[\u00ad\u200c\u200d\u2060\ufeff]")
 
 # Scripts written without spaces between words, and Korean: one token per character or syllable
@@ -290,6 +291,10 @@ class Language:
         flush()
         return tokens
 
+    def sayable(self, text: str) -> bool:
+        """Whether ``tokens`` finds a word in ``text``."""
+        return _PLAIN_WORD.search(text) is not None or bool(self.tokens(text))
+
     # --- sentences ------------------------------------------------------------------------------
 
     def sentences(self, text: str) -> list[str]:
@@ -372,7 +377,7 @@ class Language:
         if t and self._needs_final_stop(t):
             t += self.full_stop
         t = _SPACES.sub(" ", t).strip()
-        return t if self.tokens(t) else ""
+        return t if self.sayable(t) else ""
 
     def _without_final_pause(self, text: str) -> str:
         """``text`` ending on a full stop instead of the pause marks it ended on (a comma,

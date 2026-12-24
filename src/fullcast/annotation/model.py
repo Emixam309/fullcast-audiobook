@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.spoilers import FullcastError
 
 FAMILIES = (
@@ -306,4 +307,8 @@ def annotation_from_json(text: str, where: str = "annotation") -> Annotation:
 def load_annotation(path: Path) -> Annotation:
     if not path.is_file():
         raise AnnotationError("annotation not found: {path}", path=path)
-    return annotation_from_json(path.read_text(encoding="utf-8"), path.name)
+    return filememo.read(
+        "annotation",
+        path,
+        lambda: annotation_from_json(path.read_text(encoding="utf-8"), path.name),
+    )

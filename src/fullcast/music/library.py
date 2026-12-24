@@ -17,9 +17,10 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.lock import music_lock
 from fullcast.music.paths import MusicError
@@ -347,6 +348,10 @@ def load_library(project: Project) -> Library:
     ``MusicError`` names every fault of the file. A project without ``music/`` is refused
     (``paths.require_music``)."""
     path = paths.library_path(project)
+    return filememo.read("music library", path, lambda: _library_at(project, path))
+
+
+def _library_at(project: Project, path: Path) -> Library:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

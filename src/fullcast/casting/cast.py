@@ -3,6 +3,7 @@ characters.json and nuances.tsv, checked and merged."""
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -63,6 +64,9 @@ class Cast:
     voices: Mapping[str, Voice] = field(default_factory=dict)
     characters: Characters = field(default_factory=Characters)
     nuances: Mapping[str, str] = field(default_factory=dict)
+    # each path made once: every line of a volume asks for its reference's
+    _paths: dict[str, Path] = field(default_factory=dict, compare=False, repr=False)
+    _loras: dict[str, Path] = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def load(cls, project: Any, volume: str | None = None) -> Cast:
@@ -104,15 +108,23 @@ class Cast:
         return name, voice
 
     def ref_path(self, relative: str) -> Path:
-        return Path(self.project.root).joinpath(*relative.split("/"))
+        if relative not in self._paths:
+            self._paths[relative] = Path(self.project.root).joinpath(*relative.split("/"))
+        return self._paths[relative]
 
     def lora_path(self, voice: Voice) -> Path | None:
         """The LoRA folder of ``voice``, absolute (relative ones are under the project)."""
         if voice.lora is None:
             return None
-        given = Path(voice.lora)
-        return given if given.is_absolute() else self.ref_path(voice.lora)
+        if voice.lora not in self._loras:
+            given = Path(voice.lora)
+            self._loras[voice.lora] = given if given.is_absolute() else self.ref_path(voice.lora)
+        return self._loras[voice.lora]
 
     def requires_approval(self, voice: str) -> bool:
         """The narrator's voice and the voices of main or narrating characters."""
-        return voice == NARRATOR or voice in self.characters.main_voices(self.volume)
+        return voice == NARRATOR or voice in self._main_voices
+
+    @functools.cached_property
+    def _main_voices(self) -> set[str]:
+        return self.characters.main_voices(self.volume)
