@@ -609,6 +609,8 @@ const STRINGS = {
     "error.voice_changed": "This voice has changed. Listen to it again before approving it.",
     "error.audition_running": "An audition of this volume launched from this page is still running.",
     "error.another_running": "{volume} is at work ({what_text}). One volume of the work at a time: pause and stop act on the whole work. Start this one once that one has ended.",
+    "error.another_running.common": "A job common to the whole work is at work (music, voices or media): nothing else can be started until it has ended. The Follow-up tab can pause or stop it.",
+    "error.not_running.common": "No job common to the whole work is at work any more: there is nothing to pause, resume or stop.",
     "at_work.production": "a production",
     "at_work.retake": "a take made again from the Takes tab",
     "at_work.audition": "an audition",
@@ -618,6 +620,10 @@ const STRINGS = {
     "common.job": "A job common to the whole work",
     "follow.book.stale": "Chapters were assembled again after this book was made: the book is older than them. Run the production again to rebuild it and copy it.",
     "follow.start.busy": "{volume} is at work ({what_text}): another volume can be started once it has ended (one volume of the work at a time).",
+    "follow.start.busy.common": "A job common to the whole work is at work (music, voices or media): a production can be started once it has ended.",
+    "follow.common.said.pause": "Pause asked: the job pauses at its next checkpoint and says so here.",
+    "follow.common.said.run": "Resume asked: the job goes on at its next check and says so here.",
+    "follow.common.said.stop": "Stop asked: the job stops at its next checkpoint.",
     "separator.sentence": " ",
     "separator.items": "; ",
     "format.aside": "{text} ({aside})",
@@ -1480,6 +1486,8 @@ const STRINGS = {
     "error.voice_changed": "Cette voix a changé. Réécoutez-la avant de l’approuver.",
     "error.audition_running": "Une audition de ce tome lancée depuis cette page tourne encore.",
     "error.another_running": "{volume} est au travail ({what_text}). Un seul tome de l\u2019œuvre à la fois\u00a0: la pause et l\u2019arrêt valent pour toute l\u2019œuvre. Lancez celui-ci une fois l\u2019autre terminé.",
+    "error.another_running.common": "Un travail commun à l\u2019œuvre est en cours (musique, voix ou médias)\u00a0: rien d\u2019autre ne peut être lancé avant sa fin. L\u2019onglet Suivi permet de le mettre en pause ou de l\u2019arrêter.",
+    "error.not_running.common": "Aucun travail commun à l\u2019œuvre n\u2019est plus en cours\u00a0: rien à mettre en pause, reprendre ou arrêter.",
     "at_work.production": "une production",
     "at_work.retake": "une prise refaite depuis l\u2019onglet Prises",
     "at_work.audition": "une audition",
@@ -1489,6 +1497,10 @@ const STRINGS = {
     "common.job": "Un travail commun à l\u2019œuvre",
     "follow.book.stale": "Des chapitres ont été assemblés de nouveau après ce livre\u00a0: le livre est plus ancien qu\u2019eux. Relancez la production pour le refaire et le copier.",
     "follow.start.busy": "{volume} est au travail ({what_text})\u00a0: un autre tome pourra être lancé une fois celui-ci terminé (un seul tome de l\u2019œuvre à la fois).",
+    "follow.start.busy.common": "Un travail commun à l\u2019œuvre est en cours (musique, voix ou médias)\u00a0: une production pourra être lancée une fois qu\u2019il sera terminé.",
+    "follow.common.said.pause": "Pause demandée\u00a0: le travail se met en pause à son prochain point d\u2019arrêt et l\u2019indique ici.",
+    "follow.common.said.run": "Reprise demandée\u00a0: le travail repart à sa prochaine vérification et l\u2019indique ici.",
+    "follow.common.said.stop": "Arrêt demandé\u00a0: le travail s\u2019arrête à son prochain point d\u2019arrêt.",
     "separator.sentence": " ",
     "separator.items": "\u00a0; ",
     "format.aside": "{text} ({aside})",
@@ -1858,6 +1870,14 @@ export function refusalValues(data) {
     values.what_text = text === key ? t("at_work.unknown") : text;
   }
   return values;
+}
+
+// A refusal's sentence, or a busy line, with those values: `key.common` when the work common to
+// all volumes is what it names and the table has a sentence of its own for it.
+export function refusalText(key, data) {
+  const own = `${key}.common`;
+  const text = isCommonWork(data?.volume) ? t(own) : own;
+  return text === own ? t(key, refusalValues(data)) : text;
 }
 
 // A counted phrase: `key.one`, `key.other` (and the other forms of the language's rules,

@@ -18,7 +18,7 @@
 import { api, ApiError } from "./api.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
-import { format, refusalValues, t, tn } from "./strings.js";
+import { format, refusalText, t, tn } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const MAX_TEXT = 10000; // the remark log's limit
@@ -154,7 +154,7 @@ function errorText(error) {
   if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
   const code = error instanceof ApiError ? error.code : "unreachable";
   const key = `error.${code}`;
-  const text = t(key, refusalValues(error?.data));
+  const text = refusalText(key, error?.data);
   return text === key ? t("error.generic", { code }) : text;
 }
 

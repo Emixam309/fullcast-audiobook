@@ -276,8 +276,8 @@ const follow = await shown("followup", { overview: answers["/api/overview"], eve
 const guard = await shown("guard", {});
 console.log(JSON.stringify({
   journal: byClass(follow, "where").map((n) => n.textContent),
-  start: byClass(follow, "start")[0].textContent,
-  startShown: !byClass(byClass(follow, "start")[0], "controls")[0].hidden,
+  common: byClass(follow, "common-work")[0].textContent,
+  startShown: !byClass(follow, "start")[0].hidden,
   follow: follow.textContent, guard: guard.textContent }));
 """
 
@@ -287,6 +287,7 @@ def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
     name = views.COMMON_WORK
     answers = {
         "/api/overview": {"at_work": {"volume": name, "what": "common"},
+                          "common_work": "running",
                           "volumes": [{"volume": "vol01", "events": {}}]},
         "/api/volumes": {"volumes": [block("vol01")]},
         "/api/gpu": {
@@ -300,8 +301,64 @@ def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
     }  # fmt: skip
     seen = run_page(tmp_path, COMMON, answers)
     assert seen["journal"] and set(seen["journal"]) == {"Whole work"}
-    assert "A job common to the whole work is at work (music, voices" in seen["start"]
+    assert "A job common to the whole work is at work (music, voices" in seen["common"]
     assert seen["startShown"] is False
     assert "As read by a job common to the whole work" in seen["guard"]
     assert "This work: a job common to all volumes" in seen["guard"]
     assert name not in seen["follow"] + seen["guard"]
+
+
+COMMON_CONTROLS = r"""
+const tabs = await import("./tabs.mjs");
+const { api } = await import("./api.mjs");
+await import("./follow.mjs");
+tabs.setShownTab("followup");
+const source = tabs.listSources().find(([key]) => key === "volumes")[1];
+const tab = tabs.listTabs().find((item) => item.name === "followup");
+const panel = new El("section");
+document.body.append(panel);
+const turn = async (fields) => {
+  const overview = Object.assign(answers["/api/overview"], fields);
+  const state = { overview: structuredClone(overview), events: [] };
+  state.volumes = await source(api, undefined, state);
+  tab.render(panel, state);
+  await settle();
+  const common = byClass(panel, "common-work")[0];
+  return { shown: !common.hidden, startShown: !byClass(panel, "start")[0].hidden,
+    buttons: ["pause", "run", "stop"].filter((a) => !byClass(common, `action-${a}`)[0].hidden),
+    said: byClass(common, "action-said")[0].textContent };
+};
+const seen = { running: await turn({}) };
+byClass(byClass(panel, "common-work")[0], "action-pause")[0].fire("click");
+await settle();
+seen.asked = await turn({ control: "pause" });
+seen.paused = await turn({ common_work: "paused" });
+// a production started from the page, in its music step: the page's job is what is at work
+seen.serving = await turn({ common_work: "running", control: "run",
+  at_work: { volume: "vol01", what: "production" } });
+seen.ended = await turn({ common_work: null, at_work: null });
+seen.posts = calls.filter((c) => c.method === "POST");
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Follow-up tab")
+def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_block(tmp_path):
+    common = {"volume": views.COMMON_WORK, "what": "common"}
+    answers = {
+        "/api/overview": {"at_work": common, "common_work": "running", "control": "run",
+                          "volumes": [{"volume": "vol01", "events": {"last_at": NOW}}]},
+        "/api/volumes": {"volumes": [block("vol01", elsewhere=common)]},
+    }  # fmt: skip
+    posts = {"/api/common/control": [200, {"command": "pause"}]}
+    seen = run_page(tmp_path, COMMON_CONTROLS, answers, posts)
+    assert seen["running"]["shown"] and not seen["running"]["startShown"]
+    assert seen["running"]["buttons"] == ["pause", "stop"]
+    assert seen["posts"] == [
+        {"method": "POST", "path": "/api/common/control", "body": {"command": "pause"}}
+    ]
+    assert seen["asked"]["said"].startswith("Pause asked: the job")
+    assert seen["asked"]["buttons"] == seen["paused"]["buttons"] == ["run", "stop"]
+    assert seen["paused"]["shown"] and seen["paused"]["said"] == ""
+    assert seen["serving"]["shown"] and seen["serving"]["buttons"] == ["pause", "stop"]
+    assert not seen["ended"]["shown"]

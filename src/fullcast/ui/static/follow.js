@@ -9,7 +9,7 @@
 import { api, ApiError } from "./api.js";
 import { counted, createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate,
   word } from "./journal.js";
-import { format, refusalValues, t, tn, whereName } from "./strings.js";
+import { format, isCommonWork, refusalText, t, tn, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, openTab, registerSource, registerTab } from "./tabs.js";
 
 const RECENT_MS = 3 * 24 * 3600 * 1000; // a volume whose last event is older is not followed
@@ -57,7 +57,7 @@ function errorText(error) {
   if (error instanceof ApiError && error.serverMessage) return error.serverMessage;
   const code = error instanceof ApiError ? error.code : "unreachable";
   const key = `error.${code}`;
-  const text = t(key, refusalValues(error?.data));
+  const text = refusalText(key, error?.data);
   return text === key ? t("error.generic", { code }) : text;
 }
 
@@ -114,7 +114,7 @@ function actions(data) {
   }
   if (jobRunning) return { shown: [] };
   if (data.elsewhere) {
-    return { shown: [], hintText: t("error.another_running", refusalValues(data.elsewhere)) };
+    return { shown: [], hintText: refusalText("error.another_running", data.elsewhere) };
   }
   if (data.finished) return { shown: ["produce"], label: "follow.action.again", hint: "follow.hint.again" };
   if (data.steps?.length || data.run?.started_at) {
@@ -153,6 +153,29 @@ function progressNode(block, takes) {
   return block.progress;
 }
 
+// The buttons of a block and what they answer (block.said, block.error); returns their row.
+function buildControls(block, offered) {
+  const controls = element("div", "controls");
+  block.buttons = {};
+  for (const [action, key] of offered) {
+    const button = element("button", `action action-${action}`, t(key));
+    button.type = "button";
+    button.hidden = true;
+    button.addEventListener("click", () => act(block, action));
+    controls.append(button);
+    block.buttons[action] = button;
+  }
+  block.said = element("p", "action-said");
+  block.said.setAttribute("role", "status");
+  block.error = element("p", "action-error");
+  block.error.setAttribute("role", "alert");
+  block.said.hidden = block.error.hidden = true;
+  return controls;
+}
+
+const CONTROLS = [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
+  ["stop", "follow.action.stop"]];
+
 function buildBlock(name) {
   const block = { name, busy: false };
   const root = element("article", "volume-block");
@@ -166,23 +189,9 @@ function buildBlock(name) {
   block.warning = element("p", "warning");
   block.warning.hidden = true;
 
-  const controls = element("div", "controls");
-  block.buttons = {};
-  for (const [action, key] of [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
-    ["stop", "follow.action.stop"], ["produce", "follow.action.start"]]) {
-    const button = element("button", `action action-${action}`, t(key));
-    button.type = "button";
-    button.hidden = true;
-    button.addEventListener("click", () => act(block, action));
-    controls.append(button);
-    block.buttons[action] = button;
-  }
+  const controls = buildControls(block, [...CONTROLS, ["produce", "follow.action.start"]]);
   block.hint = element("p", "hint");
-  block.said = element("p", "action-said");
-  block.said.setAttribute("role", "status");
-  block.error = element("p", "action-error");
-  block.error.setAttribute("role", "alert");
-  block.hint.hidden = block.said.hidden = block.error.hidden = true;
+  block.hint.hidden = true;
 
   block.facts = element("dl", "facts");
   block.lastRun = element("p", "hint");
@@ -225,6 +234,29 @@ function buildBlock(name) {
   return block;
 }
 
+// The work common to all volumes, which has no block of its own: its sentence, its state and
+// the same Pause, Resume and Stop as a volume's.
+function buildCommon() {
+  const block = { common: true, busy: false };
+  block.root = element("section", "common-work");
+  block.root.setAttribute("aria-label", t("common.job"));
+  block.text = element("p", "hint", t("follow.start.busy.common"));
+  block.state = element("p", "volume-state");
+  const controls = buildControls(block, CONTROLS);
+  block.root.append(block.text, block.state, controls, block.said, block.error);
+  block.root.hidden = true;
+  return block;
+}
+
+function updateCommon(block, overview) {
+  const state = overview?.common_work ?? null;
+  block.root.hidden = state === null;
+  const data = { at_work: state !== null, activity: state && { state },
+    control: overview?.control };
+  if (state) setText(block.state, stateText(data));
+  updateControls(block, data);
+}
+
 async function act(block, action) {
   if (block.busy) return;
   block.busy = true;
@@ -240,12 +272,14 @@ async function act(block, action) {
       // the job shown before the click (an earlier one, ended): not the one just started
       block.jobBefore = block.lastJob ?? null;
     } else {
-      await api.post(`/api/volumes/${block.name}/control`, { command: action });
-      setText(block.said, t(`follow.said.${action}`));
+      await api.post(block.common ? "/api/common/control" : `/api/volumes/${block.name}/control`,
+        { command: action });
+      setText(block.said, t(`follow.${block.common ? "common." : ""}said.${action}`));
     }
     block.pending = action;
   } catch (error) {
-    setText(block.error, errorText(error));
+    setText(block.error, block.common && error?.code === "not_running"
+      ? t("error.not_running.common") : errorText(error));
     block.errorKey = block.lastKey; // cleared once the state it refused changes
   } finally {
     block.busy = false;
@@ -253,9 +287,9 @@ async function act(block, action) {
   }
 }
 
-function updateBlock(block, data) {
-  block.tag.hidden = !data.restricted;
-  setText(block.state, stateText(data));
+// The buttons that apply to the state, and the refusal or the acknowledgement it ends;
+// returns what ``actions`` offers.
+function updateControls(block, data) {
   const activity = data.activity;
   const key = stateKey(data);
   block.lastKey = key;
@@ -274,6 +308,18 @@ function updateBlock(block, data) {
     setText(block.said, "");
   }
   block.lastJob = data.job?.started ?? null;
+  const offer = actions(data);
+  for (const [action, button] of Object.entries(block.buttons)) {
+    button.hidden = !offer.shown.includes(action);
+  }
+  return offer;
+}
+
+function updateBlock(block, data) {
+  block.tag.hidden = !data.restricted;
+  setText(block.state, stateText(data));
+  const activity = data.activity;
+  const offer = updateControls(block, data);
   const warnings = [];
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
   if (activity && !data.at_work && ["running", "waiting_gpu", "paused", "paused_game"]
@@ -286,10 +332,6 @@ function updateBlock(block, data) {
   if (data.at_work && activity?.guard === "blind") warnings.push(t("follow.warning.guard_blind"));
   setText(block.warning, format.sentences(warnings));
 
-  const offer = actions(data);
-  for (const [action, button] of Object.entries(block.buttons)) {
-    button.hidden = !offer.shown.includes(action);
-  }
   if (offer.label) block.buttons.produce.textContent = t(offer.label);
   setText(block.hint, offer.hintText ?? (offer.hint ? t(offer.hint) : ""));
 
@@ -377,6 +419,8 @@ function buildPage(panel) {
   page.nothing = element("p", "empty", t("empty.followup"));
   page.loading = element("p", "empty", t("follow.loading"));
 
+  // outside the start section, which is hidden when every volume has its block
+  page.common = buildCommon();
   page.start = element("section", "start");
   const startTitle = element("h2", null, t("follow.start.title"));
   startTitle.id = "follow-start-title";
@@ -427,7 +471,7 @@ function buildPage(panel) {
   page.journalBox.append(page.journalEarlier, page.folded, page.full);
   journal.append(journalTitle, toggle, page.journalEmpty, page.journalBox);
 
-  panel.replaceChildren(page.volumes, page.start, journal);
+  panel.replaceChildren(page.volumes, page.common.root, page.start, journal);
 }
 
 async function startChosen() {
@@ -459,12 +503,14 @@ function updateStart(overview, shown, waiting) {
   }
   const atWork = overview?.at_work ?? null;
   page.atWork = atWork;
-  setText(page.startBusy, atWork ? t("follow.start.busy", refusalValues(atWork)) : "");
+  setText(page.startBusy, atWork ? refusalText("follow.start.busy", atWork) : "");
   page.startRow.hidden = page.startHint.hidden = Boolean(atWork);
   const names = (overview?.volumes ?? []).map((volume) => volume.volume)
     .filter((name) => !shown.includes(name));
   // which volumes have a block is not known yet: none is offered
-  page.start.hidden = waiting || names.length === 0;
+  // the common work's own section says already why nothing can be started
+  page.start.hidden = waiting || names.length === 0
+    || (isCommonWork(atWork?.volume) && !page.common.root.hidden);
   const key = names.join(",");
   if (page.startErrorKey !== undefined && page.startErrorKey !== key + JSON.stringify(atWork)) {
     page.startErrorKey = undefined; // what it refused changed: the refusal goes
@@ -579,6 +625,7 @@ function render(panel, state) {
     if (nothing) page.volumes.append(page.nothing);
     else page.nothing.remove();
   }
+  updateCommon(page.common, state.overview);
   updateStart(state.overview, names, waiting);
   updateJournal(state);
 }

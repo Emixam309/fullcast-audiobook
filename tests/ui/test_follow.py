@@ -710,7 +710,7 @@ def test_work_common_to_the_volumes_is_no_volume_but_holds_back_a_start(server, 
     assert views.known_volumes(project) == ["vol01"]
     overview = call(server, "/api/overview").json()
     assert [v["volume"] for v in overview["volumes"]] == ["vol01"]
-    assert overview["at_work"] == common
+    assert overview["at_work"] == common and overview["common_work"] == "running"
     cards = call(server, "/api/volumes").json()["volumes"]
     assert [(c["volume"], c["elsewhere"]) for c in cards] == [("vol01", common)]
     assert call(server, "/api/volumes/vol00").status == 404
@@ -719,3 +719,22 @@ def test_work_common_to_the_volumes_is_no_volume_but_holds_back_a_start(server, 
     # its line stays in the journal's events
     events = call(server, "/api/events").json()["events"]
     assert [e["volume"] for e in events] == [views.COMMON_WORK]
+
+
+def test_work_common_to_the_volumes_is_paused_resumed_and_stopped(server, project):
+    make_volume(project, "vol01")
+    path = "/api/common/control"
+    log = EventLog(project)
+    # nothing at work, then a volume at work: refused, the control file left alone
+    assert post_json(server, path, {"command": "pause"}).status == 409
+    log.write_status(Status(state="running", step="audition", volume="vol01"))
+    refused = post_json(server, path, {"command": "pause"})
+    assert refused.status == 409 and refused.json() == {"error": "not_running"}
+    assert call(server, "/api/overview").json()["common_work"] is None
+    assert read_control(project) == "run"
+    for state, command in (("running", "pause"), ("paused", "run"), ("running", "stop")):
+        log.write_status(Status(state=state, step="analyze", volume=views.COMMON_WORK))
+        assert call(server, "/api/overview").json()["common_work"] == state
+        answer = post_json(server, path, {"command": command})
+        assert answer.status == 200 and answer.json() == {"command": command}
+        assert read_control(project) == command

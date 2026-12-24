@@ -198,9 +198,12 @@ def overview(project: Project) -> dict[str, Any]:
     path, plus the steps each volume has done). The log is read through ``event_cache``:
     once, and then only what was added."""
     status = event_log.read_status(project)
-    shown = None
+    shown = common = None
     if status is not None:
-        shown = status_view(status, event_log._still_running(project, status))
+        running = event_log._still_running(project, status)
+        shown = status_view(status, running)
+        if is_common_work(status.volume) and at_work(status, running):
+            common = Label(status.state)  # one of ``ACTIVE_STATES``
     status_volume = status.volume if status else None
     all_events = event_cache(project).read()
     by_volume = _by_volume(all_events)
@@ -225,6 +228,9 @@ def overview(project: Project) -> dict[str, Any]:
         "control": event_log.read_control(project),
         # a volume at work (one at a time): the page offers no other start meanwhile
         "at_work": work_at_work(project),
+        # the state of a job of ``COMMON_WORK`` at work now, else None: the page pauses,
+        # resumes and stops it (also while it serves a production, which ``at_work`` may name)
+        "common_work": common,
         # read back from build/: cleaned, then checked
         "status": counts_only(fixed_only(shown), "status"),
         "events": counts_only(fixed_only(event_log._event_summary(all_events)), "events"),

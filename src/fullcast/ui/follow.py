@@ -8,6 +8,8 @@
   control file (``events.write_control``), the work's own, read by whatever runs: so only
   for the volume at work (409 ``not_running`` otherwise). The answer says what was asked;
   what the production does about it shows in its status at the next poll.
+- ``POST /api/common/control``, same body: the same for a job common to the whole work
+  (``views.COMMON_WORK``, no volume of any list), refused the same way when none is at work.
 - ``POST /api/volumes/<volume>/produce`` ``{}``: starts ``fullcast produce <volume>``, the
   whole chain, which resumes where an earlier run stopped (``jobs``). Refused (409
   ``already_running``) while a job of the page for that volume runs, or while a run holds
@@ -85,9 +87,9 @@ def get_volume(request: Request) -> dict[str, Any]:
     return views.volume_detail(request.project, volume, _job_of(request.project, volume))
 
 
-@route("POST", "/api/volumes/<volume>/control")
-def post_control(request: Request) -> dict[str, Any]:
-    volume = _volume(request)
+def _control(request: Request, volume: str) -> Label:
+    """Write the command of the body for ``volume`` (or ``views.COMMON_WORK``), which must be
+    what is at work now; returns the command."""
     command = _body(request, ("command",)).get("command")
     if not isinstance(command, str) or command not in CONTROL:
         raise ApiError(400, "bad_command")
@@ -98,11 +100,23 @@ def post_control(request: Request) -> dict[str, Any]:
         if status is None or status.volume != volume or not views.at_work(status, running):
             raise ApiError(409, "not_running")
         event_log.write_control(project, command)
+    return Label(command)
+
+
+@route("POST", "/api/volumes/<volume>/control")
+def post_control(request: Request) -> dict[str, Any]:
+    volume = _volume(request)
+    command = _control(request, volume)
 
     def answer() -> dict[str, Any]:
-        return {"command": Label(command)}
+        return {"command": command}
 
-    return views.volume_view(project, volume, answer, answer)
+    return views.volume_view(request.project, volume, answer, answer)
+
+
+@route("POST", "/api/common/control")
+def post_common_control(request: Request) -> dict[str, Any]:
+    return {"command": _control(request, views.COMMON_WORK)}
 
 
 # ``--retake <chapter>/<segment id>``: chapter digits as the files are named, a segment id as

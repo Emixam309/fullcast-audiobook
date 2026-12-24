@@ -446,7 +446,7 @@ def test_the_follow_up_sends_the_takes_below_the_threshold_to_the_takes_tab(stat
 
 
 def test_follow_up_retires_control_messages_when_the_report_catches_up(static):
-    update = code_of(static["follow.js"]).split("function updateBlock(", 1)[1]
+    update = code_of(static["follow.js"]).split("function updateControls(", 1)[1]
     assert 'block.pending === "pause"' in update and 'activity?.state === "paused"' in update
     assert 'block.pending === "stop"' in update and "!data.at_work" in update
     assert 'setText(block.said, "")' in update
