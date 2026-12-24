@@ -41,13 +41,13 @@ import socketserver
 import sys
 import threading
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from fullcast import spoilers
+from fullcast import filememo, spoilers
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError
 from fullcast.ui import files as media
@@ -170,6 +170,25 @@ class App:
         self._kept_lock = threading.Lock()
         # what each address was given for: (volume, anonymous); checked again at each play
         self._grants: dict[str, set[tuple[str | None, bool]]] = {}
+        self.looked_at: str | None = None  # the volume last asked for
+        self._answering = 0
+        self._answering_lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def busy(self) -> Iterator[None]:
+        """A request of the API is being answered."""
+        with self._answering_lock:
+            self._answering += 1
+        try:
+            yield
+        finally:
+            with self._answering_lock:
+                self._answering -= 1
+
+    @property
+    def answering(self) -> bool:
+        """Whether a request of the API is being answered (``warmup`` gives way to it)."""
+        return self._answering > 0
 
     @property
     def project(self) -> Project:
@@ -395,7 +414,12 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._read_body() if self.command in ("POST", "PUT", "PATCH") else None
         values = {key: items[-1] for key, items in parse_qs(query, keep_blank_values=True).items()}
         request = Request(self.app, self.command, path, params, values, body)
-        result = handler(request)
+        # an answer that writes nothing speaks of one state of each file; a request that writes
+        # looks at the files again after it
+        self.app.looked_at = params.get("volume", self.app.looked_at)
+        once = self.command in ("GET", "HEAD")
+        with self.app.busy(), filememo.keeping(once=once):
+            result = handler(request)
         if isinstance(result, Reply):
             self._send_json(result.status, result.body)
         else:
@@ -503,6 +527,7 @@ class Server:
         self._httpd = httpd
         self.app = app
         self._thread: threading.Thread | None = None
+        self._warming: threading.Event | None = None
 
     @property
     def port(self) -> int:
@@ -525,6 +550,12 @@ class Server:
         """The address to open: the token in the fragment, never sent over the wire."""
         return f"{self.base_url}/#token={self.token}"
 
+    def warm(self) -> None:
+        """Make the slow first answers ready while the page asks for nothing (``warmup``)."""
+        from fullcast.ui import warmup
+
+        self._warming = warmup.start(self.app)
+
     def serve_forever(self) -> None:
         self._httpd.serve_forever(poll_interval=0.05)
 
@@ -534,6 +565,8 @@ class Server:
         return self
 
     def stop(self) -> None:
+        if self._warming is not None:
+            self._warming.set()
         if self._thread is not None:
             self._httpd.shutdown()
             self._thread.join(timeout=5)

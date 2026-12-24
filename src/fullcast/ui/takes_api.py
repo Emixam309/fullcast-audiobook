@@ -50,6 +50,8 @@ import math
 import re
 import threading
 import zlib
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -62,7 +64,11 @@ from fullcast.assembly.relisten import (
     MAX_EXTRACT_SECONDS,
     RELISTEN_DIR,
 )
+from fullcast.casting.cast import CAST_FILE
+from fullcast.casting.characters import CHARACTERS_FILE
+from fullcast.casting.nuances import NUANCES_FILE
 from fullcast.engine import cache, wav
+from fullcast.engine.retakes import Retakes
 from fullcast.project import Project
 from fullcast.quality.audit import LISTEN_NOTES, SUSPECT
 from fullcast.quality.audit_command import AUDIT_DIR
@@ -71,6 +77,7 @@ from fullcast.quality.verdict import REASONS, THRESHOLD
 from fullcast.review.remarks import RemarkLog, take_of_remark
 from fullcast.review.requests import MAX_TEXT, ReviewError
 from fullcast.spoilers import FullcastError, Label
+from fullcast.text.lexicon import LEXICON_FILE
 from fullcast.ui import follow, views
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
@@ -304,6 +311,18 @@ def _read_record(path: Path) -> Record | None:
                   tries if _whole(tries) and tries >= 0 else None, tuple(measures))  # fmt: skip
 
 
+READERS = 8  # records read at once the first time: thousands of small files, a disk's wait each
+
+
+def read_records(project: Project, keys: Iterable[str]) -> dict[str, Record | None]:
+    """The records of takes never looked at yet, by take key, read several at once."""
+    keys = list(dict.fromkeys(keys))
+    with ThreadPoolExecutor(READERS) as readers:
+        parts = readers.map(lambda n: [(k, record_of(project, k)) for k in keys[n::READERS]],
+                            range(READERS))  # fmt: skip
+        return dict(pair for part in parts for pair in part)
+
+
 def record_of(project: Project, key: str) -> Record | None:
     return _RECORDS.get(transcript_path(cache.take_audio(project.root, key)), _read_record)
 
@@ -439,10 +458,19 @@ class Listen:
 _listens: dict[tuple[str, str, str], tuple[tuple[Any, ...], Listen]] = {}
 
 
+def _rules_stamp(project: Project, volume: str) -> tuple[Any, ...]:
+    """What the plan of a chapter reads besides its annotation (``Planner.readings``), by size
+    and time: the settings, the lexicon, the cast, the volume's retakes."""
+    root = Path(project.root)
+    files = (project.config_path, root / LEXICON_FILE, root / CAST_FILE, root / CHARACTERS_FILE,
+             root / NUANCES_FILE, Retakes.path_for(project, volume))  # fmt: skip
+    return tuple(_stat(p) for p in files)
+
+
 def _listen_stamp(project: Project, volume: str, chapter: Chapter,
                   audit: tuple[tuple[str, str, str], ...]) -> tuple[Any, ...]:  # fmt: skip
     """What ``find_listen`` reads, by size and time (``listen_of``)."""
-    return (chapter.stamp, audit,
+    return (chapter.stamp, audit, _rules_stamp(project, volume),
             _stat(project.root / RELISTEN_DIR / volume / chapter.name / INDEX_FILE),
             _stat(project.annotations_dir / volume / f"{chapter.name}.json"),
             _stat(cache.take_audio(project.root, "x").parent))  # fmt: skip
@@ -460,30 +488,44 @@ def revision_of(project: Project, volume: str, chapter: Chapter,
     return zlib.crc32(repr(stamp).encode("utf-8"))
 
 
+_finding: dict[tuple[str, str, str], threading.Lock] = {}
+
+
 def listen_of(project: Project, volume: str, chapter: Chapter,
-              audit: tuple[tuple[str, str, str], ...] = ()) -> Listen:  # fmt: skip
+              audit: tuple[tuple[str, str, str], ...] = (),
+              judge: Judge | None = None) -> Listen:  # fmt: skip
     """``find_listen``, kept while none of the files it reads changes: the chapter's two
-    files, its relisten index, its annotation, the audit (``audit``), and the folder of the
-    take records (a record is written by a rename into it, which changes the folder's time):
-    a poll of the chapter list then costs a few ``stat`` per chapter, not one per take."""
+    files, its relisten index, its annotation, the audit (``audit``), the settings, lexicon
+    and cast it is planned with, and the folder of the take records (a record is written by a
+    rename into it, which changes the folder's time): a poll of the chapter list then costs a
+    few ``stat`` per chapter, not one per take. Two answers never look for the same chapter
+    at once: the second waits for the first. ``judge``: the volume's, for several chapters."""
     if not chapter.assembled:
         return Listen([], {})
     stamp = _listen_stamp(project, volume, chapter, audit)
     key = (str(project.root), volume, chapter.name)
     with _memo_lock:
-        kept = _listens.get(key)
-    if kept is not None and kept[0] == stamp:
-        return kept[1]
-    found = find_listen(project, volume, chapter, audit)
-    with _memo_lock:
-        if len(_listens) > 2048:
-            _listens.clear()
-        _listens[key] = (stamp, found)
+        finding = _finding.setdefault(key, threading.Lock())
+    with finding:
+        with _memo_lock:
+            kept = _listens.get(key)
+        if kept is not None and kept[0] == stamp:
+            return kept[1]
+        records = None
+        if kept is None:
+            records = read_records(project, (take.key for take in chapter.takes))
+        found = find_listen(project, volume, chapter, audit, judge, records)
+        with _memo_lock:
+            if len(_listens) > 2048:
+                _listens.clear()
+            _listens[key] = (stamp, found)
     return found
 
 
 def find_listen(project: Project, volume: str, chapter: Chapter,
-                audit: tuple[tuple[str, str, str], ...] = ()) -> Listen:  # fmt: skip
+                audit: tuple[tuple[str, str, str], ...] = (),
+                judge: Judge | None = None,
+                records: dict[str, Record | None] | None = None) -> Listen:  # fmt: skip
     """The places of ``chapter`` to listen to, in chapter order, each take once: lot 1's
     extracts first, then each take flagged by its record or by the audit and in no extract,
     alone with lot 1's margins. A take inside an extract gets the extract's kinds that fit it
@@ -493,12 +535,12 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
         return Listen([], {})
     takes = chapter.takes
     reasons: dict[int, set[str]] = {}
-    now = Judge(project, volume)
+    now = judge or Judge(project, volume)
     for take in takes:
-        record = record_of(project, take.key)
+        record = records[take.key] if records else record_of(project, take.key)
         if record is None:
             continue
-        if not record.accepted and not now.accepted(chapter, take):
+        if not record.accepted and not now.accepted(chapter, take, record):
             reasons.setdefault(take.index, set()).add("below_threshold")
         for note in LISTEN_NOTES:
             if note in record.codes:
@@ -572,6 +614,7 @@ class Planner:
     def __init__(self, project: Project, volume: str) -> None:
         self.project, self.volume = project, volume
         self._context: Any = None
+        self.rules = _rules_stamp(project, volume)
 
     def readings(self, chapter: Chapter) -> dict[str, list[str]]:
         """The expected readings of each take of ``chapter``, by key (``audit._readings``:
@@ -581,7 +624,7 @@ class Planner:
         from fullcast.engine.plan import PlanContext, build_plan
         from fullcast.quality.audit import _readings
 
-        stamp = (chapter.stamp, _stat(self.project.annotations_dir / self.volume
+        stamp = (chapter.stamp, self.rules, _stat(self.project.annotations_dir / self.volume
                                       / f"{chapter.name}.json"))  # fmt: skip
         key = (str(self.project.root), self.volume, chapter.name)
         with _memo_lock:
@@ -614,6 +657,9 @@ class Planner:
         self.readings(chapter)
         with _memo_lock:
             return key in _tags_memo.get((str(self.project.root), self.volume, chapter.name), ())
+
+
+_accepted: dict[tuple[str, str, str, str], tuple[tuple[Any, ...], bool]] = {}
 
 
 class Judge:
@@ -653,9 +699,32 @@ class Judge:
             _log.debug("rejudge: a record could not be judged again")
             return None
 
-    def accepted(self, chapter: Chapter, take: Take) -> bool:
-        verdict = self.verdict(chapter, take, self.planner.readings(chapter).get(take.key, []))
-        return verdict is not None and verdict.accepted
+    def accepted(self, chapter: Chapter, take: Take, record: Record) -> bool:
+        """Whether ``take``, refused in its ``record``, is accepted now; kept while neither
+        its record, nor what it is expected to say, nor the lexicon changes."""
+        from fullcast.quality.forced import CUT_AWAY, TEXT_CODES
+
+        if not any(c in TEXT_CODES or c in CUT_AWAY for c in record.codes):
+            return False  # the rule judges words again, and nothing else: no plan needed
+        readings = self.planner.readings(chapter).get(take.key, [])
+        rejudge = self.rejudge()
+        if not rejudge or not readings:
+            return False
+        stamp = (_stat(transcript_path(cache.take_audio(self.project.root, take.key))), readings,
+                 self.planner.is_tag(chapter, take.key), rejudge.plausible,
+                 rejudge.lexicon)  # fmt: skip
+        key = (str(self.project.root), self.volume, chapter.name, take.key)
+        with _memo_lock:
+            kept = _accepted.get(key)
+        if kept is not None and kept[0] == stamp:
+            return kept[1]
+        verdict = self.verdict(chapter, take, readings)
+        found = verdict is not None and verdict.accepted
+        with _memo_lock:
+            if len(_accepted) > 100_000:
+                _accepted.clear()
+            _accepted[key] = (stamp, found)
+        return found
 
 
 def take_check(project: Project, take: Take, readings: list[str],
@@ -785,13 +854,13 @@ def _sound(request: Request, path: Path | None, volume: str) -> str | None:
 
 
 def _summary(project: Project, volume: str, name: str,
-             audit: tuple[tuple[str, str, str], ...]) -> dict[str, Any]:  # fmt: skip
+             audit: tuple[tuple[str, str, str], ...], judge: Judge) -> dict[str, Any]:  # fmt: skip
     chapter = load_chapter(project, volume, name)
     if not chapter.assembled:
         return {"chapter": Label(name), "state": Label(chapter.state), "takes": None,
                 "seconds": None, "to_listen": None, "version": None,
                 "revision": None}  # fmt: skip
-    listen = listen_of(project, volume, chapter, audit)
+    listen = listen_of(project, volume, chapter, audit, judge)
     return {"chapter": Label(name), "state": Label(chapter.state), "takes": len(chapter.takes),
             "seconds": chapter.seconds(chapter.samples), "to_listen": listen.count,
             "version": chapter.version,
@@ -824,7 +893,8 @@ def get_chapters(request: Request) -> dict[str, Any]:
     project = request.project
     _, audit = audit_of(project, volume)
     names = chapter_names(project, volume)
-    chapters = [_summary(project, volume, name, audit) for name in names]
+    judge = Judge(project, volume)
+    chapters = [_summary(project, volume, name, audit, judge) for name in names]
 
     def view() -> dict[str, Any]:
         return {"chapters": chapters}
@@ -902,7 +972,7 @@ def get_chapter(request: Request) -> dict[str, Any]:
         for take in chapter.takes:
             record = record_of(project, take.key)
             below += record is not None and not record.accepted and not judge.accepted(
-                chapter, take)  # fmt: skip
+                chapter, take, record)  # fmt: skip
         return {"chapter": Label(name), "state": Label(chapter.state),
                 "count": len(chapter.takes), "seconds": seconds,
                 "to_listen": listen.count, "below": below,
@@ -954,11 +1024,12 @@ def get_to_listen(request: Request) -> dict[str, Any]:
     project = request.project
     state, audit = audit_of(project, volume)
     found: list[tuple[Chapter, Listen, bool | None]] = []
+    judge = Judge(project, volume)
     for name in chapter_names(project, volume):
         chapter = load_chapter(project, volume, name)
         if chapter.assembled:
             index = relisten_of(project, volume, name)
-            found.append((chapter, listen_of(project, volume, chapter, audit),
+            found.append((chapter, listen_of(project, volume, chapter, audit, judge),
                           index[0] if index else None))  # fmt: skip
     count = sum(listen.count for _, listen, _ in found)
 
@@ -980,7 +1051,6 @@ def get_to_listen(request: Request) -> dict[str, Any]:
 
         entries = []
         chapters = []
-        judge = Judge(project, volume)
         planner = judge.planner
         language = get_language(project.language)
         for chapter, listen, whole in found:

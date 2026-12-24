@@ -52,11 +52,14 @@ from fullcast.casting.needs import KINDS as NEED_KINDS
 from fullcast.casting.nuances import NUANCES_FILE
 from fullcast.casting.prepare import record_path, slug
 from fullcast.engine.keys import LORA_WEIGHTS
+from fullcast.media.config import config_path as media_config_path
 from fullcast.produce_state import VolumeLock
 from fullcast.project import Project
 from fullcast.review.remarks import RemarkLog, usable_voice_name
 from fullcast.review.requests import MAX_TEXT, RequestStore, ReviewError
 from fullcast.spoilers import FullcastError, Label
+from fullcast.text.chapters import CHAPTERS_FILE
+from fullcast.text.lexicon import LEXICON_FILE
 from fullcast.ui import follow, jobs, views
 from fullcast.ui.files import AUDIO_TYPES
 from fullcast.ui.routing import ApiError, Reply, Request, route
@@ -185,15 +188,17 @@ def analyse(project: Project, volume: str) -> Analysis:
     ``error`` when the casting files or the annotations cannot be read."""
     from fullcast.casting.audition import approval_scope
     from fullcast.casting.commands import check_volume_cast, volume_annotations
+    from fullcast.casting.needs import readable
     from fullcast.casting.ref_check import reference_findings
     from fullcast.casting.resolve import candidates, resolve
     from fullcast.engine import cache
 
     try:
         annotations = volume_annotations(project, volume)
-        check = check_volume_cast(project, volume, annotations)
         cast = Cast.load(project, volume)
-        found = reference_findings(project, annotations, cast)
+        reads = readable(cast, annotations)  # once for all the passes over the lines
+        check = check_volume_cast(project, volume, annotations, reads)
+        found = reference_findings(project, annotations, cast, reads)
     except (FullcastError, ValueError, OSError) as error:
         message = error.render() if isinstance(error, FullcastError) else str(error)
         return Analysis(error=message or type(error).__name__)
@@ -363,10 +368,12 @@ def _stat(path: Path) -> tuple[int, ...] | None:
 
 def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
     """What ``analyse`` reads before it knows the references: the casting files, the
-    project's settings, the record of auditions and the volume's annotations."""
+    project's settings, the lexicon (a line it leaves nothing to say needs no voice), the
+    episodes' boundary, the record of auditions, the volume's chapters and annotations."""
     root = Path(project.root)
     files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE, project.config_path,
-             root / approval.AUDITIONS_FILE]  # fmt: skip
+             root / approval.AUDITIONS_FILE, root / LEXICON_FILE, media_config_path(project),
+             project.text_dir / volume / CHAPTERS_FILE]  # fmt: skip
     folder = project.annotations_dir / volume
     annotations = sorted(folder.glob("*.json")) if folder.is_dir() else []
     return (tuple(_stat(p) for p in files), _stat(folder),

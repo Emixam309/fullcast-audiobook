@@ -396,6 +396,13 @@ and the Linux activity probe still need testing. A blind probe cannot detect loa
 Closing it leaves detached jobs running, and restarting it requires the new address. A change
 of `project.toml` needs no restart: the page reads it again at the next answer.
 
+The server keeps in memory what it read of the work's files and reads a file again when its
+size or its times change; it writes nothing in the work for that. For about a minute after it
+starts, it also reads the volumes you have read, one after the other and starting with the one
+you open, so that their Voices and Takes tabs show at once; it stops for every request of the
+page. A tab opened before its volume's turn can take one to three seconds, longer when the
+disk has not read these files since the computer started.
+
 ## Security
 
 The page can stop a production and write decisions: it must obey you alone, even on your own

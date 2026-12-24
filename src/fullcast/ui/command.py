@@ -33,6 +33,7 @@ def _run_ui(args: argparse.Namespace) -> int:
         print("Keep this address to yourself: it carries the key of this session.")
         print("Press Ctrl+C to stop the page; productions started from it keep running.")
         sys.stdout.flush()
+        server.warm()
         if not args.no_open:
             webbrowser.open(server.url)
         try:
