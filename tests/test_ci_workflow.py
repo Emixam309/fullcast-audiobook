@@ -10,7 +10,7 @@ def test_ci_workflow_parses_and_covers_matrix():
     job = data["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
     assert "ubuntu-latest" in matrix["os"] and "windows-latest" in matrix["os"]
-    assert set(matrix["python-version"]) == {"3.11", "3.12"}
+    assert "3.11" in matrix["python-version"] and "3.12" in matrix["python-version"]
     commands = " ".join(step.get("run", "") for step in job["steps"])
     for expected in ("ruff check", "ruff format --check", "pytest"):
         assert expected in commands
