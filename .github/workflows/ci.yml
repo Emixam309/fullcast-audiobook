@@ -13,9 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows runs where a Windows runner exists: on GitHub
+        # The whole matrix runs on GitHub. Elsewhere, one job, the oldest Python on Ubuntu:
+        # a Windows runner may not exist, and jobs started together on one runner can break
+        # each other's copy of an action.
         os: ${{ fromJSON(github.server_url == 'https://github.com' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        python-version: ["3.11", "3.12"]
+        python-version: ${{ fromJSON(github.server_url == 'https://github.com' && '["3.11", "3.12"]' || '["3.11"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6  # reads SHA-256 repositories
