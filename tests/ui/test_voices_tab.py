@@ -241,8 +241,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     voices = answers["/api/volumes/vol01/voices"]["voices"]
     ilse = voices[1]
     assert seen["items"] == [
-        "Ilse \u2014 to approve \u2014 to complete \u2014 3 lines"
-        " \u2014 fear missing",
+        "Ilse \u2014 to approve \u2014 to complete \u2014 3 lines \u2014 fear missing",
         "Narrator \u2014 approved \u2014 2 lines",
         "Brann \u2014 approval optional \u2014 1 line",
     ]
