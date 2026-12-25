@@ -234,7 +234,8 @@ def test_every_colour_is_a_variable_that_exists(static):
     css = styles(static)
     colours = re.sub(r"(?s):root \{.*?\}|html\[data-theme=\"dark\"\] \{.*?\}", "", css, count=2)
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*;)|rgba?\(", colours)
-    known = {*variables(css, ":root"), "--head", "--folder-head", "--foot", "--at"}
+    known = {*variables(css, ":root"), "--head", "--folder-head", "--foot", "--at",
+             "--len", "--share", "--tone"}  # fmt: skip
     assert set(re.findall(r"var\((--[a-z-]+)", css)) <= known
 
 

@@ -392,6 +392,8 @@ def _bookend_state(project: Project, volume: str, chapter: str, kind: str,
                             "seconds": None, "cues": []}  # fmt: skip
     info, exists, fresh = _mix(project, volume, chapter) if music else (None, False, False)
     _judged(line, findings, exists, fresh)
+    for finding in line["findings"]:
+        finding["cue"] = None  # one track: nothing to point at
     codes = [f.code for f in findings or () if f.level == "error"]
     line["problem"] = next((c for c in (*FIRST_PROBLEMS, *codes) if c in codes), None)
     if not music and line["plan"] == "checked":

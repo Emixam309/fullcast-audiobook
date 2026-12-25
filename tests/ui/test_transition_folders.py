@@ -112,7 +112,7 @@ seen.line = byClass(panel, "folders-line")[0].textContent;
 seen.names = byClass(panel, "track-label").map((n) => n.textContent);
 seen.ids = byClass(panel, "track-id").map((n) => n.textContent);
 seen.counts = counts();
-seen.heads = byClass(panel, "splice-headline").map((n) => n.textContent);
+seen.heads = byClass(panel, "splice-head").map((n) => n.children[0].textContent);
 seen.details = byClass(panel, "splice-details")[0].children[0].textContent;
 seen.detailsOpen = Boolean(byClass(panel, "splice-details")[0].open);
 seen.facts = all(byClass(panel, "splice-details")[0]).filter((n) => n.tagName === "DT")
@@ -121,7 +121,7 @@ seen.question = all(panel).some((n) => n.textContent === "Keep this transition?"
 
 // keep the first: its mark, its count
 const item = byClass(panel, "splice-item")[0];
-byClass(item, "splice-answer")[0].fire("click");
+byClass(item, "splice-answers").flatMap((n) => n.children)[0].fire("click");
 await settle();
 seen.state = byClass(item, "splice-state")[0].textContent;
 seen.kept = item.classList.contains("is-keep");
@@ -155,7 +155,8 @@ seen.unsure = [headLine([{ label: "Kind", value: "loop" },
   { label: "Length", value: "4 bars (grid unreliable), 9.60 s" }]),
   headLine([{ label: "Length", value: "4 bars (even), 9.60 s" },
     { label: "Grid", value: "degraded (no beats model or no pulse): bars unreliable" }])];
-seen.answerClasses = byClass(panel, "splice-answer").slice(0, 2).map((b) => b.className);
+seen.answerClasses = byClass(panel, "splice-answers").flatMap((n) => n.children)
+  .slice(0, 2).map((b) => b.className);
 console.log(JSON.stringify(seen));
 """
 

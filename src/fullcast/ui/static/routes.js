@@ -5,7 +5,7 @@
 //   #/music                             library: the work's tracks, the transitions to hear
 //   #/media-voices                      media: the voices found in episodes
 //   #/volume/<vol>                      summary of a volume, then its other views:
-//   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music
+//   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music[/<chapter>]
 //                                       (a voice by its id: 16 hex digits, never its name)
 //
 // Pure: app.js reads and writes the address, and says what an unknown one becomes.
@@ -16,7 +16,8 @@ export const VOLUME_VIEWS = ["summary", "takes", "voices", "music"];
 export const HOME = { view: "home", volume: null, chapter: null, voice: null };
 
 const VOLUME_ADDRESS = /^volume\/([A-Za-z0-9_-]+)(?:\/(takes|voices|music)(?:\/([0-9a-f]+))?)?$/;
-const PLACES = { takes: /^[0-9]{1,4}$/, voices: /^[0-9a-f]{16}$/ }; // what may follow the view
+const CHAPTER = /^[0-9]{1,4}$/;
+const PLACES = { takes: CHAPTER, music: CHAPTER, voices: /^[0-9a-f]{16}$/ }; // after the view
 
 // { view, volume, chapter, voice } of an address (location.hash), or null when it names nothing.
 export function parseRoute(hash) {
@@ -28,7 +29,7 @@ export function parseRoute(hash) {
   if (!found) return null;
   const [, volume, view = "summary", place = null] = found;
   if (place !== null && !PLACES[view]?.test(place)) return null;
-  return { view, volume, chapter: view === "takes" ? place : null,
+  return { view, volume, chapter: PLACES[view] === CHAPTER ? place : null,
     voice: view === "voices" ? place : null };
 }
 
@@ -36,7 +37,7 @@ export function hashOf({ view, volume = null, chapter = null, voice = null }) {
   if (view in WORK_VIEWS) return `#/${WORK_VIEWS[view]}`;
   const parts = ["#", "volume", volume];
   if (view !== "summary") parts.push(view);
-  if (view === "takes" && chapter) parts.push(chapter);
+  if (PLACES[view] === CHAPTER && chapter) parts.push(chapter);
   if (view === "voices" && voice) parts.push(voice);
   return parts.join("/");
 }

@@ -8,9 +8,9 @@
 // (answers.js: draftMark, remoteEntries), so an answer given there is never written over from
 // here. A button starts `fullcast music record`, which files the answers submitted.
 // Library: its counts, a text filter and quick filters (all, to hear, analyzed, with kept
-// transitions), then one compact line per track (its label by the titles rule and its id in
-// small, length, state of its analysis, transitions kept / refused / to hear again, uses, a
-// button that plays it); a track with transitions to hear leads to its folder above in one
+// transitions, each with how many), then one line per track, in columns (a button that plays it,
+// its label by the titles rule and its id in small, length, state of its analysis, transitions
+// kept / refused / to hear again, uses); a track with transitions to hear leads to its folder above in one
 // click. With more than one collection (the folder that directly holds a track's file under a
 // [[tracks]] entry of music/music.toml), a folder per collection, closed until opened, opened by
 // a filter that finds something in it; its name is the server's (the titles rule), else
@@ -20,7 +20,7 @@
 
 import { draftKey, draftMark, entriesFrom, payloadOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
-import { playButton } from "./components.js";
+import { playButton, setPill } from "./components.js";
 import { icon } from "./icons.js";
 import { createPlayer } from "./player.js";
 import { format, refusalValues, t, tn } from "./strings.js";
@@ -66,8 +66,7 @@ function errorText(error) {
 // -- the library ---------------------------------------------------------------------------
 
 function countsText(counts) {
-  return [
-    tn("music.count.tracks", counts.tracks ?? 0),
+  return [ // how many there are: beside the page's title (meta)
     tn("music.library.analyzed", counts.analyzed ?? 0),
     tn("music.library.degraded", counts.degraded ?? 0),
     tn("music.library.with_sheet", counts.with_sheet ?? 0),
@@ -94,7 +93,7 @@ function buildRow(track) {
   row.hear.type = "button";
   row.hear.addEventListener("click", () => openFolder(row.track.id));
   row.slot = element("span", "music-track-sound");
-  row.play = playButton(t("music.library.play"), "music-track-play");
+  row.play = playButton(t("music.library.play"));
   row.play.addEventListener("click", () => {
     // the player made at the first click: a long list does not hold a player per track
     const player = createPlayer({ url: row.track.url, label: t("music.library.player") });
@@ -102,7 +101,7 @@ function buildRow(track) {
     player.button.click();
   });
   row.slot.append(row.play);
-  row.node.append(row.name, row.length, row.analysis, row.facts, row.hear, row.slot);
+  row.node.append(row.slot, row.name, row.length, row.analysis, row.facts, row.hear);
   return row;
 }
 
@@ -119,10 +118,11 @@ function updateRow(row, track) {
   row.play.hidden = !track.url;
 }
 
+const PASSES = { all: () => true, to_hear: (track) => track.to_listen > 0,
+  analyzed: (track) => (track.analysis ?? "none") !== "none", kept: (track) => track.kept > 0 };
+
 function matches(track, text) {
-  if (quick === "to_hear" && !track.to_listen) return false;
-  if (quick === "analyzed" && (track.analysis ?? "none") === "none") return false;
-  if (quick === "kept" && !track.kept) return false;
+  if (!PASSES[quick](track)) return false;
   if (!text) return true;
   const wanted = text.toLowerCase();
   return String(track.label ?? "").toLowerCase().includes(wanted)
@@ -168,6 +168,11 @@ function layOut(library) {
 // every filter is cleared); a turn of the loop leaves them as they are.
 function renderLibrary(library, filtered = false) {
   setText(view.counts, countsText(library.counts ?? {}));
+  for (const [name, button] of view.quickButtons) {
+    setText(button, name === "all" ? t("music.filter.all") : t("music.filter.counted", {
+      name: t(`music.filter.${name}`),
+      number: format.number((library.tracks ?? []).filter(PASSES[name]).length) }));
+  }
   layOut(library);
   const text = view.filter.value.trim();
   const active = Boolean(text) || quick !== "all";
@@ -341,7 +346,7 @@ function buildBlock(found, request) {
   const block = { id: request.id, items: request.items ?? [], nodes: new Map(), found,
     entries: entriesFrom(request.items, request.draft), remoteKey: draftKey(request.draft),
     editSeq: 0, writes: 0, dirty: false, saving: false, again: false, done: false, locked: false };
-  block.node = element("div", "music-request");
+  block.node = element("div");
   const list = [];
   for (const item of block.items) {
     const node = renderTransitionItem(item, block.entries[item.id],
@@ -407,10 +412,18 @@ function renderToListen(data) {
       folders.delete(id);
     }
   }
-  setText(view.waiting, folders.size ? t("music.folders.line", {
-    tracks_text: tn("music.count.tracks", folders.size),
-    transitions_text: tn("music.count.to_hear", waiting),
-  }) : t("music.listen.none"));
+  const none = folders.size === 0;
+  if (none) setPill(view.waiting, "ok", t("music.listen.none"));
+  else {
+    view.waiting.classList.remove("pill");
+    delete view.waiting.dataset.state;
+    setText(view.waiting, t("music.folders.line", {
+      tracks_text: tn("music.count.tracks", folders.size),
+      transitions_text: tn("music.count.to_hear", waiting),
+    }));
+  }
+  view.how.hidden = none;
+  for (const name of ["card", "pad", "music-idle"]) view.toHear.classList.toggle(name, none);
 }
 
 // -- k and r -------------------------------------------------------------------------------
@@ -460,10 +473,10 @@ async function recordAnswers() {
 
 function buildView(panel) {
   view = {};
-  const listen = element("section", "music-listen");
+  const listen = element("section");
   listen.append(element("h2", null, t("music.listen.title")));
   view.waiting = element("p", "folders-line");
-  view.folders = element("div", "music-folders");
+  view.folders = element("div");
   for (const found of folders.values()) view.folders.append(found.folder.root); // kept answers
   const record = element("div", "music-record");
   view.record = element("button", "action", t("music.record.button"));
@@ -472,8 +485,11 @@ function buildView(panel) {
   view.recordStatus = element("p", "hint");
   view.recordStatus.setAttribute("role", "status");
   record.append(view.record, view.recordStatus);
-  listen.append(view.waiting, element("p", "hint", t("music.transition.how")), view.folders,
-    record);
+  view.how = element("p", "hint", t("music.transition.how"));
+  view.how.hidden = true;
+  view.toHear = element("div"); // nothing to hear: a card of one line
+  view.toHear.append(view.waiting, view.how, view.folders, record);
+  listen.append(view.toHear);
 
   const library = element("section", "music-library");
   library.append(element("h2", null, t("music.library.title")));
@@ -508,7 +524,7 @@ function buildView(panel) {
   view.none.hidden = true;
   library.append(view.counts, tools, view.shelf, view.none);
 
-  view.root = element("div", "music-tab");
+  view.root = element("div");
   view.root.append(listen, library);
   panel.replaceChildren(view.root);
   rows.clear();
@@ -541,4 +557,13 @@ function render(panel, state) {
   else setText(view.waiting, awaiting(state, "musicToListen") ? t("follow.loading") : "");
 }
 
-registerView("library", render);
+// Beside the title: how many tracks, how many transitions wait (the count of the column).
+function meta(state) {
+  const total = state?.musicLibrary?.tracks?.length;
+  const waiting = state?.overview?.requests?.transitions;
+  return [total ? tn("music.count.tracks", total) : "",
+    waiting ? tn("music.count.to_hear", waiting) : ""].filter(Boolean)
+    .join(t("music.transition.sep"));
+}
+
+registerView("library", render, { meta });

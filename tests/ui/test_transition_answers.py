@@ -90,7 +90,8 @@ for (const run of keydown) run(held);  // the key held down: no answer for the n
 await settle();
 seen.repeat = held.defaultPrevented;
 seen.repeatPuts = putsBefore() - putsHeld;
-seen.repeatPressed = byClass(items[1], "splice-answer").map((b) => b.getAttribute("aria-pressed"));
+seen.repeatPressed = byClass(items[1], "splice-answers").flatMap((n) => n.children)
+  .map((b) => b.getAttribute("aria-pressed"));
 seen.r = press("r").defaultPrevented;  // the item that holds the focus now
 await settle();
 // a skipped item: the keys change nothing
@@ -105,7 +106,8 @@ second.focus();
 seen.onSkipped = press("k").defaultPrevented;
 await settle();
 seen.puts = calls.filter((c) => c.method === "PUT").map((c) => c.body);
-seen.pressed = byClass(panel, "splice-answer").map((b) => b.getAttribute("aria-pressed"));
+seen.pressed = byClass(panel, "splice-answers").flatMap((n) => n.children)
+  .map((b) => b.getAttribute("aria-pressed"));
 seen.help = byClass(panel, "shortcuts")[0].textContent;
 console.log(JSON.stringify(seen));
 """
@@ -171,7 +173,7 @@ const seen = {};
 const [request] = state.requests.open;
 const item = byClass(panel, "splice-item")[0];
 const group = byClass(item, "defects")[0];
-const [keep, refuse] = byClass(item, "splice-answer");
+const [keep, refuse] = byClass(item, "splice-answers").flatMap((n) => n.children);
 const lastPut = () => calls.filter((c) => c.method === "PUT").at(-1)?.body.items.x00041;
 seen.how = byClass(panel, "hint").filter((n) => n.textContent.startsWith("For each one")).length;
 seen.legend = group.children[0].textContent;

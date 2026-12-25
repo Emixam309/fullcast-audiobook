@@ -33,6 +33,15 @@
   --run-soft: #e0effb;
   --run-text: #0a62a6;
   --none: #c5cad5;
+  /* the tracks of a chapter, the same in both themes (music.css) */
+  --tone-a: #7c8cf8;
+  --tone-b: #4fb7a6;
+  --tone-c: #e08a5b;
+  --tone-d: #c07bd6;
+  --tone-e: #d9b44a;
+  --tone-f: #5aa7dc;
+  --tone-g: #dc7291;
+  --tone-h: #8fae4f;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
 }
 
@@ -61,6 +70,14 @@ html[data-theme="dark"] {
   --run-soft: #0f2a3d;
   --run-text: #6cc0f7;
   --none: #394050;
+  --tone-a: #7c8cf8;
+  --tone-b: #4fb7a6;
+  --tone-c: #e08a5b;
+  --tone-d: #c07bd6;
+  --tone-e: #d9b44a;
+  --tone-f: #5aa7dc;
+  --tone-g: #dc7291;
+  --tone-h: #8fae4f;
   --shadow: none;
 }
 

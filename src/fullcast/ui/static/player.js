@@ -12,7 +12,8 @@
 //                                 label: "Take 3" });
 //   createPlayer({ url, marks: [8.2, 16.4] }); // a line across the slider at each of these
 //                                    // seconds (an SVG drawn by its attributes: the page takes
-//                                    // no inline style), placed once the sound's length is known
+//                                    // no inline style), placed once the sound's length is
+//                                    // known: at once with `seconds`, else from its first bytes
 //   createPlayer({ url, seconds: 14.2 }); // its length, said before anything of it is fetched
 //   panel.append(player.element);
 //   player.play(); player.pause(); player.toggle(); player.seek(seconds); player.seekBy(-5);
@@ -341,8 +342,9 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   audio.addEventListener("durationchange", refresh);
   if (drawn) {
     audio.addEventListener("durationchange", () => drawn.place(audio.duration));
+    drawn.place(seconds);
     // the marks need the sound's length: its first bytes only, once the player is in view
-    const Observer = globalThis.IntersectionObserver;
+    const Observer = Number.isFinite(seconds) ? null : globalThis.IntersectionObserver;
     if (Observer) {
       const seen = new Observer((found) => {
         if (!found.some((one) => one.isIntersecting)) return;

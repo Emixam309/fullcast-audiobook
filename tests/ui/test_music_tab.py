@@ -51,6 +51,8 @@ await settle();
 
 const seen = {};
 seen.counts = byClass(panel, "music-counts")[0].textContent;
+seen.meta = tab.meta({ ...state, overview: { requests: { transitions: 2 } } });
+seen.chips = byClass(panel, "music-quick-button").map((n) => n.textContent);
 const rows = () => byClass(panel, "music-track").filter((n) => !n.hidden);
 seen.rows = rows().length;
 seen.hear = byClass(panel, "music-track-hear").filter((n) => !n.hidden).map((n) => n.textContent);
@@ -65,7 +67,7 @@ seen.folderCount = byClass(panel, "folder-count")[0].textContent;
 
 // k on the first item: kept, its draft sent, the next one presented
 const items = byClass(panel, "splice-item");
-const event = { key: "k", target: byClass(items[0], "splice-answer")[0], defaultPrevented: false,
+const event = { key: "k", target: byClass(items[0], "splice-keep")[0], defaultPrevented: false,
   preventDefault() { this.defaultPrevented = true; } };
 for (const run of keydown) run(event);
 await settle();
@@ -93,7 +95,9 @@ def test_the_tracks_view(tmp_path):
     posts = {f"/api/requests/{rid}/submit": [200, {"id": rid}]}
     seen = run_page(tmp_path / "page", STEPS, answers, posts)
 
-    assert seen["counts"] == "3 tracks · 3 analyzed · 0 in degraded mode · 3 with a sheet · 0 sung"
+    assert seen["counts"] == "3 analyzed · 0 in degraded mode · 3 with a sheet · 0 sung"
+    assert seen["meta"] == "3 tracks · 2 transitions to hear"  # as the column's badge
+    assert seen["chips"] == ["All", "To hear · 1", "Analyzed · 3", "With kept transitions · 3"]
     assert seen["rows"] == 3 and seen["hear"] == ["2 transitions to hear"]
     assert seen["filtered"] == ["Rain Over Fields"]
     assert seen["folder"] == "The Mill on the Hill"  # the library's label
@@ -134,7 +138,7 @@ answers["/api/music/to-listen"].tracks[0].requests[0].draft = { saved_at: "2026-
 await turn();
 const items = byClass(panel, "splice-item");
 const seen = { adopted: items[0].classList.contains("is-keep") };
-const event = { key: "k", target: byClass(items[1], "splice-answer")[0], defaultPrevented: false,
+const event = { key: "k", target: byClass(items[1], "splice-keep")[0], defaultPrevented: false,
   preventDefault() { this.defaultPrevented = true; } };
 for (const run of keydown) run(event);
 await settle();
@@ -215,90 +219,3 @@ def test_quick_filters_and_folded_collections(tmp_path):
     assert seen["kept"] == ["The Mill on the Hill"]
     assert [f["open"] for f in seen["cleared"]] == [False, False]
     assert not any(f["hidden"] for f in seen["cleared"])
-
-
-# The Music view of a volume: a folder per chapter (its state and coverage in its head), its cues
-# by the track's label, an extract played, a remix started; another volume in the address:
-# nothing of the one left stays.
-VOLUME_STEPS = r"""
-El.prototype.click = function () { this.fire("click"); };
-const tabs = await import("./views.mjs");
-const { api } = await import("./api.mjs");
-await import("./music.mjs");
-tabs.setShownView("music", { volume: "vol01" });
-const tab = tabs.listViews().find((item) => item.name === "music");
-const state = { overview: { volumes: [{ volume: "vol02", restricted: false },
-  { volume: "vol01", restricted: false }, { volume: "vol05", restricted: true }] } };
-const panel = new El("section");
-document.body.append(panel);
-for (const [key, fetch] of tabs.listSources()) state[key] = await fetch(api, state[key], state);
-tab.render(panel, state);
-await settle();
-const seen = {};
-const part = byClass(panel, "music-volume")[0];
-seen.counts = byClass(part, "music-counts")[0].textContent;
-seen.chapters = byClass(part, "music-chapter").map((f) => ({
-  name: byClass(f, "track-name")[0].textContent, head: [byClass(f, "folder-count")[0].textContent,
-    ...byClass(f, "folder-marks")[0].children.map((n) => `${n.dataset.state}: ${n.textContent}`)],
-  open: Boolean(f.open), state: f.dataset.state }));
-const mixed = byClass(part, "music-chapter")[1];
-seen.cues = byClass(mixed, "music-cue").map((n) => [byClass(n, "track-label")[0].textContent,
-  byClass(n, "track-id")[0]?.textContent, byClass(n, "music-cue-start")[0].textContent,
-  byClass(n, "music-cue-end")[0].textContent]);
-byClass(mixed, "music-extract-play")[0].fire("click");
-seen.player = byClass(mixed, "player").length;
-seen.plays = panel.all().filter((n) => n.tagName === "AUDIO" && !n.paused).length;
-const remix = byClass(mixed, "action").find((b) => b.textContent === "Remix this chapter");
-remix.fire("click");
-await settle();
-seen.posts = calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
-seen.status = byClass(byClass(mixed, "music-record")[0], "hint")[0].textContent;
-tabs.setShownView("music", { volume: "vol02" }); // not answered yet
-tab.render(panel, state);
-seen.other = [byClass(panel, "music-chapter").filter((n) => n.isConnected).length,
-  panel.textContent.includes("The Mill")];
-console.log(JSON.stringify(seen));
-"""
-
-VOLUME = {"volume": "vol01", "restricted": False, "chapters": [
-    {"chapter": "01", "plan": "none", "coverage": None, "warnings": 0, "errors": 0, "cues": [],
-     "relisten": []},
-    {"chapter": "04", "plan": "rendered", "coverage": 0.25, "warnings": 2, "errors": 0,
-     "cues": [{"track": "t0012", "label": "The Mill on the Hill", "start_s": 2.0,
-               "end": "track_end"}],
-     "relisten": [{"name": "001-entry.flac", "url": "/media/z"}]},
-    {"chapter": "70", "bookend": "opening", "problem": None, "plan": "stale", "coverage": 1.0,
-     "warnings": 0, "errors": 0, "relisten": [],
-     "cues": [{"track": "t0013", "label": "Rain", "start_s": None, "end": "track_end"}]},
-    {"chapter": "81", "bookend": "quote", "problem": None, "plan": "silent", "coverage": None,
-     "warnings": 0, "errors": 0, "relisten": [], "cues": []},
-    {"chapter": "95", "bookend": "ending", "problem": "bookend_track_unknown", "plan": "written",
-     "coverage": None, "warnings": 0, "errors": 1, "relisten": [], "cues": []}]}  # fmt: skip
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
-def test_the_volume_part(tmp_path):
-    answers = {"/api/volumes/vol01/music": VOLUME}
-    posts = {"/api/volumes/vol01/music/render": [202, {"started": True}]}
-    seen = run_page(tmp_path / "page", VOLUME_STEPS, answers, posts)
-
-    assert seen["counts"] == "5 chapters, 3 of them bookends · 1 plan · 1 mixed"
-    assert seen["chapters"] == [
-        {"name": "Chapter 01", "head": ["", "none: no plan"], "open": False, "state": "none"},
-        {"name": "Chapter 04", "head": ["25 % covered", "warn: 2 warnings", "ok: mixed"],
-         "open": False, "state": "rendered"},
-        {"name": "Chapter 70", "head": ["100 % covered", "none: opening",
-                                         "warn: mixed, out of date"],
-         "open": False, "state": "stale"},
-        {"name": "Chapter 81", "head": ["", "none: opening quote", "none: voice alone"],
-         "open": False, "state": "silent"},
-        {"name": "Chapter 95", "head": ["", "bad: 1 error", "none: ending",
-                                         "warn: track not found"],
-         "open": False, "state": "written"}]  # fmt: skip
-    label, ident, start, end = seen["cues"][0]
-    assert (label, ident, end) == ("The Mill on the Hill", "t0012", "to the track\u2019s end")
-    assert start
-    assert seen["player"] == 1 and seen["plays"] == 1
-    assert seen["posts"] == [["/api/volumes/vol01/music/render", {"chapter": "04"}]]
-    assert seen["status"].startswith("Remix started")
-    assert seen["other"] == [0, False]

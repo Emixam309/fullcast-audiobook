@@ -42,7 +42,8 @@ let volumeShown = null; // the last volume shown: its data stays while a view of
 let arriving = null; // the address openView asked for: its view then takes the focus
 let rail = null;
 let leaving = false; // the page is being loaded again: nothing more is asked
-// "volume/view" -> the address last shown there: Takes open again on its chapter, Voices on its voice
+// "volume/view" -> the address last shown there: Takes and Music open again on their chapter,
+// Voices on its voice
 const places = new Map();
 const answered = new Set(); // the sources that have answered since the page was opened
 

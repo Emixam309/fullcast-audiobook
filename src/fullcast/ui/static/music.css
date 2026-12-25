@@ -141,6 +141,19 @@
 
 /* -- the tracks of the work --------------------------------------------------------------- */
 
+/* nothing to hear: said on one line, the button at its end */
+.music-idle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.music-idle > * {
+  margin: 0;
+}
+
 .music-counts {
   color: var(--muted);
 }
@@ -176,11 +189,19 @@
   box-shadow: none;
 }
 
-.music-track {
-  display: flex;
-  flex-wrap: wrap;
+/* a line per track, in columns; played, its bar comes under its name and its button stays */
+.music-tracks:not([hidden]) {
+  display: grid;
+  grid-template-columns: 30px minmax(160px, 1fr) repeat(2, max-content) minmax(0, max-content) auto;
+  column-gap: 16px;
+}
+
+.music-track:not([hidden]) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 4px 16px;
+  row-gap: 2px;
   padding: 7px 0;
 }
 
@@ -188,10 +209,35 @@
   border-top: 1px solid var(--line);
 }
 
+.music-track > * {
+  grid-row: 1;
+}
+
+.music-track .player-play {
+  grid-area: 1 / 1;
+}
+
 .music-track-name {
-  flex: 1 1 224px;
+  grid-column: 2;
   min-width: 0;
   font-weight: 600;
+}
+
+.music-track-length {
+  grid-column: 3;
+  text-align: right;
+}
+
+.music-track-analysis {
+  grid-column: 4;
+}
+
+.music-track-facts {
+  grid-column: 5;
+}
+
+.music-track-hear {
+  grid-column: 6;
 }
 
 .music-track-length,
@@ -200,6 +246,23 @@
   color: var(--muted);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.music-track > .music-track-sound,
+.music-track .player {
+  display: contents;
+}
+
+.music-track .player-seek {
+  grid-area: 2 / 2;
+}
+
+.music-track .player-time {
+  grid-area: 2 / 3 / auto / -1;
+}
+
+.music-track .player-error {
+  grid-area: 3 / 2 / auto / -1;
 }
 
 /* not analyzed is the usual state: muted like the rest; a degraded analysis stands out */
@@ -230,60 +293,207 @@
 
 /* -- the music of a volume ---------------------------------------------------------------- */
 
-/* the name in a column, its coverage beside it, the pills at the end */
+.music-volume .toolbar {
+  justify-content: space-between;
+}
+
+.music-volume .music-counts {
+  margin: 0;
+}
+
+.music-counts > b {
+  color: var(--text);
+}
+
+/* the name in a column, the part covered as a bar and in words, the pills at the end */
 .music-chapter > .folder-head > .track-name {
   flex: 0 1 150px;
 }
 
 .music-chapter > .folder-head > .folder-count {
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .music-chapter > .folder-head > .folder-marks {
   margin-left: auto;
 }
 
+.music-cover {
+  flex: none;
+  width: 150px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--ok) calc(100% * var(--share, 0)), var(--track) 0);
+}
+
+/* the frieze: the chapter from its start to its end, a block where a track plays (--at and
+   --len, shares of it: music.js), a line where a transition was taken. Each track has a colour,
+   the same on its row below. */
+[data-tone="0"] { --tone: var(--tone-a); }
+[data-tone="1"] { --tone: var(--tone-b); }
+[data-tone="2"] { --tone: var(--tone-c); }
+[data-tone="3"] { --tone: var(--tone-d); }
+[data-tone="4"] { --tone: var(--tone-e); }
+[data-tone="5"] { --tone: var(--tone-f); }
+[data-tone="6"] { --tone: var(--tone-g); }
+[data-tone="7"] { --tone: var(--tone-h); }
+
+.music-frieze {
+  position: relative;
+  height: 34px;
+  margin: 8px 0 4px;
+  border-radius: 7px;
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.music-block {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% * var(--at));
+  width: calc(100% * var(--len));
+  min-width: 2px;
+  border-radius: 5px;
+  background: var(--tone);
+  opacity: 0.9;
+}
+
+.music-splice {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% * var(--at) - 1px);
+  width: 2px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.music-axis {
+  position: relative;
+  height: 18px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-axis > span {
+  position: absolute;
+  left: calc(100% * var(--at));
+  translate: -50%;
+}
+
+.music-axis > :first-child {
+  translate: none;
+}
+
+.music-axis > .music-axis-end {
+  left: auto;
+  right: 0;
+  translate: none;
+}
+
+/* a row per track: its colour, when, what it is and its splices, its transitions kept or not */
 .music-cues,
-.music-extracts {
+.music-extracts,
+.music-findings {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.music-cue,
-.music-extract {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  padding: 7px 0;
+.music-cues {
+  display: grid;
+  grid-template-columns: 14px max-content minmax(0, 1fr) max-content;
+  column-gap: 12px;
 }
 
-.music-cue + .music-cue,
-.music-extract + .music-extract {
+.music-cue {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 9px 0;
   border-top: 1px solid var(--line);
 }
 
-.music-cue .track-name {
-  flex: 1 1 224px;
-  min-width: 0;
+.music-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--tone);
+}
+
+.music-cue .track-label {
   font-weight: 600;
 }
 
 .music-cue-start,
-.music-cue-end,
-.music-extract-name {
+.music-cue-manner {
   color: var(--muted);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.music-extract-name {
-  min-width: 90px;
+.music-cue-manner {
+  margin: 0;
 }
 
-.music-extracts-title {
+.music-cue .splice-row {
+  padding: 4px 0;
+}
+
+.music-cue .player {
+  flex: 0 1 460px;
+}
+
+.music-part {
   border-top: 1px solid var(--line);
   margin: 7px 0 4px;
   padding-top: 14px;
+}
+
+.music-findings > li {
+  padding: 2px 0 2px 14px;
+  text-indent: -14px;
+}
+
+.music-findings > li::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 1px;
+}
+
+.music-findings > [data-level="error"]::before {
+  background: var(--bad);
+}
+
+/* the extracts, as many columns as fit */
+.music-extracts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 6px 24px;
+}
+
+.music-extract {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.music-extract-name {
+  flex: 1 1 0;
+  min-width: 160px;
+  overflow-wrap: anywhere;
 }

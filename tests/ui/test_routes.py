@@ -26,12 +26,13 @@ const { hashOf, parseRoute } = await import("./routes.mjs");
 const known = ["#/", "#/requests", "#/guard", "#/journal", "#/music", "#/media-voices",
   "#/volume/vol07", "#/volume/vol07/takes", "#/volume/vol07/takes/02", "#/volume/vol07/voices",
   "#/volume/vol07/voices/0123456789abcdef",
-  "#/volume/vol07/music"];
+  "#/volume/vol07/music", "#/volume/vol07/music/02"];
 const unknown = ["#/nowhere", "#elsewhere", "#/volume", "#/volume/", "#/volume/vol07/cast",
   "#/volume/vol07/voices/02", "#/volume/..%2Fx/takes", "#/volume/vol07/takes/x",
-  "#/volume/vol07/takes/0123456789abcdef", "#/volume/vol07/music/02"];
+  "#/volume/vol07/takes/0123456789abcdef", "#/volume/vol07/music/x"];
 console.log(JSON.stringify({ same: known.filter((hash) => hashOf(parseRoute(hash)) !== hash),
   chapter: parseRoute("#/volume/vol07/takes/02"),
+  music: parseRoute("#/volume/vol07/music/02").chapter,
   voice: parseRoute("#/volume/vol07/voices/0123456789abcdef"), empty: parseRoute(""),
   unknown: unknown.filter((hash) => parseRoute(hash) !== null) }));
 """
@@ -42,6 +43,7 @@ def test_each_view_has_its_address_and_no_other_is_known(tmp_path):
     assert seen["same"] == [] and seen["unknown"] == []
     assert seen["chapter"] == {"view": "takes", "volume": "vol07", "chapter": "02",
                                "voice": None}  # fmt: skip
+    assert seen["music"] == "02"
     assert seen["voice"] == {"view": "voices", "volume": "vol07", "chapter": None,
                              "voice": "0123456789abcdef"}  # fmt: skip
     assert seen["empty"]["view"] == "home"

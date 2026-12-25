@@ -7,6 +7,7 @@
 // the two answers as buttons, the defects heard (once refused, optional); folded under
 // "Details": the other facts, "skip for now" and a remark. A track is named by the label the
 // server gives (`{ id, label }`, the titles rule).
+// spliceTimes writes those times beside a player, here and in the Music view of a volume.
 // createFolder makes a folder (its head: a track or a title, the count answered).
 //
 //   const node = renderTransitionItem(item, entry, onChange);
@@ -192,6 +193,24 @@ export function defectLabel(label) {
   return text === key ? label : text;
 }
 
+// Where each splice falls, beside its player: a click plays from just before it. splices: { at:
+// its second in the sound, shown: the second written (in the chapter, for an extract of a mix) }.
+export function spliceTimes(player, splices) {
+  const times = element("span", "splice-times");
+  times.append(element("span", null,
+    t(splices.length > 1 ? "music.transition.splices_at" : "music.transition.splice_at")));
+  splices.forEach(({ at, shown = at }, index) => {
+    if (index) times.append(element("span", null, t("music.transition.times_sep")));
+    const button = element("button", "splice-time", formatClock(shown));
+    button.type = "button";
+    button.setAttribute("aria-label", t("music.transition.splice_from",
+      { time: formatClock(shown), seconds: BEFORE_SPLICE }));
+    button.addEventListener("click", () => player.playFrom(Math.max(at - BEFORE_SPLICE, 0)));
+    times.append(button);
+  });
+  return times;
+}
+
 export function renderTransitionItem(item, entry, onChange) {
   let current = entry;
   let locked = false;
@@ -201,14 +220,14 @@ export function renderTransitionItem(item, entry, onChange) {
   // the head line: kind, points, length (the question is the request's, said once above)
   const legend = element("legend", "splice-head");
   const state = element("span", "splice-state pill");
-  legend.append(element("span", "splice-headline", headLine(item.facts) || item.question), state);
+  legend.append(element("span", null, headLine(item.facts) || item.question), state);
   box.append(legend);
   // the tracks, when the item names more than the folder's one (a crossing)
   const tracks = Array.isArray(item.tracks) ? item.tracks : [];
   if (tracks.length > 1) {
     const line = element("p", "splice-track");
     tracks.forEach((track, index) => {
-      if (index) line.append(element("span", "splice-arrow", t("music.transition.arrow")));
+      if (index) line.append(element("span", null, t("music.transition.arrow")));
       line.append(trackNode(track));
     });
     box.append(line);
@@ -216,22 +235,9 @@ export function renderTransitionItem(item, entry, onChange) {
 
   const player = createPlayer({ url: variant.url, label: t("music.transition.player"),
     marks: splices });
-  // where each splice falls, beside the player: a click plays from just before it
-  const times = element("span", "splice-times");
-  times.append(element("span", null,
-    t(splices.length > 1 ? "music.transition.splices_at" : "music.transition.splice_at")));
-  splices.forEach((at, index) => {
-    if (index) times.append(element("span", null, t("music.transition.times_sep")));
-    const button = element("button", "splice-time", formatClock(at));
-    button.type = "button";
-    button.setAttribute("aria-label", t("music.transition.splice_from",
-      { time: formatClock(at), seconds: BEFORE_SPLICE }));
-    button.addEventListener("click", () => player.playFrom(Math.max(at - BEFORE_SPLICE, 0)));
-    times.append(button);
-  });
   const row = element("div", "splice-row");
   row.append(player.element);
-  if (splices.length) row.append(times);
+  if (splices.length) row.append(spliceTimes(player, splices.map((at) => ({ at }))));
   box.append(row);
 
   const answers = element("div", "splice-answers");
@@ -239,7 +245,7 @@ export function renderTransitionItem(item, entry, onChange) {
   answers.setAttribute("aria-label", t("music.transition.choices"));
   const buttons = new Map();
   for (const choice of TRANSITION_CHOICES) {
-    const button = element("button", `action splice-answer splice-${choice}`,
+    const button = element("button", `action splice-${choice}`,
       t(`music.transition.${choice}`));
     button.type = "button";
     button.addEventListener("click", () => {
