@@ -16,9 +16,9 @@
   whole chain, which resumes where an earlier run stopped (``jobs``). Refused (409
   ``already_running``) while a job of the page for that volume runs, or while a run holds
   the volume's lock; the child takes that lock itself too, so a race gives one production.
-  ``{"copy": true}``: the copy to the library alone, by the same command with
-  ``--no-auto-retakes``; refused (409 ``not_only_copy``) unless the files as they are now
-  leave that run nothing else to do (``facts.only_copy_left``).
+  ``{"copy": true}``: the copy to the library alone, by the same command, with
+  ``--no-auto-retakes`` or plain, whichever has nothing else left to do by the files as they
+  are now (``_copy_arguments``); refused (409 ``not_only_copy``) when neither has.
 - ``GET /api/gpu[?live=1]``: the Guard tab (``guard_view``).
 - ``POST /api/guard`` ``{"enabled": true|false}``: the machine's switch (``machine``).
 
@@ -146,6 +146,15 @@ def retake_arguments(argument: str) -> tuple[str, ...]:
 COPY_ARGUMENTS = ("--no-auto-retakes",)
 
 
+def _copy_arguments(project: Project, volume: str) -> tuple[str, ...] | None:
+    """The arguments of the run that would only copy the book now: without automatic retakes
+    rather than plain; None when each has something else to do, or when it cannot be told."""
+    plain, no_retakes = facts.starts_now(project, volume) or (None, None)
+    if no_retakes == "copy":
+        return COPY_ARGUMENTS
+    return () if plain == "copy" else None
+
+
 def _check_produce(project: Project, args: list[str]) -> None:
     """``fullcast produce <volume>``, the same with ``--no-auto-retakes``, or ``fullcast
     produce <volume> --retake <CC>/<id> --chapters <CC> --no-auto-retakes`` (the Takes tab:
@@ -202,12 +211,12 @@ def refuse_if_elsewhere(project: Project, volume: str) -> Reply | None:
 def start_production(project: Project, volume: str, extra: tuple[str, ...] = (), *,
                      copy: bool = False) -> Reply | None:  # fmt: skip
     """Start ``fullcast produce <volume> [extra]`` detached (``extra``: a retake's arguments,
-    already checked by the caller; ``copy``: ``COPY_ARGUMENTS``, and a 409 ``not_only_copy``
-    unless the copy is all that is left, looked at here so that nothing else is started under
-    that name). One production per volume: a 409 ``already_running``
-    reply while the page's own job or a run holding the volume's lock is at work; one volume
-    of the work at a time: 409 ``another_running`` while another is at work; None once
-    started. A leftover pause or stop is cleared first."""
+    already checked by the caller; ``copy``: those of ``_copy_arguments``, or a 409
+    ``not_only_copy``, looked at here so that nothing else is started under that name). One
+    production per volume: a 409 ``already_running`` reply while the page's own job or a run
+    holding the volume's lock is at work; one volume of the work at a time: 409
+    ``another_running`` while another is at work; None once started. A leftover pause or stop
+    is cleared first."""
     key = f"produce:{volume}"
     with _start_lock:  # two clicks at once: one start
         if jobs.running(project, f"audition:{volume}") is not None:
@@ -224,9 +233,10 @@ def start_production(project: Project, volume: str, extra: tuple[str, ...] = (),
         if refused is not None:
             return refused
         if copy:
-            if not facts.only_copy_left(project, volume):
+            found = _copy_arguments(project, volume)
+            if found is None:
                 return Reply(409, {"error": "not_only_copy"})
-            extra = COPY_ARGUMENTS
+            extra = found
         _clear_leftover_control(project)
         try:
             jobs.start(project, ["produce", volume, *extra], key=key)

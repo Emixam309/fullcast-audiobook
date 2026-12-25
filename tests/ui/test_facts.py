@@ -238,9 +238,9 @@ def test_the_two_starts_differ_by_how_the_volume_was_made(left_by, auto, plain, 
     project = left_by(auto_retakes=auto)
     seen = settled(project)["vol01"]
     assert (seen["next_step"], seen["next_step_no_retakes"]) == (plain, no_retakes)
-    assert facts.only_copy_left(project, "vol01") is not auto
+    assert facts.starts_now(project, "vol01") == (plain, no_retakes)
     a_transition(project)  # looked at again at once: the click does not wait for a look
-    assert facts.only_copy_left(project, "vol01") is False
+    assert "copy" not in facts.starts_now(project, "vol01")
 
 
 def test_no_start_is_told_past_the_boundary(left_by):
@@ -249,29 +249,30 @@ def test_no_start_is_told_past_the_boundary(left_by):
     project = dataclasses.replace(left_by(auto_retakes=False), read_up_to="vol00")
     seen = settled(project)["vol01"]
     assert seen["next_step"] is None and seen["next_step_no_retakes"] is None
-    assert facts.only_copy_left(project, "vol01") is False
+    assert facts.starts_now(project, "vol01") is None
 
 
-def test_a_run_without_retakes_then_does_the_copy_and_nothing_else(left_by, tmp_path):
+@pytest.mark.parametrize("auto", [True, False])
+def test_the_run_that_starts_at_the_copy_does_nothing_else(left_by, tmp_path, auto):
     """What the page promises of the copy: every step before it skipped, no worker opened."""
     import dataclasses
 
-    project = dataclasses.replace(left_by(auto_retakes=False), output_dir=tmp_path / "library")
+    options = produce.Options(auto_retakes=auto)
+    project = dataclasses.replace(left_by(auto_retakes=auto), output_dir=tmp_path / "library")
     book = m4b.book_path(project, "vol01")
     m4b_file(book, 60)
-    run = run_of(project, produce.Options(auto_retakes=False))
+    run = run_of(project, options)
     run.state.record("m4b", run.fp("m4b"), 1.0)
     run.state.save()
     there = m4b.library_path(project, "vol01")
     there.parent.mkdir(parents=True)
     there.write_bytes(b"the older book")
-    assert facts.only_copy_left(project, "vol01")
+    assert facts.starts_now(project, "vol01")[0 if auto else 1] == "copy"
 
     def no_session(*args, **kwargs):
         raise AssertionError("a worker was opened")
 
-    outcome = produce.produce(project, "vol01", produce.Options(auto_retakes=False),
-                              session=no_session, out=lambda line: None)  # fmt: skip
+    outcome = produce.produce(project, "vol01", options, session=no_session, out=lambda line: None)
     assert [step.name for step in outcome.steps if step.ran] == ["copy"]
     assert there.read_bytes() == book.read_bytes()
     kept_book = list((project.output_dir / m4b.ARCHIVE_DIR).iterdir())

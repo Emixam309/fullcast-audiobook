@@ -115,10 +115,11 @@ export function stateText(data) {
   return format.sentences([run, standingText(data, run === "")]);
 }
 
-// Whether a run without automatic retakes would only copy the book, to a library that can be
-// reached and has not this very book. The server looks again when it is asked for.
+// Whether a run, with its automatic retakes or without, would only copy the book, to a library
+// that can be reached and has not this very book. The server looks again when it is asked for,
+// and chooses which of the two.
 export function canCopy(data) {
-  return data.next_step_no_retakes === "copy" && data.book.made
+  return [data.next_step, data.next_step_no_retakes].includes("copy") && data.book.made
     && ["none", "older", "newer"].includes(data.book.library);
 }
 
@@ -156,6 +157,8 @@ export function actions(data) {
   if (data.elsewhere) {
     return { shown: [], hintText: refusalText("error.another_running", data.elsewhere) };
   }
+  // the plain start would do the very same: one button, by the name of what it does
+  if (canCopy(data) && data.next_step === "copy") return { shown: ["copy"] };
   const label = data.standing === "book" ? "follow.action.again" : "follow.action.continue";
   // made by another tool, or by hand: no run here to go on from, so nothing is "unchanged"
   if (!hasRun(data)) {

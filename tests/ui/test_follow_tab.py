@@ -360,13 +360,16 @@ seen.orange = byClass(library(), "warning").map((n) => n.textContent);
 seen.primary = button(head("actions"), "copy").classList.contains("action-submit")
   && !button(head("actions"), "produce").classList.contains("action-submit");
 seen.older = await ask("copy");
+seen.focus = [document.activeElement === yes()];
 question().fire("keydown", undefined, { key: "Escape" });
 seen.escaped = question().hidden;
 seen.again = await ask("produce");
+seen.focus.push(document.activeElement === no());
 no().fire("click");
 seen.refused = question().hidden;
 await look({ next_step: null, next_step_no_retakes: null });
 seen.unknown = await ask("produce");
+seen.focus.push(document.activeElement === no());
 no().fire("click");
 seen.nothingSent = sent();
 await look({ book: { library: "newer" } });
@@ -392,7 +395,11 @@ await ask("copy");
 yes().fire("click");
 await settle();
 seen.late = shown(head("said"));
-await look({ next_step: "copy", next_step_no_retakes: "retakes" });
+const plain = { next_step: "copy", next_step_no_retakes: "retakes" };
+await look(plain);
+seen.plain = await ask("copy"); // the same question for the plain form
+no().fire("click");
+await look({ ...plain, book: { library: "same" } });
 await ask("produce"); // nothing can be made again: done at once
 seen.atOnce = [question().hidden, sent().length];
 console.log(JSON.stringify(seen));
@@ -413,7 +420,7 @@ def finished():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
-def test_the_copy_comes_first_when_a_run_without_retakes_would_only_copy(tmp_path):
+def test_the_copy_comes_first_when_a_run_would_only_copy(tmp_path):
     states = {word: {"book": {"library": word}} for word in
               ("older", "newer", "none", "same", "checking", "unreachable")}  # fmt: skip
     states |= {
@@ -429,12 +436,13 @@ def test_the_copy_comes_first_when_a_run_without_retakes_would_only_copy(tmp_pat
     again, copy = "Run the production again", "Copy to the library"
     for name in states:
         found = seen[name]
-        offered = name in ("older", "newer", "none")
-        assert found["head"] == ([copy, again] if offered else [] if name == "busy"
-                                 else [again]), name  # fmt: skip
+        offered = name in ("older", "newer", "none", "with_retakes")
+        # the plain start only copies too: one button for the two
+        assert found["head"] == ([copy] if name == "with_retakes" else [copy, again] if offered
+                                 else [] if name == "busy" else [again]), name  # fmt: skip
         assert found["library"] is offered, name
     # what the start says it will do is what it would: seconds only when nothing is left
-    words = {"older": "on the GPU", "m4b": "go on from the step", "with_retakes": "Only the copy",
+    words = {"older": "on the GPU", "m4b": "go on from the step",
              "same_with_retakes": "takes seconds", "unknown": "not known yet"}  # fmt: skip
     for name, word in words.items():
         title = seen[name]["title"]
@@ -470,6 +478,8 @@ def test_a_copy_and_a_start_that_can_make_takes_are_asked_first(tmp_path, langua
     assert words["older"] in seen["older"] and words["newer"] in seen["newer"]
     assert words["takes"] in seen["again"] and words["only"] not in seen["again"]
     assert words["unknown"] in seen["unknown"]
+    assert seen["plain"] == seen["older"]
+    assert seen["focus"] == [True, True, True]  # yes for a copy, no where takes can be made
     assert seen["escaped"] and seen["refused"] and seen["gone"]
     assert seen["nothingSent"] == []
     path = "/api/volumes/vol01/produce"

@@ -65,17 +65,15 @@ def card(project: Project, volume: str) -> dict[str, Any]:
     }
 
 
-def only_copy_left(project: Project, volume: str) -> bool:
-    """Whether ``fullcast produce <volume> --no-auto-retakes`` has nothing left to do but its
-    copy to the library, by the files as they are now. Not told of a volume past the boundary,
-    as ``next_step`` is not."""
+def starts_now(project: Project, volume: str) -> tuple[Label, Label] | None:
+    """The two starts of ``volume`` (``_next_steps``) by the files as they are now. None when
+    nothing tells, or for a volume past the boundary, as ``next_step`` is not told of it."""
     if project.is_restricted(volume):
-        return False
+        return None
     try:
-        found = _next_steps(project, volume)
+        return _next_steps(project, volume)
     except (FullcastError, OSError, ValueError):  # ``fullcast check`` says why
-        return False
-    return found is not None and found[1] == "copy"
+        return None
 
 
 def poke() -> None:

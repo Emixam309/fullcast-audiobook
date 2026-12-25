@@ -462,30 +462,36 @@ def test_starting_a_production_runs_the_command_the_owner_would_type(server, pro
     assert "stand-in produce" in log.read_text(encoding="utf-8")
 
 
-def test_the_copy_starts_the_chain_without_automatic_retakes(
-    server, project, stand_in, monkeypatch
+@pytest.mark.parametrize(("starts", "extra"), [
+    (("retakes", "copy"), ["--no-auto-retakes"]), (("copy", "retakes"), []),
+    (("copy", "copy"), ["--no-auto-retakes"]),
+])  # fmt: skip
+def test_the_copy_starts_the_chain_in_the_form_that_only_copies(
+    server, project, stand_in, monkeypatch, starts, extra
 ):
     make_volume(project, "vol01")
-    left = {"copy": False}
-    monkeypatch.setattr(facts, "only_copy_left", lambda project, volume: left["copy"])
+    now = {}
+    monkeypatch.setattr(facts, "starts_now", lambda project, volume: now["starts"])
     path = "/api/volumes/vol01/produce"
     argv = project.root / "argv.json"
-    refused = post_json(server, path, {"copy": True})  # something changed since the page read it
-    assert (refused.status, refused.json()) == (409, {"error": "not_only_copy"})
+    for changed in (("retakes", "retakes"), ("plan", "plan"), None):  # since the page read it
+        now["starts"] = changed
+        refused = post_json(server, path, {"copy": True})
+        assert (refused.status, refused.json()) == (409, {"error": "not_only_copy"})
     assert post_json(server, path, {"copy": 1}).status == 400
     assert not argv.exists()
-    left["copy"] = True
+    now["starts"] = starts
     assert post_json(server, path, {"copy": True}).status == 202
     assert wait_for(argv.exists)
     assert json.loads(argv.read_text(encoding="utf-8")) == [
-        "produce", "vol01", "--no-auto-retakes", "--project", str(project.root)]  # fmt: skip
+        "produce", "vol01", *extra, "--project", str(project.root)]  # fmt: skip
 
 
 def test_the_copy_is_refused_beside_a_run_without_a_look(
     server, project, production, stand_in, monkeypatch
 ):
     looked = []
-    monkeypatch.setattr(facts, "only_copy_left", lambda *a: looked.append(a) or True)
+    monkeypatch.setattr(facts, "starts_now", lambda *a: looked.append(a))
     production("vol01")
     make_volume(project, "vol02")
     for volume, code in (("vol01", "already_running"), ("vol02", "another_running")):

@@ -82,7 +82,8 @@ function ask(block, action, from = block.buttons[action]) {
   setText(block.question, question);
   setText(block.yes, t(`follow.confirm.${action}`));
   block.confirm.hidden = false;
-  block.yes.focus();
+  // a start that can make takes again: a second Enter must not say yes to it
+  (action === "copy" ? block.yes : block.no).focus();
 }
 
 export function askCopy(name, from) {
