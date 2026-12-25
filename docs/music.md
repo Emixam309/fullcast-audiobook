@@ -1012,12 +1012,12 @@ uses had too few words) and no page shows it.
 ## Transition requests
 
 A loop, a jump, an entry, a stop or a crossing enters a plan only once you have heard it and
-kept it. You hear it in the Requests tab or the Music tab of the local page ([ui.md](ui.md)), through a
+kept it. You hear it in the Requests or the Tracks view of the local page ([ui.md](ui.md)), through a
 request of kind `transition` ([formats.md](formats.md), section 13): one item per transition,
 each with one listening sound, the splices marked on its player, two answers (keep, refuse)
 and a remark; the defects heard are offered only once you refuse it, and are optional (a kept
 transition carries none). `k` keeps and `r` refuses the transition whose item holds the focus
-(outside a text field, in that tab only), and the next transition comes into view.
+(outside a text field, in those two views only), and the next transition comes into view.
 
 ```json
 {"kind": "transition", "title": "Loops of t0012", "anonymous": true,
