@@ -272,6 +272,9 @@ function openView(name, focus) {
   const wanted = allowed({ view: name, volume, chapter: focus?.chapter ?? null });
   state.focus = { ...(state.focus ?? {}), [name]: focus };
   if (focus?.quiet !== true) arriving = hashOf(wanted);
+  if (focus?.replace === true) { // the same place, named right: nothing to go back to
+    history.replaceState(null, "", location.pathname + location.search + hashOf(wanted));
+  }
   if (hashOf(wanted) === location.hash) onAddress();
   else location.hash = hashOf(wanted);
 }

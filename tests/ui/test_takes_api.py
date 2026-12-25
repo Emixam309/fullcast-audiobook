@@ -248,6 +248,19 @@ def test_no_audit_yet_still_lists_what_the_takes_say(server, project):
     assert any(e["reasons"] == ["tag_alone"] for e in data["entries"])
 
 
+def test_the_places_of_one_chapter_only(server, project):
+    assembled(project, verdicts={"0003": BELOW})
+    assembled(project, chapter="02", verdicts={"0003": BELOW})
+    both = get(server, "/api/volumes/vol01/to-listen")
+    one = get(server, "/api/volumes/vol01/to-listen?chapter=02")
+    assert {e["chapter"] for e in both["entries"]} == {"01", "02"}
+    assert one["entries"] and one["count"] == both["count"]
+    assert [{**e, "audio": None} for e in one["entries"]] == [
+        {**e, "audio": None} for e in both["entries"] if e["chapter"] == "02"]  # fmt: skip
+    answer = call(server, "/api/volumes/vol01/to-listen?chapter=09")
+    assert answer.status == 404 and answer.json()["error"] == "unknown_chapter"
+
+
 def test_a_chapter_not_assembled_has_nothing_to_listen_yet(server, project):
     annotated(project, chapter="02")
     data = get(server, "/api/volumes/vol01/to-listen")

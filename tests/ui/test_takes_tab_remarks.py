@@ -1,14 +1,15 @@
 """The Takes tab under ``node`` (skipped without it), for what the final review found: a remark
 whose take was made again since says so (C/I-5), remarks that fit no take now are listed apart
 (C/M-1), the take chosen stays the same take when the chapter is assembled again and its takes
-move (C/M-3), the retake's confirmation names its chapter (C/I-1), and the tab's separators."""
+move (C/M-3), the retake's confirmation names its chapter (C/I-1), and the tab's separators. Then
+the remarks begun, given back, and the filters of the list."""
 
 import json
 import shutil
 
 import pytest
 from page_driver import run_page
-from takes_builder import assembled, read_timeline, rewrite_timeline, work
+from takes_builder import BELOW, TAG_ALONE, assembled, read_timeline, rewrite_timeline, work
 from ui_client import TOKEN, call, post_json
 
 from fullcast.ui.server import make_server
@@ -210,3 +211,129 @@ def test_the_retake_cannot_be_confirmed_before_its_count_and_a_late_answer_is_ig
     assert seen["postsBefore"] == 0
     assert seen["after"]["disabled"] is False
     assert "3 other takes" in seen["after"]["text"] and "7 other" not in seen["after"]["text"]
+
+
+DRAFTS = r"""
+const tabs = await import("./views.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listViews().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false },
+  { volume: "vol02", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+const go = async (volume, chapter = null) => {
+  tabs.setShownView("takes", { volume, chapter });
+  if (state.takes?.volume !== volume) state.takes = null; // as the shell forgets it
+  tab.render(panel, state);
+  await settle();
+  state.takes = await source(api, state.takes, state);
+  tab.render(panel, state);
+};
+const cells = () => byClass(panel, "take-cell");
+const pick = (index) => byClass(panel, "take-strip")[0].fire("click", cells()[index]);
+const field = () => all(panel).find((n) => n.tagName === "TEXTAREA");
+const shown = () => [cells().findIndex((c) => c.getAttribute("aria-pressed") === "true"),
+  field().value];
+const seen = {};
+await go("vol01");
+pick(1);
+field().value = "one begun";
+pick(2);
+seen.other = shown();
+field().value = "two begun";
+await go("vol02");
+seen.volume = shown();
+pick(1);
+field().value = "of the second volume";
+await go("vol01");
+seen.back = shown(); // the take last chosen, with its remark
+pick(1);
+seen.first = shown();
+// that take made again meanwhile: what was typed about its line stays
+const path = "/api/volumes/vol01/chapters/01";
+answers[path].takes[1].key = "e5".repeat(8);
+answers[path].version += 1;
+answers["/api/volumes/vol01/chapters"].chapters[0].version += 1;
+await go("vol01");
+seen.again = shown();
+// kept: gone from the field, and not given back
+all(panel).find((n) => n.tagName === "BUTTON" && n.textContent === "Leave the remark")
+  .fire("click");
+await settle();
+pick(2);
+pick(1);
+seen.sent = shown();
+await go("vol02");
+seen.second = shown();
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_a_remark_begun_is_given_back_on_its_take_whatever_was_shown_meanwhile(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project)
+    assembled(project, volume="vol02")
+    with make_server(project, port=0, token=TOKEN) as server:
+        answers = {f"/api/volumes/{volume}/{path}":
+                   call(server, f"/api/volumes/{volume}/{path}").json()
+                   for volume in ("vol01", "vol02")
+                   for path in ("chapters", "chapters/01", "to-listen")}  # fmt: skip
+    posts = {"/api/remarks": [201, {"id": "r1"}]}
+    seen = run_page(tmp_path / "page", DRAFTS, answers, posts)
+    assert seen["other"] == [2, ""] and seen["volume"] == [-1, ""]
+    assert seen["back"] == [2, "two begun"] and seen["first"] == [1, "one begun"]
+    assert seen["again"] == [1, "one begun"]
+    assert seen["sent"] == [1, ""]
+    assert seen["second"] == [1, "of the second volume"]
+
+
+FILTERS = r"""
+const tabs = await import("./views.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+tabs.setShownView("takes", { volume: "vol01" });
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listViews().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+state.takes = await source(api, state.takes, state);
+tab.render(panel, state);
+await settle();
+const seen = { badge: byClass(byClass(panel, "chapter-link")[0], "badge")[0].textContent };
+seen.lists = byClass(panel, "chip").map((chip) => {
+  chip.fire("click");
+  return { chip: chip.textContent, pressed: chip.getAttribute("aria-pressed"),
+    entries: byClass(panel, "listen-entry").map((n) => n.textContent),
+    takes: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "listen-facts"))
+      .map((n) => n.textContent) };
+});
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_each_filter_holds_what_its_count_says(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project, verdicts={"0003": BELOW, "0006": TAG_ALONE})
+    with make_server(project, port=0, token=TOKEN) as server:
+        body = {"volume": "vol01", "chapter": "01", "segment": "0001", "text": "Too fast."}
+        assert post_json(server, "/api/remarks", body).status == 201
+        answers = {path: call(server, path).json() for path in (
+            "/api/volumes/vol01/chapters", "/api/volumes/vol01/chapters/01",
+            "/api/volumes/vol01/to-listen")}  # fmt: skip
+    seen = run_page(tmp_path / "page", FILTERS, answers)
+    listen, below, remarks = seen["lists"]
+    count = answers["/api/volumes/vol01/chapters"]["chapters"][0]["to_listen"]
+    assert seen["badge"] == str(count) and listen["chip"].endswith(f" {count}")
+    entries = answers["/api/volumes/vol01/to-listen"]["entries"]
+    assert sum(len(entry["takes"]) for entry in entries) == count
+    assert len(listen["entries"]) == len(entries)
+    assert below["chip"] == "Under the threshold \u00b7 1" and len(below["entries"]) == 1
+    assert "kept under the threshold" in below["entries"][0]
+    assert remarks["chip"].endswith(" 1") and "take 1" in remarks["takes"][0]
+    assert "Too fast." in remarks["entries"][0]
+    assert [one["pressed"] for one in seen["lists"]] == ["true"] * 3

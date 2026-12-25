@@ -451,7 +451,8 @@ def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
 
 def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
     for name in ("requests.js", "player.js", "takes.js", "voices.js", "media_voices.js"):
-        code = code_of(static[name])
+        # but the links of the Takes view to its chapters, addresses the page makes itself
+        code = code_of(static[name]).replace('setAttribute("href", hashOf(', "")
         assert "href" not in code and "innerHTML" not in code, name
         assert 'createElement("a")' not in code, name
 
@@ -481,7 +482,7 @@ def test_a_take_is_played_as_a_region_of_the_one_chapter_player(static):
 
 def test_the_takes_tab_fetches_a_chapter_once_per_version(static):
     takes = code_of(static["takes.js"])
-    assert "chapter.version !== listed?.version" in takes
+    assert "chapter.version !== listed.version" in takes
 
 
 def test_a_retake_is_confirmed_on_the_page_and_says_what_it_costs(static):

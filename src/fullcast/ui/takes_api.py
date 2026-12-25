@@ -12,7 +12,8 @@ left on a take, a take made again.
   voice, emotion, verdict, tries, why it is to listen to, the remarks left on it.
 - ``GET /api/volumes/<volume>/to-listen``: lot 1's three lists in one (the extracts to relisten
   written at assembly, the takes kept under the threshold, the speech tags spoken alone), each
-  take once, each entry with why and a sound that plays it in context.
+  take once, each entry with why and a sound that plays it in context. ``?chapter=<chapter>``:
+  the entries of that chapter only (the counts stay the volume's).
 - ``POST /api/remarks`` ``{"volume", "chapter", "segment", "take", "text"}``: a remark on that
   take (its key; without it, the first take that starts with the segment), written to
   ``review/remarks.jsonl`` (``RemarkLog``) with the take's key, the mark of its audio and its
@@ -1031,6 +1032,9 @@ def get_chapter(request: Request) -> dict[str, Any]:
 def get_to_listen(request: Request) -> dict[str, Any]:
     volume = _known_volume(request)
     project = request.project
+    only = request.query.get("chapter")
+    if only is not None:
+        _named_chapter(project, volume, only)
     state, audit = audit_of(project, volume)
     found: list[tuple[Chapter, Listen, bool | None]] = []
     judge = Judge(project, volume)
@@ -1065,6 +1069,8 @@ def get_to_listen(request: Request) -> dict[str, Any]:
         for chapter, listen, whole in found:
             if whole:
                 chapters.append({"chapter": chapter.name, "whole": True})
+            if only not in (None, chapter.name):
+                continue
             segments = segments_of(project, volume, chapter.name)
             readings = planner.readings(chapter) if listen.groups else {}
 

@@ -106,21 +106,26 @@ await settle();
 seen.takes = { ...look(), tabs: tabs(), focused: document.activeElement === tabButton("takes") };
 seen.count = tabButton("takes").textContent;
 // a chapter chosen: in the address, without taking the focus away
-const select = panel("takes").all().find((n) => n.tagName === "SELECT");
-select.value = "02";
-select.fire("change");
-await settle();
+const link = (name) => byClass(panel("takes"), "chapter-link")
+  .find((n) => n.textContent.includes(`Chapter ${name}`));
+const chapter = () => byClass(panel("takes"), "chapter-link")
+  .filter((n) => n.getAttribute("aria-current") === "true")
+  .map((n) => byClass(n, "chapter-name")[0].textContent).join();
+await go(link("02").getAttribute("href"));
 seen.chapter = look();
 seen.focusKept = document.activeElement === tabButton("takes");
 asked();
 await go("#/volume/vol02/takes");
-seen.other = { ...look(), asked: asked(), shown: select.value };
+seen.other = { ...look(), asked: asked(), shown: chapter() };
 await go("#/requests");
 await back();
 seen.back = look();
 await back();
 await settle();
-seen.further = { ...look(), shown: select.value };
+seen.further = { ...look(), shown: chapter() };
+// a chapter the volume does not have: the first one made, and the address says it
+await go("#/volume/vol01/takes/77");
+seen.noChapter = { hash: location.hash, shown: chapter() };
 // what names nothing, or a volume the work does not have: Home
 await go("#/nowhere");
 seen.nowhere = look();
@@ -161,12 +166,13 @@ def test_the_page_follows_its_address(tmp_path):
     assert seen["chapter"]["hash"] == "#/volume/vol01/takes/02" and seen["focusKept"] is True
     # another volume: its own data, asked at once; no other volume's
     other = seen["other"]
-    assert other["title"] == "Volume 2" and other["shown"] == "01"
+    assert other["title"] == "Volume 2" and other["shown"] == "Chapter 01"
     assert "/api/volumes/vol02/chapters" in other["asked"]
     assert not any("vol01" in path for path in other["asked"])
     assert seen["back"]["hash"] == "#/volume/vol02/takes"
     assert seen["further"]["hash"] == "#/volume/vol01/takes/02"
-    assert seen["further"]["title"] == "Volume 1" and seen["further"]["shown"] == "02"
+    assert seen["further"]["title"] == "Volume 1" and seen["further"]["shown"] == "Chapter 02"
+    assert seen["noChapter"] == {"hash": "#/volume/vol01/takes/01", "shown": "Chapter 01"}
     for name in ("nowhere", "noVolume"):
         assert seen[name] == {"hash": "#/", "title": "Home", "open": ["panel-home"],
                               "current": ["#/"]}, name  # fmt: skip

@@ -1,25 +1,33 @@
 // The Takes view of a volume: a chapter heard take by take, what the tool says deserves an ear,
 // a remark left on a take, a take made again.
 //
-// The volume is the address's, and so is the chapter once one is chosen at the top
-// (views.js shownVolume, shownChapter). Then "To listen": lot 1's three
-// lists in one (extracts to relisten, takes kept under the threshold, speech tags spoken
-// alone), each place with why it is there and a player that plays it in context. Then the
-// chapter: one player for the whole chapter file (served in parts: seeking fetches only what
-// is needed) and one cell per take in reading order. The take playing is highlighted and kept
-// in view, unless the owner is scrolling the list by hand; only the two cells concerned
-// change at each tick of the sound. A click on a cell plays the take alone (a region of the
-// chapter, stopped on a timer: playback.createRegionStop) and shows it: its text, voice,
-// emotion, verdict and tries, the remarks left on it, a remark to leave, "Make it again now".
+// The volume is the address's, and so is the chapter, chosen in the list at the left (views.js
+// shownVolume, shownChapter); none named, or one the volume does not have: the first one made.
+// At the right, of that chapter: the places to listen to (lot 1's three lists in one: extracts to
+// relisten, takes kept under the threshold, speech tags spoken alone), or those under the
+// threshold, or the takes with a remark, each with why it is there, what was expected and what
+// was heard, and a player that plays it in context. Then the whole of it: one player for the
+// chapter file (served in parts: seeking fetches only what is needed) and one cell per take in
+// reading order. The take playing is highlighted and kept in view, unless the owner is scrolling
+// the cells by hand; only the two cells concerned change at each tick of the sound. A click on a
+// cell plays the take alone (a region of the chapter, stopped on a timer:
+// playback.createRegionStop) and shows it: its text, voice, emotion, verdict and tries, the
+// remarks left on it, a remark to leave, "Make it again now".
+//
+// The counts are those the server gives with the chapters: takes, as on the view's tab. A remark
+// begun is kept in the page's memory, by the line its take reads, with the take last chosen in
+// each chapter: both are found again on coming back; loading the page again loses them.
 //
 // A volume past the owner's reading has no such view (its counts are on its Summary). The view
 // fetches only while it is shown; a chapter is fetched again only when it was assembled again (its
 // version) or after a remark. Every text of the book is set as text, never as HTML.
 
 import { api, ApiError } from "./api.js";
-import { pill } from "./components.js";
+import { keyLine, pill } from "./components.js";
+import { icon } from "./icons.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
+import { hashOf } from "./routes.js";
 import { format, refusalText, t, tn } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
   shownChapter, shownView, shownVolume, volumesOf } from "./views.js";
@@ -28,10 +36,14 @@ const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
 const LONG_PAUSE = 1.5; // seconds of silence before a take that the strip shows as a gap
 const LISTEN_SHOWN = 5; // places to listen to shown with their player; the others folded
+const FILTERS = ["listen", "below", "remarks"]; // which places the list holds
 
 const chosen = { volume: null, chapter: null, take: null }; // what is shown (followAddress)
 let address = null; // the last address acted on
-const stale = { listen: false, chapter: false }; // fetch again at the next load
+const drafts = new Map(); // the remarks begun, by the line of their take (draftKey)
+const lastTakes = new Map(); // "volume/chapter" -> the take last chosen there (chosen.was)
+let filter = "listen";
+let stale = false; // fetch the chapter again at the next load
 let followed = null; // the last state.focus.takes acted on
 let scrollTo = null; // a place of the tab to bring into view at the next render
 let page = null;
@@ -47,8 +59,8 @@ function followAddress() {
   const now = `${shownVolume()}/${shownChapter() ?? ""}`;
   if (now === address) return;
   address = now;
-  if (page && shownVolume() !== chosen.volume) page.listenOpen = false;
   if (shownVolume() === chosen.volume && shownChapter() === chosen.chapter) return;
+  if (shownVolume() === chosen.volume) scrollTo = "top"; // elsewhere the shell does it
   chosen.volume = shownVolume();
   chosen.chapter = shownChapter();
   chosen.take = null;
@@ -69,24 +81,20 @@ async function load(client, previous) {
   const kept = previous && previous.volume === volume ? previous : {};
   const chapters = await client.get(`/api/volumes/${volume}/chapters`);
   if (chosen.volume !== volume) return load(client, previous); // another one meanwhile
-  // a chapter assembled again (version), or what its view shows changed (revision)
-  const versions = (chapters.chapters ?? [])
-    .map((c) => `${c.chapter}:${c.version}:${c.revision}`).join(",");
-  let listen = kept.listen;
-  if (!chapters.restricted && (!listen || kept.versions !== versions || stale.listen)) {
-    stale.listen = false;
-    listen = await client.get(`/api/volumes/${volume}/to-listen`);
-  }
   const name = chapters.restricted ? null : pickChapter(chapters);
   const listed = (chapters.chapters ?? []).find((c) => c.chapter === name);
-  let chapter = kept.chapter ?? null;
-  if (!name) chapter = null;
-  else if (!chapter || chapter.chapter !== name || chapter.version !== listed?.version
-    || chapter.revision !== listed?.revision || stale.chapter) {
-    stale.chapter = false;
-    chapter = await client.get(`/api/volumes/${volume}/chapters/${name}`);
+  let { chapter = null, listen = null } = kept;
+  if (!name) chapter = listen = null;
+  // another chapter, or this one assembled again (version), or what its view shows changed
+  // (revision)
+  else if (chapter?.chapter !== name || chapter.version !== listed.version
+    || chapter.revision !== listed.revision || stale) {
+    stale = false;
+    [listen, chapter] = await Promise.all([listed.state === "assembled"
+      ? client.get(`/api/volumes/${volume}/to-listen`, { chapter: name }) : null,
+    client.get(`/api/volumes/${volume}/chapters/${name}`)]);
   }
-  return { volume, chapters, versions, listen: chapters.restricted ? null : listen, chapter };
+  return { volume, chapters, listen, chapter };
 }
 
 registerSource("takes", async (client, previous, state) => {
@@ -102,7 +110,10 @@ function followFocus(state) {
   const focus = state.focus?.takes;
   if (!focus || focus === followed) return;
   followed = focus;
-  if (focus.list === "to-listen") scrollTo = "to-listen";
+  if (focus.list === "to-listen") {
+    scrollTo = "to-listen";
+    filter = "listen";
+  }
 }
 
 // A choice of the owner: fetch what it needs now, then show it (no wait for the next turn).
@@ -166,6 +177,8 @@ function clock(seconds) {
     : `${minutes}:${rest}`;
 }
 
+const dotted = (parts) => parts.filter((part) => part).join(t("music.transition.sep"));
+
 function reasonsText(reasons) {
   return format.list((reasons ?? []).map((reason) => word("takes.reason", reason)));
 }
@@ -186,56 +199,68 @@ function nextId(prefix) {
 function buildPage(panel) {
   leaveEmptyState(panel);
   installShortcuts();
-  page = { panel, chapterKey: null, listenKey: null, restKey: null, listenAudio: new Map(),
-    cells: [], starts: [], playing: -1, lastManual: 0, players: [], restPlayers: [] };
+  page = { panel, chapterKey: null, listenScope: null, listenKey: null, restKey: null,
+    listenAudio: new Map(), listenOpen: false, cells: [], starts: [], playing: -1, lastManual: 0,
+    players: [], restPlayers: [] };
 
-  const head = element("section", "takes-head");
-  const chapterLabel = element("label", null, t("takes.chapter"));
-  page.chapterSelect = element("select");
-  page.chapterSelect.id = nextId("takes-chapter");
-  chapterLabel.htmlFor = page.chapterSelect.id;
-  const row = element("div", "controls");
-  row.append(chapterLabel, page.chapterSelect);
+  // the chapters of the volume
+  page.side = element("nav", "chapter-list card");
+  page.side.setAttribute("aria-label", t("takes.chapters"));
+  page.links = [];
+
   page.headError = element("p", "action-error");
   page.headError.setAttribute("role", "alert");
   page.headError.hidden = true;
-  page.chapterState = element("p", "hint");
+  page.chapterState = element("p", "card pad chapter-state");
   page.chapterState.hidden = true;
   page.loading = element("p", "empty", t("follow.loading"));
-  head.append(row, page.headError, page.chapterState, page.loading);
-  page.chapterSelect.addEventListener("change", () => {
-    chosen.chapter = page.chapterSelect.value;
-    chosen.take = null;
-    nameChapter();
-    reload(page.state);
+
+  // which places the list holds, and the keys
+  page.toolbar = element("div", "toolbar");
+  const choices = element("div", "toolbar take-filters");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", t("takes.filter"));
+  page.chips = FILTERS.map((name) => {
+    const chip = element("button", "chip");
+    chip.type = "button";
+    chip.addEventListener("click", () => {
+      filter = name;
+      render(page.panel, page.state);
+    });
+    choices.append(chip);
+    return chip;
   });
+  const keys = element("p", "hint take-keys");
+  keys.append(keyLine(element("span"), t("takes.keys.space")),
+    keyLine(element("span"), t("takes.keys.arrows")));
+  page.toolbar.append(choices, keys);
 
   // to listen
   page.listen = element("section", "to-listen");
-  page.listenTitle = element("h2", null, t("takes.listen.title"));
+  page.listenTitle = element("h2", "visually-hidden", t("takes.listen.title"));
   page.listenTitle.id = nextId("takes-listen-title");
   page.listenTitle.tabIndex = -1;
   page.listen.setAttribute("aria-labelledby", page.listenTitle.id);
   page.listenHint = element("p", "hint", t("takes.listen.hint"));
-  page.listenWhole = element("p", "hint");
+  page.listenWhole = element("p", "hint", t("takes.listen.whole"));
   page.listenWhole.hidden = true;
   page.listenAgain = element("p", "action-said listen-again");
   page.listenAgain.setAttribute("role", "status");
   page.listenAgain.hidden = true;
-  page.listenEmpty = element("p", "empty", t("takes.listen.empty"));
+  page.listenEmpty = element("p", "card pad hint listen-empty");
   // what the marks on the words of the takes mean: said once for the whole list
   page.checkLegend = element("p", "hint check-legend", t("takes.check.legend"));
   page.checkExcused = element("p", "hint check-legend", t("takes.check.excused"));
   page.checkLegend.hidden = page.checkExcused.hidden = true;
   // the first places, then the others (in the page only once asked for), then the control
   // that shows or folds them
+  page.listenCard = element("div", "card listen-card");
   page.listenList = element("ol", "listen-list");
   page.listenRest = element("ol", "listen-list listen-rest");
   page.listenRest.setAttribute("start", String(LISTEN_SHOWN + 1));
   page.listenRest.id = nextId("takes-listen-rest");
   page.listenRest.hidden = true;
-  page.listenOpen = false;
-  page.listenMore = element("button", "action listen-more");
+  page.listenMore = element("button", "listen-more");
   page.listenMore.type = "button";
   page.listenMore.hidden = true;
   page.listenMore.setAttribute("aria-expanded", "false");
@@ -246,16 +271,30 @@ function buildPage(panel) {
     render(page.panel, page.state);
     if (!page.listenOpen) page.listenMore.focus(); // folded: the focus stays on the control
   });
-  page.listen.append(page.listenTitle, page.listenHint, page.listenWhole, page.listenAgain,
-    page.listenEmpty, page.checkLegend, page.checkExcused, page.listenList, page.listenRest,
-    page.listenMore);
+  page.listenCard.append(page.listenList, page.listenRest, page.listenMore);
+  page.listen.append(page.listenTitle, page.listenWhole, page.listenAgain, page.listenEmpty,
+    page.listenCard, page.listenHint, page.checkLegend, page.checkExcused);
 
   // the chapter
   page.chapter = element("section", "chapter");
   page.chapterTitle = element("h2");
   page.chapterTitle.id = nextId("takes-chapter-title");
   page.chapter.setAttribute("aria-labelledby", page.chapterTitle.id);
-  page.chapterFacts = element("p", "hint");
+  page.chapterFacts = element("span", "hint");
+  page.legend = element("span", "legend");
+  for (const [mark, sign, key] of [["mark-listen", "\u2022", "listen"],
+    ["mark-listen mark-below", "", "below"], ["mark-remark", "", "remark"],
+    ["playing", "", "playing"]]) {
+    const one = element("span");
+    const cell = element("span", `take-sign ${mark}`, sign);
+    cell.setAttribute("aria-hidden", "true"); // the word beside it says the same
+    one.append(cell, element("span", null, t(`takes.legend.${key}`)));
+    page.legend.append(one);
+  }
+  page.chapterHead = element("div", "title-row chapter-head");
+  const title = element("div", "chapter-title");
+  title.append(page.chapterTitle, page.chapterFacts);
+  page.chapterHead.append(title, page.legend);
   page.chapterNote = element("p", "action-said");
   page.chapterNote.setAttribute("role", "status");
   page.chapterNote.hidden = true;
@@ -276,9 +315,10 @@ function buildPage(panel) {
   }
   page.strip.addEventListener("keydown", onStripKey);
   page.strip.addEventListener("click", onStripClick);
-  page.legend = element("p", "hint take-legend", t("takes.strip.legend"));
+  page.chapterCard = element("div", "card pad chapter-card");
+  page.chapterCard.append(page.player.element, page.strip, page.stripHelp);
   page.detail = buildDetail();
-  page.others = element("section", "other-remarks");
+  page.others = element("section", "other-remarks card pad");
   const othersTitle = element("h3", null, t("takes.remarks.others"));
   othersTitle.id = nextId("takes-other-remarks");
   page.others.setAttribute("aria-labelledby", othersTitle.id);
@@ -286,12 +326,11 @@ function buildPage(panel) {
   page.others.append(othersTitle, element("p", "hint", t("takes.remarks.others_hint")),
     page.othersList);
   page.others.hidden = true;
-  page.chapter.append(page.chapterTitle, page.chapterFacts, page.chapterNote, page.player.element,
-    page.stripHelp,
-    page.strip, page.legend, page.detail.root, page.others);
+  page.chapter.append(page.chapterHead, page.chapterNote, page.chapterCard, page.detail.root,
+    page.others);
 
   // the remarks of chapters the list no longer holds (not kept, or no longer annotated)
-  page.elsewhere = element("section", "elsewhere-remarks");
+  page.elsewhere = element("section", "elsewhere-remarks card pad");
   const elsewhereTitle = element("h2", null, t("takes.remarks.elsewhere"));
   elsewhereTitle.id = nextId("takes-elsewhere-remarks");
   page.elsewhere.setAttribute("aria-labelledby", elsewhereTitle.id);
@@ -300,12 +339,16 @@ function buildPage(panel) {
     page.elsewhereList);
   page.elsewhere.hidden = true;
 
-  panel.replaceChildren(head, page.listen, page.chapter, page.elsewhere,
-    shortcutHelp());
+  page.main = element("div", "takes-main");
+  page.main.append(page.headError, page.chapterState, page.loading, page.toolbar, page.listen,
+    page.chapter, page.elsewhere, shortcutHelp());
+  const columns = element("div", "takes-columns");
+  columns.append(page.side, page.main);
+  panel.replaceChildren(columns);
 }
 
 function buildDetail() {
-  const detail = { root: element("section", "take-detail") };
+  const detail = { root: element("section", "take-detail card pad") };
   detail.title = element("h3");
   detail.title.id = nextId("takes-detail-title");
   detail.title.tabIndex = -1;
@@ -396,66 +439,108 @@ function buildDetail() {
   return detail;
 }
 
-// -- the head -----------------------------------------------------------------------------
+// -- the chapters ---------------------------------------------------------------------------
 
-function fillSelect(select, options, value) {
-  const key = JSON.stringify(options);
-  if (select.dataset.key !== key) {
-    select.dataset.key = key;
-    select.replaceChildren(...options.map(([optionValue, text]) => {
-      const option = element("option", null, text);
-      option.value = optionValue;
-      return option;
-    }));
+// A chapter of the list: its name, how long it is, how many of its takes are to listen to; one
+// that cannot be heard says why instead.
+function chapterLink(volume, chapter) {
+  const link = element("a", "chapter-link");
+  link.setAttribute("href", hashOf({ view: "takes", volume, chapter: chapter.chapter }));
+  link.append(element("span", "chapter-name", t("takes.chapter_name",
+    { chapter: chapter.chapter })));
+  if (chapter.state !== "assembled") {
+    link.append(element("span", "chapter-why", word("takes.state", chapter.state)));
+    return link;
   }
-  if (value !== null && select.value !== value) select.value = value;
+  const length = element("span", "chapter-length", clock(chapter.seconds));
+  length.setAttribute("aria-hidden", "true"); // said in full below
+  const listen = chapter.to_listen ? tn("count.to_listen", chapter.to_listen)
+    : t("takes.nothing_to_listen");
+  const badge = element("span", chapter.to_listen ? "badge" : "badge quiet",
+    chapter.to_listen ? String(chapter.to_listen) : undefined);
+  if (!chapter.to_listen) badge.append(icon("check"));
+  badge.setAttribute("aria-hidden", "true");
+  const facts = format.list([tn("count.takes", chapter.takes), format.duration(chapter.seconds),
+    listen]);
+  link.title = facts;
+  link.append(length, badge, element("span", "visually-hidden", facts));
+  return link;
 }
 
-function chapterOption(chapter) {
-  const name = t("takes.chapter_name", { chapter: chapter.chapter });
-  if (chapter.state !== "assembled") return format.dashed([name, word("takes.state", chapter.state)]);
-  const parts = [tn("count.takes", chapter.takes), format.duration(chapter.seconds)];
-  if (chapter.to_listen) parts.push(tn("count.to_listen", chapter.to_listen));
-  return format.dashed([name, format.list(parts)]);
+function updateChapters(data) {
+  const chapters = data.chapters?.restricted ? [] : data.chapters?.chapters ?? [];
+  const key = JSON.stringify([data.volume, chapters]);
+  if (page.chaptersKey !== key) {
+    page.chaptersKey = key;
+    // the one that holds the focus keeps it
+    const focused = page.links.findIndex((link) => link === document.activeElement);
+    page.links = chapters.map((chapter) => chapterLink(data.volume, chapter));
+    page.side.replaceChildren(...page.links);
+    page.names = chapters.map((chapter) => chapter.chapter);
+    if (focused >= 0) page.links[focused]?.focus();
+  }
+  page.links.forEach((link, index) => {
+    if (page.names[index] === chosen.chapter) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  });
+  page.side.hidden = chapters.length === 0;
 }
 
-// The chapter chosen, in the address: Back and Forward go from chapter to chapter.
-function nameChapter() {
-  openView("takes", { volume: chosen.volume, chapter: chosen.chapter, quiet: true });
-}
-
-function updateHead(data) {
-  const chapters = data.chapters?.chapters ?? [];
-  fillSelect(page.chapterSelect, chapters.map((c) => [c.chapter, chapterOption(c)]),
-    chosen.chapter);
-  page.chapterSelect.disabled = data.chapters?.restricted === true || chapters.length === 0;
+// An address that names a chapter the volume does not have: it names the one shown instead.
+function nameChapter(data) {
+  const names = data.chapters?.chapters?.map((chapter) => chapter.chapter);
+  if (!names || shownChapter() === null || names.includes(shownChapter())) return;
+  if (shownView() !== "takes" || shownVolume() !== data.volume) return;
+  openView("takes", { volume: data.volume, chapter: chosen.chapter, quiet: true, replace: true });
 }
 
 // -- to listen ----------------------------------------------------------------------------
 
+// The number of a take, its score and its threshold, its tries.
+function checkFacts(check, name) {
+  return [name,
+    typeof check.score === "number" ? t("takes.check.score", {
+      score: format.number(check.score), threshold: format.number(check.threshold) }) : "",
+    typeof check.tries === "number" && check.tries > 0 ? tn("takes.check.tries", check.tries)
+      : ""];
+}
+
 // A place to listen to, with its player. Only the first LISTEN_SHOWN are in the page until
 // the owner asks for the others.
 function listenItem(entry, players) {
-  const item = element("li", "listen-entry card pad");
+  const item = element("li", "listen-entry");
   const time = clock(entry.at ?? entry.start); // the take's own start, where "show" leads
-  const why = element("p", "listen-why");
+  const why = element("span", "listen-why");
   why.append(...(entry.reasons ?? []).map((reason) => pill(
     reason === "below_threshold" ? "warn" : "none", word("takes.reason", reason))));
-  const where = element("p", "hint", t("takes.listen.where", {
-    chapter: entry.chapter, time, voice: voiceName(entry.voice) }));
-  const text = element("p", "line-text", short(entry.text));
+  const checks = entry.checks ?? [];
+  const alone = checks.length <= 1;
+  const numbers = entry.takes.map((index) => index + 1);
+  const name = numbers.length === 1 ? t("takes.take_inline", { number: numbers[0] })
+    : t("takes.takes_inline", { numbers: format.list(numbers) });
   const head = element("div", "listen-head");
-  head.append(why, where);
   const show = element("button", "action small", t("takes.listen.show"));
   show.type = "button";
-  show.addEventListener("click", () => showInChapter(entry.chapter, entry.takes[0]));
+  show.addEventListener("click", () => showInChapter(entry.takes[0]));
+  if (why.children.length) head.append(why);
+  head.append(element("b", "listen-at", time), element("span", "listen-facts",
+    dotted([voiceName(entry.voice), ...(alone && checks.length ? checkFacts(checks[0], name)
+      : [name])])), show);
   const player = createPlayer({ url: entry.audio, region: entry.region,
     label: t("takes.listen.player", { chapter: entry.chapter, time }) });
   players.push(player);
-  item.append(head, text, player.element);
+  item.append(head, player.element);
+  // the book's own words, unless they are those of "expected" below
+  if (!alone || !checks[0]?.words || checks[0].words.as_sent) {
+    item.append(element("p", "line-text", short(entry.text)));
+  }
   // beside the player, without a click: each take of the place, why the tool sent it here
-  for (const check of entry.checks ?? []) item.append(checkBlock(check));
-  item.append(show);
+  for (const check of checks) item.append(checkBlock(check, alone));
+  if (entry.remarks?.length) {
+    const remarks = element("ul", "remarks");
+    remarks.append(...entry.remarks.map((remark) => remarkItem(remark)));
+    item.append(remarks);
+  }
   return item;
 }
 
@@ -482,9 +567,8 @@ function wordNode(word) {
 // heard, such an end sticks to the word before it (display only: each keeps its own marks).
 const WORD_END = /^['\u2019\u2010\u2011-]/;
 
-function wordsLine(label, words, joinEnds = false) {
-  const line = element("p", "check-line");
-  line.append(element("span", "check-label", label));
+function wordsLine(words, joinEnds = false) {
+  const line = element("div", "check-line");
   words.forEach((word, i) => {
     if (i && !(joinEnds && WORD_END.test(word.text))) line.append(" ");
     line.append(wordNode(word));
@@ -492,35 +576,50 @@ function wordsLine(label, words, joinEnds = false) {
   return line;
 }
 
-// One take of a place to listen to: its number, score and threshold, tries, each reason with
-// its value, then the words expected and the words heard, their differences marked.
-function checkBlock(check) {
+const DIFFERENCES = ["replaced", "missing", "extra"];
+
+// Whether all that differs is Whisper's spelling of words said right.
+function onlySpelling(words) {
+  const differ = [...(words.expected ?? []), ...(words.heard ?? [])]
+    .filter((word) => (word.marks ?? []).some((mark) => DIFFERENCES.includes(mark)
+      || mark === "excused"));
+  return differ.length > 0 && differ.every((word) => word.marks.includes("excused"));
+}
+
+// One take of a place to listen to: the words expected and the words heard, their differences
+// marked, then each reason with its value. Its number, score and tries, unless it is alone in
+// its place, whose head says them.
+function checkBlock(check, alone) {
   const block = element("div", "take-check");
-  const head = [t("takes.check.take", { number: check.index + 1 })];
-  if (typeof check.score === "number") {
-    head.push(t("takes.check.score", { score: format.number(check.score),
-      threshold: format.number(check.threshold) }));
+  if (!alone) {
+    block.append(element("p", "check-head", dotted(checkFacts(check,
+      t("takes.check.take", { number: check.index + 1 })))));
   }
-  if (typeof check.tries === "number" && check.tries > 0) head.push(tn("takes.check.tries", check.tries));
-  block.append(element("p", "check-head", format.list(head)));
+  const rows = element("dl", "check-rows");
+  const row = (label, ...nodes) => {
+    const value = element("dd");
+    value.append(...nodes);
+    rows.append(element("dt", null, t(label)), value);
+  };
+  const { words } = check;
+  if (words) {
+    row("takes.check.expected", wordsLine(words.expected ?? []),
+      ...(words.as_sent ? [element("p", "hint", t("takes.check.as_sent"))] : []));
+    row("takes.check.heard", wordsLine(words.heard ?? [], true),
+      ...(onlySpelling(words) ? [element("p", "hint", t("takes.check.only_spelling"))] : []));
+  }
   const reasons = (check.reasons ?? []).map((reason) => t("takes.check.reason", {
     reason: word("refusal", reason.code), value: reasonValue(reason) }));
-  if (reasons.length) block.append(element("p", "check-reasons", format.items(reasons)));
+  const said = reasons.length ? [element("p", "check-reasons", format.items(reasons))] : [];
   if (check.suspicion) {
     const parts = (check.suspicion.parts ?? []).map((part) => t("takes.check.reason", {
       reason: word("takes.suspect", part.code), value: format.number(part.value) }));
-    block.append(element("p", "check-suspicion", t("takes.check.suspicion", {
+    said.push(element("p", "check-suspicion", t("takes.check.suspicion", {
       value: format.number(check.suspicion.value), parts: format.items(parts) })));
   }
-  const words = check.words;
-  if (!words) {
-    block.append(element("p", "hint", t("takes.check.no_words")));
-    return block;
-  }
-  block.append(
-    wordsLine(t(words.as_sent ? "takes.check.expected_sent" : "takes.check.expected"),
-      words.expected ?? []),
-    wordsLine(t("takes.check.heard"), words.heard ?? [], true));
+  if (said.length) row("takes.check.why", ...said);
+  if (rows.children.length) block.append(rows);
+  if (!words) block.append(element("p", "hint", t("takes.check.no_words")));
   return block;
 }
 
@@ -561,34 +660,71 @@ function buildListen(list, entries, players) {
   return again;
 }
 
+const isBelow = (reasons) => (reasons ?? []).includes("below_threshold");
+const takesOf = (entries) => entries.reduce((sum, entry) => sum + entry.takes.length, 0);
+
+// The takes with a remark, each as a place of its own: the take alone, with what is said of it
+// when it is to listen to.
+function remarkedPlaces({ listen, chapter }) {
+  const checks = new Map((listen.entries ?? []).flatMap((entry) => entry.checks ?? [])
+    .map((check) => [check.index, check]));
+  return (chapter.takes ?? []).filter((take) => take.remarks?.length).map((take) => ({
+    chapter: chapter.chapter, takes: [take.index], reasons: take.listen, at: take.start,
+    audio: chapter.audio, region: { start: take.start, end: take.end }, text: take.text,
+    voice: take.voice, checks: checks.has(take.index) ? [checks.get(take.index)] : [],
+    remarks: take.remarks }));
+}
+
+const PLACES = {
+  listen: ({ listen }) => listen.entries ?? [],
+  below: ({ listen }) => (listen.entries ?? []).filter((entry) => isBelow(entry.reasons)),
+  remarks: remarkedPlaces,
+};
+
+// How many takes each filter holds.
+function countsOf({ chapter }) {
+  const takes = chapter.takes ?? [];
+  return { listen: takes.filter((take) => take.listen?.length).length,
+    below: takes.filter((take) => isBelow(take.listen)).length,
+    remarks: takes.filter((take) => take.remarks?.length).length };
+}
+
 function updateListen(data) {
-  const listen = data.listen;
-  page.listen.hidden = !listen;
-  if (!listen) { // a restricted volume, or none: nothing of another volume stays in the page
-    if (page.listenKey !== null) {
-      dropListenPlayers();
-      page.listenList.replaceChildren();
-      page.listenRest.replaceChildren();
-      page.listenAudio = new Map();
-      page.listenKey = null;
-      page.restKey = null;
-      page.listenOpen = false;
-      setText(page.listenAgain, "");
-    }
-    page.listenMore.hidden = true;
-    page.listenRest.hidden = true;
+  const shown = Boolean(data.listen) && data.chapter?.state === "assembled";
+  page.listen.hidden = page.toolbar.hidden = !shown;
+  // of another chapter, or by another filter: a list of its own
+  const scope = shown ? `${data.volume}/${data.chapter.chapter}/${filter}` : null;
+  const sameScope = page.listenScope === scope;
+  if (!sameScope) {
+    page.listenScope = scope;
+    page.listenOpen = false;
+    page.listenAudio = new Map();
+    page.listenKey = page.restKey = null;
+    setText(page.listenAgain, "");
+  }
+  if (!shown) { // nothing of another chapter stays in the page
+    if (sameScope) return;
+    dropListenPlayers();
+    page.listenList.replaceChildren();
+    page.listenRest.replaceChildren();
     return;
   }
-  const entries = listen.entries ?? [];
+  const counts = countsOf(data);
+  FILTERS.forEach((name, index) => {
+    const chip = page.chips[index];
+    const text = dotted([t(`takes.filter.${name}`), format.number(counts[name])]);
+    if (chip.textContent !== text) chip.textContent = text;
+    chip.setAttribute("aria-pressed", String(name === filter));
+  });
+  const entries = PLACES[filter](data);
   const head = entries.slice(0, LISTEN_SHOWN);
   const others = entries.slice(LISTEN_SHOWN);
   if (!others.length) page.listenOpen = false;
   const rest = page.listenOpen ? others : [];
   // each part is rebuilt only when its own places change: unfolding the others keeps the
   // first ones and their players (one may be playing)
-  const sameVolume = page.listenKey?.startsWith(`${data.volume}|`) === true;
-  const headKey = `${data.volume}|${JSON.stringify(head)}`;
-  const restKey = `${data.volume}|${JSON.stringify(rest)}`;
+  const headKey = JSON.stringify(head);
+  const restKey = JSON.stringify(rest);
   let again = 0;
   let built = false;
   if (page.listenKey !== headKey) {
@@ -602,38 +738,33 @@ function updateListen(data) {
     built = built || rest.length > 0;
   }
   if (built) {
-    if (!sameVolume) page.listenAudio = new Map();
     for (const entry of entries) page.listenAudio.set(placeOf(entry), entry.audio);
     // said once, at the list's head, as the chapter player says it of its own file
-    setText(page.listenAgain, sameVolume && again ? tn("takes.listen.again", again) : "");
+    setText(page.listenAgain, again ? tn("takes.listen.again", again) : "");
   }
   page.listenRest.hidden = rest.length === 0;
   page.listenMore.textContent = others.length
-    ? tn(page.listenOpen ? "takes.listen.fewer" : "takes.listen.more", others.length) : "";
+    ? tn(page.listenOpen ? "takes.listen.fewer" : "takes.listen.more", takesOf(others)) : "";
   page.listenMore.setAttribute("aria-expanded", String(page.listenOpen));
   page.listenMore.hidden = others.length === 0;
   if (page.listenFocus) { // just unfolded: the first place shown takes the focus
     page.listenFocus = false;
     page.restPlayers[0]?.button.focus(); // its first control: the player's play button
   }
-  page.listenEmpty.hidden = entries.length > 0;
+  setText(page.listenEmpty, entries.length ? "" : t(`takes.empty.${filter}`));
+  page.listenCard.hidden = entries.length === 0;
+  page.listenHint.hidden = entries.length === 0 || filter === "remarks";
   const marks = marksOf(entries);
   page.checkLegend.hidden = marks.size === 0;
   page.checkExcused.hidden = !marks.has("excused");
-  page.listenList.hidden = entries.length === 0;
-  const whole = (listen.chapters ?? []).filter((c) => c.whole).map((c) => c.chapter);
-  setText(page.listenWhole, whole.length
-    ? tn("takes.listen.whole", whole.length, { chapters: format.list(whole) }) : "");
+  page.listenWhole.hidden = !(data.listen.chapters ?? []).some((one) => one.whole
+    && one.chapter === data.chapter.chapter);
 }
 
-async function showInChapter(name, index) {
+function showInChapter(index) {
   chosen.take = index;
   scrollTo = "take";
-  if (chosen.chapter !== name) {
-    chosen.chapter = name;
-    nameChapter();
-    await reload(page.state);
-  } else render(page.panel, page.state);
+  render(page.panel, page.state);
 }
 
 // -- the chapter --------------------------------------------------------------------------
@@ -728,6 +859,7 @@ function remember(chapter) {
   const picked = chapter?.takes?.[chosen.take];
   chosen.was = picked ? { key: picked.key, segment: picked.segments?.[0],
     part: picked.part?.[0] ?? 1 } : null;
+  if (picked) lastTakes.set(`${page.state.takes.volume}/${chapter.chapter}`, chosen.was);
 }
 
 function select(index) {
@@ -793,6 +925,20 @@ function updateFacts(list, rows) {
     [element("dt", null, t(label)), element("dd", null, String(value))]));
 }
 
+// The line a take reads, whatever take reads it: a remark begun stays with it once it is made
+// again.
+function draftKey(chapter, take) {
+  return [page.state.takes.volume, chapter.chapter, take.segments?.[0], take.part?.[0] ?? 1]
+    .join("/");
+}
+
+// Before another take is shown, or none: what was typed for this one.
+function keepDraft(detail) {
+  if (!detail.draft) return;
+  if (detail.input.value) drafts.set(detail.draft, detail.input.value);
+  else drafts.delete(detail.draft);
+}
+
 function updateDetail(chapter) {
   const detail = page.detail;
   const takes = chapter.takes ?? [];
@@ -802,7 +948,9 @@ function updateDetail(chapter) {
   // another take (or this one made again): its own draft, its own messages
   if (detail.shown !== `${chapter.chapter}:${take.key}`) {
     detail.shown = `${chapter.chapter}:${take.key}`;
-    detail.input.value = "";
+    keepDraft(detail);
+    detail.draft = draftKey(chapter, take);
+    detail.input.value = drafts.get(detail.draft) ?? "";
     for (const node of [detail.remarkSaid, detail.remarkError, detail.retakeSaid,
       detail.retakeError]) setText(node, "");
     detail.confirm.hidden = true;
@@ -886,7 +1034,8 @@ function updateElsewhere(data) {
 function clearDetail() {
   const detail = page.detail;
   detail.root.hidden = true;
-  detail.shown = null;
+  keepDraft(detail);
+  detail.shown = detail.draft = null;
   detail.remarksKey = null;
   detail.facts.dataset.key = "";
   for (const node of [detail.title, detail.text, detail.facts, detail.remarks]) {
@@ -909,14 +1058,12 @@ function updateChapter(data) {
     }
     return;
   }
-  setText(page.chapterTitle, t("takes.chapter_name", { chapter: chapter.chapter }));
+  setText(page.chapterTitle, t("takes.whole_chapter", { chapter: chapter.chapter }));
   page.chapterTitle.hidden = false;
   setText(page.chapterState, assembled ? "" : t(`takes.state_long.${chapter.state}`));
-  for (const node of [page.player.element, page.strip, page.stripHelp, page.legend]) {
-    node.hidden = !assembled;
-  }
+  page.chapterHead.hidden = page.chapterCard.hidden = !assembled;
   page.player.setUrl(assembled ? chapter.audio : null); // the same address: nothing happens
-  setText(page.chapterFacts, assembled ? format.list([tn("count.takes", chapter.takes.length),
+  setText(page.chapterFacts, assembled ? dotted([tn("count.takes", chapter.takes.length),
     format.duration(chapter.seconds)]) : "");
   const key = `${data.volume}/${chapter.chapter}/${chapter.version}`;
   if (page.chapterKey !== key) {
@@ -929,7 +1076,9 @@ function updateChapter(data) {
     setText(page.chapterNote, again ? t("takes.chapter.again") : "");
     buildStrip(assembled ? chapter : { takes: [] });
     if (again) chosen.take = sameTake(chapter.takes ?? [], chosen.was);
-    else if (chosen.take !== null && chosen.take >= (chapter.takes ?? []).length) chosen.take = null;
+    else if (chosen.take === null) { // the one chosen when this chapter was left
+      chosen.take = sameTake(chapter.takes ?? [], lastTakes.get(`${data.volume}/${chapter.chapter}`));
+    } else if (chosen.take >= (chapter.takes ?? []).length) chosen.take = null;
   }
   remember(chapter);
   updateOtherRemarks(chapter);
@@ -972,7 +1121,6 @@ async function showCost(detail) {
   else waiting = t("takes.retake.waiting_unknown");
   show();
   detail.confirmYes.disabled = false;
-  if (!detail.confirm.hidden) detail.confirmYes.focus();
 }
 
 async function sendRemark() {
@@ -986,6 +1134,7 @@ async function sendRemark() {
     detail.input.focus();
     return;
   }
+  const { draft } = detail; // another take may be shown when the answer comes
   detail.busy = true;
   detail.send.disabled = true;
   setText(detail.remarkError, "");
@@ -993,9 +1142,12 @@ async function sendRemark() {
   try {
     await api.post("/api/remarks", { volume: data.volume, chapter: data.chapter.chapter,
       segment: take.segments[0], take: take.key, text });
-    detail.input.value = "";
-    setText(detail.remarkSaid, t("takes.remark.said"));
-    stale.chapter = true;
+    drafts.delete(draft);
+    if (detail.draft === draft) {
+      detail.input.value = "";
+      setText(detail.remarkSaid, t("takes.remark.said"));
+    }
+    stale = true;
     await reload(page.state);
   } catch (error) {
     showError(detail.remarkError, error);
@@ -1036,6 +1188,7 @@ async function askRetake() {
 // none goes on sounding detached from the page.
 function dropPage() {
   if (!page) return;
+  keepDraft(page.detail);
   page.player.destroy();
   dropListenPlayers();
   page = null;
@@ -1068,14 +1221,14 @@ function render(panel, state) {
   if (other) {
     // never another volume's takes, nor its sound
     page.loading.hidden = Boolean(state.failures?.takes) || !page.headError.hidden;
-    updateHead({});
+    updateChapters({});
     updateListen({ listen: null });
     updateChapter({ chapter: null });
     updateElsewhere({});
     return;
   }
   setText(page.headError, "");
-  updateHead(data);
+  updateChapters(data);
   updateListen(data);
   updateChapter(data);
   updateElsewhere(data);
@@ -1083,7 +1236,10 @@ function render(panel, state) {
     && (data.chapters.chapters ?? []).every((c) => c.state === "not_assembled")) {
     setText(page.chapterState, t("takes.none_assembled"));
   }
-  if (scrollTo === "to-listen" && !page.listen.hidden) {
+  if (scrollTo === "top" && data.chapter?.chapter === chosen.chapter) {
+    scrollTo = null;
+    page.main.scrollIntoView?.({ block: "start" });
+  } else if (scrollTo === "to-listen" && !page.listen.hidden) {
     scrollTo = null;
     page.listenTitle.scrollIntoView?.({ block: "start" });
     page.listenTitle.focus();
@@ -1093,4 +1249,5 @@ function render(panel, state) {
     page.detail.title.scrollIntoView?.({ block: "nearest" });
     page.cells[chosen.take].focus();
   }
+  nameChapter(data);
 }

@@ -150,12 +150,12 @@ seen.cellMarks = cells().map((c) => c.className);
 seen.labels = cells().map((c) => c.getAttribute("aria-label"));
 seen.listen = byClass("listen-entry").length;
 seen.listenWhy = byClass("listen-why").map((n) => n.textContent);
-seen.checks = byClass("take-check").map((n) => n.textContent);
+seen.checks = byClass("listen-entry").map((n) => n.textContent);
 seen.missing = byClass("word-missing").map((n) => n.title);
 seen.preload = [...new Set(audios().map((a) => a.preload))];
 seen.getsFirst = calls.map((c) => `${c.method} ${c.path}`);
 const chapterAudio = all().find((n) => n.tagName === "AUDIO" && n.parentElement?.parentElement
-  ?.classList.contains("chapter"));
+  ?.classList.contains("chapter-card"));
 
 // a click on a cell: the take alone, from the one chapter player, and its detail
 cells().forEach((cell, index) => { cell.offsetTop = index * 20; });
@@ -208,7 +208,8 @@ const confirm = byClass("confirm")[0];
 seen.confirm = { shown: !confirm.hidden, askHidden: retakeButton.hidden,
   yesDisabled: confirm.children[1].disabled };
 await settle();
-seen.confirm.yesFocused = document.activeElement === confirm.children[1];
+seen.confirm.yesDisabledAfter = confirm.children[1].disabled;
+seen.confirm.noFocused = document.activeElement === confirm.children[2]; // it uses the GPU
 confirm.fire("keydown", confirm, { key: "Escape" });
 seen.escaped = { hidden: confirm.hidden, back: document.activeElement === retakeButton };
 retakeButton.fire("click");
@@ -236,7 +237,7 @@ answers[chapterPath].audio = "/media/assembled-again?k=x";
 answers["/api/volumes/vol01/chapters"].chapters[0].version += 1;
 await turn();
 const reloaded = all().find((n) => n.tagName === "AUDIO" && n.parentElement?.parentElement
-  ?.classList.contains("chapter"));
+  ?.classList.contains("chapter-card"));
 seen.again = { src: reloaded.src, paused: reloaded.paused,
   note: byClass("action-said").map((n) => n.textContent).find((x) => x.includes("again")) ?? "",
   pressed: cells().findIndex((c) => c.getAttribute("aria-pressed") === "true") };
@@ -247,7 +248,7 @@ seen.noRegion = { paused: reloaded.paused, at: reloaded.currentTime };
 reloaded.pause();
 
 // "show in the chapter" from the list
-const show = byClass("listen-entry").at(-1).all().filter((n) => n.tagName === "BUTTON").at(-1);
+const show = byClass("listen-entry").at(-1).all().find((n) => n.classList.contains("action"));
 show.fire("click");
 await settle();
 seen.shown = cells().findIndex((c) => c.getAttribute("aria-pressed") === "true");
@@ -255,7 +256,7 @@ seen.shown = cells().findIndex((c) => c.getAttribute("aria-pressed") === "true")
 // a long list: five cards with their player, then the control; the others not in the page
 const audiosOf = () => byClass("listen-entry").flatMap((n) => n.all())
   .filter((n) => n.tagName === "AUDIO");
-const listen = byClass("to-listen")[0];
+const listen = byClass("listen-card")[0];
 const more = byClass("listen-more")[0];
 seen.fold = { entries: byClass("listen-entry").length, audios: audiosOf().length,
   text: more.textContent, expanded: more.getAttribute("aria-expanded"),
@@ -337,7 +338,8 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
         answer = call(server, path)
         assert answer.status == 200, answer.body[:200]
         answers[path] = answer.json()
-    # a long list (as on a real project): eight places, the last ones folded
+    # a long list (as on a real project): eight places, the last three folded (four takes: one
+    # place holds two; the control counts takes, as the filters do)
     listen = answers["/api/volumes/vol01/to-listen"]
     listen["entries"] = (listen["entries"] * 4)[:8]
     listen["count"] = 8
@@ -364,7 +366,7 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["listen"] == 5  # the first five: the others are not in the page until asked for
     assert any("spoken alone" in why for why in seen["listenWhy"])
     # beside each player, without a click: the take's score, reasons with values, its words
-    shown = ("Take 3, score 0.5 / 0.9", "end cut off: 0.4 dB", "Expected:", "Heard by Whisper:")
+    shown = ("Take 3 \u00b7 score 0.5 / 0.9", "end cut off: 0.4 dB", "Expected", "Heard")
     assert any(all(part in c for part in shown) for c in seen["checks"])
     assert seen["missing"] and set(seen["missing"]) == {"not heard"}
     assert seen["preload"] == ["none"]
@@ -393,7 +395,7 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert ["GET", "/api/volumes/vol01/chapters/01", None] in again  # read again
     assert seen["remarkCleared"] == ""
     assert seen["confirm"] == {"shown": True, "askHidden": True, "yesDisabled": True,
-                               "yesFocused": True}  # fmt: skip
+                               "yesDisabledAfter": False, "noFocused": True}  # fmt: skip
     assert seen["escaped"] == {"hidden": True, "back": True}
     assert seen["retake"] == [["POST", "/api/volumes/vol01/retake",
                                {"chapter": "01", "segment": takes[3]["segments"][0]}]]  # fmt: skip
@@ -406,10 +408,10 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["again"]["paused"] is True and "assembled again" in seen["again"]["note"]
     assert seen["again"]["pressed"] == 1  # the take chosen stays chosen
     assert seen["noRegion"] == {"paused": False, "at": 9}  # past the old take's end: plays on
-    assert seen["fold"] == {"entries": 5, "audios": 5, "text": "Show the 3 others",
+    assert seen["fold"] == {"entries": 5, "audios": 5, "text": "Show the 4 other takes",
                             "expanded": "false", "afterFive": True}  # fmt: skip
     assert seen["unfolded"] == {"entries": 8, "audios": 8, "kept": True, "stillPlaying": True,
-                                "focusInNew": True, "text": "Fold the 3 others",
+                                "focusInNew": True, "text": "Fold the 4 other takes",
                                 "expanded": "true", "moreShown": True}  # fmt: skip
     assert seen["afterPoll"] == {"entries": 8, "kept": True}
     assert seen["refolded"] == {"entries": 5, "audios": 5, "focus": True}

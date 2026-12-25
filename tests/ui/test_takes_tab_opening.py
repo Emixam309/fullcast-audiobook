@@ -31,6 +31,7 @@ const seen = { opened: [state.takes.volume, state.takes.chapter?.chapter],
   gets: calls.map((c) => c.path),
   lines: byClass(panel, "check-line").map((n) => n.textContent),
   legends: byClass(panel, "check-legend").filter((n) => !n.hidden).map((n) => n.textContent),
+  only: byClass(panel, "listen-entry").filter((n) => n.textContent.includes("not counted")).length,
   inEntries: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "check-legend")).length };
 tabs.setShownView("takes", { volume: "vol03" });
 await turn();
@@ -103,3 +104,8 @@ def test_words_heard_join_at_apostrophes_and_hyphens_and_the_legend_is_said_once
     check["words"]["heard"] += words("lampe", mark="excused")
     seen = run_page(tmp_path / "excused", STEPS, pages(chapters, [entry, entry]))
     assert len(seen["legends"]) == 2 and seen["legends"][1].startswith("Green dotted")
+    assert seen["only"] == 0  # another difference counts
+
+    check["words"]["heard"] = [*words("It"), *words("lampe", mark="excused")]
+    seen = run_page(tmp_path / "only", STEPS, pages(chapters, [entry]))
+    assert seen["only"] == 1
