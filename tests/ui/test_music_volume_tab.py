@@ -187,12 +187,18 @@ def test_a_volume_and_an_open_chapter(tmp_path):
         ["Chapter 01", "", None, "none: no plan"],
         ["Chapter 04", "25 % covered · 3 tracks", "0.254", "warn: 3 warnings", "ok: mixed"],
         ["Chapter 05", "1 track", None, "warn: checked, not mixed"],
-        ["Opening", "Rain", None, "none: opening or ending", "warn: mixed, out of date"],
+        [
+            "Opening",
+            "Rain · 100 % covered",
+            None,
+            "none: opening or ending",
+            "warn: mixed, out of date",
+        ],
         ["Opening quote", "", None, "none: opening or ending", "none: voice alone"],
         ["Ending", "", None, "bad: 1 error", "none: opening or ending", "warn: track not found"],
     ]
     assert seen["closed"] == 0  # made when a chapter is opened
-    assert seen["chips"] == ["All", "With a warning · 2"]
+    assert seen["chips"] == ["All", "With a warning or an error · 2"]
     assert seen["warned"] == ["Chapter 04", "Ending"] and seen["pressed"] == ["false", "true"]
     assert seen["address"] == [["music", "vol01", "04", True, True]]
     assert seen["scrolledByClick"] == 0

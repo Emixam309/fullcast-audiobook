@@ -327,6 +327,12 @@
   background: linear-gradient(to right, var(--ok) calc(100% * var(--share, 0)), var(--track) 0);
 }
 
+@media (max-width: 760px) {
+  .music-cover {
+    display: none; /* its words are beside it */
+  }
+}
+
 /* the frieze: the chapter from its start to its end, a block where a track plays (--at and
    --len, shares of it: music.js), a line where a transition was taken. Each track has a colour,
    the same on its row below. */

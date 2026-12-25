@@ -94,7 +94,7 @@ function updateHead({ folder, cover }, chapter) {
   const covered = chapter.coverage == null ? "" : t("music.volume.coverage",
     { percent: percent(chapter.coverage) });
   // a bookend: its one track by its name
-  folder.setCountText(joined(chapter.bookend ? cues.map((cue) => cue.label)
+  folder.setCountText(joined(chapter.bookend ? [...cues.map((cue) => cue.label), covered]
     : [covered, cues.length ? tn("music.count.tracks", cues.length) : ""]));
   cover.hidden = Boolean(chapter.bookend) || !covered;
   vary(cover, "--share", chapter.coverage ?? 0);
@@ -167,8 +167,8 @@ function frieze(chapter, tones) {
 const KEPT_STATES = { ok: "ok", to_verify: "warn", to_relisten: "warn", not_kept: "bad" };
 const SPLICED = ["splice", "cross", "enter", "stop"]; // an extract on a transition
 
-// How it is laid: whole or by its transitions (none inside it when it only starts or stops by
-// one), a song, how it ends.
+// How it is laid: whole or by its transitions, those it starts and stops by among them (each
+// has its player below), a song, how it ends.
 function manner(cue) {
   const taken = cue.taken ?? [];
   const kinds = [...new Set(taken)].map((kind) => t(`music.cue.kind.${kind}`)).join(", ");

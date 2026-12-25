@@ -446,14 +446,20 @@ KEPT_STATES = ("not_kept", "to_relisten", "to_verify", "ok")
 
 def _taken(cue: Cue, entries: Mapping[str, Any], registry: Registry,
            library: Library) -> tuple[list[str], str | None]:  # fmt: skip
-    """The kinds of the transitions of a cue's path, and the state of the worst of all those it
-    cites (None: it cites none)."""
+    """The kinds of the transitions heard in a cue, in their order (how it enters, its path, a
+    stop; the crossing into the next cue is that one's), and the state of the worst of all those
+    it cites (None: it cites none)."""
     kinds, states = [], set()
+    if cue.enter != "start":
+        entry = entries.get(cue.enter)
+        kinds.append("cross" if entry is not None and entry.kind == "cross" else "enter")
     for ident in cited(cue):
         entry = current(registry, ident) if ident in entries else None
         states.add("not_kept" if entry is None else status(entry, library))
         if entry is not None and ident in cue.path:
             kinds.append("to_ending" if entry.to_ending else entry.kind)
+    if cue.end.how == "stop":
+        kinds.append("stop")
     return kinds, next((s for s in KEPT_STATES if s in states), None)
 
 
@@ -502,7 +508,7 @@ def _plan_state(project: Project, volume: str, chapter: str, url_of: UrlOf) -> d
         line["cues"].append(_cue(project, early["track"], early, info, "ending"))
     if mixed and len(line["cues"]) == len(info.cues):
         for place in found or ():
-            if place.kind in ("splice", "cross"):
+            if place.kind in ("splice", *music_places.SPLICED):
                 line["cues"][place.cue]["splices"].append(round(place.at / info.rate, 2))
     line["relisten"] = _relisten(project, volume, chapter, url_of, info, found, bool(mixed))
     return line

@@ -116,7 +116,8 @@ def test_the_splices_of_a_mix_and_what_each_extract_is_of(server, project):
     # 20 s of the track, then from its 10th second to its end
     assert (first["start_s"], first["splices"], first["end_s"]) == (5.0, [25.0], 75.0)
     assert (first["taken"], first["kept"]) == (["loop"], "ok")
-    assert (second["splices"], second["taken"], second["kept"]) == ([], [], "ok")
+    assert (second["splices"], second["taken"], second["kept"]) == (
+        [100.0, 120.0], ["enter", "stop"], "ok")  # fmt: skip
     told = [(e["kind"], e["cue"], e["at_s"], e["mark_s"], e["seconds"])
             for e in chapter["relisten"]]  # fmt: skip
     assert told == [("entry", 0, 5.0, 5.0, 20.0), ("splice", 0, 25.0, 5.0, 20.0),
