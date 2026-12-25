@@ -121,9 +121,9 @@ function updateListen(state) {
       : t("home.listen.none"));
   setText(page.listen.link, first
     ? t("home.listen.open", { volume: volumeName(first.volume) }) : "");
+  page.listen.first = first && { volume: first.volume, chapter: first.listen.chapter };
   if (first) {
-    page.listen.link.setAttribute("href", hashOf({ view: "takes", volume: first.volume,
-      chapter: first.listen.chapter }));
+    page.listen.link.setAttribute("href", hashOf({ view: "takes", ...page.listen.first }));
   }
 }
 
@@ -205,6 +205,12 @@ function buildPage(panel) {
   cards.append(...Object.values(page.waits).map((node) => node.root));
   page.listen = { root: element("p", "waiting-takes hint"), text: element("span"),
     link: element("a", "waiting-link") };
+  // a plain click also has the Takes tab show its list, whatever filter was chosen there
+  page.listen.link.addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || !page.listen.first) return;
+    event.preventDefault();
+    openView("takes", { ...page.listen.first, list: "to-listen" });
+  });
   page.listen.root.append(icon("ear"), page.listen.text, page.listen.link);
 
   page.working = element("div");

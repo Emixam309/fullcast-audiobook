@@ -9,7 +9,15 @@ import shutil
 
 import pytest
 from page_driver import run_page
-from takes_builder import BELOW, TAG_ALONE, assembled, read_timeline, rewrite_timeline, work
+from takes_builder import (
+    BELOW,
+    TAG_ALONE,
+    annotated,
+    assembled,
+    read_timeline,
+    rewrite_timeline,
+    work,
+)
 from ui_client import TOKEN, call, post_json
 
 from fullcast.ui.server import make_server
@@ -337,3 +345,91 @@ def test_each_filter_holds_what_its_count_says(tmp_path):
     assert remarks["chip"].endswith(" 1") and "take 1" in remarks["takes"][0]
     assert "Too fast." in remarks["entries"][0]
     assert [one["pressed"] for one in seen["lists"]] == ["true"] * 3
+
+
+TWINS = (
+    DRAFTS.split("const seen = {};")[0]
+    + r"""
+const seen = {};
+await go("vol01");
+pick(1);
+field().value = "on the first";
+pick(4);
+seen.second = shown();
+field().value = "on the second";
+await go("vol02");
+await go("vol01");
+seen.back = shown();
+// the same takes, one place further, in a chapter assembled again: each keeps its own
+const path = "/api/volumes/vol01/chapters/01";
+const { takes } = answers[path];
+answers[path].takes = [{ ...takes[0], key: "e5".repeat(8), segments: ["0000"] }, ...takes]
+  .map((take, index) => ({ ...take, index }));
+answers[path].version += 1;
+answers["/api/volumes/vol01/chapters"].chapters[0].version += 1;
+await go("vol01");
+seen.moved = shown();
+all(panel).find((n) => n.tagName === "BUTTON" && n.textContent === "Leave the remark")
+  .fire("click");
+await settle();
+seen.posted = calls.filter((c) => c.method === "POST").map((c) => c.body);
+pick(2);
+seen.first = shown();
+await go("vol02"); // the take playing let go: its timer would keep node from ending
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_two_takes_of_one_key_each_keep_their_own_remark(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project)
+    assembled(project, volume="vol02")
+    with make_server(project, port=0, token=TOKEN) as server:
+        answers = {f"/api/volumes/{volume}/{path}":
+                   call(server, f"/api/volumes/{volume}/{path}").json()
+                   for volume in ("vol01", "vol02")
+                   for path in ("chapters", "chapters/01", "to-listen")}  # fmt: skip
+    takes = answers["/api/volumes/vol01/chapters/01"]["takes"]
+    takes[4]["key"] = takes[1]["key"]
+    posts = {"/api/remarks": [201, {"id": "r1"}]}
+    seen = run_page(tmp_path / "page", TWINS, answers, posts)
+    assert seen["second"] == [4, ""] and seen["back"] == [4, "on the second"]
+    assert seen["moved"] == [5, "on the second"] and seen["first"] == [2, "on the first"]
+    assert [(p["segment"], p["text"]) for p in seen["posted"]] == [
+        (takes[4]["segments"][0], "on the second")]  # fmt: skip
+
+
+WHOLE = r"""
+const tabs = await import("./views.mjs");
+const { api } = await import("./api.mjs");
+await import("./takes.mjs");
+tabs.setShownView("takes", { volume: "vol01", chapter: "03" });
+const source = tabs.listSources().find(([key]) => key === "takes")[1];
+const tab = tabs.listViews().find((item) => item.name === "takes");
+const state = { overview: { volumes: [{ volume: "vol01", restricted: false }] } };
+const panel = new El("section");
+document.body.append(panel);
+state.takes = await source(api, state.takes, state);
+tab.render(panel, state);
+await settle();
+console.log(JSON.stringify(byClass(panel, "chapter-link").map((n) => n.textContent)));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_a_chapter_to_be_heard_whole_never_looks_done(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project)
+    assembled(project, chapter="02")
+    annotated(project, chapter="03")  # the one open: nothing of it to listen to
+    paths = [f"/api/volumes/vol01/{path}" for path in ("chapters", "chapters/03")]
+    with make_server(project, port=0, token=TOKEN) as server:
+        answers = {path: call(server, path).json() for path in paths}
+    chapters = answers[paths[0]]["chapters"]
+    chapters[0].update(whole=True, to_listen=0)
+    chapters[1].update(whole=False, to_listen=0)
+    first, second, _ = run_page(tmp_path / "page", WHOLE, answers)
+    assert "to be heard whole" in first and "nothing to listen to" not in first
+    assert "nothing to listen to" in second and "whole" not in second

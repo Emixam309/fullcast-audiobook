@@ -441,8 +441,9 @@ function buildDetail() {
 
 // -- the chapters ---------------------------------------------------------------------------
 
-// A chapter of the list: its name, how long it is, how many of its takes are to listen to; one
-// that cannot be heard says why instead.
+// A chapter of the list: its name, how long it is, how many of its takes are to listen to (a
+// check when nothing is, never for one to be heard whole, which says so); one that cannot be
+// heard says why instead.
 function chapterLink(volume, chapter) {
   const link = element("a", "chapter-link");
   link.setAttribute("href", hashOf({ view: "takes", volume, chapter: chapter.chapter }));
@@ -455,15 +456,16 @@ function chapterLink(volume, chapter) {
   const length = element("span", "chapter-length", clock(chapter.seconds));
   length.setAttribute("aria-hidden", "true"); // said in full below
   const listen = chapter.to_listen ? tn("count.to_listen", chapter.to_listen)
-    : t("takes.nothing_to_listen");
+    : chapter.whole ? "" : t("takes.nothing_to_listen");
   const badge = element("span", chapter.to_listen ? "badge" : "badge quiet",
     chapter.to_listen ? String(chapter.to_listen) : undefined);
-  if (!chapter.to_listen) badge.append(icon("check"));
+  if (!chapter.to_listen) badge.append(icon(chapter.whole ? "ear" : "check"));
   badge.setAttribute("aria-hidden", "true");
   const facts = format.list([tn("count.takes", chapter.takes), format.duration(chapter.seconds),
-    listen]);
+    listen].filter((part) => part));
   link.title = facts;
   link.append(length, badge, element("span", "visually-hidden", facts));
+  if (chapter.whole) link.append(element("span", "chapter-why", t("takes.whole")));
   return link;
 }
 
@@ -844,12 +846,17 @@ function updateCells(chapter) {
 }
 
 // The take chosen before the chapter was assembled again, in the new timeline: the same take
-// (its key), else the one now reading its line (its first segment, the same part), else none:
+// (its key; of several that share it, the one that reads its line, else the one at its place),
+// else the one now reading its line (its first segment, the same part), else none:
 // never the take that merely sits at the same place.
 function sameTake(takes, was) {
   if (!was) return null;
-  const same = takes.findIndex((take) => take.key === was.key);
-  if (same >= 0) return same;
+  const same = takes.filter((take) => take.key === was.key);
+  if (same.length) {
+    return (same.find((take) => take.segments?.[0] === was.segment
+      && (take.part?.[0] ?? 1) === was.part) ?? same.find((take) => take.index === was.index)
+      ?? same[0]).index;
+  }
   const reading = takes.filter((take) => take.segments?.[0] === was.segment);
   const found = reading[Math.min(was.part, reading.length) - 1];
   return found ? found.index : null;
@@ -858,7 +865,7 @@ function sameTake(takes, was) {
 // What the take chosen is, beyond its place: found again after a reassembly (``sameTake``).
 function remember(chapter) {
   const picked = chapter?.takes?.[chosen.take];
-  chosen.was = picked ? { key: picked.key, segment: picked.segments?.[0],
+  chosen.was = picked ? { key: picked.key, index: picked.index, segment: picked.segments?.[0],
     part: picked.part?.[0] ?? 1 } : null;
   if (picked) lastTakes.set(`${page.state.takes.volume}/${chapter.chapter}`, chosen.was);
 }
@@ -948,9 +955,11 @@ function updateDetail(chapter) {
   const take = takes[chosen.take];
   detail.root.hidden = !take;
   if (!take) return;
-  // another take (or this one made again): its own draft, its own messages
-  if (detail.shown !== `${chapter.chapter}:${take.key}`) {
-    detail.shown = `${chapter.chapter}:${take.key}`;
+  // another take (or this one made again, or moved): its own draft, its own messages; two takes
+  // of a chapter can share a key
+  const shown = `${chapter.chapter}:${take.index}:${take.key}`;
+  if (detail.shown !== shown) {
+    detail.shown = shown;
     keepDraft(detail);
     detail.draft = draftKey(chapter, take);
     detail.input.value = drafts.get(detail.draft) ?? "";

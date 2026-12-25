@@ -282,6 +282,16 @@ for (const name of ["vol01", "vol02"]) {
 }
 await go("#/");
 seen.link = first(first(home(), "waiting-takes"), "waiting-link").getAttribute("href");
+// it shows the takes to listen to, whatever filter was chosen in the tab
+await go("#/volume/vol01/takes/02");
+const chips = () => byClass(panel("takes"), "chip").map((n) => n.getAttribute("aria-pressed"));
+byClass(panel("takes"), "chip")[1].fire("click");
+seen.chips = [chips()];
+await go("#/");
+first(first(home(), "waiting-takes"), "waiting-link").fire("click");
+await settle();
+seen.chips.push(chips(), location.hash);
+await go("#/");
 first(byClass(home(), "waiting")[1], "action").fire("click");
 await settle();
 seen.opened = location.hash;
@@ -319,6 +329,11 @@ def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     volumes = [block("vol01", listen=listen), block("vol02", listen=most, voices=approve),
                bare("vol03")]  # fmt: skip
     answers = given(volumes, requests={"answerable": 2, "transitions": 8})
+    chapter = {"chapter": "02", "state": "assembled", "version": 1, "revision": 1, "seconds": 9}
+    answers["/api/volumes/vol01/chapters"] = {"restricted": False, "chapters": [
+        {**chapter, "takes": 0, "to_listen": 0}]}  # fmt: skip
+    answers["/api/volumes/vol01/chapters/02"] = {**chapter, "takes": [], "audio": None}
+    answers["/api/volumes/vol01/to-listen"] = {"count": 0, "entries": [], "chapters": []}
     answers["/api/volumes/vol02/voices"] = {"restricted": False, "voices": []}
     answers["/api/volumes/vol02/chapters"] = {"restricted": False, "chapters": [
         {"chapter": c, "state": "not_assembled"} for c in ("01", "05")]}  # fmt: skip
@@ -334,6 +349,8 @@ def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     # (a badge's figure, then its words as read out)
     assert seen["badges"] == {"vol01": "44 to listen to", "vol02": "99 to listen to"}
     assert seen["link"] == "#/volume/vol01/takes/02"
+    assert seen["chips"] == [["false", "true", "false"], ["true", "false", "false"],
+                             "#/volume/vol01/takes/02"]  # fmt: skip
     assert seen["over"] is True and seen["ended"]["state"] == "warn"
     assert (
         "1 production ended early" in seen["ended"]["text"] and "Volume 2" in seen["ended"]["text"]

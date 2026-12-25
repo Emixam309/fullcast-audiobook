@@ -110,7 +110,7 @@ def test_the_chapters_of_a_volume_are_listed_with_their_state_and_counts(server,
     assert isinstance(first["version"], int)
     assert second == {"chapter": "02", "state": "not_assembled", "takes": None,
                       "seconds": None, "to_listen": None, "version": None,
-                      "revision": None}  # fmt: skip
+                      "revision": None, "whole": None}  # fmt: skip
 
 
 def test_an_unknown_volume_or_chapter_is_not_found(server, project):
@@ -885,7 +885,10 @@ def test_the_audits_suspect_takes_are_offered_with_their_suspicion(server, proje
     plan = assembled(project, verdicts={"0002": hissing()})
     assert cli.main(["audit", "vol01", "--project", str(project.root)]) == 0
     index = project.root / "build" / "relisten" / "vol01" / "01" / "relisten.json"
-    kinds = [e["kinds"] for e in json.loads(index.read_text("utf-8"))["extracts"]]
+    written = json.loads(index.read_text("utf-8"))
+    listed = get(server, "/api/volumes/vol01/chapters")["chapters"]
+    assert listed[0]["whole"] is written["whole_chapter"]
+    kinds = [e["kinds"] for e in written["extracts"]]
     assert any("suspect" in k for k in kinds)
     data = get(server, "/api/volumes/vol01/to-listen")
     entry = next(e for e in data["entries"] if "suspect" in e["reasons"])

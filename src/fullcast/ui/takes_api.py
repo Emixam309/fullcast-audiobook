@@ -869,12 +869,15 @@ def _summary(project: Project, volume: str, name: str,
     if not chapter.assembled:
         return {"chapter": Label(name), "state": Label(chapter.state), "takes": None,
                 "seconds": None, "to_listen": None, "version": None,
-                "revision": None}  # fmt: skip
+                "revision": None, "whole": None}  # fmt: skip
     listen = listen_of(project, volume, chapter, audit, judge)
+    index = relisten_of(project, volume, name)
     return {"chapter": Label(name), "state": Label(chapter.state), "takes": len(chapter.takes),
             "seconds": chapter.seconds(chapter.samples), "to_listen": listen.count,
             "version": chapter.version,
-            "revision": revision_of(project, volume, chapter, audit)}  # fmt: skip
+            "revision": revision_of(project, volume, chapter, audit),
+            # to be heard whole (assembled for the first time, or changed almost everywhere)
+            "whole": index[0] if index else None}  # fmt: skip
 
 
 def _shown_remark(record: dict[str, Any]) -> dict[str, Any]:
