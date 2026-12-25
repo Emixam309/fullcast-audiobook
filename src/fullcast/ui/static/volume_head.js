@@ -1,17 +1,18 @@
 // The head of a volume, the same on each of its views: the pill of its state, its counts, the
-// start of its production (or, while it is at work, Pause, Resume and Stop), and under them
-// what an action answered, or which other work holds back a start.
+// start of its production, after the copy of its book to the library when that is all that is
+// left (or, while it is at work, Pause, Resume and Stop), and under them what is asked before
+// an action, what it answered, or which other work holds back a start.
 //
 //   updateVolumeHead({ pill, meta, actions, said }, state, volume)   the four places of the
 //                                      head (index.html); volume null: a view of the work
-//   startProduction(volume)            the same start, asked from elsewhere on the page (the
-//                                      copy to the library): it answers in the head
+//   askCopy(volume, from)              the same copy, asked from elsewhere on the page by the
+//                                      button `from`: it is confirmed, and answers, in the head
 
 import { setPill } from "./components.js";
 import { volumeState } from "./stages.js";
 import { format, t, tn } from "./strings.js";
 import { volumesOf } from "./views.js";
-import { act, buildControls, CONTROLS, element, setText, startHint,
+import { act, buildControls, CONTROLS, element, questionOf, setText, startHint,
   updateControls } from "./volume_card.js";
 
 const heads = new Map(); // volume -> its buttons: what an action answered stays with it
@@ -19,16 +20,73 @@ let shown = null; // the one in the page
 
 function headOf(name) {
   if (!heads.has(name)) {
-    const block = { name, busy: false };
-    block.row = buildControls(block, [...CONTROLS, ["produce", "follow.action.start"]]);
+    const block = { name, busy: false, ask };
+    block.row = buildControls(block, [...CONTROLS, ["copy", "summary.copy"],
+      ["produce", "follow.action.start"]]);
+    block.buttons.copy.classList.add("action-submit");
     block.hint = element("p", "hint");
+    buildConfirm(block);
     heads.set(name, block);
   }
   return heads.get(name);
 }
 
-export function startProduction(name) {
-  return act(headOf(name), "produce");
+function buildConfirm(block) {
+  block.confirm = element("div", "confirm");
+  block.confirm.setAttribute("role", "group");
+  block.question = element("p");
+  block.question.id = `head-question-${block.name}`;
+  block.confirm.setAttribute("aria-labelledby", block.question.id);
+  block.yes = element("button", "action");
+  block.no = element("button", "action", t("follow.confirm.no"));
+  block.yes.type = block.no.type = "button";
+  block.confirm.append(block.question, block.yes, block.no);
+  block.confirm.hidden = true;
+  block.yes.addEventListener("click", async () => {
+    const { asked, from } = block;
+    if (!asked || block.busy) return;
+    close(block);
+    from.focus();
+    await act(block, asked);
+  });
+  const cancel = () => {
+    close(block);
+    block.from.focus();
+  };
+  block.no.addEventListener("click", cancel);
+  block.confirm.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+    }
+  });
+}
+
+function close(block) {
+  block.asked = null;
+  block.confirm.hidden = true;
+}
+
+// Ask before an action that needs it; the others are done at once.
+function ask(block, action, from = block.buttons[action]) {
+  if (block.busy) return;
+  const question = block.card ? questionOf(block.card, action) : "";
+  if (!question) {
+    close(block);
+    act(block, action);
+    return;
+  }
+  Object.assign(block, { asked: action, from });
+  setText(block.said, "");
+  setText(block.error, "");
+  setText(block.question, question);
+  setText(block.yes, t(`follow.confirm.${action}`));
+  block.confirm.hidden = false;
+  block.yes.focus();
+}
+
+export function askCopy(name, from) {
+  ask(headOf(name), "copy", from);
 }
 
 function countsText(card, restricted) {
@@ -61,9 +119,16 @@ export function updateVolumeHead(places, state, volume) {
   if (shown !== block) {
     shown = block;
     places.actions.replaceChildren(block.row);
-    places.said.replaceChildren(block.hint, block.said, block.error);
+    close(block); // asked on an earlier visit
+    places.said.replaceChildren(block.hint, block.confirm, block.said, block.error);
   }
   const offer = updateControls(block, card);
+  block.card = card;
+  if (block.asked) { // what is asked follows the state, and goes with its button
+    const question = offer.shown.includes(block.asked) ? questionOf(card, block.asked) : "";
+    if (question) setText(block.question, question);
+    else close(block);
+  }
   if (offer.label) block.buttons.produce.textContent = t(offer.label);
   block.buttons.produce.title = startHint(card, offer);
   setText(block.hint, offer.hintText ?? "");

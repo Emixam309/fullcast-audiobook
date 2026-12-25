@@ -484,7 +484,7 @@ def test_a_retake_on_a_restricted_volume_is_refused(server, project, stand_in):
     assert not (project.root / "argv.json").exists()
 
 
-def test_produce_still_takes_no_other_argument():
+def test_produce_takes_a_volume_a_retake_or_no_automatic_retakes():
     from fullcast.ui.follow import _check_produce
 
     class Work:
@@ -492,6 +492,7 @@ def test_produce_still_takes_no_other_argument():
             return ["vol01"]
 
     _check_produce(Work(), ["vol01"])
+    _check_produce(Work(), ["vol01", "--no-auto-retakes"])  # the copy to the library
     _check_produce(Work(), ["vol01", "--retake", "01/0003", "--chapters", "01",
                             "--no-auto-retakes"])  # fmt: skip
     _check_produce(Work(), ["vol01", "--retake", "01/0003b", "--chapters", "01",
@@ -503,6 +504,10 @@ def test_produce_still_takes_no_other_argument():
                  ["vol01", "--retake", "01/0003", "--chapters", "02"],  # another chapter
                  ["vol01", "--retake", "01/0003", "--chapters", "01,02"],
                  ["vol01", "--chapters", "01"],
+                 ["vol01", "--no-auto-retakes", "--chapters", "01"],
+                 ["vol01", "--chapters", "01", "--no-auto-retakes"],
+                 ["vol01", "--no-auto-retakes", "--no-auto-retakes"],
+                 ["vol02", "--no-auto-retakes"], ["--no-auto-retakes"],
                  ["vol01", "--retake", "01/0003", "--retake", "01/0004"],
                  ["vol01", "--retake", "01/0003 --until m4b"], ["vol02"], []):  # fmt: skip
         with pytest.raises(ValueError):

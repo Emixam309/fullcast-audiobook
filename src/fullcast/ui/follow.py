@@ -16,6 +16,9 @@
   whole chain, which resumes where an earlier run stopped (``jobs``). Refused (409
   ``already_running``) while a job of the page for that volume runs, or while a run holds
   the volume's lock; the child takes that lock itself too, so a race gives one production.
+  ``{"copy": true}``: the copy to the library alone, by the same command with
+  ``--no-auto-retakes``; refused (409 ``not_only_copy``) unless the files as they are now
+  leave that run nothing else to do (``facts.only_copy_left``).
 - ``GET /api/gpu[?live=1]``: the Guard tab (``guard_view``).
 - ``POST /api/guard`` ``{"enabled": true|false}``: the machine's switch (``machine``).
 
@@ -34,12 +37,12 @@ from fullcast import machine
 from fullcast.produce_state import VolumeLock
 from fullcast.project import Project
 from fullcast.spoilers import Label
-from fullcast.ui import guard_view, jobs, views
+from fullcast.ui import facts, guard_view, jobs, views
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "bad_body", "bad_command", "not_running", "already_running",
-               "another_running", "start_failed", "settings_unreadable",
+               "another_running", "not_only_copy", "start_failed", "settings_unreadable",
                "settings_unwritable")  # fmt: skip
 CONTROL = ("run", "pause", "stop")
 ACTION_FIELDS = ("started",)
@@ -139,17 +142,25 @@ def retake_arguments(argument: str) -> tuple[str, ...]:
     return ("--retake", argument, "--chapters", argument.split("/", 1)[0], "--no-auto-retakes")
 
 
+# the whole chain, its audit only reporting: a volume with nothing else to do is copied
+COPY_ARGUMENTS = ("--no-auto-retakes",)
+
+
 def _check_produce(project: Project, args: list[str]) -> None:
-    """``fullcast produce <volume>``, or ``fullcast produce <volume> --retake <CC>/<id>
-    --chapters <CC> --no-auto-retakes`` (the Takes tab: ``retake_arguments``): one volume of
-    this work, at most one take named, with its chapter only."""
+    """``fullcast produce <volume>``, the same with ``--no-auto-retakes``, or ``fullcast
+    produce <volume> --retake <CC>/<id> --chapters <CC> --no-auto-retakes`` (the Takes tab:
+    ``retake_arguments``): one volume of this work, at most one take named, with its chapter
+    only."""
     if not args or not views.is_volume_name(args[0]) or args[0] not in project.volumes():
         raise ValueError("produce takes one volume of this work")
     rest = args[1:]
+    if tuple(rest) == COPY_ARGUMENTS:
+        return
     if rest and (len(rest) != 5 or rest[0] != "--retake" or not RETAKE_ARGUMENT.fullmatch(rest[1])
                  or tuple(rest) != retake_arguments(rest[1])):  # fmt: skip
-        raise ValueError("produce takes at most one --retake <chapter>/<segment id>, with "
-                         "--chapters <that chapter> --no-auto-retakes")  # fmt: skip
+        raise ValueError("produce takes --no-auto-retakes alone, or one --retake "
+                         "<chapter>/<segment id> with --chapters <that chapter> "
+                         "--no-auto-retakes")  # fmt: skip
 
 
 jobs.allow("produce", _check_produce)
@@ -188,9 +199,12 @@ def refuse_if_elsewhere(project: Project, volume: str) -> Reply | None:
     return Reply(409, {"error": "another_running", **found})
 
 
-def start_production(project: Project, volume: str, extra: tuple[str, ...] = ()) -> Reply | None:
+def start_production(project: Project, volume: str, extra: tuple[str, ...] = (), *,
+                     copy: bool = False) -> Reply | None:  # fmt: skip
     """Start ``fullcast produce <volume> [extra]`` detached (``extra``: a retake's arguments,
-    already checked by the caller). One production per volume: a 409 ``already_running``
+    already checked by the caller; ``copy``: ``COPY_ARGUMENTS``, and a 409 ``not_only_copy``
+    unless the copy is all that is left, looked at here so that nothing else is started under
+    that name). One production per volume: a 409 ``already_running``
     reply while the page's own job or a run holding the volume's lock is at work; one volume
     of the work at a time: 409 ``another_running`` while another is at work; None once
     started. A leftover pause or stop is cleared first."""
@@ -209,6 +223,10 @@ def start_production(project: Project, volume: str, extra: tuple[str, ...] = ())
         refused = refuse_if_elsewhere(project, volume)
         if refused is not None:
             return refused
+        if copy:
+            if not facts.only_copy_left(project, volume):
+                return Reply(409, {"error": "not_only_copy"})
+            extra = COPY_ARGUMENTS
         _clear_leftover_control(project)
         try:
             jobs.start(project, ["produce", volume, *extra], key=key)
@@ -223,9 +241,11 @@ def start_production(project: Project, volume: str, extra: tuple[str, ...] = ())
 @route("POST", "/api/volumes/<volume>/produce")
 def post_produce(request: Request) -> Reply:
     volume = _volume(request, with_text=True)
-    _body(request, ())
+    copy = _body(request, ("copy",)).get("copy", False)
+    if not isinstance(copy, bool):
+        raise ApiError(400, "bad_body")
     project = request.project
-    refused = start_production(project, volume)
+    refused = start_production(project, volume, copy=copy)
     if refused is not None:
         return refused
 

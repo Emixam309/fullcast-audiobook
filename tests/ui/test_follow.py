@@ -25,7 +25,7 @@ from ui_client import TOKEN, call, post_json
 from fullcast.annotation.model import Annotation, Segment, annotation_to_json
 from fullcast.events import EventLog, Status, read_control, write_control
 from fullcast.produce_state import VolumeLock
-from fullcast.ui import jobs, views
+from fullcast.ui import facts, jobs, views
 
 SECRET = "Zq the secret line of the volume"
 TS = "2026-12-19T10:00:{:02d}.000+00:00"
@@ -229,6 +229,8 @@ def test_a_restricted_volume_shows_counts_and_fixed_words_only(server, project):
 
 def test_every_volume_comes_in_one_answer_without_its_lines(server, project, monkeypatch):
     monkeypatch.setattr(views, "RECENT", timedelta(days=36500))  # the events' date is fixed
+    # the same facts in both answers, whenever their thread has ended (``test_facts``)
+    monkeypatch.setattr(facts, "look", lambda *a: None)
     for volume in ("vol01", "vol03"):
         below_threshold_setup(project, volume)
     answer = call(server, "/api/volumes")
@@ -283,7 +285,8 @@ def test_a_finished_volume_shows_its_report_and_where_its_book_is(server, projec
     made = {"made": True, "library": None, "library_at": None, "stale": False,
             "seconds": None, "size": 3}  # fmt: skip
     dated = read["book"].pop("made_at")
-    assert read["book"] == {**made, "path": "build/m4b/vol01.m4b", "library_path": None}
+    assert read["book"] == {**made, "path": "build/m4b/vol01.m4b", "library_path": None,
+                            "copy_to": None}  # fmt: skip
     hidden = detail(server, "vol03")
     assert hidden["standing"] == "book"
     assert views._is_timestamp(hidden["book"].pop("made_at")) and views._is_timestamp(dated)
@@ -457,6 +460,38 @@ def test_starting_a_production_runs_the_command_the_owner_would_type(server, pro
     log = project.root / job["log"]
     assert log.parent == project.root / "build" / "jobs"
     assert "stand-in produce" in log.read_text(encoding="utf-8")
+
+
+def test_the_copy_starts_the_chain_without_automatic_retakes(
+    server, project, stand_in, monkeypatch
+):
+    make_volume(project, "vol01")
+    left = {"copy": False}
+    monkeypatch.setattr(facts, "only_copy_left", lambda project, volume: left["copy"])
+    path = "/api/volumes/vol01/produce"
+    argv = project.root / "argv.json"
+    refused = post_json(server, path, {"copy": True})  # something changed since the page read it
+    assert (refused.status, refused.json()) == (409, {"error": "not_only_copy"})
+    assert post_json(server, path, {"copy": 1}).status == 400
+    assert not argv.exists()
+    left["copy"] = True
+    assert post_json(server, path, {"copy": True}).status == 202
+    assert wait_for(argv.exists)
+    assert json.loads(argv.read_text(encoding="utf-8")) == [
+        "produce", "vol01", "--no-auto-retakes", "--project", str(project.root)]  # fmt: skip
+
+
+def test_the_copy_is_refused_beside_a_run_without_a_look(
+    server, project, production, stand_in, monkeypatch
+):
+    looked = []
+    monkeypatch.setattr(facts, "only_copy_left", lambda *a: looked.append(a) or True)
+    production("vol01")
+    make_volume(project, "vol02")
+    for volume, code in (("vol01", "already_running"), ("vol02", "another_running")):
+        answer = post_json(server, f"/api/volumes/{volume}/produce", {"copy": True})
+        assert (answer.status, answer.json()["error"]) == (409, code)
+    assert looked == [] and not (project.root / "argv.json").exists()
 
 
 def test_a_second_start_is_refused_while_the_first_runs(server, project, stand_in):

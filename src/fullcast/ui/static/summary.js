@@ -20,7 +20,7 @@ import { awaiting, openView, registerSource, registerView, shownVolume,
   volumesOf } from "./views.js";
 import { actions, awaitingCards, buildWork, element, existsText, runRows, setText, startHint, stateText,
   updateFacts, updateWork, warningsText } from "./volume_card.js";
-import { startProduction } from "./volume_head.js";
+import { askCopy } from "./volume_head.js";
 
 const isPast = (state, volume) => volumesOf(state.overview)
   .find((one) => one.name === volume)?.restricted === true;
@@ -158,11 +158,7 @@ function buildPage(panel) {
     copy: element("button", "action action-submit", t("summary.copy")) };
   page.library.root.setAttribute("aria-labelledby", "summary-library");
   page.library.copy.type = "button";
-  page.library.copy.addEventListener("click", async () => {
-    page.library.copy.disabled = true;
-    await startProduction(page.shown);
-    page.library.copy.disabled = false;
-  });
+  page.library.copy.addEventListener("click", () => askCopy(page.shown, page.library.copy));
   const words = element("div");
   words.append(page.library.text, page.library.dates, page.library.paths);
   page.library.root.append(page.library.sign, words, page.library.copy);
@@ -297,10 +293,10 @@ function updateLibrary(card, stages) {
   page.library.text.classList.toggle("warning", stage.state === "warn");
   setText(page.library.text, book.library ? libraryText(book) : t("follow.state.book"));
   // what the copy does to an older book, or why a start would do more than copy
-  const start = actions(card).shown.includes("produce");
+  const { shown } = actions(card);
   const late = book.made && ["none", "older"].includes(book.library);
-  const onlyCopy = late && start && card.complete && card.next_step === "copy";
-  page.library.copy.hidden = !onlyCopy;
+  const copy = shown.includes("copy");
+  page.library.copy.hidden = !copy;
   const dates = dotted([
     book.library_at ? t("summary.library_at", { time: format.moment(book.library_at) }) : "",
     book.made && book.made_at && book.library_at
@@ -308,7 +304,7 @@ function updateLibrary(card, stages) {
   setText(page.library.dates, format.sentences([
     dates ? t("summary.sentence", { text: dates }) : "",
     late && book.library === "older" ? t("summary.archived") : "",
-    late && start && !onlyCopy && card.next_step
+    late && shown.includes("produce") && !copy && card.next_step
       ? t("summary.next_step", { step: stepName(card.next_step) }) : ""]));
   setText(page.library.paths, format.sentences([
     !book.made ? "" : card.restricted ? t("follow.book.at_restricted", { volume: card.volume })

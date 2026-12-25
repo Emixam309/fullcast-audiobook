@@ -25,7 +25,9 @@ def counts(**found):
 def bare(volume):
     """A volume past the boundary with no news, as the server gives it."""
     data = block(volume, restricted=True, followed=False)
-    del data["listen"], data["book"]["path"], data["book"]["library_path"]
+    del data["listen"]
+    for name in ("path", "library_path", "copy_to"):
+        del data["book"][name]
     return data
 
 
@@ -40,10 +42,10 @@ def block(volume, **fields):
             "voices": {"known": "known", "count": 0, "missing": 0, "incomplete": 0,
                        "to_approve": 0},
             "listen": {"known": "known", "count": 0, "chapter": None}, "music": None,
-            "next_step": None,
+            "next_step": None, "next_step_no_retakes": None,
             "book": {"made": False, "path": "", "library": None, "library_path": None,
-                     "stale": False, "seconds": None, "size": None, "made_at": None,
-                     "library_at": None}}  # fmt: skip
+                     "copy_to": None, "stale": False, "seconds": None, "size": None,
+                     "made_at": None, "library_at": None}}  # fmt: skip
     data.update(fields)
     return data
 
@@ -312,65 +314,170 @@ def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     assert seen["meta"] == "3 volumes · 0 books made" and seen["idle"] == "Nothing is at work."
 
 
+# the buttons of the head that show, the one of the library card, and what is asked
 COPY = (
     PAGE
     + r"""
+const { askCopy } = await import("./volume_head.mjs");
 posts["/api/volumes/vol01/produce"] = [202, { started: true, volume: "vol01" }];
-const look = async (fields) => {
-  Object.assign(card("vol01"), fields);
+const before = structuredClone(card("vol01"));
+const library = () => first(summary(), "library-card");
+const libraryCopy = () => library().all().find((n) => n.tagName === "BUTTON");
+const buttons = () => first(head("actions"), "controls").children
+  .filter((n) => n.tagName === "BUTTON" && !n.hidden).map((n) => n.textContent);
+const question = () => first(head("said"), "confirm");
+const [yes, no] = [0, 1].map((n) => () => question().all()
+  .filter((one) => one.tagName === "BUTTON")[n]);
+const sent = () => calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
+const look = async ({ book = {}, ...fields }) => {
+  Object.assign(card("vol01"), structuredClone(before), fields);
+  Object.assign(card("vol01").book, book);
   await turn();
-  return !byClass(summary(), "library-card")[0].all()
-    .find((n) => n.tagName === "BUTTON").hidden;
+  return { head: buttons(), library: !library().hidden && !libraryCopy().hidden,
+    title: button(head("actions"), "produce").title, text: shown(summary()) };
+};
+const ask = async (action) => {
+  button(head("actions"), action).fire("click");
+  await settle();
+  const said = shown(question());
+  return said;
 };
 await go("#/volume/vol01");
-seen.only = await look({});
-seen.text = shown(first(summary(), "library-card"));
-byClass(summary(), "library-card")[0].all().find((n) => n.tagName === "BUTTON").fire("click");
+"""
+)
+COPY_STATES = (
+    COPY
+    + r"""
+for (const [name, fields] of Object.entries(answers.states)) seen[name] = await look(fields);
+console.log(JSON.stringify(seen));
+"""
+)
+ASKED = (
+    COPY
+    + r"""
+seen.first = await look({});
+seen.orange = byClass(library(), "warning").map((n) => n.textContent);
+seen.primary = button(head("actions"), "copy").classList.contains("action-submit")
+  && !button(head("actions"), "produce").classList.contains("action-submit");
+seen.older = await ask("copy");
+question().fire("keydown", undefined, { key: "Escape" });
+seen.escaped = question().hidden;
+seen.again = await ask("produce");
+no().fire("click");
+seen.refused = question().hidden;
+await look({ next_step: null, next_step_no_retakes: null });
+seen.unknown = await ask("produce");
+no().fire("click");
+seen.nothingSent = sent();
+await look({ book: { library: "newer" } });
+seen.newer = await ask("copy");
+await look({ book: { library: "none", library_path: null } });
+seen.none = shown(question()); // still open: it follows the state
+await look({ book: { library: "same" } });
+seen.gone = question().hidden; // with its button
+await look({});
+libraryCopy().fire("click");
 await settle();
-seen.posts = calls.filter((c) => c.method === "POST").map((c) => c.path);
-seen.said = shown(head("said"));
-seen.more = await look({ next_step: "retakes" });
-seen.moreText = shown(first(summary(), "library-card"));
-seen.orange = byClass(first(summary(), "library-card"), "warning").map((n) => n.textContent);
-const hint = async (next_step, library = "older") => {
-  card("vol01").book.library = library;
-  await look({ next_step });
-  return [button(head("actions"), "produce").title, shown(summary())];
-};
-seen.hints = { retakes: await hint("retakes"), m4b: await hint("m4b"), copy: await hint("copy"),
-  same: await hint("copy", "same"), unknown: await hint(null, "same") };
-card("vol01").book.library = "older";
-await turn();
-seen.busy = await look({ next_step: "copy", elsewhere: { volume: "vol02", what: "x" } });
+seen.fromLibrary = shown(question());
+yes().fire("click");
+await settle();
+seen.copied = [sent(), shown(head("said"))];
+await look({ job: { running: false, code: 0, retake: false, started: "x", log: "l" } });
+await ask("produce");
+yes().fire("click");
+await settle();
+seen.started = sent().slice(1);
+posts["/api/volumes/vol01/produce"] = [409, { error: "not_only_copy" }];
+await ask("copy");
+yes().fire("click");
+await settle();
+seen.late = shown(head("said"));
+await look({ next_step: "copy", next_step_no_retakes: "retakes" });
+await ask("produce"); // nothing can be made again: done at once
+seen.atOnce = [question().hidden, sent().length];
 console.log(JSON.stringify(seen));
 """
 )
 
 
+def finished():
+    """A volume whose book is made, by a run without automatic retakes."""
+    return block("vol01", standing="book", complete=True, next_step="retakes",
+                 next_step_no_retakes="copy", run={"started_at": NOW, "ended_at": NOW,
+                                                   "ok": True, "step": None},
+                 exists=counts(chapters=3, annotated=3, assembled=3, planned=9, made=9),
+                 book={"made": True, "path": "build/m4b/vol01.m4b", "stale": False,
+                       "library": "older", "library_path": "lib/vol01.m4b",
+                       "copy_to": "lib/vol01.m4b", "seconds": 60, "size": 9_000_000,
+                       "made_at": NOW, "library_at": "2026-11-10T10:00:00+00:00"})  # fmt: skip
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
-def test_the_copy_to_the_library_is_offered_only_when_nothing_else_remains(tmp_path):
-    volume = block("vol01", standing="book", complete=True, next_step="copy",
-                   exists=counts(chapters=3, annotated=3, assembled=3, planned=9, made=9),
-                   book={"made": True, "path": "build/m4b/vol01.m4b", "stale": False,
-                         "library": "older", "library_path": "lib/vol01.m4b", "seconds": 60,
-                         "size": 9_000_000, "made_at": NOW,
-                         "library_at": "2026-11-10T10:00:00+00:00"})  # fmt: skip
-    seen = run_page(tmp_path, COPY, given([volume]))
-    assert seen["only"] is True and "an archive folder" in seen["text"]
-    assert seen["posts"] == ["/api/volumes/vol01/produce"]  # the same start, nothing new
-    assert seen["said"].startswith("Started") or "Started" in seen["said"]
-    assert seen["more"] is False and "would go on from the step" in seen["moreText"]
-    assert seen["busy"] is False
-    # the sentence itself in the colour of what is to see to
-    assert len(seen["orange"]) == 1 and "an older book" in seen["orange"][0]
+def test_the_copy_comes_first_when_a_run_without_retakes_would_only_copy(tmp_path):
+    states = {word: {"book": {"library": word}} for word in
+              ("older", "newer", "none", "same", "checking", "unreachable")}  # fmt: skip
+    states |= {
+        "no_library": {"book": {"library": None, "library_path": None, "copy_to": None}},
+        "with_retakes": {"next_step": "copy", "next_step_no_retakes": "retakes"},
+        "same_with_retakes": {"next_step": "copy", "next_step_no_retakes": "retakes",
+                              "book": {"library": "same"}},
+        "m4b": {"next_step": "m4b", "next_step_no_retakes": "m4b"},
+        "unknown": {"next_step": None, "next_step_no_retakes": None},
+        "busy": {"elsewhere": {"volume": "vol02", "what": "production"}},
+    }  # fmt: skip
+    seen = run_page(tmp_path, COPY_STATES, {**given([finished()]), "states": states})
+    again, copy = "Run the production again", "Copy to the library"
+    for name in states:
+        found = seen[name]
+        offered = name in ("older", "newer", "none")
+        assert found["head"] == ([copy, again] if offered else [] if name == "busy"
+                                 else [again]), name  # fmt: skip
+        assert found["library"] is offered, name
     # what the start says it will do is what it would: seconds only when nothing is left
-    hints = seen["hints"]
-    words = {"retakes": "on the GPU", "m4b": "go on from the step", "copy": "Only the copy",
-             "same": "takes seconds", "unknown": "never ran"}  # fmt: skip
-    for name, (title, text) in hints.items():
-        assert words[name] in title and title in text, name
-        assert ("takes seconds" in title) is (name == "same"), name
-        assert ("GPU" in title) is (name == "retakes"), name
+    words = {"older": "on the GPU", "m4b": "go on from the step", "with_retakes": "Only the copy",
+             "same_with_retakes": "takes seconds", "unknown": "not known yet"}  # fmt: skip
+    for name, word in words.items():
+        title = seen[name]["title"]
+        assert word in title and title in seen[name]["text"], name
+        assert ("takes seconds" in title) is (name == "same_with_retakes"), name
+        assert ("GPU" in title) is (name in ("older", "unknown")), name
+    assert "an archive folder" in seen["older"]["text"]
+    assert "would go on from the step" in seen["m4b"]["text"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+@pytest.mark.parametrize(("language", "words"), [
+    ("en", {"where": "It goes to lib/vol01.m4b.", "older": "The older book there now is kept",
+            "newer": "more recent than this one", "archive": "archive folder",
+            "only": "No take is made again and the GPU is not used.",
+            "takes": "takes can be made again, on the GPU", "unknown": "not known yet",
+            "started": "Started", "late": "nothing was started"}),
+    ("fr", {"where": "Il va dans lib/vol01.m4b.", "older": "Le livre plus ancien",
+            "newer": "plus récent que celui-ci", "archive": "dossier d’archive",
+            "only": "Aucune prise n’est refaite et la carte graphique ne sert pas.",
+            "takes": "des prises peuvent être refaites, sur la carte graphique",
+            "unknown": "pas encore connue", "started": "Lancée", "late": "rien n’a été lancé"}),
+])  # fmt: skip
+def test_a_copy_and_a_start_that_can_make_takes_are_asked_first(tmp_path, language, words):
+    steps = f'navigator.languages = ["{language}"];\n' + ASKED
+    seen = run_page(tmp_path, steps, given([finished()]))
+    assert seen["primary"] is True
+    # the sentence of the library in the colour of what is to see to
+    assert len(seen["orange"]) == 1
+    for name in ("older", "newer", "none", "fromLibrary"):
+        assert words["where"] in seen[name] and words["only"] in seen[name], name
+        assert (words["archive"] in seen[name]) is (name != "none"), name
+    assert words["older"] in seen["older"] and words["newer"] in seen["newer"]
+    assert words["takes"] in seen["again"] and words["only"] not in seen["again"]
+    assert words["unknown"] in seen["unknown"]
+    assert seen["escaped"] and seen["refused"] and seen["gone"]
+    assert seen["nothingSent"] == []
+    path = "/api/volumes/vol01/produce"
+    assert seen["copied"][0] == [[path, {"copy": True}]]
+    assert words["started"] in seen["copied"][1]
+    assert seen["started"] == [[path, {}]]
+    assert words["late"] in seen["late"]
+    assert seen["atOnce"] == [True, 4]
 
 
 COMMON = r"""

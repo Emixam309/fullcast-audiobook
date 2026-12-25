@@ -1,6 +1,6 @@
 """What a volume's card says beyond ``standing`` and too slow for an answer: its voices (how
 many, missing, to approve), the places of it to listen to, how much of it its music covers, and
-the first step a run of the chain would do again.
+the first step a run of the chain would do again, with its automatic retakes and without.
 
 An answer gives what is known so far (``card``) and has it looked at again (``look``) in a
 thread of its own, at most every ``LOOK_EVERY``. The thread calls what the volume's own views
@@ -39,7 +39,8 @@ SOON = 1.0  # the same for a volume left out of the last one
 
 _lock = threading.Lock()
 _known: dict[tuple[str, str], dict[str, Any]] = {}  # (root, volume) -> its facts by name
-_starts: dict[tuple[str, str], tuple[Any, Label | None]] = {}  # what ``next_step`` found
+# (root, volume) -> the stamp of its files, and what ``_next_steps`` found
+_starts: dict[tuple[str, str], tuple[Any, tuple[Label, Label]]] = {}
 _ended: dict[str, float] = {}  # root -> when its last look ended
 _looking: set[str] = set()
 _writes = 0  # what the page wrote since it started (``poke``)
@@ -53,13 +54,28 @@ def card(project: Project, volume: str) -> dict[str, Any]:
     with _lock:
         found = dict(_known.get((str(project.root), volume), {}))
     has_music = paths.has_music(project)
+    plain, no_retakes = (None if restricted else found.get("next_step")) or (None, None)
     return {
         "voices": found.get("voices", {"known": CHECKING}),
         # its takes cannot be heard here: nothing of it waits for the owner's ear
         "listen": None if restricted else found.get("listen", {"known": CHECKING}),
         "music": found.get("music", {"known": CHECKING}) if has_music else None,
-        "next_step": None if restricted else found.get("next_step"),
+        "next_step": plain,
+        "next_step_no_retakes": no_retakes,
     }
+
+
+def only_copy_left(project: Project, volume: str) -> bool:
+    """Whether ``fullcast produce <volume> --no-auto-retakes`` has nothing left to do but its
+    copy to the library, by the files as they are now. Not told of a volume past the boundary,
+    as ``next_step`` is not."""
+    if project.is_restricted(volume):
+        return False
+    try:
+        found = _next_steps(project, volume)
+    except (FullcastError, OSError, ValueError):  # ``fullcast check`` says why
+        return False
+    return found is not None and found[1] == "copy"
 
 
 def poke() -> None:
@@ -180,9 +196,11 @@ def _music(project: Project, volume: str) -> dict[str, Any]:
             "coverage": round(covered / total, 4) if total else None}  # fmt: skip
 
 
-def _next_step(project: Project, volume: str) -> Label | None:
-    """The first step ``fullcast produce <volume>`` would do again, by its own fingerprints;
-    ``copy`` when only the copy to the library is left to look at; None when nothing tells."""
+def _next_steps(project: Project, volume: str) -> tuple[Label, Label] | None:
+    """The first step ``fullcast produce <volume>`` would do again, by its own fingerprints,
+    then the same with ``--no-auto-retakes``; ``copy`` when only the copy to the library is left
+    to look at; None when nothing tells. The two differ: a run records whether it had its
+    automatic retakes, so a volume made without them starts at ``retakes`` when they are on."""
     from fullcast import produce
 
     root = Path(project.root)
@@ -195,16 +213,22 @@ def _next_step(project: Project, volume: str) -> Label | None:
         kept = _starts.get(key)
     if kept is not None and kept[0] == stamp:
         return kept[1]
-    options = produce.Options()
+    found = (_first_step(project, volume, produce.Options()),
+             _first_step(project, volume, produce.Options(auto_retakes=False)))  # fmt: skip
+    with _lock:
+        _starts[key] = (stamp, found)
+    return found
+
+
+def _first_step(project: Project, volume: str, options: Any) -> Label:
+    from fullcast import produce
+
     run = produce._Run(project, volume, options, open_session=produce._default_session(),
                        out=lambda _line: None, clock=time.monotonic, sleep=time.sleep,
                        progress=produce.Progress())  # fmt: skip
     steps = [name for name in produce._steps(options)[0] if name != "copy"]
-    first = next((s for s in steps if (now := run.fp(s)) is None
-                  or now != run.state.fingerprint(s)), "copy")  # fmt: skip
-    with _lock:
-        _starts[key] = (stamp, Label(first))
-    return Label(first)
+    return Label(next((s for s in steps if (now := run.fp(s)) is None
+                       or now != run.state.fingerprint(s)), "copy"))  # fmt: skip
 
 
 def _files_of(project: Project, volume: str) -> tuple[Any, ...]:
@@ -268,5 +292,5 @@ def _listed(folder: Path, *, deep: bool = True) -> list[tuple[str, Any]]:
 
 
 FACTS: tuple[tuple[str, Callable[[Project, str], Any]], ...] = (
-    ("voices", _voices), ("listen", _listen), ("music", _music), ("next_step", _next_step),
+    ("voices", _voices), ("listen", _listen), ("music", _music), ("next_step", _next_steps),
 )  # fmt: skip

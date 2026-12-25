@@ -169,7 +169,17 @@ def test_the_step_a_run_would_start_from(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def only_the_copy(tmp_path):
+def left_by(tmp_path):
+    """``only_the_copy`` as a run with these options would leave it."""
+    return lambda **options: _left_by_a_run(tmp_path, produce.Options(**options))
+
+
+@pytest.fixture
+def only_the_copy(left_by):
+    return left_by()
+
+
+def _left_by_a_run(tmp_path, options):
     """vol01 with references, a plan kept and a chapter whose music cites a loop, as a run that
     ended would leave it: every step but the copy done with the files as they are."""
     project = mixable(voices_builder.work(tmp_path), "vol01", ("02",))
@@ -184,7 +194,7 @@ def only_the_copy(tmp_path):
     state = produce_state.State.load(project.root, "vol01")
     state.audit_file = "build/audit/vol01.json"
     state.save()
-    run = run_of(project)
+    run = run_of(project, options)
     for step in produce.STEPS[:-1]:
         assert run.fp(step) is not None, step
         run.state.record(step, run.fp(step), 1.0)
@@ -192,9 +202,9 @@ def only_the_copy(tmp_path):
     return project
 
 
-def run_of(project):
-    return produce._Run(project, "vol01", produce.Options(), open_session=None, out=print,
-                        clock=time.monotonic, sleep=time.sleep,
+def run_of(project, options=None):
+    return produce._Run(project, "vol01", options or produce.Options(), open_session=None,
+                        out=print, clock=time.monotonic, sleep=time.sleep,
                         progress=produce.Progress())  # fmt: skip
 
 
@@ -220,6 +230,52 @@ def test_the_copy_is_no_longer_said_alone_once_a_file_of_a_step_changed(
     assert settled(only_the_copy)["vol01"]["next_step"] == "copy"
     change(only_the_copy)
     assert settled(only_the_copy)["vol01"]["next_step"] == step
+
+
+@pytest.mark.parametrize(("auto", "plain", "no_retakes"), [(True, "copy", "retakes"),
+                                                           (False, "retakes", "copy")])  # fmt: skip
+def test_the_two_starts_differ_by_how_the_volume_was_made(left_by, auto, plain, no_retakes):
+    project = left_by(auto_retakes=auto)
+    seen = settled(project)["vol01"]
+    assert (seen["next_step"], seen["next_step_no_retakes"]) == (plain, no_retakes)
+    assert facts.only_copy_left(project, "vol01") is not auto
+    a_transition(project)  # looked at again at once: the click does not wait for a look
+    assert facts.only_copy_left(project, "vol01") is False
+
+
+def test_no_start_is_told_past_the_boundary(left_by):
+    import dataclasses
+
+    project = dataclasses.replace(left_by(auto_retakes=False), read_up_to="vol00")
+    seen = settled(project)["vol01"]
+    assert seen["next_step"] is None and seen["next_step_no_retakes"] is None
+    assert facts.only_copy_left(project, "vol01") is False
+
+
+def test_a_run_without_retakes_then_does_the_copy_and_nothing_else(left_by, tmp_path):
+    """What the page promises of the copy: every step before it skipped, no worker opened."""
+    import dataclasses
+
+    project = dataclasses.replace(left_by(auto_retakes=False), output_dir=tmp_path / "library")
+    book = m4b.book_path(project, "vol01")
+    m4b_file(book, 60)
+    run = run_of(project, produce.Options(auto_retakes=False))
+    run.state.record("m4b", run.fp("m4b"), 1.0)
+    run.state.save()
+    there = m4b.library_path(project, "vol01")
+    there.parent.mkdir(parents=True)
+    there.write_bytes(b"the older book")
+    assert facts.only_copy_left(project, "vol01")
+
+    def no_session(*args, **kwargs):
+        raise AssertionError("a worker was opened")
+
+    outcome = produce.produce(project, "vol01", produce.Options(auto_retakes=False),
+                              session=no_session, out=lambda line: None)  # fmt: skip
+    assert [step.name for step in outcome.steps if step.ran] == ["copy"]
+    assert there.read_bytes() == book.read_bytes()
+    kept_book = list((project.output_dir / m4b.ARCHIVE_DIR).iterdir())
+    assert [path.read_bytes() for path in kept_book] == [b"the older book"]
 
 
 def test_every_file_the_fingerprints_look_at_renews_the_step(only_the_copy, monkeypatch):

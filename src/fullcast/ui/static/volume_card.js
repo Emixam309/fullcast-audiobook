@@ -115,6 +115,32 @@ export function stateText(data) {
   return format.sentences([run, standingText(data, run === "")]);
 }
 
+// Whether a run without automatic retakes would only copy the book, to a library that can be
+// reached and has not this very book. The server looks again when it is asked for.
+export function canCopy(data) {
+  return data.next_step_no_retakes === "copy" && data.book.made
+    && ["none", "older", "newer"].includes(data.book.library);
+}
+
+const makesTakes = (step) => STEPS.indexOf(step) <= STEPS.indexOf("retakes");
+
+// Whether what a run would do again is still being looked at (never told past the reading).
+const startUnknown = (data) => hasRun(data) && !data.restricted && !data.next_step;
+
+// What is asked before an action of a volume whose book is made, as sentences; "" when it is
+// done at once. A copy: where the book goes, what becomes of the one there, what is not done.
+// A start: that takes can be made again, when they can.
+export function questionOf(data, action) {
+  if (action === "copy") {
+    const { library } = data.book;
+    return format.sentences([t("follow.copy.confirm", { path: data.book.copy_to }),
+      library === "none" ? "" : t(`follow.copy.confirm.${library}`), t("follow.copy.confirm.only")]);
+  }
+  if (action !== "produce" || data.standing !== "book") return "";
+  if (!startUnknown(data) && !(data.next_step && makesTakes(data.next_step))) return "";
+  return format.sentences([t("follow.again.confirm"), startFrom(data)]);
+}
+
 // What can be done in the state the production reports, and the line that says what the
 // start button will do. Another volume at work: no start (one volume of the work at a time),
 // the line says which and why.
@@ -137,24 +163,26 @@ export function actions(data) {
     return made ? { shown: ["produce"], label, hint: "follow.hint.first_run" }
       : { shown: ["produce"], label: "follow.action.start", hint: "follow.hint.start" };
   }
-  return { shown: ["produce"], label,
+  return { shown: canCopy(data) ? ["copy", "produce"] : ["produce"], label,
     hint: data.standing === "book" ? "follow.hint.again" : "follow.hint.continue" };
 }
 
 // What the start would do, in full: on from which step, as far as the server knows it
 // (`next_step`). A few seconds is promised only when nothing at all is left to do again.
 export function startHint(data, offer = actions(data)) {
-  if (!offer.hint) return "";
+  return offer.hint ? format.sentences([t(offer.hint), startFrom(data)]) : "";
+}
+
+function startFrom(data) {
   const step = data.next_step;
-  let from = "";
   if (step === "copy") {
-    from = ["same", null].includes(data.book.library) ? t("follow.hint.nothing")
+    return ["same", null].includes(data.book.library) ? t("follow.hint.nothing")
       : data.book.library === "checking" ? "" : t("follow.hint.copy");
-  } else if (step) {
-    const takes = STEPS.indexOf(step) <= STEPS.indexOf("retakes");
-    from = t(`follow.hint.${takes ? "takes" : "from"}`, { step: stepName(step) });
   }
-  return format.sentences([t(offer.hint), from]);
+  if (step) {
+    return t(`follow.hint.${makesTakes(step) ? "takes" : "from"}`, { step: stepName(step) });
+  }
+  return startUnknown(data) ? t("follow.hint.unknown") : "";
 }
 
 // What the block's actions depend on: a refusal shown stays only while it does not change.
@@ -188,6 +216,7 @@ function progressNode(block, takes) {
 }
 
 // The buttons of a block and what they answer (block.said, block.error); returns their row.
+// `block.ask(block, action)`: what a click does instead of the action itself.
 export function buildControls(block, offered) {
   const controls = element("div", "controls");
   block.buttons = {};
@@ -195,7 +224,7 @@ export function buildControls(block, offered) {
     const button = element("button", `action action-${action}`, t(key));
     button.type = "button";
     button.hidden = true;
-    button.addEventListener("click", () => act(block, action));
+    button.addEventListener("click", () => (block.ask ?? act)(block, action));
     controls.append(button);
     block.buttons[action] = button;
   }
@@ -233,6 +262,8 @@ export function updateCommon(block, overview) {
   updateControls(block, data);
 }
 
+const STARTS = ["produce", "copy"];
+
 export async function act(block, action) {
   if (block.busy) return;
   block.busy = true;
@@ -241,9 +272,9 @@ export async function act(block, action) {
   setText(block.error, "");
   setText(block.said, "");
   try {
-    if (action === "produce") {
-      await api.post(`/api/volumes/${block.name}/produce`, {});
-      setText(block.said, t("follow.said.produce"));
+    if (STARTS.includes(action)) {
+      await api.post(`/api/volumes/${block.name}/produce`, action === "copy" ? { copy: true } : {});
+      setText(block.said, t(`follow.said.${action}`));
       // the job shown before the click (an earlier one, ended): not the one just started
       block.jobBefore = block.lastJob ?? null;
     } else {
@@ -278,7 +309,7 @@ export function updateControls(block, data) {
   if ((block.pending === "pause" && (activity?.state === "paused" || !data.at_work))
     || (block.pending === "stop" && !data.at_work)
     || (block.pending === "run" && activity?.state !== "paused")
-    || (block.pending === "produce" && (data.at_work || (newJob && data.job.running === false)))) {
+    || (STARTS.includes(block.pending) && (data.at_work || (newJob && data.job.running === false)))) {
     block.pending = null;
     setText(block.said, "");
   }

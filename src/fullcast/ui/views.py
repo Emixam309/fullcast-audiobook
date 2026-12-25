@@ -251,6 +251,7 @@ DETAIL_FIELDS = (
     "exists", "plan", "chapters", "annotated", "assembled", "to_mix", "mixed", "library",
     "followed", "seconds", "size", "made_at", "library_at", "voices", "known", "count",
     "missing", "incomplete", "to_approve", "listen", "music", "bookends", "coverage", "next_step",
+    "next_step_no_retakes",
 )  # fmt: skip
 # the boundary of a work whose project.toml cannot be read now: it compares with no volume,
 # so every volume is restricted (``server.ProjectFile``)
@@ -616,6 +617,7 @@ def volume_detail(
         "voices": beyond["voices"],
         "music": beyond["music"],
         "next_step": beyond["next_step"],
+        "next_step_no_retakes": beyond["next_step_no_retakes"],
     }, fields=DETAIL_FIELDS)  # fmt: skip
 
     def listed() -> list[dict[str, Any]]:
@@ -638,6 +640,8 @@ def volume_detail(
                 "library_path": str(library)
                 if stands.book["library"] in standing.IN_LIBRARY
                 else None,
+                # where a copy would put it, whether or not a book is there
+                "copy_to": None if library is None else str(library),
             },  # fmt: skip
             "job": {**shown["job"], "log": public_path(project, Path(job["log"]))}
             if job and shown["job"]
