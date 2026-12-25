@@ -1,0 +1,145 @@
+/* The Journal: one list that fills the height of the view and is all that scrolls there (the
+   lines themselves: components.css), a heading per day, the runs that open in place. */
+
+main:has(#panel-journal:not([hidden])) {
+  --foot: 26px;
+  overflow: hidden;
+}
+
+main:has(#panel-journal:not([hidden])) > .wrap,
+main:has(#panel-journal:not([hidden])) #panels,
+#panel-journal:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+main:has(#panel-journal:not([hidden])) > .wrap {
+  height: 100%;
+}
+
+main:has(#panel-journal:not([hidden])) #panels,
+#panel-journal {
+  flex: 1;
+}
+
+/* as high as its lines, up to the height of the view */
+.journal-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.journal-section > .empty {
+  padding: 14px 16px;
+}
+
+.journal {
+  position: relative; /* what is hidden in it scrolls with it */
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none; /* the view keeps the reader's place itself */
+  border-radius: 10px;
+}
+
+.journal:focus-visible {
+  outline-offset: -3px;
+}
+
+.journal-earlier {
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* the day of the lines under it, in view as long as they are */
+.day {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 16px;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.day::first-letter {
+  text-transform: uppercase;
+}
+
+.log.tries {
+  color: var(--muted);
+}
+
+/* -- a run of lines of one sort: its line, which opens on the lines themselves ------------ */
+
+.run,
+.run-lines {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.run-head {
+  position: relative;
+}
+
+.run-head:hover {
+  background: var(--raised);
+}
+
+.run-head:hover .when {
+  color: var(--muted-text);
+}
+
+.run-open {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: start;
+}
+
+/* the whole line is the button's */
+.run-open::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.run-open:focus-visible {
+  outline: none;
+}
+
+.run-open:focus-visible::before {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* the sign that it unfolds, turned down once open (as a folder's) */
+.run-open::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 1px 10px;
+  border-right: 1.8px solid var(--muted);
+  border-bottom: 1.8px solid var(--muted);
+  rotate: -45deg;
+}
+
+.run-open[aria-expanded="true"]::after {
+  margin-bottom: 3px;
+  rotate: 45deg;
+}
+
+.run-lines {
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.run:last-child > :is(.run-lines, .run-head:has(+ [hidden])) {
+  border-bottom: 0;
+}

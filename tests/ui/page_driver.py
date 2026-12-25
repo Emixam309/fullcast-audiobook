@@ -33,6 +33,12 @@ El.prototype.insertBefore = function (node, before) {
   if (at < 0) this.childNodes.push(node); else this.childNodes.splice(at, 0, node);
   return node;
 };
+El.prototype.querySelector = function (selector) {
+  return this.all().find((n) => n.classList.contains(selector.slice(1))) ?? null;
+};
+El.prototype.after = function (node) {
+  this.parentElement.insertBefore(node, this.nextSibling);
+};
 """
 FETCH = r"""
 const answers = JSON.parse(readFileSync("answers.json", "utf-8"));

@@ -159,8 +159,12 @@ function renderHead() {
   if (part("page-title").textContent !== title) part("page-title").textContent = title;
   updateVolumeHead(HEAD, state, volume);
   if (!volume) {
-    const own = listViews().find((item) => item.name === route.view)?.meta?.(state) ?? "";
+    const view = listViews().find((item) => item.name === route.view);
+    const own = view?.meta?.(state) ?? "";
     if (part("page-meta").textContent !== own) part("page-meta").textContent = own;
+    const actions = view?.actions?.() ?? null;
+    const [there = null] = part("page-actions").children;
+    if (there !== actions) part("page-actions").replaceChildren(...(actions ? [actions] : []));
   }
   part("volume-tabs").hidden = !volume;
   for (const [name, button] of tabButtons) {

@@ -1,9 +1,14 @@
-// The Journal view: the events of the work as they come, the engine's own lines folded until
-// asked for. It only ever appends lines (a folded line of tries is updated in place, never
-// written again). What a line says and how lines fold is in journal.js.
+// The Journal view: the events of the work as they come, a heading per day; the engine's own
+// lines left out, and runs of lines of one sort folded into one that opens in place, until every
+// line is asked for. It only ever appends lines (the line of a stretch of tries or of a run is
+// updated in place, never written again). What a line says and how lines fold is in journal.js.
+//
+// The list is the only thing that scrolls in the view (journal.css). It follows its newest line
+// while the reader is there, and keeps the reader's place otherwise.
 
-import { pill } from "./components.js";
-import { createFold, describe, describeFold, foldAdd, isAtBottom, journalUpdate } from "./journal.js";
+import { pill, setPill } from "./components.js";
+import { createFold, dayOf, describe, describeFold, describeRun, entryState, eventState, foldAdd,
+  isAtBottom, journalUpdate } from "./journal.js";
 import { format, t, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerView } from "./views.js";
 import { element } from "./volume_card.js";
@@ -13,126 +18,238 @@ const JOURNAL_LINES = 500;
 let page = null;
 let journalView = { epoch: 0, last: 0 };
 let fold = createFold();
-const foldLines = new Map(); // id -> the <li> of a folded line, updated in place
+const foldLines = new Map(); // id -> the <li> of a line of the folded journal that may grow
+let chip = null; // "Show every line", in the head of the page
+
+function showAll() {
+  return chip?.getAttribute("aria-pressed") === "true";
+}
+
+function chipOf() {
+  if (chip) return chip;
+  chip = element("button", "chip", t("follow.journal.all"));
+  chip.type = "button";
+  chip.title = t("follow.journal.all.title");
+  chip.setAttribute("aria-pressed", "false");
+  chip.addEventListener("click", () => {
+    chip.setAttribute("aria-pressed", String(!showAll()));
+    if (!page) return;
+    showList();
+    toEnd();
+  });
+  return chip;
+}
+
+// A list of lines: the day of its last heading, and how many lines it has.
+function lineList() {
+  return { node: element("ol", "journal-lines"), day: null, lines: 0 };
+}
 
 function buildPage(panel) {
   leaveEmptyState(panel);
-  page = {};
-  const journal = element("section", "journal-section card");
-  const journalTitle = element("h2", "visually-hidden", t("follow.journal.title"));
-  journalTitle.id = "journal-title";
-  journal.setAttribute("aria-labelledby", journalTitle.id);
-  const toggle = element("label", "choice");
-  page.showAll = element("input");
-  page.showAll.type = "checkbox";
-  page.showAll.addEventListener("change", () => {
-    page.folded.hidden = page.showAll.checked;
-    page.full.hidden = !page.showAll.checked;
-    updateJournalEmpty();
-    page.journalBox.scrollTop = page.journalBox.scrollHeight;
-  });
-  toggle.append(page.showAll, " ", t("follow.journal.all"));
-  page.journalBox = element("div", "journal");
-  page.journalBox.tabIndex = 0;
-  page.journalBox.setAttribute("aria-labelledby", journalTitle.id);
-  page.folded = element("ol", "journal-lines");
-  page.full = element("ol", "journal-lines");
-  page.full.hidden = true;
-  page.journalEmpty = element("p", "empty", t("follow.journal.empty"));
+  page = { atEnd: true, folded: lineList(), full: lineList() };
+  page.root = element("section", "journal-section card");
+  page.root.setAttribute("aria-labelledby", "page-title");
+  page.box = element("div", "journal");
+  page.box.tabIndex = 0;
+  page.box.setAttribute("role", "group");
+  page.box.setAttribute("aria-labelledby", "page-title");
+  page.box.addEventListener("scroll", readPlace);
+  page.empty = element("p", "empty", t("follow.journal.empty"));
   page.journalEarlier = element("p", "hint journal-earlier", t("follow.journal.earlier"));
   page.journalEarlier.hidden = true;
-  page.journalBox.append(page.journalEarlier, page.folded, page.full);
-  journal.append(journalTitle, toggle, page.journalEmpty, page.journalBox);
-
-  page.root = journal;
-  panel.replaceChildren(journal);
+  page.box.append(page.journalEarlier, page.folded.node, page.full.node);
+  page.root.append(page.empty, page.box);
+  panel.replaceChildren(page.root);
 }
 
-function lineOf(when, volume, text) {
-  const item = element("li", "log");
-  const stamp = element("time", "when", format.time(when));
+function readPlace() {
+  page.atEnd = isAtBottom(page.box);
+}
+
+function toEnd() {
+  page.box.scrollTop = page.box.scrollHeight;
+  page.atEnd = true;
+}
+
+// -- the lines -----------------------------------------------------------------------------
+
+function setStamp(stamp, when) {
+  stamp.textContent = format.clock(when);
   if (when) stamp.dateTime = when;
-  item.append(stamp, " ", pill("none", whereName(volume), "where"), " ",
-    element("span", "line-text", text));
+}
+
+// An event of no volume (answers filed) is of the whole work.
+function lineOf(when, volume, state, text, tag = "li") {
+  const item = element(tag, "log");
+  const stamp = element("time", "when");
+  setStamp(stamp, when);
+  item.append(stamp, " ",
+    pill(state, volume ? whereName(volume) : t("common.where"), "where"), " ", text);
   return item;
 }
 
-function updateFoldLine(entry) {
-  const item = foldLines.get(entry.id);
-  const text = item.querySelector(".line-text");
-  const sentence = describeFold(entry, t, format);
-  if (text.textContent !== sentence) text.textContent = sentence;
-  const stamp = item.querySelector("time");
-  stamp.textContent = format.time(entry.ts);
-  if (entry.ts) stamp.dateTime = entry.ts;
+function eventLine(event) {
+  return lineOf(event.ts, event.volume, eventState(event),
+    element("span", "line-text", describe(event, t, format)));
 }
 
-function trim(list, box, stick) {
-  while (list.childElementCount > JOURNAL_LINES) {
+// A run opened near the bottom of the view: its lines come up, its own line staying in view
+// (under the heading of the day).
+function bringIn(item) {
+  const { box } = page;
+  const below = item.offsetTop + item.offsetHeight - box.scrollTop - box.clientHeight;
+  const heading = item.parentElement.querySelector(".day")?.offsetHeight ?? 0;
+  if (below > 0) box.scrollTop += Math.min(below, item.offsetTop - box.scrollTop - heading);
+}
+
+// The line of a run and, under it, its lines, shown once it is opened.
+function runLine(run) {
+  const item = element("li", "run");
+  const open = element("button", "line-text run-open");
+  open.type = "button";
+  open.setAttribute("aria-expanded", "false");
+  const lines = element("ol", "journal-lines run-lines");
+  lines.hidden = true;
+  open.addEventListener("click", () => {
+    lines.hidden = !lines.hidden;
+    open.setAttribute("aria-expanded", String(!lines.hidden));
+    if (!lines.hidden) bringIn(item);
+    readPlace(); // what was opened may still go below the view: it is not scrolled away
+  });
+  const head = lineOf(null, run.volume, "none", open, "div");
+  head.classList.add("run-head");
+  item.append(head, lines);
+  return item;
+}
+
+function updateLine(item, entry) {
+  const sentence = entry.type === "run" ? describeRun(entry, t, format)
+    : describeFold(entry, t, format);
+  const text = item.querySelector(".line-text");
+  if (text.textContent !== sentence) text.textContent = sentence;
+  const where = item.querySelector(".where");
+  setPill(where, entryState(entry), where.textContent);
+  const last = entry.events?.[entry.events.length - 1];
+  setStamp(item.querySelector(".when"), last ? last.ts : entry.ts);
+  if (!last) return;
+  const lines = item.querySelector(".run-lines");
+  lines.append(...entry.events.slice(lines.childElementCount).map(eventLine));
+}
+
+function entryLine(entry) {
+  if (entry.type === "event") return eventLine(entry.event);
+  const item = entry.type === "run" ? runLine(entry)
+    : lineOf(entry.ts, entry.volume, "none", element("span", "line-text"));
+  if (entry.type === "tries") item.classList.add("tries");
+  updateLine(item, entry);
+  return item;
+}
+
+function addLine(list, when, item) {
+  const day = dayOf(when);
+  if (when && day !== list.day) {
+    list.node.append(element("li", "day", format.day(when)));
+    list.day = day;
+  }
+  list.node.append(item);
+  list.lines += 1;
+}
+
+// The oldest lines past the bound, and the headings left without lines.
+function trim(list, stick) {
+  const { box } = page;
+  while (list.lines > JOURNAL_LINES) {
     const before = box.scrollHeight;
-    list.firstElementChild.remove();
+    const [first, second] = list.node.children;
+    if (!first.classList.contains("day")) {
+      first.remove();
+      list.lines -= 1;
+    } else if (second.classList.contains("day")) {
+      first.remove();
+    } else {
+      second.remove();
+      list.lines -= 1;
+    }
     if (!stick) box.scrollTop -= before - box.scrollHeight; // the line read stays in place
   }
 }
 
-// The list chosen has no line: a sentence says why, instead of an empty box.
-function updateJournalEmpty() {
-  const list = page.showAll.checked ? page.full : page.folded;
-  const empty = list.childElementCount === 0;
+// The list chosen; if it has no line, a sentence says why, instead of an empty box.
+function showList() {
+  const all = showAll();
+  page.folded.node.hidden = all;
+  page.full.node.hidden = !all;
+  const empty = (all ? page.full : page.folded).lines === 0;
   let said = "follow.journal.empty";
-  if (page.journalWaiting) said = "follow.loading";
-  else if (page.full.childElementCount > 0) said = "follow.journal.quiet";
-  if (page.journalEmpty.textContent !== t(said)) page.journalEmpty.textContent = t(said);
-  page.journalEmpty.hidden = !empty;
-  page.journalBox.hidden = empty;
+  if (page.waiting) said = "follow.loading";
+  else if (page.full.lines > 0) said = "follow.journal.quiet";
+  if (page.empty.textContent !== t(said)) page.empty.textContent = t(said);
+  page.empty.hidden = !empty;
+  page.box.hidden = empty;
 }
 
-function updateJournal(state) {
-  const box = page.journalBox;
-  page.journalWaiting = awaiting(state, "events");
-  updateJournalEmpty();
-  const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
-  journalView = update.view;
-  if (!update.clear && update.add.length === 0) return;
-  const stick = isAtBottom(box);
-  const earlier = state.eventsLog?.earlier === true;
-  if (update.clear || !fold.begun) {
-    if (update.clear) {
-      page.folded.replaceChildren();
-      page.full.replaceChildren();
-      foldLines.clear();
-    }
-    fold = createFold(earlier);
-    fold.begun = true;
+// -- the events ----------------------------------------------------------------------------
+
+function clearLines() {
+  for (const list of [page.folded, page.full]) {
+    list.node.replaceChildren();
+    list.day = null;
+    list.lines = 0;
   }
-  // the journal starts after the log's beginning (only its tail was read): said above it
-  page.journalEarlier.hidden = !earlier;
-  page.full.append(...update.add.map((event) =>
-    lineOf(event.ts, event.volume, describe(event, t, format))));
-  const folded = foldAdd(fold, update.add);
+  foldLines.clear();
+}
+
+function addEvents(events, stick) {
+  for (const event of events) addLine(page.full, event.ts, eventLine(event));
+  const folded = foldAdd(fold, events);
   for (const entry of folded.append) {
-    if (entry.type === "event") {
-      page.folded.append(lineOf(entry.event.ts, entry.volume, describe(entry.event, t, format)));
-    } else {
-      const item = lineOf(entry.ts, entry.volume, "");
-      item.className = "log tries";
-      foldLines.set(entry.id, item);
-      page.folded.append(item);
-      updateFoldLine(entry);
-    }
+    const item = entryLine(entry);
+    foldLines.set(entry.id, item);
+    addLine(page.folded, entry.ts ?? entry.event.ts, item);
   }
   for (const entry of folded.update) {
-    if (foldLines.get(entry.id)?.isConnected) updateFoldLine(entry);
+    let item = foldLines.get(entry.id);
+    if (!item?.isConnected) continue;
+    if (entry.type === "run" && !item.classList.contains("run")) {
+      const single = item; // the second line of its sort: the first one becomes a run
+      item = runLine(entry);
+      single.after(item);
+      single.remove();
+      foldLines.set(entry.id, item);
+    }
+    updateLine(item, entry);
   }
-  trim(page.full, box, stick);
-  trim(page.folded, box, stick);
-  updateJournalEmpty(); // before the scroll: a hidden box does not scroll
-  if (stick) box.scrollTop = box.scrollHeight;
+  trim(page.full, stick);
+  trim(page.folded, stick);
+  for (const [id, item] of foldLines) if (!item.isConnected) foldLines.delete(id);
 }
 
 function render(panel, state) {
   if (!page || !panel.contains(page.root)) buildPage(panel);
-  updateJournal(state);
+  page.waiting = awaiting(state, "events");
+  const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
+  journalView = update.view;
+  const stick = page.atEnd;
+  if (update.clear || update.add.length) {
+    const earlier = state.eventsLog?.earlier === true;
+    if (update.clear) clearLines();
+    if (update.clear || !fold.begun) {
+      fold = createFold(earlier);
+      fold.begun = true;
+    }
+    // the journal starts after the log's beginning (only its tail was read): said above it
+    page.journalEarlier.hidden = !earlier;
+    addEvents(update.add, stick);
+  }
+  showList(); // before the scroll: a hidden box does not scroll
+  if (stick) toEnd(); // at each turn: the window may have changed its height
 }
 
-registerView("journal", render, { live: true });
+// Beside the title: when the last line was written.
+function meta(state) {
+  const last = state.events?.[state.events.length - 1];
+  return last?.ts ? t("follow.journal.last", { time: format.moment(last.ts) }) : "";
+}
+
+registerView("journal", render, { live: true, meta, actions: chipOf });

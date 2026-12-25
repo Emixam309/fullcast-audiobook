@@ -45,7 +45,7 @@ export function updateVolumeHead(places, state, volume) {
   const card = volume ? state.volumes?.[volume] : null;
   if (!volume || !card) {
     places.pill.hidden = true;
-    places.actions.replaceChildren();
+    if (volume || shown) places.actions.replaceChildren(); // else what a view of the work put
     places.said.replaceChildren();
     shown = null;
     if (volume) {

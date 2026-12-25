@@ -597,28 +597,24 @@ const add = (...kinds) => {
     eventsLog: { epoch: 0 } });
 };
 const section = () => byClass(panel, "journal-section")[0];
+const chip = tab.actions();
 const look = () => {
   const list = byClass(section(), "journal-lines").find((one) => !one.hidden);
   const said = byClass(section(), "empty")[0];
   return { box: !byClass(section(), "journal")[0].hidden, said: said.hidden ? "" : said.textContent,
     lines: byClass(list, "line-text").map((n) => n.textContent) };
 };
-const tick = (checked) => {
-  const box = all(section()).find((n) => n.type === "checkbox");
-  box.checked = checked;
-  box.fire("change");
-};
 const seen = {};
 add();
 seen.none = look();
 add("session_start", "worker_start", "worker_ready", "session_end");
 seen.quiet = look();
-tick(true);
-seen.quietAll = look();
-tick(false);
+chip.fire("click");
+seen.quietAll = { ...look(), pressed: chip.getAttribute("aria-pressed") };
+chip.fire("click");
 add("produce_start", "session_start", "worker_hang");
 seen.folded = look();
-tick(true);
+chip.fire("click");
 seen.all = look();
 console.log(JSON.stringify(seen));
 """
@@ -630,7 +626,7 @@ def test_the_engine_sessions_show_only_with_every_line(tmp_path):
     assert seen["none"] == {"box": False, "said": "Nothing in the journal yet.", "lines": []}
     assert seen["quiet"]["box"] is False and "only engine sessions" in seen["quiet"]["said"]
     assert seen["quietAll"]["box"] is True and seen["quietAll"]["said"] == ""
-    assert len(seen["quietAll"]["lines"]) == 4
+    assert len(seen["quietAll"]["lines"]) == 4 and seen["quietAll"]["pressed"] == "true"
     started, hang = seen["folded"]["lines"]
     assert started == "Production started." and "stopped answering" in hang
     assert seen["folded"]["box"] is True and seen["folded"]["said"] == ""

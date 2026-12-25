@@ -22,7 +22,7 @@ EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "views.
             "voices.js", "transition.js", "music.js", "media_voices.js", "components.js",
             "stages.js", "volume_head.js", "icon.svg", "components.css", "home.css",
             "requests.css", "takes.css", "voices.css",
-            "music.css", "guard.css"}  # fmt: skip
+            "music.css", "guard.css", "journal.css"}  # fmt: skip
 # view -> the module that registers it
 VIEWS = {"home": "home.js", "requests": "requests.js", "guard": "guard.js",
          "journal": "journal_view.js", "library": "library.js", "media": "media_voices.js",

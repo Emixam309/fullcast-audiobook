@@ -1,10 +1,13 @@
 // The registry of the page's views and of the data the polling loop fetches.
 //
 // A view module (static/<name>.js, imported by app.js) calls:
-//   registerView("takes", render, { meta, live })
+//   registerView("takes", render, { meta, actions, live })
 //                                              render(panel, state): fill or update the panel
 //                                              (emptyState / leaveEmptyState below)
 //                                              meta(state): the words beside the page's title
+//                                              actions(): what stands at the other end of the
+//                                              page's head, the same node each time (a view of
+//                                              the work: a volume's head has its own)
 //                                              live: also rendered at each answer of a shared
 //                                              source (else at the first one only)
 //   registerSource("requests", fetch,         fetch(api, previous, state): the new value of
@@ -40,7 +43,8 @@ const sources = new Map();
 let shown = { name: null, volume: null, chapter: null };
 
 export function registerView(name, render, options = {}) {
-  const view = { name, render, meta: options.meta ?? null, live: options.live === true };
+  const view = { name, render, meta: options.meta ?? null, actions: options.actions ?? null,
+    live: options.live === true };
   const index = views.findIndex((item) => item.name === name);
   if (index >= 0) views[index] = view;
   else views.push(view);

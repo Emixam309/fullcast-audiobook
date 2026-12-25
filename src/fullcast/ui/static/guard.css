@@ -1,5 +1,4 @@
-/* The Guard view and the Journal: cards and journal lines (components.css), and the little that
-   is their own. */
+/* The Guard view: cards and journal lines (components.css), and the little that is its own. */
 
 .switch-state {
   font-weight: 600;
@@ -21,30 +20,4 @@
 
 .guard-section .log {
   padding-inline: 0;
-}
-
-.journal-section > .choice {
-  display: flex;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.journal-section > .empty {
-  padding: 14px 16px;
-}
-
-.journal {
-  max-height: 70vh;
-  overflow-y: auto;
-  border-radius: 0 0 10px 10px;
-}
-
-.journal-earlier {
-  margin: 0;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.log.tries {
-  color: var(--muted);
 }

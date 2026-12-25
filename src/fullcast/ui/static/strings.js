@@ -403,7 +403,17 @@ const STRINGS = {
     "home.listen.unknown": "Cannot be counted for now",
     "home.listen.partly_unknown": "some volumes cannot be counted",
     "stage.uncounted_music": "Its music plans cannot be read.",
-    "follow.journal.all": "Show every line (each try, each engine session)",
+    "follow.journal.all": "Show every line (engine included)",
+    "follow.journal.all.title": "Each try, each engine session, each line of a folded run",
+    "follow.journal.last": "last line: {time}",
+    "journal.run.produce_step.ran.one": "{count} step done in {seconds}: {steps}.",
+    "journal.run.produce_step.ran.other": "{count} steps done in {seconds}: {steps}.",
+    "journal.run.produce_step.skipped.one": "{count} step skipped, its inputs did not change: {steps}.",
+    "journal.run.produce_step.skipped.other": "{count} steps skipped, their inputs did not change: {steps}.",
+    "journal.run.music_chapter_done.one": "{count} chapter mixed, without a warning.",
+    "journal.run.music_chapter_done.other": "{count} chapters mixed, without a warning.",
+    "journal.run.alike.one": "{count} line of this sort. {last}",
+    "journal.run.alike.other": "{count} lines of this sort, the last one: {last}",
     "follow.journal.quiet": "The last lines of the journal are only engine sessions, opened and closed: \u201cShow every line\u201d shows them.",
     "journal.generate_start": "Generation started: {takes_text}.",
     "journal.generate_end": "Generation ended in {seconds}: {made_text}, {errors_text}.",
@@ -1465,7 +1475,17 @@ const STRINGS = {
     "home.listen.unknown": "Compte impossible pour l’instant",
     "home.listen.partly_unknown": "certains tomes ne peuvent pas être comptés",
     "stage.uncounted_music": "Ses plans de musique ne peuvent pas être lus.",
-    "follow.journal.all": "Afficher toutes les lignes (chaque essai, chaque session du moteur)",
+    "follow.journal.all": "Afficher toutes les lignes (moteur compris)",
+    "follow.journal.all.title": "Chaque essai, chaque session du moteur, chaque ligne d\u2019une suite repliée",
+    "follow.journal.last": "dernière ligne\u00a0: {time}",
+    "journal.run.produce_step.ran.one": "{count} étape faite en {seconds}\u00a0: {steps}.",
+    "journal.run.produce_step.ran.other": "{count} étapes faites en {seconds}\u00a0: {steps}.",
+    "journal.run.produce_step.skipped.one": "{count} étape sautée, ce qu\u2019elle lit n\u2019a pas changé\u00a0: {steps}.",
+    "journal.run.produce_step.skipped.other": "{count} étapes sautées, ce qu\u2019elles lisent n\u2019a pas changé\u00a0: {steps}.",
+    "journal.run.music_chapter_done.one": "{count} chapitre mixé, sans avertissement.",
+    "journal.run.music_chapter_done.other": "{count} chapitres mixés, sans avertissement.",
+    "journal.run.alike.one": "{count} ligne de cette sorte. {last}",
+    "journal.run.alike.other": "{count} lignes de cette sorte, la dernière\u00a0: {last}",
     "follow.journal.quiet": "Les dernières lignes du journal ne sont que des sessions du moteur, ouvertes puis fermées\u00a0: «\u00a0Afficher toutes les lignes\u00a0» les montre.",
     "journal.generate_start": "Génération commencée\u00a0: {takes_text}.",
     "journal.generate_end": "Génération terminée en {seconds}\u00a0: {made_text}, {errors_text}.",
@@ -2173,7 +2193,7 @@ function duration(seconds) {
 }
 
 // The day the page was loaded: a time alone is written only for that day. A line written once
-// (the journal) is never redrawn, so after midnight a time alone would read as today's.
+// is never redrawn, so after midnight a time alone would read as today's.
 const LOADED_ON = new Date().toDateString();
 
 function time(stamp) {
@@ -2183,6 +2203,18 @@ function time(stamp) {
   return today
     ? date.toLocaleTimeString(LANGUAGE)
     : date.toLocaleString(LANGUAGE, { dateStyle: "short", timeStyle: "medium" });
+}
+
+// A line under the heading of its day: its time alone, and that heading.
+function clock(stamp) {
+  const date = new Date(stamp);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(LANGUAGE);
+}
+
+function day(stamp) {
+  const date = new Date(stamp);
+  return Number.isNaN(date.getTime()) ? ""
+    : date.toLocaleDateString(LANGUAGE, { dateStyle: "full" });
 }
 
 // A moment to the minute: the time alone today, else with its day.
@@ -2214,6 +2246,8 @@ export const format = {
   number: (value) => numbers.format(value),
   duration,
   time,
+  clock,
+  day,
   moment,
   length,
   size,
