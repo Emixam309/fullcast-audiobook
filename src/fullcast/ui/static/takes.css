@@ -137,9 +137,22 @@
   margin-left: auto;
 }
 
-.listen-entry > .line-text,
-.listen-entry > .remarks {
+.listen-entry > :is(.line-text, .listen-say, .listen-details, .remarks) {
   margin: 10px 0 0;
+}
+
+/* why it is to listen to, a sentence a line */
+.listen-say > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.listen-say > p + p {
+  margin-top: 3px;
+}
+
+.listen-details > :is(.listen-why, .check-head, .check-legend) {
+  margin: 8px 0 0;
 }
 
 /* the others, shown or folded: the foot of the card */
@@ -162,7 +175,7 @@
   outline-offset: -3px;
 }
 
-/* why a take is to listen to, under its player: its words, never coloured alone */
+/* a take of a place, in its details: its words, never coloured alone */
 .take-check {
   margin: 10px 0 0;
   font-size: 13.5px;

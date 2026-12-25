@@ -156,6 +156,14 @@ class _Dub:
             "episodes": {
                 "prepared": sum(s.step(PREPARED_STEP).state in FINISHED for s in states),
                 "total": len(refs),
+                # the sources to prepare: what ``fullcast media prepare`` takes
+                "unprepared": list(
+                    dict.fromkeys(
+                        ref.source
+                        for ref, s in zip(refs, states, strict=True)
+                        if s.step(PREPARED_STEP).state not in FINISHED
+                    )
+                ),
             },
             "rows": {
                 "matched": sum(1 for row in used if row.voice),

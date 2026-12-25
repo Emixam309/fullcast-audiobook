@@ -34,7 +34,8 @@ def test_the_view_counts_a_dub_and_shows_its_groups(server, project):
     assert body["voices"] == list(SHOWN)
     [dub] = body["dubs"]
     assert dub["dub"] == SOURCE
-    assert dub["episodes"] == {"prepared": 2, "total": 3} and dub["alerts"] == 1
+    assert dub["episodes"] == {"prepared": 2, "total": 3, "unprepared": [SOURCE]}
+    assert dub["alerts"] == 1
     assert dub["hidden"] == {"rows": 0, "groups": 1}
     assert dub["rows"] == {"matched": 0, "unmatched": 2}
     first = dub["groups"][0]

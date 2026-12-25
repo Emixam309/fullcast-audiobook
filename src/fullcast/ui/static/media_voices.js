@@ -145,10 +145,11 @@ function render(panel, state) {
 function buildDub(name) {
   const block = { name, folder: createFolder(null, name), groups: new Map(), order: null };
   block.facts = element("p", "media-dub-facts");
+  block.prepare = element("p", "hint media-prepare");
   block.hidden = element("p", "hint");
   block.empty = element("p", "empty", t("media.empty"));
   block.list = element("div", "media-groups");
-  block.folder.body.append(block.facts, block.hidden, block.empty, block.list);
+  block.folder.body.append(block.facts, block.prepare, block.hidden, block.empty, block.list);
   view.dubs.set(name, block);
   return block;
 }
@@ -163,6 +164,11 @@ function updateDub(dub, data) {
       unmatched: format.number(dub.rows?.unmatched ?? 0) }),
     dub.alerts ? tn("media.dub.alerts", dub.alerts) : "",
   ]));
+  // episodes left to prepare: the command that does it, for each of their sources
+  const left = dub.episodes?.unprepared ?? [];
+  setText(block.prepare, left.length ? t("media.dub.episodes.prepare", {
+    commands: format.list(left.map((source) => t("media.dub.episodes.command", { source }))) })
+    : "");
   // past the owner's reading: how many, never what
   const hidden = (dub.hidden?.rows ?? 0) + (dub.hidden?.groups ?? 0);
   setText(block.hidden, hidden ? tn("media.hidden", hidden) : "");

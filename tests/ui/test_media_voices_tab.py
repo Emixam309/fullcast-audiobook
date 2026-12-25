@@ -38,7 +38,7 @@ VIEW = {
     "voices": ["Ada", "Bram"],
     "dubs": [{
         "dub": "dub-a",
-        "episodes": {"prepared": 2, "total": 3},
+        "episodes": {"prepared": 2, "total": 3, "unprepared": ["show", "show-extra"]},
         "rows": {"matched": 1, "unmatched": 2},
         "alerts": 1,
         "hidden": {"rows": 1, "groups": 2},
@@ -90,7 +90,8 @@ seen.dubOpen = Boolean(dub.open);
 seen.meta = view.meta(state);
 seen.dubCount = byClass(dub, "folder-count")[0].textContent;
 seen.facts = byClass(root, "media-dub-facts")[0].textContent;
-seen.hint = byClass(dub, "hint")[0].textContent;
+seen.prepare = byClass(dub, "media-prepare")[0].textContent;
+seen.hint = byClass(dub, "hint")[1].textContent;
 seen.labels = groupsOf().map((g) => byClass(g, "track-label")[0].textContent);
 seen.ids = groupsOf().map((g) => byClass(g, "track-id")[0].textContent);
 seen.states = groupsOf().map((g) => byClass(g, "folder-count")[0].textContent);
@@ -150,6 +151,9 @@ def test_the_section_shows_each_group_and_sends_each_gesture_with_the_stamp(tmp_
     assert seen["dubCount"] == "0 / 2 groups decided, 1 to listen to again"
     assert seen["facts"] == ("2 / 3 episodes prepared. Lines matched to a voice: 1; "
                              "not matched: 2. 1 alert.")  # fmt: skip
+    assert seen["prepare"] == (
+        "Episodes are prepared with fullcast media prepare show, fullcast media prepare "
+        "show-extra (voices separated and transcribed, on the graphics card).")  # fmt: skip
     assert seen["hint"] == "3 more past your reading, counted only."  # a count, nothing more
     assert seen["labels"] == ["Unnamed voice", "<b>Old sailor</b>"]  # the label, as text
     assert seen["ids"] == ["group-0001", "group-0002"]

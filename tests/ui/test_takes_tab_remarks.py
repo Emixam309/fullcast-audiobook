@@ -316,7 +316,7 @@ seen.lists = byClass(panel, "chip").map((chip) => {
   chip.fire("click");
   return { chip: chip.textContent, pressed: chip.getAttribute("aria-pressed"),
     entries: byClass(panel, "listen-entry").map((n) => n.textContent),
-    takes: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "listen-facts"))
+    takes: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "check-head"))
       .map((n) => n.textContent) };
 });
 console.log(JSON.stringify(seen));
@@ -342,7 +342,7 @@ def test_each_filter_holds_what_its_count_says(tmp_path):
     assert len(listen["entries"]) == len(entries)
     assert below["chip"] == "Under the threshold \u00b7 1" and len(below["entries"]) == 1
     assert "kept under the threshold" in below["entries"][0]
-    assert remarks["chip"].endswith(" 1") and "take 1" in remarks["takes"][0]
+    assert remarks["chip"].endswith(" 1") and "Take 1" in remarks["takes"][0]
     assert "Too fast." in remarks["entries"][0]
     assert [one["pressed"] for one in seen["lists"]] == ["true"] * 3
 

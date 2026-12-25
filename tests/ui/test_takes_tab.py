@@ -151,6 +151,7 @@ seen.labels = cells().map((c) => c.getAttribute("aria-label"));
 seen.listen = byClass("listen-entry").length;
 seen.times = byClass("listen-entry").map((n) => n.all()
   .find((one) => one.classList.contains("player-time")).textContent);
+seen.listenSay = byClass("listen-say").map((n) => n.textContent);
 seen.listenWhy = byClass("listen-why").map((n) => n.textContent);
 seen.checks = byClass("listen-entry").map((n) => n.textContent);
 seen.missing = byClass("word-missing").map((n) => n.title);
@@ -368,8 +369,9 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert seen["listen"] == 5  # the first five: the others are not in the page until asked for
     assert any("spoken alone" in why for why in seen["listenWhy"])
     assert not any("\u2013" in time for time in seen["times"])  # known before it is fetched
-    # beside each player, without a click: the take's score, reasons with values, its words
-    shown = ("Take 3 \u00b7 score 0.5 / 0.9", "end cut off: 0.4 dB", "Expected", "Heard")
+    assert any("without its line before it" in said for said in seen["listenSay"])
+    # in the details: the take's score, reasons with values, its words
+    shown = ("Take 3 \u00b7 score 0.5 (threshold 0.9)", "end cut off: 0.4 dB", "Expected", "Heard")
     assert any(all(part in c for part in shown) for c in seen["checks"])
     assert seen["missing"] and set(seen["missing"]) == {"not heard"}
     assert seen["preload"] == ["none"]

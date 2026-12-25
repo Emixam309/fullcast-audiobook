@@ -855,6 +855,9 @@ def test_a_take_to_listen_shows_the_words_heard_its_score_reasons_and_tries(serv
     assert words["expected"][1]["marks"] == ["replaced"]
     assert words["expected"][4]["marks"] == ["missing"]
     assert words["heard"][1] == {"text": "knight", "marks": ["replaced"], "probability": 0.3}
+    assert check["book"] == "Zq night fell over the hill."
+    assert words["runs"] == [{"op": "replaced", "expected": [1, 2], "heard": [1, 2]},
+                             {"op": "missing", "expected": [4, 5], "heard": [4, 4]}]  # fmt: skip
 
 
 def test_the_words_of_a_restricted_volume_never_leave_the_server(server, project):

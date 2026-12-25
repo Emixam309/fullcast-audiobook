@@ -742,11 +742,11 @@ def take_check(project: Project, take: Take, readings: list[str],
                chapter: Chapter | None = None,
                suspect: bool = False) -> dict[str, Any]:  # fmt: skip
     """What the page shows beside a take to listen to (readable volumes only): the words
-    expected and heard, aligned and marked (``quality.alignment``), the score and the
-    threshold, each reason with its value and unit, and the tries. Words are None when the
-    take has no record, or nothing to compare with. ``suspect``: one of the volume's most
-    suspect takes (``fullcast audit``), with its suspicion and its parts
-    (``quality.suspicion``)."""
+    expected and heard, aligned and marked (``quality.alignment``), those that differ paired
+    in ``runs`` (word ranges on both sides), the score and the threshold, each reason with its
+    value and unit, and the tries. Words are None when the take has no record, or nothing to
+    compare with. ``suspect``: one of the volume's most suspect takes (``fullcast audit``),
+    with its suspicion and its parts (``quality.suspicion``)."""
     from fullcast.quality.alignment import align
     from fullcast.quality.transcript import read_take_record
 
@@ -773,6 +773,9 @@ def take_check(project: Project, take: Take, readings: list[str],
             and len(readings) > 1
             and language.tokens(readings[0]) != language.tokens(readings[-1])
         )
+        # the words that differ, paired: what the page says in sentences
+        book = readings[-1] if words["as_sent"] else None
+        words["runs"] = [run.to_dict() for run in aligned.runs(language, book)]
     measures = record.measures if record is not None else ()
     if now is not None:  # accepted as the rule stands now: its verdict
         measures = tuple((r.code, r.value) for r in now.reasons if r.code in REASONS)
@@ -795,6 +798,8 @@ def take_check(project: Project, take: Take, readings: list[str],
             for code, value in measures],
         "tries": None if record is None else record.tries,
         "words": words,
+        # the book's words of this take alone: a line cut into several takes gives each its part
+        "book": readings[-1].strip() if readings else None,
         **({"suspicion": {"value": found.value, "parts": [
             {"code": code, "value": value} for code, value in found.parts]}}
            if found is not None else {}),

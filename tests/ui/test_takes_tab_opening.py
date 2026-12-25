@@ -1,6 +1,6 @@
 """The Takes tab under ``node`` (skipped without it): the volume and the chapter
 of the address, the words heard
-joined as they are written, and the legend of the marks said once for the list."""
+joined as they are written, and the legend of the marks said in the details of a place."""
 
 import shutil
 
@@ -30,9 +30,11 @@ await turn();
 const seen = { opened: [state.takes.volume, state.takes.chapter?.chapter],
   gets: calls.map((c) => c.path),
   lines: byClass(panel, "check-line").map((n) => n.textContent),
-  legends: byClass(panel, "check-legend").filter((n) => !n.hidden).map((n) => n.textContent),
-  only: byClass(panel, "listen-entry").filter((n) => n.textContent.includes("not counted")).length,
-  inEntries: byClass(panel, "listen-entry").flatMap((n) => byClass(n, "check-legend")).length };
+  legends: byClass(panel, "listen-details").map((n) => byClass(n, "check-legend")
+    .map((one) => one.textContent)),
+  only: byClass(panel, "listen-entry")
+    .filter((n) => n.textContent.includes("Only difference")).length,
+  allLegends: byClass(panel, "check-legend").length };
 tabs.setShownView("takes", { volume: "vol03" });
 await turn();
 seen.after = [state.takes.volume, state.takes.chapter?.chapter];
@@ -85,7 +87,7 @@ def words(*texts, mark="equal"):
     return [{"text": text, "marks": [mark], "probability": 0.9} for text in texts]
 
 
-def test_words_heard_join_at_apostrophes_and_hyphens_and_the_legend_is_said_once(tmp_path):
+def test_words_heard_join_at_apostrophes_and_hyphens_and_the_legend_is_in_the_details(tmp_path):
     check = {"index": 0, "score": 0.5, "threshold": 0.9, "tries": 1, "reasons": [],
              "words": {"expected": words("The", "lamp", "-", "it\u2019s", "lit."),
                        "heard": [*words("It", "'s", "the", "miller", "\u2019s", "half"),
@@ -98,12 +100,13 @@ def test_words_heard_join_at_apostrophes_and_hyphens_and_the_legend_is_said_once
     assert len(seen["lines"]) == 8
     assert seen["lines"][0].endswith("The lamp - it\u2019s lit.")  # as the book writes it
     assert seen["lines"][1].endswith("It's the miller\u2019s half-open door.")
-    assert len(seen["legends"]) == 1 and seen["legends"][0].startswith("Underlined")
-    assert seen["inEntries"] == 0
+    assert len(seen["legends"]) == 2 and seen["allLegends"] == 2  # none at the list's head
+    for legends in seen["legends"]:
+        assert len(legends) == 1 and legends[0].startswith("Underlined")
 
     check["words"]["heard"] += words("lampe", mark="excused")
     seen = run_page(tmp_path / "excused", STEPS, pages(chapters, [entry, entry]))
-    assert len(seen["legends"]) == 2 and seen["legends"][1].startswith("Green dotted")
+    assert len(seen["legends"][0]) == 2 and seen["legends"][0][1].startswith("Green dotted")
     assert seen["only"] == 0  # another difference counts
 
     check["words"]["heard"] = [*words("It"), *words("lampe", mark="excused")]

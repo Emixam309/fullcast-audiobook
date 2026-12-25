@@ -170,16 +170,23 @@ not assembled yet says why. The chapter you open shows, on the right:
   are added below them only when you ask ("Show the N others", then "Fold the N others"), and
   the first five keep playing meanwhile. When an extract is written again (a retake), the list
   says so above its places. A chapter assembled for the first time, or changed almost
-  everywhere, is said to be heard whole. "Show in the chapter" selects the take below; the time
-  given is that take's own start. Nothing marks a place as heard: the tool keeps no such
-  record. Under each player, without a click, every take of the place, in chapter order, says
-  why: its score beside the threshold ("0.78 / 0.9"), its tries, each reason in words with the
-  value measured, then the words expected (the book's text, or the text sent to the engine when
+  everywhere, is said to be heard whole. Each card gives, under its player, the book's own words
+  of the take concerned (the first of the place whose words differ), cut around the first of
+  them when they are long, then says in plain sentences what was heard instead of what (three
+  differences of a take at most, the others counted; a take of two words or less, or shorter
+  than a second, is said to be one the listening model often gets wrong), what the place is (a
+  speech tag cut from its line or spoken alone, a take changed, one of the most suspect by
+  sound) and what else the checks reported. The time and the voice are that take's own, and
+  "Show in the chapter" selects it below. Nothing marks a place as heard: the tool keeps no
+  such record. **Details**, folded, holds the measures of every take of the place, in chapter
+  order, and stays open while the list is refreshed: why the place is here, then each take's
+  score beside the threshold ("score 0.78 (threshold 0.9)"), its tries, each reason with the
+  value measured, the words expected (the book's text, or the text sent to the engine when
   that is what Whisper came closest to; for a speech tag cut from its line, the tag) and the
   words Whisper heard (`build/takes/<key>.transcript.json`), aligned as the volume audit aligns
   them: words heard otherwise are underlined, words not heard struck through, words heard but
   not in the text dotted and in italics, and a word Whisper was unsure of is followed by "?" (a
-  legend at the head of the list says it once). None of it for a volume past your reading.
+  legend under them says it). None of it for a volume past your reading.
 - **The chapter:** one player for the assembled chapter (`build/chapters/<vol>/<CC>.wav`,
   fetched in parts as you seek) and one cell per take in reading order; a wider gap marks a
   long silence before a take. The take playing is highlighted and kept in view, except while
@@ -471,19 +478,19 @@ its id, writes nothing, and asks to run `fullcast scout speakers`, which reveals
 is written in `media/speakers.tsv` only if the table has not changed since the page read it.
 
 The view has a folder per dub group, its head giving how many groups carry a decision and how
-many are to listen to again, then its counts (episodes prepared, lines matched or not, alerts,
-and a count of what is past `read_up_to`), and a folder per group. A group's head gives its
-label (or its voice; an unnamed group says so) with its id in small, and where it stands. A
-group is the tool's guess, which the view says. Opened, it has a player per representative
-clip, a field to name it (free text, or a voice from the list of those `fullcast cast show`
-names), **Join them** (same voice as another group of the dub), **Two voices mixed**,
-**Discard**, and **Still the same voice: confirm** for a group to listen to again. Each gesture
-writes its column of the group's line in `media/speakers.tsv`: `label` and `voice`, `same_as`,
-`split = yes`, `use = no`, or `recheck` emptied; a free text stays a label until the AI ties it
-to a voice of `cast.json`. A name being typed is kept while the page refreshes. A refusal is
-said under the group (the table changed meanwhile: the page reads it again; look, then redo the
-gesture), and while a line waits to be revealed no gesture is offered until `fullcast scout
-speakers` has run.
+many are to listen to again, then its counts (episodes prepared, with the `fullcast media
+prepare` command to run while some are not, lines matched or not, alerts, and a count of what
+is past `read_up_to`), and a folder per group. A group's head gives its label (or its voice; an
+unnamed group says so) with its id in small, and where it stands. A group is the tool's guess,
+which the view says. Opened, it has a player per representative clip, a field to name it (free
+text, or a voice from the list of those `fullcast cast show` names), **Join them** (same voice
+as another group of the dub), **Two voices mixed**, **Discard**, and **Still the same voice:
+confirm** for a group to listen to again. Each gesture writes its column of the group's line in
+`media/speakers.tsv`: `label` and `voice`, `same_as`, `split = yes`, `use = no`, or `recheck`
+emptied; a free text stays a label until the AI ties it to a voice of `cast.json`. A name being
+typed is kept while the page refreshes. A refusal is said under the group (the table changed
+meanwhile: the page reads it again; look, then redo the gesture), and while a line waits to be
+revealed no gesture is offered until `fullcast scout speakers` has run.
 
 ## Limits
 

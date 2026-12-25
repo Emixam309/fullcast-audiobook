@@ -5,8 +5,8 @@
 // shownVolume, shownChapter); none named, or one the volume does not have: the first one made.
 // At the right, of that chapter: the places to listen to (lot 1's three lists in one: extracts to
 // relisten, takes kept under the threshold, speech tags spoken alone), or those under the
-// threshold, or the takes with a remark, each with why it is there, what was expected and what
-// was heard, and a player that plays it in context. Then the whole of it: one player for the
+// threshold, or the takes with a remark, each with a player that plays it in context, the book's
+// words, why it is there in plain sentences, and its measures folded under "Details". Then the whole of it: one player for the
 // chapter file (served in parts: seeking fetches only what is needed) and one cell per take in
 // reading order. The take playing is highlighted and kept in view, unless the owner is scrolling
 // the cells by hand; only the two cells concerned change at each tick of the sound. A click on a
@@ -34,6 +34,9 @@ import { awaiting, emptyState, leaveEmptyState, openView, registerSource, regist
 
 const MAX_TEXT = 10000; // the remark log's limit
 const SHORT_TEXT = 120; // characters of a line shown in the "to listen" list
+const SHORT_TAKE_WORDS = 2; // a take of so few words, or shorter than this in seconds: the
+const SHORT_TAKE_SECONDS = 1; // listening model is often wrong on it
+const RUNS_SAID = 3; // differences of one take said in full; the others counted
 const LONG_PAUSE = 1.5; // seconds of silence before a take that the strip shows as a gap
 const LISTEN_SHOWN = 5; // places to listen to shown with their player; the others folded
 const FILTERS = ["listen", "below", "remarks"]; // which places the list holds
@@ -200,7 +203,7 @@ function buildPage(panel) {
   leaveEmptyState(panel);
   installShortcuts();
   page = { panel, chapterKey: null, listenScope: null, listenKey: null, restKey: null,
-    listenAudio: new Map(), listenOpen: false, cells: [], starts: [], playing: -1, lastManual: 0,
+    listenAudio: new Map(), listenOpen: false, detailsOpen: new Set(), cells: [], starts: [], playing: -1, lastManual: 0,
     players: [], restPlayers: [] };
 
   // the chapters of the volume
@@ -248,10 +251,6 @@ function buildPage(panel) {
   page.listenAgain.setAttribute("role", "status");
   page.listenAgain.hidden = true;
   page.listenEmpty = element("p", "card pad hint listen-empty");
-  // what the marks on the words of the takes mean: said once for the whole list
-  page.checkLegend = element("p", "hint check-legend", t("takes.check.legend"));
-  page.checkExcused = element("p", "hint check-legend", t("takes.check.excused"));
-  page.checkLegend.hidden = page.checkExcused.hidden = true;
   // the first places, then the others (in the page only once asked for), then the control
   // that shows or folds them
   page.listenCard = element("div", "card listen-card");
@@ -273,7 +272,7 @@ function buildPage(panel) {
   });
   page.listenCard.append(page.listenList, page.listenRest, page.listenMore);
   page.listen.append(page.listenTitle, page.listenWhole, page.listenAgain, page.listenEmpty,
-    page.listenCard, page.listenHint, page.checkLegend, page.checkExcused);
+    page.listenHint, page.listenCard);
 
   // the chapter
   page.chapter = element("section", "chapter");
@@ -499,52 +498,182 @@ function nameChapter(data) {
 // -- to listen ----------------------------------------------------------------------------
 
 // The number of a take, its score and its threshold, its tries.
-function checkFacts(check, name) {
-  return [name,
+function checkFacts(check) {
+  return [t("takes.check.take", { number: check.index + 1 }),
     typeof check.score === "number" ? t("takes.check.score", {
       score: format.number(check.score), threshold: format.number(check.threshold) }) : "",
     typeof check.tries === "number" && check.tries > 0 ? tn("takes.check.tries", check.tries)
       : ""];
 }
 
-// A place to listen to, with its player. Only the first LISTEN_SHOWN are in the page until
-// the owner asks for the others.
+// What a word or a run of words is, without the punctuation around it.
+const trimmed = (text) => text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+
+// The words expected, or heard, of a run of differing words: the book's, never those sent to
+// the engine.
+function runWords(words, run, side) {
+  if (side === "expected" && run.book) return trimmed(run.book);
+  return trimmed(joined((words[side] ?? []).slice(...run[side]), side === "heard"));
+}
+
+const runsOf = (check) => check.words?.runs ?? [];
+
+// Too short for the listening model to be trusted: two words, or less than a second.
+function isShort(check) {
+  const words = (check.words?.expected ?? []).filter((word) => trimmed(word.text));
+  return words.length <= SHORT_TAKE_WORDS || check.take?.seconds < SHORT_TAKE_SECONDS;
+}
+
+// What was heard instead of what, in one take: a sentence per run of differing words.
+function differences(check) {
+  const runs = runsOf(check);
+  if (!runs.length) return [];
+  if (isShort(check)) {
+    const heard = trimmed(joined(check.words.heard ?? [], true));
+    return [heard ? t("takes.say.short", { heard: short(heard) }) : t("takes.say.short_nothing")];
+  }
+  const said = runs.slice(0, RUNS_SAID).map((run) => t(`takes.say.${run.op}`, {
+    heard: short(runWords(check.words, run, "heard")),
+    expected: short(runWords(check.words, run, "expected")) }));
+  const more = runs.length - said.length;
+  return more ? [...said, tn("takes.say.more", more)] : said;
+}
+
+const unique = (items) => [...new Set(items)];
+
+// Why a place is to listen to, in plain sentences: the words, then what the place is, then
+// what else the checks found; no figure (the details hold them).
+function sentences(entry) {
+  const checks = entry.checks ?? [];
+  const reasons = entry.reasons ?? [];
+  const said = checks.flatMap(differences);
+  for (const reason of ["tag", "tag_alone", "changed"]) {
+    if (reasons.includes(reason)) said.push(t(`takes.say.${reason}`));
+  }
+  const parts = !reasons.includes("suspect") ? []
+    : unique(checks.flatMap((check) => check.suspicion?.parts ?? []).map((part) => part.code));
+  if (reasons.includes("suspect")) {
+    said.push(parts.length ? t("takes.say.suspect",
+      { parts: format.list(parts.map((code) => word("takes.suspect", code))) })
+      : t("takes.say.suspect_only"));
+  }
+  // said above already: the words that differ, a tag spoken alone, what makes a take suspect
+  const others = unique(checks.flatMap((check) => check.reasons ?? []).map((one) => one.code))
+    .filter((code) => code !== "text_mismatch" && !reasons.includes(code)
+      && !parts.includes(code));
+  if (others.length) {
+    said.push(t("takes.say.reasons",
+      { reasons: format.list(others.map((code) => word("refusal", code))) }));
+  }
+  if (!said.length && isBelow(reasons)) said.push(t("takes.say.below"));
+  return said;
+}
+
+// Where the first differing word of the take that is found in the book's text stands there: of
+// several places, the one nearest to the word's own rank. A word heard in excess: the word
+// before it.
+function placeInText(text, check) {
+  const expected = check.words.expected ?? [];
+  for (const run of runsOf(check)) {
+    const [from] = run.expected;
+    const words = run.op === "extra" ? expected[Math.max(0, from - 1)]?.text ?? ""
+      : runWords(check.words, run, "expected");
+    const first = trimmed(words.split(/\s+/)[0]);
+    if (!first) continue;
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${first.replace(/[^\p{L}\p{M}\p{N}\s]/gu,
+      "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+    const near = (from / expected.length) * text.length;
+    const found = [...text.matchAll(pattern)].map((match) => match.index)
+      .sort((a, b) => Math.abs(a - near) - Math.abs(b - near));
+    if (found.length) return { at: found[0], length: first.length };
+  }
+  return null;
+}
+
+// The book's own words of a take, shortened around its first differing word.
+function excerpt(text, check) {
+  const place = text && text.length > SHORT_TEXT && check ? placeInText(text, check) : null;
+  let start = place ? Math.min(place.at + Math.round((place.length - SHORT_TEXT) / 2),
+    text.length - SHORT_TEXT) : 0;
+  if (start <= 0) return short(text);
+  // whole words at both ends
+  const space = text.slice(start - 1, place.at).search(/\s/);
+  start = space < 0 ? place.at : start + space;
+  let end = Math.min(start + SHORT_TEXT, text.length);
+  if (end < text.length) {
+    const cut = text.slice(0, end + 1).search(/\s\S*$/);
+    if (cut >= place.at + place.length) end = cut;
+  }
+  return `\u2026${text.slice(start, end).trim()}${end < text.length ? "\u2026" : ""}`;
+}
+
+// A place to listen to: its player, the book's words, why it is here in plain sentences, and
+// the measures folded under "Details". Only the first LISTEN_SHOWN are in the page until the
+// owner asks for the others.
 function listenItem(entry, players) {
   const item = element("li", "listen-entry");
-  const time = clock(entry.at ?? entry.start); // the take's own start, where "show" leads
-  const why = element("span", "listen-why");
-  why.append(...(entry.reasons ?? []).map((reason) => pill(
-    reason === "below_threshold" ? "warn" : "none", word("takes.reason", reason))));
   const checks = entry.checks ?? [];
-  const alone = checks.length <= 1;
-  const numbers = entry.takes.map((index) => index + 1);
-  const name = numbers.length === 1 ? t("takes.take_inline", { number: numbers[0] })
-    : t("takes.takes_inline", { numbers: format.list(numbers) });
+  // the take concerned: the first whose words differ (none: the place's first take, whose own
+  // start, voice and text the place gives); the button leads to it
+  const wrong = checks.find((check) => runsOf(check).length);
+  const time = clock(wrong?.take?.start ?? entry.at ?? entry.start);
   const head = element("div", "listen-head");
   const show = element("button", "action small", t("takes.listen.show"));
   show.type = "button";
-  show.addEventListener("click", () => showInChapter(entry.takes[0]));
-  if (why.children.length) head.append(why);
+  show.addEventListener("click", () => showInChapter(wrong?.index ?? entry.takes[0]));
   head.append(element("b", "listen-at", time), element("span", "listen-facts",
-    dotted([voiceName(entry.voice), ...(alone && checks.length ? checkFacts(checks[0], name)
-      : [name])])), show);
+    voiceName(wrong?.take ? wrong.take.voice : entry.voice)), show);
   const player = createPlayer({ url: entry.audio, region: entry.region,
     seconds: entry.end - entry.start,
     label: t("takes.listen.player", { chapter: entry.chapter, time }) });
   players.push(player);
-  item.append(head, player.element);
-  // the book's own words, unless they are those of "expected" below
-  if (!alone || !checks[0]?.words || checks[0].words.as_sent) {
-    item.append(element("p", "line-text", short(entry.text)));
+  item.append(head, player.element,
+    element("p", "line-text", excerpt(wrong?.take?.text ?? entry.text, wrong)));
+  const said = sentences(entry);
+  if (said.length) {
+    const box = element("div", "listen-say");
+    box.append(...said.map((sentence) => element("p", null, sentence)));
+    item.append(box);
   }
-  // beside the player, without a click: each take of the place, why the tool sent it here
-  for (const check of checks) item.append(checkBlock(check, alone));
+  item.append(detailsOf(entry));
   if (entry.remarks?.length) {
     const remarks = element("ul", "remarks");
     remarks.append(...entry.remarks.map((remark) => remarkItem(remark)));
     item.append(remarks);
   }
   return item;
+}
+
+// All that was measured on a place, folded: the reasons it is here, then each of its takes.
+// Open, it stays so when the list is built again.
+function detailsOf(entry) {
+  const box = element("details", "listen-details fold");
+  const place = entry.takes.join("+");
+  box.open = page.detailsOpen.has(place);
+  box.addEventListener("toggle", () => {
+    if (box.open) page.detailsOpen.add(place);
+    else page.detailsOpen.delete(place);
+  });
+  box.append(element("summary", null, t("takes.listen.details")));
+  if (entry.reasons?.length) {
+    const why = element("div", "listen-why");
+    why.append(...entry.reasons.map((reason) => pill(
+      reason === "below_threshold" ? "warn" : "none", word("takes.reason", reason))));
+    box.append(why);
+  }
+  const checks = entry.checks ?? [];
+  if (checks.length) box.append(...checks.map(checkBlock));
+  else { // a take with a remark, not to listen to
+    box.append(element("p", "check-head", format.list(entry.takes.map((index) =>
+      t("takes.check.take", { number: index + 1 })))));
+  }
+  // what the marks on these words mean
+  const marks = marksOf(checks);
+  if (marks.size) box.append(element("p", "hint check-legend", t("takes.check.legend")));
+  if (marks.has("excused")) {
+    box.append(element("p", "hint check-legend", t("takes.check.excused")));
+  }
+  return box;
 }
 
 function reasonValue(reason) {
@@ -570,13 +699,20 @@ function wordNode(word) {
 // heard, such an end sticks to the word before it (display only: each keeps its own marks).
 const WORD_END = /^['\u2019\u2010\u2011-]/;
 
+const spaced = (word, i, joinEnds) => i > 0 && !(joinEnds && WORD_END.test(word.text));
+
 function wordsLine(words, joinEnds = false) {
   const line = element("div", "check-line");
   words.forEach((word, i) => {
-    if (i && !(joinEnds && WORD_END.test(word.text))) line.append(" ");
+    if (spaced(word, i, joinEnds)) line.append(" ");
     line.append(wordNode(word));
   });
   return line;
+}
+
+// The same words as plain text.
+function joined(words, joinEnds = false) {
+  return words.map((word, i) => (spaced(word, i, joinEnds) ? " " : "") + word.text).join("");
 }
 
 const DIFFERENCES = ["replaced", "missing", "extra"];
@@ -590,14 +726,10 @@ function onlySpelling(words) {
 }
 
 // One take of a place to listen to: the words expected and the words heard, their differences
-// marked, then each reason with its value. Its number, score and tries, unless it is alone in
-// its place, whose head says them.
-function checkBlock(check, alone) {
+// marked, then each reason with its value, under its number, score and tries.
+function checkBlock(check) {
   const block = element("div", "take-check");
-  if (!alone) {
-    block.append(element("p", "check-head", dotted(checkFacts(check,
-      t("takes.check.take", { number: check.index + 1 })))));
-  }
+  block.append(element("p", "check-head", dotted(checkFacts(check))));
   const rows = element("dl", "check-rows");
   const row = (label, ...nodes) => {
     const value = element("dd");
@@ -626,10 +758,9 @@ function checkBlock(check, alone) {
   return block;
 }
 
-// The marks the words of these places carry, besides "equal".
-function marksOf(entries) {
-  return new Set(entries.flatMap((entry) => entry.checks ?? [])
-    .flatMap((check) => [...(check.words?.expected ?? []), ...(check.words?.heard ?? [])])
+// The marks the words of these takes carry, besides "equal".
+function marksOf(checks) {
+  return new Set(checks.flatMap((check) => [...(check.words?.expected ?? []), ...(check.words?.heard ?? [])])
     .flatMap((word) => word.marks ?? []).filter((mark) => mark !== "equal"));
 }
 
@@ -684,6 +815,19 @@ const PLACES = {
   remarks: remarkedPlaces,
 };
 
+// The places, each check with what the chapter says of its take: the book's words, the voice,
+// where it starts, how long it is.
+function withTakes(entries, chapter) {
+  const takes = new Map((chapter.takes ?? []).map((take) => [take.index, take]));
+  return entries.map((entry) => ({ ...entry, checks: (entry.checks ?? []).map((check) => {
+    const take = takes.get(check.index);
+    // the chapter gives each part of a line cut into several takes the whole line's text
+    const text = (take?.part && check.book) || take?.text;
+    return take ? { ...check, take: { text, voice: take.voice, start: take.start,
+      seconds: take.end - take.start } } : check;
+  }) }));
+}
+
 // How many takes each filter holds.
 function countsOf({ chapter }) {
   const takes = chapter.takes ?? [];
@@ -701,6 +845,7 @@ function updateListen(data) {
   if (!sameScope) {
     page.listenScope = scope;
     page.listenOpen = false;
+    page.detailsOpen = new Set(); // the places whose details the owner opened
     page.listenAudio = new Map();
     page.listenKey = page.restKey = null;
     setText(page.listenAgain, "");
@@ -719,7 +864,7 @@ function updateListen(data) {
     if (chip.textContent !== text) chip.textContent = text;
     chip.setAttribute("aria-pressed", String(name === filter));
   });
-  const entries = PLACES[filter](data);
+  const entries = withTakes(PLACES[filter](data), data.chapter);
   const head = entries.slice(0, LISTEN_SHOWN);
   const others = entries.slice(LISTEN_SHOWN);
   if (!others.length) page.listenOpen = false;
@@ -757,9 +902,6 @@ function updateListen(data) {
   setText(page.listenEmpty, entries.length ? "" : t(`takes.empty.${filter}`));
   page.listenCard.hidden = entries.length === 0;
   page.listenHint.hidden = entries.length === 0 || filter === "remarks";
-  const marks = marksOf(entries);
-  page.checkLegend.hidden = marks.size === 0;
-  page.checkExcused.hidden = !marks.has("excused");
   page.listenWhole.hidden = !(data.listen.chapters ?? []).some((one) => one.whole
     && one.chapter === data.chapter.chapter);
 }
