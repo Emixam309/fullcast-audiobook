@@ -97,8 +97,8 @@ done now. It stays the same over the four tabs, whose counts say what they hold 
 
 - What went wrong, first: a run that ended early or was killed, a production state that cannot
   be read, a guard that does not see the GPU; while the volume is at work, its progress.
-- **Figures:** the takes made out of those planned, those to listen to, the voices, the music,
-  the book (its length, its size, when it was made). When a chapter was assembled or mixed
+- **Figures:** the takes made out of those planned, those to listen to, the music, the
+  book (its length, its size, when it was made). When a chapter was assembled or mixed
   again after the book was made, the book is said older than its chapters: running the
   production again rebuilds and copies it.
 - **Steps:** the same marks as on Home, each with its count.
@@ -218,7 +218,7 @@ date, and whether in the shared part of `cast.json` or in the volume's block), t
 whether the volume needs its approval: the narrator, main and narrating characters), changed
 since its approval (which references), or cannot be approved yet and why. The list is one stop
 of the Tab key; the arrow keys move from voice to voice, Enter or a click opens one beside it
-(under it in a narrow window). Characters whose lines have no voice are listed above, with their
+(under the cards in a window under 1200 pixels wide). Characters whose lines have no voice are listed above, with their
 lines in all.
 
 - **An open voice** shows its references by key, each with a player, its transcript (the words
@@ -348,8 +348,8 @@ shows them; a folder then stays as you leave it. Inside, what the AI asks in its
   it (that answers the request).
 - **Transition** (music): one folder per track, its head always shown: the track's name (by the
   titles rule of [music.md](music.md), then its id in small) and how many of its transitions
-  have an answer. Above them, when several tracks wait, how many tracks and transitions are
-  left to hear. Each transition is one short block: a head line (its kind, its points, its
+  have an answer. Above them, when several tracks wait, how many tracks the
+  open requests are about, and how many of their transitions have no answer yet. Each transition is one short block: a head line (its kind, its points, its
   length; its answer as a green or red mark), one player with a line across its slider at each
   splice, the splice times beside it (click one to play from two seconds before it), **keep**
   or **refuse**; folded under **Details**, the other facts, "not now" and a remark. The defects
