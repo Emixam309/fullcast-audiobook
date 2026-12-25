@@ -22,7 +22,11 @@ const text = () => panel.textContent;
 state.gpu = await source(api, state.gpu, state);
 tab.render(panel, state);
 await settle();
-const seen = { seen: text() };
+const toggle = () => byClass(panel, "switch")[0];
+const shown = () => ({ on: toggle().getAttribute("aria-checked"), hidden: toggle().hidden,
+  disabled: toggle().disabled, word: byClass(panel, "switch-word")[0].textContent,
+  gpu: byClass(panel, "guard-gpu")[0].textContent });
+const seen = { seen: text(), first: shown(), meta: tab.meta(state) };
 answers["/api/gpu"].reading.busy_process = null;
 answers["/api/gpu"].reading.processes[0].percent = 2;
 answers["/api/gpu"].switch = null;
@@ -31,6 +35,21 @@ state.gpu = await source(api, state.gpu, state);
 tab.render(panel, state);
 await settle();
 seen.clear = text();
+seen.unreadable = shown();
+// never set: a button for each choice, and what the server answered is shown at once
+answers["/api/gpu"].settings_unreadable = false;
+state.gpu = await source(api, state.gpu, state);
+tab.render(panel, state);
+seen.never = shown();
+const choices = byClass(panel, "toolbar")[0];
+seen.choices = [choices.hidden, ...choices.children.map((n) => n.textContent)];
+choices.children[0].fire("click");
+await settle();
+seen.set = { ...shown(), posted: calls.filter((c) => c.method === "POST").at(-1),
+  choices: choices.hidden };
+toggle().fire("click");
+await settle();
+seen.refused = shown().on;
 console.log(JSON.stringify(seen));
 """
 
@@ -51,10 +70,23 @@ def test_a_program_over_the_thresholds_is_never_summed_up_as_nothing_else(tmp_pa
                     "processes": [{"name": "Game.exe", "pid": 42, "kind": "3D",
                                    "percent": 24.6, "memory_gb": 6.8, "counted": True}]},
     }  # fmt: skip
-    seen = run_page(tmp_path, STEPS, {"/api/gpu": gpu})
+    posts = {"/api/guard": [200, {"switch": True}]}
+    seen = run_page(tmp_path, STEPS, {"/api/gpu": gpu}, posts)
     assert "nothing else uses the GPU" not in seen["seen"]
     assert "Game.exe is over the thresholds in this reading" in seen["seen"]
     assert "not confirmed yet" in seen["seen"]
     # below the thresholds: clear; the settings file unreadable: guarded, not "never set"
     assert "Clear: nothing else uses the GPU." in seen["clear"]
-    assert "Never set" not in seen["clear"] and "On:" in seen["clear"]
+    assert "Never set" not in seen["clear"]
+    assert seen["first"] == {"on": "true", "hidden": False, "disabled": False, "word": "On",
+                             "gpu": "GPU: use to confirm"}  # fmt: skip
+    assert seen["meta"] == "puts productions on pause while another program uses the GPU"
+    assert seen["unreadable"] == {"on": "true", "hidden": False, "disabled": True, "word": "On",
+                                  "gpu": "GPU free"}  # fmt: skip
+    assert seen["never"]["hidden"] is True and seen["never"]["word"] == "Never set"
+    assert seen["choices"] == [False, "Turn on", "Turn off"]
+    assert seen["set"]["posted"] == {"method": "POST", "path": "/api/guard",
+                                     "body": {"enabled": True}}  # fmt: skip
+    assert (seen["set"]["on"], seen["set"]["hidden"], seen["set"]["choices"]) == (
+        "true", False, True)  # fmt: skip
+    assert seen["refused"] == "true"  # where the server says it stands, not where it was asked

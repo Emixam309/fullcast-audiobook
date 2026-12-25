@@ -1,10 +1,10 @@
-// The Guard view: the machine's switch (on, off, or never set), what the guard reads now
-// (which process uses the GPU, how much), the thresholds in force, the GPU lock and its
-// queue, and the history of the guard's pauses. Names of processes come from the machine:
+// The Guard view: the machine's switch (on, off, or never set) beside where the GPU stands,
+// the thresholds in force, what the guard reads now (which process uses the GPU, how much),
+// the GPU lock and its queue, and the history of the guard's pauses. Names of processes come from the machine:
 // they are shown as text, never read as HTML.
 
 import { api, ApiError } from "./api.js";
-import { pill, setPill } from "./components.js";
+import { pill, setPill, statCard } from "./components.js";
 import { describe } from "./journal.js";
 import { format, isCommonWork, t, tn, volumeName, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerSource, registerView } from "./views.js";
@@ -25,47 +25,66 @@ function setText(node, text) {
   node.hidden = value === "";
 }
 
+// A part of the view: its title, then its card.
 function section(parent, key, id) {
-  const box = element("section", "guard-section card pad");
+  const box = element("section");
   const title = element("h2", null, t(key));
   title.id = id;
   box.setAttribute("aria-labelledby", id);
-  box.append(title);
+  const card = element("div", "guard-section card pad");
+  box.append(title, card);
   parent.append(box);
-  return box;
+  return card;
 }
 
 let page = null;
 
 function buildPage(panel) {
   leaveEmptyState(panel);
-  page = { busy: false };
+  page = { busy: false, data: null };
   const root = element("div", "guard");
 
-  const switchBox = section(root, "guard.switch.title", "guard-switch-title");
+  // the switch; while it was never set, a button for each choice: neither is the current one
+  const switchBox = element("section", "guard-section card pad");
+  switchBox.setAttribute("aria-label", t("guard.switch.legend"));
+  const line = element("div", "guard-switch");
+  page.toggle = element("button", "switch");
+  page.toggle.type = "button";
+  page.toggle.setAttribute("role", "switch");
+  page.toggle.setAttribute("aria-label", t("guard.switch.legend"));
+  page.toggle.addEventListener("click",
+    () => setSwitch(page.toggle.getAttribute("aria-checked") !== "true"));
+  const words = element("div", "guard-switch-words");
+  page.switchWord = element("b", "switch-word");
   page.switchState = element("p", "switch-state");
-  const group = element("fieldset", "switch");
-  const legend = element("legend", "visually-hidden", t("guard.switch.legend"));
-  group.append(legend);
-  page.radios = {};
-  for (const [value, key] of [["on", "guard.switch.on"], ["off", "guard.switch.off"]]) {
-    const label = element("label", "choice");
-    const input = element("input");
-    input.type = "radio";
-    input.name = "guard-switch";
-    input.value = value;
-    input.addEventListener("change", () => setSwitch(value === "on"));
-    label.append(input, " ", t(key));
-    group.append(label);
-    page.radios[value] = input;
-  }
+  words.append(page.switchWord, page.switchState,
+    element("p", "hint", t("guard.switch.hint")));
+  page.gpu = element("span", "guard-gpu");
+  line.append(page.toggle, words, page.gpu);
+  page.choices = element("div", "toolbar");
+  page.choices.append(...[["guard.switch.turn_on", true], ["guard.switch.turn_off", false]]
+    .map(([key, value]) => {
+      const button = element("button", "action", t(key));
+      button.type = "button";
+      button.addEventListener("click", () => setSwitch(value));
+      return button;
+    }));
   page.unreadable = element("p", "warning", t("guard.switch.unreadable"));
-  page.unreadable.hidden = true;
   page.switchSaid = element("p", "action-error");
   page.switchSaid.setAttribute("role", "alert");
   page.switchSaid.hidden = true;
-  switchBox.append(page.switchState, page.unreadable, group,
-    element("p", "hint", t("guard.switch.hint")), page.switchSaid);
+  switchBox.append(line, page.choices, page.unreadable, page.switchSaid);
+  root.append(switchBox);
+
+  const ruleBox = element("section");
+  const ruleTitle = element("h2", null, t("guard.rule.title"));
+  ruleTitle.id = "guard-rule-title";
+  ruleBox.setAttribute("aria-labelledby", ruleTitle.id);
+  page.rule = element("div", "grid three");
+  page.names = element("div", "guard-names");
+  page.legacy = element("p", "warning");
+  ruleBox.append(ruleTitle, page.rule, page.names, page.legacy);
+  root.append(ruleBox);
 
   const readingBox = section(root, "guard.reading.title", "guard-reading-title");
   page.readingSource = element("p", "reading-source");
@@ -89,11 +108,6 @@ function buildPage(panel) {
   readingBox.append(page.readingSource, page.readingState, page.blind, page.message,
     page.processes, page.engine);
 
-  const ruleBox = section(root, "guard.rule.title", "guard-rule-title");
-  page.rule = element("ul", "rule");
-  page.legacy = element("p", "warning");
-  ruleBox.append(page.rule, page.legacy);
-
   const lockBox = section(root, "guard.lock.title", "guard-lock-title");
   page.lock = element("p", "lock-state");
   page.work = element("p", "lock-work");
@@ -113,25 +127,37 @@ function buildPage(panel) {
 async function setSwitch(enabled) {
   if (page.busy) return;
   page.busy = true;
-  for (const radio of Object.values(page.radios)) radio.disabled = true;
+  showSwitch(page.data);
   setText(page.switchSaid, "");
   try {
-    await api.post("/api/guard", { enabled });
+    const answer = await api.post("/api/guard", { enabled });
+    page.data = { ...page.data, switch: answer?.switch ?? enabled };
   } catch (error) {
     const code = error instanceof ApiError ? error.code : "unreachable";
     const key = `error.${code}`;
     setText(page.switchSaid, t(key) === key ? t("error.generic", { code }) : t(key));
   } finally {
     page.busy = false;
-    for (const radio of Object.values(page.radios)) radio.disabled = false;
+    showSwitch(page.data);
   }
 }
 
-function switchText(data) {
-  // a settings file that cannot be read: the runs are guarded with the default rule
-  if (data.switch === true || data.settings_unreadable === true) return t("guard.switch.is_on");
-  if (data.switch === false) return t("guard.switch.is_off");
-  return t(data.project_guarded ? "guard.switch.never_guarded" : "guard.switch.never_unguarded");
+// Where the switch stands. A settings file that cannot be read: the runs are guarded with the
+// default rule, and the switch cannot be set.
+function showSwitch(data) {
+  const unreadable = data.settings_unreadable === true;
+  const on = unreadable || data.switch === true;
+  const never = !on && data.switch !== false;
+  page.unreadable.hidden = !unreadable;
+  page.toggle.hidden = never;
+  page.choices.hidden = !never;
+  page.toggle.setAttribute("aria-checked", String(on));
+  page.toggle.disabled = page.busy || unreadable;
+  for (const button of page.choices.children) button.disabled = page.busy;
+  setText(page.switchWord, t(on ? "guard.switch.on" : never ? "guard.switch.never"
+    : "guard.switch.off"));
+  setText(page.switchState, t(on ? "guard.switch.is_on" : !never ? "guard.switch.is_off"
+    : data.project_guarded ? "guard.switch.never_guarded" : "guard.switch.never_unguarded"));
 }
 
 function blindText(reason) {
@@ -140,20 +166,28 @@ function blindText(reason) {
   return text === key ? t("guard.blind.unknown") : text;
 }
 
-const READING_STATES = { clear: "ok", busy: "warn", blind: "warn" }; // the others: none
+// Where the GPU stands, in a pill beside the switch.
+const GPU_PILLS = { clear: "ok", seen: "warn", busy: "warn", paused: "warn", blind: "warn",
+  off: "none", skipped: "none" };
+
+function gpuState(reading) {
+  if (!reading) return null;
+  if (reading.source === "skipped") return "skipped";
+  if (reading.pause) return "paused";
+  // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
+  // (never "nothing else uses the GPU")
+  if (reading.state === "clear" && reading.busy_process) return "seen";
+  return reading.state in GPU_PILLS ? reading.state : "off";
+}
 
 function updateReading(reading) {
-  if (!reading) {
-    setText(page.readingSource, t("guard.reading.none"));
-    setPill(page.readingState, "none", "");
-    for (const node of [page.blind, page.message, page.engine]) setText(node, "");
-    page.processes.hidden = true;
-    return;
-  }
-  if (reading.source === "skipped") {
-    setText(page.readingSource, t("guard.reading.skipped"));
-    setPill(page.readingState, "none", "");
-    for (const node of [page.blind, page.message, page.engine]) setText(node, "");
+  const state = gpuState(reading);
+  setPill(page.gpu, GPU_PILLS[state] ?? "none", state ? t(`guard.gpu.${state}`) : "");
+  if (!reading || state === "skipped") {
+    setText(page.readingSource, t(reading ? "guard.reading.skipped" : "guard.reading.none"));
+    for (const node of [page.readingState, page.blind, page.message, page.engine]) {
+      setText(node, "");
+    }
     page.processes.hidden = true;
     return;
   }
@@ -161,13 +195,10 @@ function updateReading(reading) {
     ? t(isCommonWork(reading.volume) ? "guard.reading.common" : "guard.reading.production", {
       volume: volumeName(reading.volume) })
     : t("guard.reading.server", { time: format.time(reading.at) }));
+  const seen = state === "seen";
   const stateKey = `guard.state.${reading.state}`;
-  // clear so far, but a program over the thresholds in this reading: seen, not confirmed yet
-  // (never "nothing else uses the GPU")
-  const seen = reading.state === "clear" && reading.busy_process;
-  setPill(page.readingState, seen ? "warn" : READING_STATES[reading.state] ?? "none",
-    seen ? t("guard.state.seen", { name: reading.busy_process })
-      : t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
+  setText(page.readingState, seen ? t("guard.state.seen", { name: reading.busy_process })
+    : t(stateKey) === stateKey ? t("guard.state.off") : t(stateKey));
   setText(page.blind, reading.blind ? blindText(reading.blind) : "");
   setText(page.message, reading.message ?? "");
   const processes = reading.processes ?? [];
@@ -209,22 +240,21 @@ function processRow(process) {
 }
 
 function updateRule(rule) {
-  const lines = [
-    t("guard.rule.busy", { percent: format.number(rule.busy_percent),
-      readings_text: tn("count.readings", rule.busy_readings),
-      interval: format.duration(rule.interval_seconds) }),
-    t("guard.rule.memory", { memory: format.number(rule.busy_memory_gb),
-      percent: format.number(rule.busy_memory_percent) }),
-    t("guard.rule.clear", { time: format.duration(rule.clear_seconds) }),
-  ];
-  if (rule.ignore.length) lines.push(t("guard.rule.ignore", { names: format.list(rule.ignore) }));
-  if (rule.always_busy.length) {
-    lines.push(t("guard.rule.always_busy", { names: format.list(rule.always_busy) }));
-  }
-  const key = lines.join("\n");
+  const key = JSON.stringify(rule);
   if (page.ruleKey === key) return;
   page.ruleKey = key;
-  page.rule.replaceChildren(...lines.map((line) => element("li", null, line)));
+  page.rule.replaceChildren(
+    statCard(t("guard.rule.busy.name"), `${format.number(rule.busy_percent)}\u00a0%`,
+      t("guard.rule.busy", { readings_text: tn("count.readings", rule.busy_readings),
+        interval: format.duration(rule.interval_seconds) })),
+    statCard(t("guard.rule.memory.name"),
+      t("guard.gb", { value: format.number(rule.busy_memory_gb) }),
+      t("guard.rule.memory", { percent: format.number(rule.busy_memory_percent) })),
+    statCard(t("guard.rule.clear.name"), format.duration(rule.clear_seconds),
+      t("guard.rule.clear")));
+  page.names.replaceChildren(
+    ...["ignore", "always_busy"].filter((list) => rule[list].length).map((list) =>
+      element("p", null, t(`guard.rule.${list}`, { names: format.list(rule[list]) }))));
 }
 
 function updateLock(data) {
@@ -269,19 +299,15 @@ function render(panel, state) {
   page.loading.hidden = !awaiting(state, "gpu");
   page.root.hidden = !data;
   if (!data) return;
-  setText(page.switchState, switchText(data));
-  page.unreadable.hidden = data.settings_unreadable !== true;
+  page.data = data;
+  showSwitch(data);
   const legacy = data.legacy_games ?? [];
   setText(page.legacy, legacy.length
     ? t("guard.rule.legacy_games", { names: format.list(legacy) }) : "");
-  if (!page.busy) {
-    page.radios.on.checked = data.switch === true;
-    page.radios.off.checked = data.switch === false;
-  }
   updateReading(data.reading);
   updateRule(data.rule);
   updateLock(data);
   updateHistory(data.history ?? []);
 }
 
-registerView("guard", render);
+registerView("guard", render, { meta: () => t("guard.meta") });

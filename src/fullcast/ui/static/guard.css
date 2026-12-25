@@ -1,21 +1,88 @@
 /* The Guard view: cards and journal lines (components.css), and the little that is its own. */
 
-.switch-state {
-  font-weight: 600;
-}
-
-.switch {
+.guard-switch {
   display: flex;
-  gap: 20px;
-  border: 0;
-  margin: 10px 0;
-  padding: 0;
+  align-items: flex-start;
+  gap: 14px;
 }
 
-/* a sentence with the name of a program: it may take two lines */
+.guard-switch-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.guard-section p {
+  margin: 2px 0 0;
+}
+
+.guard-section .toolbar {
+  margin: 12px 0 0;
+}
+
+.guard-section .warning,
+.guard-section .action-error {
+  margin-top: 10px;
+}
+
+/* a real switch: a track, and a knob at the side it is on */
+.switch {
+  flex: none;
+  width: 40px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 2px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--muted);
+  cursor: pointer;
+}
+
+.switch::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .switch::before {
+    transition: translate 0.15s;
+  }
+}
+
+.switch[aria-checked="true"] {
+  background: var(--ok);
+}
+
+.switch[aria-checked="true"]::before {
+  translate: 18px 0;
+}
+
+.switch:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* the names of programs left out, or always busy: they can be long */
+.guard-names p {
+  margin: 0 0 6px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .reading-state {
-  border-radius: 12px;
-  white-space: normal;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.processes {
+  margin: 10px 0;
+}
+
+.processes td {
+  white-space: nowrap;
 }
 
 .guard-section .log {
