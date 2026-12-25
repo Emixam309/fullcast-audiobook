@@ -50,6 +50,7 @@ let search = "";
 const drafts = new Map(); // the remarks begun, by volume and voice
 let followed = null; // the last state.focus.voices acted on
 let arrived = null; // the request the owner came from: { voice, volume, request }
+let reveal = false; // a voice opened by its address, not brought into sight yet
 let page = null;
 let loading = null;
 let asked = null;
@@ -68,7 +69,10 @@ function followAddress() {
     arrived = null;
     showEvery();
   }
+  if (shownVoice() === chosen.voice) return; // named by this view itself
   chosen.voice = shownVoice();
+  arrived = null; // a request's voice is opened once, not again over another address
+  reveal = chosen.voice !== null;
 }
 
 // No filter and no search: every voice of the volume.
@@ -101,8 +105,8 @@ function followFocus(state) {
   if (focus.quiet) return;
   showEvery();
   if (focus.list in FILTERS) filter = focus.list;
-  if (!focus.voice) return;
-  arrived = focus;
+  arrived = focus.voice ? focus : null;
+  if (!arrived) return;
   chosen.voice = null; // found by its name once the volume is read
   if (page) page.focusDetail = true;
 }
@@ -834,9 +838,12 @@ function updateDetail(data) {
     detail.confirm.hidden = true;
   }
   detail.audition.ask.disabled = Boolean(data.production || data.audition?.running);
+  if ((page.focusDetail || reveal) && globalThis.matchMedia?.(NARROW).matches) {
+    detail.title.scrollIntoView?.({ block: "start" });
+  }
+  reveal = false;
   if (page.focusDetail) {
     page.focusDetail = false;
-    if (globalThis.matchMedia?.(NARROW).matches) detail.title.scrollIntoView?.({ block: "start" });
     detail.title.focus({ preventScroll: true });
   }
 }

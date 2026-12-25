@@ -293,6 +293,25 @@ openView("voices", { volume: "vol02", list: "to_approve" }); // from Home
 await settle();
 seen.filter = [byClass(panel("voices"), "chip").find((n) => n.getAttribute("aria-pressed")
   === "true").textContent, byClass(panel("voices"), "voice-item").length];
+// the voice a request asked for is not opened again over the cards
+const closed = () => [location.hash, byClass(panel("voices"), "voice-detail")[0].hidden];
+seen.listed = closed();
+const request = { voice: "Brann", volume: "vol02", request: { id: "r", title: "Approve?" } };
+openView("voices", request);
+await settle();
+seen.again = closed();
+await go("#/volume/vol02/voices");
+seen.bare = closed();
+// in a narrow window, a voice opened by its address is brought into sight, once
+const wide = globalThis.matchMedia;
+globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
+let scrolled = 0;
+El.prototype.scrollIntoView = () => { scrolled += 1; };
+await go(seen.again[0]);
+await turn();
+await turn();
+globalThis.matchMedia = wide;
+seen.narrow = [closed()[1], scrolled];
 console.log(JSON.stringify(seen));
 """
 )
@@ -309,6 +328,9 @@ def test_a_view_opened_by_another_still_shows_what_it_was_opened_for(tmp_path):
     assert seen["voice"]["hash"] == f"#/volume/vol02/voices/{brann}"
     assert seen["voice"]["item"] == "Brann" and seen["left"] == "#/requests"
     assert seen["filter"] == ["To approve \u00b7 1", 1]
+    assert seen["listed"] == seen["bare"] == ["#/volume/vol02/voices", True]
+    assert seen["again"] == [f"#/volume/vol02/voices/{brann}", False]
+    assert seen["narrow"] == [False, 1]
 
 
 KEPT = (
