@@ -332,6 +332,8 @@ A volume past `read_up_to` has a Summary only, in numbers and fixed words: its s
 and their length by chapter, its voices by state, its chapters mixed, its book. No title, name,
 text, transcript, plan or sound; its remarks, retakes, approvals, refusals and auditions are
 refused. You may still start, pause and stop it. Home shows its line in the same way.
+Its voices are the AI's to prepare, out of your sight; the few you have to hear come as
+anonymous requests (see Requests below).
 
 ## Requests
 

@@ -565,7 +565,10 @@ function sentences(entry) {
     said.push(t("takes.say.reasons",
       { reasons: format.list(others.map((code) => word("refusal", code))) }));
   }
-  if (!said.length && isBelow(reasons)) said.push(t("takes.say.below"));
+  if (!said.length && isBelow(reasons)) { // no words kept with the take: none were compared
+    said.push(t(checks.some((check) => check.words) ? "takes.say.below"
+      : "takes.say.below_unheard"));
+  }
   return said;
 }
 

@@ -172,6 +172,9 @@ def test_a_place_below_the_threshold_with_nothing_found_says_so(tmp_path):
     assert said(tmp_path / "words", BELOW, check(reasons=("text_mismatch",))) == [nothing]
     assert said(tmp_path / "changed", (*BELOW, "changed"), check()) == [
         "Take changed since you last listened."]  # fmt: skip
+    unheard = {**check(), "words": None}  # no transcript kept: its words were never compared
+    not_kept = "Score under the tool’s threshold; the words heard are not kept with this take."
+    assert said(tmp_path / "unheard", BELOW, unheard) == [not_kept]
 
 
 def test_the_card_is_that_of_the_take_concerned_and_its_details_stay_as_the_owner_left_them(
