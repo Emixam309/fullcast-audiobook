@@ -8,8 +8,10 @@ the music of a volume's chapters.
   409 ``another_running`` while a production of the work is at work;
 - ``GET /api/volumes/<volume>/music``: per chapter, the state of its plan (``none``,
   ``written``: its check has an error, ``checked``, ``rendered``: its mix is fresh, ``stale``),
-  coverage, counts of warnings and errors, cues (track, label, start in the mix, way of
-  ending) and extracts to hear again; a chapter of ``music/bookends.toml`` has its kind in
+  coverage, length, counts of warnings and errors and each of them (its code, the cue it is
+  about), cues (track, label, start, end and splices in the mix, kinds of its transitions and
+  the state of the worst of them, sung or not, way of ending) and extracts to hear again (what
+  each is of, ``music_places``); a chapter of ``music/bookends.toml`` has its kind in
   ``bookend`` (``opening``, ``quote``, ``ending``), its state by its part of the bookends plan
   (``silent``: a quote, which has no music) and the code of its first error in ``problem``;
   through ``views.volume_view``, so a volume past the
@@ -42,21 +44,22 @@ from typing import Any
 from fullcast.media.files import natural_order
 from fullcast.music import paths
 from fullcast.music.analysis import is_current, load_analysis
-from fullcast.music.bookends import bookend_chapters, parts_of
+from fullcast.music.bookends import bookend_chapters, bookends_digest, parts_of
 from fullcast.music.check import Finding, check_bookends, check_chapter, has_errors
+from fullcast.music.jobs import cited
 from fullcast.music.labels import detail_open, track_label
 from fullcast.music.library import Library, Track, load_library
 from fullcast.music.mixes import MixInfo, is_fresh, read_mix
 from fullcast.music.paths import MusicError
-from fullcast.music.plans import load_plan, planned_chapters
-from fullcast.music.registry import Registry, load_registry, status
+from fullcast.music.plans import Cue, load_plan, plan_digest, planned_chapters
+from fullcast.music.registry import Registry, current, load_registry, status
 from fullcast.music.settings import Settings, load_settings
-from fullcast.music.sheets import load_sheets
+from fullcast.music.sheets import load_sheet, load_sheets
 from fullcast.project import Project
 from fullcast.review.requests import RequestStore
 from fullcast.spoilers import Label
 from fullcast.text.chapters import volume_chapters
-from fullcast.ui import jobs, views
+from fullcast.ui import jobs, music_places, views
 from fullcast.ui.requests_api import _answered, _namer, _read, _view
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
@@ -358,9 +361,11 @@ def _mix(project: Project, volume: str, chapter: str) -> tuple[MixInfo | None, b
 
 def _judged(line: dict[str, Any], findings: Sequence[Finding] | None, exists: bool,
             fresh: bool) -> None:  # fmt: skip
-    """Put in ``line`` its state and its counts of findings (None: they could not be made)."""
+    """Put in ``line`` its state, its counts of findings (None: they could not be made) and each
+    of them by its code; the cue it is about by its place in the plan, never its name."""
     line["errors"] = 1 if findings is None else sum(f.level == "error" for f in findings)
     line["warnings"] = 0 if findings is None else sum(f.level == "warning" for f in findings)
+    line["findings"] = [{"level": f.level, "code": f.code, "cue": f.cue} for f in findings or ()]
     if findings is None or has_errors(findings):
         line["plan"] = "written"
     else:
@@ -376,14 +381,15 @@ def _bookend_findings(project: Project, volume: str,
 
 
 def _bookend_state(project: Project, volume: str, chapter: str, kind: str,
-                   findings: list[Finding] | None) -> dict[str, Any]:  # fmt: skip
+                   findings: list[Finding] | None, url_of: UrlOf) -> dict[str, Any]:  # fmt: skip
     """The line of a bookend: as a chapter's, its music being its part of the bookends plan.
     ``findings``: those of the volume's bookends; one without a chapter is of the bookends plan,
     so of each of them that has music."""
     music = kind != "quote"
     if findings is not None:
         findings = [f for f in findings if f.chapter == chapter or (music and f.chapter is None)]
-    line: dict[str, Any] = {"chapter": chapter, "bookend": kind, "coverage": None, "cues": []}
+    line: dict[str, Any] = {"chapter": chapter, "bookend": kind, "coverage": None,
+                            "seconds": None, "cues": []}  # fmt: skip
     info, exists, fresh = _mix(project, volume, chapter) if music else (None, False, False)
     _judged(line, findings, exists, fresh)
     codes = [f.code for f in findings or () if f.level == "error"]
@@ -394,33 +400,69 @@ def _bookend_state(project: Project, volume: str, chapter: str, kind: str,
         line["coverage"] = info.coverage
     try:  # a plan made from other settings may name another track than the one set now
         parts = () if line["problem"] in FIRST_PROBLEMS else parts_of(project, volume, chapter)
+        same = info is not None and info.source["bookends_sha256"] == bookends_digest(
+            project, volume, chapter)  # fmt: skip
     except MusicError:
-        parts = ()
-    starts = {c.get("id"): c.get("start_sample") for c in info.cues} if info and fresh else {}
+        parts, same = (), False
+    mixed = {c["id"]: c for c in info.cues} if info is not None and same else {}
+    if mixed:
+        line["seconds"] = info.seconds
     for part in parts:  # played whole, to its last sample
-        line["cues"].append(_cue(project, part["track"], starts.get(part["kind"]), info,
+        line["cues"].append(_cue(project, part["track"], mixed.get(part["kind"]), info,
                                  "track_end"))  # fmt: skip
+    line["relisten"] = _relisten(project, volume, chapter, url_of, info, None, bool(mixed))
     return line
 
 
-def _cue(project: Project, ident: str, start: Any, info: MixInfo | None,
-         end: str) -> dict[str, Any]:  # fmt: skip
-    """A cue's line; its track is named under the titles rule."""
+def _named(project: Project, ident: str) -> str:
+    """A track's label under the titles rule."""
     track = next((t for t in load_library(project).tracks if t.id == ident), None)
-    return {
-        "track": ident,
-        "label": track_label(project, load_settings(project), track) if track else ident,
-        "start_s": round(start / info.rate, 2) if info and isinstance(start, int) else None,
-        "end": end,
-    }
+    return track_label(project, load_settings(project), track) if track else ident
 
 
-def _plan_state(project: Project, volume: str, chapter: str) -> dict[str, Any]:
-    """A chapter's state, coverage, counts of findings and cues (track, label, start in the
-    mix, way of ending); never a ``why``, a cue's name or a plan's notes."""
+def _cue(project: Project, ident: str, mixed: Mapping[str, Any] | None, info: MixInfo | None,
+         end: str) -> dict[str, Any]:  # fmt: skip
+    """A cue's line; its track is named under the titles rule. ``mixed``: the same cue in the
+    mix, None when the mix does not have it."""
+
+    def seconds(key: str) -> float | None:
+        value = mixed.get(key) if mixed else None
+        return round(value / info.rate, 2) if info and isinstance(value, int) else None
+
+    try:
+        sung = load_sheet(project, ident).vocals == "sung"
+    except MusicError:
+        sung = False
+    return {"track": ident, "label": _named(project, ident), "start_s": seconds("start_sample"),
+            "end_s": seconds("end_sample"), "splices": [], "taken": [], "kept": None,
+            "sung": sung, "end": end}  # fmt: skip
+
+
+# the states of a cue's transitions, the one to be said first when it has several
+KEPT_STATES = ("not_kept", "to_relisten", "to_verify", "ok")
+
+
+def _taken(cue: Cue, entries: Mapping[str, Any], registry: Registry,
+           library: Library) -> tuple[list[str], str | None]:  # fmt: skip
+    """The kinds of the transitions of a cue's path, and the state of the worst of all those it
+    cites (None: it cites none)."""
+    kinds, states = [], set()
+    for ident in cited(cue):
+        entry = current(registry, ident) if ident in entries else None
+        states.add("not_kept" if entry is None else status(entry, library))
+        if entry is not None and ident in cue.path:
+            kinds.append("to_ending" if entry.to_ending else entry.kind)
+    return kinds, next((s for s in KEPT_STATES if s in states), None)
+
+
+def _plan_state(project: Project, volume: str, chapter: str, url_of: UrlOf) -> dict[str, Any]:
+    """A chapter's state, coverage, findings, cues and extracts; never a ``why``, a cue's name or
+    a plan's notes."""
     line: dict[str, Any] = {"chapter": chapter, "plan": "none", "coverage": None,
-                            "warnings": 0, "errors": 0, "cues": []}  # fmt: skip
+                            "seconds": None, "warnings": 0, "errors": 0, "findings": [],
+                            "cues": [], "relisten": []}  # fmt: skip
     if not paths.plan_path(project, volume, chapter).is_file():
+        line["relisten"] = _relisten(project, volume, chapter, url_of)
         return line
     try:
         findings = check_chapter(project, volume, chapter)
@@ -428,24 +470,65 @@ def _plan_state(project: Project, volume: str, chapter: str) -> dict[str, Any]:
         findings = None
     info, exists, fresh = _mix(project, volume, chapter)
     _judged(line, findings, exists, fresh)
-    if info is not None:
-        line["coverage"] = info.coverage
     try:
         plan = load_plan(project, volume, chapter)
+        registry = load_registry(project)
     except MusicError:
-        plan = None
-    if plan is None:
-        return line
-    starts = {c.get("id"): c.get("start_sample") for c in info.cues} if info and fresh else {}
-    for cue in plan.cues:
-        line["cues"].append(_cue(project, cue.track, starts.get(cue.id), info, cue.end.how))
+        plan, registry = None, Registry()
+    order = {cue.id: number for number, cue in enumerate(plan.cues)} if plan else {}
+    for finding in line["findings"]:
+        finding["cue"] = order.get(finding["cue"])
+    entries = {entry.id: entry for entry in registry.entries}
+    found, same = None, False
+    if info is not None:
+        line["coverage"] = info.coverage
+        # the mix of this very plan, whatever else made it out of date: its places are the ones
+        # heard; of another plan, only its extracts are told
+        same = plan is not None and info.source["plan_sha256"] == plan_digest(
+            project, volume, chapter)  # fmt: skip
+        found = music_places.places(info, entries, {c.id: c for c in plan.cues} if same else {})
+    mixed = {c["id"]: c for c in info.cues} if info is not None and same else {}
+    if mixed:
+        line["seconds"] = info.seconds
+    library = load_library(project)
+    for cue in plan.cues if plan is not None else ():
+        shown = _cue(project, cue.track, mixed.get(cue.id), info, cue.end.how)
+        shown["taken"], shown["kept"] = _taken(cue, entries, registry, library)
+        line["cues"].append(shown)
+    early = next((c for c in mixed.values() if c["kind"] == "ending_start"), None)
+    if early is not None:  # laid by the bookends plan under the last lines
+        line["cues"].append(_cue(project, early["track"], early, info, "ending"))
+    if mixed and len(line["cues"]) == len(info.cues):
+        for place in found or ():
+            if place.kind in ("splice", "cross"):
+                line["cues"][place.cue]["splices"].append(round(place.at / info.rate, 2))
+    line["relisten"] = _relisten(project, volume, chapter, url_of, info, found, bool(mixed))
     return line
 
 
-def _relisten(project: Project, volume: str, chapter: str, url_of: UrlOf) -> list[dict]:
+def _relisten(project: Project, volume: str, chapter: str, url_of: UrlOf,
+              info: MixInfo | None = None, found: Sequence[music_places.Place] | None = None,
+              same: bool = False) -> list[dict[str, Any]]:  # fmt: skip
+    """The extracts written with the chapter's mix: the name and the address of each, and, when
+    it can be told, what it is of (``music_places``): its kind, its track, the instant in the
+    chapter, where that falls in the extract and the extract's length. ``cue``: its place among
+    the cues shown, when those are the mix's (``same``)."""
     folder = paths.relisten_dir(project, volume, chapter)
     files = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
-    return [{"name": p.name, "url": url_of(p)} for p in files]
+    told = music_places.extracts(info, [p.name for p in files], found) if info else {}
+    lines = []
+    for path in files:
+        line: dict[str, Any] = {"name": path.name, "url": url_of(path)}
+        place = told.get(path.name)
+        if place is not None and info is not None:
+            track = str(info.cues[place.cue]["track"])
+            at, length = music_places.window(info, place) or (None, None)
+            line |= {"kind": place.kind, "track": track, "label": _named(project, track),
+                     "cue": place.cue if same else None, "mark_s": at, "seconds": length,
+                     "at_s": None if place.at is None else round(place.at / info.rate, 2),
+                     }  # fmt: skip
+        lines.append(line)
+    return lines
 
 
 def volume_music(project: Project, volume: str, url_of: UrlOf) -> dict[str, Any]:
@@ -459,10 +542,9 @@ def volume_music(project: Project, volume: str, url_of: UrlOf) -> dict[str, Any]
             kind = bookends.get(chapter)
             own = kind == "quote" and paths.plan_path(project, volume, chapter).is_file()
             if kind is None or own:  # a quote has music only by a plan of its own
-                line = {**_plan_state(project, volume, chapter), "bookend": kind}
+                line = {**_plan_state(project, volume, chapter, url_of), "bookend": kind}
             else:
-                line = _bookend_state(project, volume, chapter, kind, findings)
-            line["relisten"] = _relisten(project, volume, chapter, url_of)
+                line = _bookend_state(project, volume, chapter, kind, findings, url_of)
             chapters.append(line)
         return {"chapters": chapters}
 
