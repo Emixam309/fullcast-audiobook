@@ -1,13 +1,14 @@
-"""Home and the Journal under ``node`` (skipped without it), on answers shaped as the server gives
-them: one volume at a time (C/I-2), a book older than its chapters (C/I-1), a refusal that goes
-once what it refused changed (C/M-6), the acknowledgement of a start kept until the new job
-shows (C/M-5)."""
+"""Home, a volume's head and Summary, and the Journal under ``node`` (skipped without it), on
+answers shaped as the server gives them: one volume at a time (C/I-2), a book older than its
+chapters (C/I-1), a refusal that goes once what it refused changed (C/M-6), the
+acknowledgement of a start kept until the new job shows (C/M-5)."""
 
 import shutil
 from datetime import UTC, datetime
 
 import pytest
 from page_driver import run_page
+from test_closed_tabs import START
 from test_guard_page import RULE
 
 from fullcast.ui import views
@@ -23,7 +24,9 @@ def counts(**found):
 
 def bare(volume):
     """A volume past the boundary with no news, as the server gives it."""
-    return {"volume": volume, "restricted": True, "followed": False}
+    data = block(volume, restricted=True, followed=False)
+    del data["listen"], data["book"]["path"], data["book"]["library_path"]
+    return data
 
 
 def block(volume, **fields):
@@ -34,120 +37,137 @@ def block(volume, **fields):
             "takes": {}, "estimate_seconds": None, "job": None, "followed": True,
             "elsewhere": None, "below": {"count": 0, "lines": []},
             "standing": "empty", "complete": False, "exists": counts(),
+            "voices": {"known": "known", "count": 0, "missing": 0, "incomplete": 0,
+                       "to_approve": 0},
+            "listen": {"known": "known", "count": 0, "chapter": None}, "music": None,
+            "next_step": None,
             "book": {"made": False, "path": "", "library": None, "library_path": None,
-                     "stale": False}}  # fmt: skip
+                     "stale": False, "seconds": None, "size": None, "made_at": None,
+                     "library_at": None}}  # fmt: skip
     data.update(fields)
     return data
 
 
-STEPS = r"""
-const tabs = await import("./views.mjs");
-const { api } = await import("./api.mjs");
-await import("./sources.mjs");
-await import("./home.mjs");
-tabs.setShownView("home");
-const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listViews().find((item) => item.name === "home");
-const overview = answers["/api/overview"];
+def given(volumes, **overview):
+    """The answers of a whole page on ``volumes`` (their cards)."""
+    lines = [{"volume": v["volume"], "restricted": v["restricted"], "activity": v["activity"],
+              "events": {"last_at": NOW}} for v in volumes]  # fmt: skip
+    return {
+        "/api/overview": {"project": {"title": "T", "author": "", "language": "en",
+                                      "read_up_to": None},
+                          "control": "run", "status": None, "events": {}, "at_work": None,
+                          "requests": {"answerable": 0, "transitions": 0}, "volumes": lines,
+                          **overview},
+        "/api/volumes": {"volumes": volumes},
+        "/api/events": {"events": [], "next": 0, "earlier": False},
+    }  # fmt: skip
+
+
+# the whole page, and what is read of it: hidden parts say nothing
+PAGE = (
+    START
+    + r"""
+const go = async (hash) => { location.hash = hash; await settle(); };
 const card = (name) => answers["/api/volumes"].volumes.find((v) => v.volume === name);
-const state = { overview, events: [] };
-const panel = new El("section");
-document.body.append(panel);
-const turn = async () => {
-  state.overview = structuredClone(answers["/api/overview"]);
-  state.volumes = await source(api, state.volumes, state);
-  tab.render(panel, state);
-  await settle();
-};
-const blockOf = (name) => byClass(panel, "volume-block") // a volume is named "Volume 2"
-  .find((b) => b.textContent.startsWith(name));
-const button = (b, action) => byClass(b, `action-${action}`)[0];
-const seen = {};
-await turn();
-let b2 = blockOf("Volume 2");
-seen.elsewhere = { produceShown: !button(b2, "produce").hidden,
-  hint: byClass(b2, "hint").map((n) => n.textContent).join("|") };
-const start = byClass(panel, "start")[0];
-seen.start = { text: start.textContent,
-  selectShown: !byClass(start, "controls")[0].hidden };
-seen.book = byClass(blockOf("Volume 1"), "facts")[0].textContent;
+const shown = (n) => (n.hidden ? "" : n.children?.length ? n.children.map(shown).join(" ")
+  : n.textContent);
+const first = (root, name) => byClass(root, name)[0];
+const button = (root, action) => first(root, `action-${action}`);
+const home = () => panel("home");
+const summary = () => panel("summary");
+const head = (name) => parts.get(`page-${name}`);
+"""
+)
+
+STEPS = (
+    PAGE
+    + r"""
+seen.home = { working: shown(first(home(), "work-card")), waits: byClass(home(), "waiting").length,
+  buttons: ["pause", "run", "stop"].filter((a) => !button(home(), a).hidden) };
+await go("#/volume/vol01");
+seen.book = shown(summary());
+seen.pill = head("pill").textContent;
+await go("#/volume/vol02");
+const produce = () => button(head("actions"), "produce");
+seen.elsewhere = { produceShown: !produce().hidden, hint: shown(head("said")) };
 // vol01 ends; vol02 can start; a start refused (another_running) stays only while true
 answers["/api/overview"].at_work = null;
 card("vol01").at_work = false;
 card("vol01").activity = null;
 card("vol02").elsewhere = null;
 await turn();
-b2 = blockOf("Volume 2");
-seen.offered = !button(b2, "produce").hidden;
+seen.offered = !produce().hidden;
 posts["/api/volumes/vol02/produce"] = [409, { error: "another_running", volume: "vol04",
   what: "audition" }];
-button(b2, "produce").fire("click");
+const error = () => first(head("said"), "action-error");
+const said = () => first(head("said"), "action-said");
+produce().fire("click");
 await settle();
-seen.refused = byClass(b2, "action-error")[0].textContent;
-await turn(); // nothing changed: the refusal stays
-seen.refusedKept = byClass(b2, "action-error")[0].textContent;
+seen.refused = error().textContent;
+await turn(); // nothing changed: the refusal stays, on the other views of the volume too
+await go("#/volume/vol02/music");
+seen.refusedKept = error().textContent;
+await go("#/volume/vol01");
+seen.notOfAnother = shown(head("said"));
+await go("#/volume/vol02");
 card("vol02").elsewhere = { volume: "vol04", what: "audition" };
-await turn(); // the state changed: the refusal goes (the block now says it in its own words)
-seen.refusedGone = { error: byClass(b2, "action-error")[0].hidden,
-  hint: byClass(b2, "hint").map((n) => n.textContent).join("|") };
+await turn(); // the state changed: the refusal goes (the head now says it in its own words)
+seen.refusedGone = { error: error().hidden, hint: shown(head("said")) };
 // a start acknowledged: an earlier job of the volume, ended, does not clear it
 card("vol02").elsewhere = null;
 card("vol02").job = { running: false, code: 0, retake: true,
   started: "2026-12-19T09:00:00+00:00", log: "build/jobs/a.log" };
 await turn();
+seen.retake = shown(summary());
 posts["/api/volumes/vol02/produce"] = [202, { started: true, volume: "vol02",
   restricted: false }];
-button(b2, "produce").fire("click");
+produce().fire("click");
 await settle();
 await turn(); // the poll still shows the earlier job (ended): the acknowledgement stays
-seen.saidKept = byClass(b2, "action-said")[0].textContent;
-card("vol02").job = { running: true, code: null, retake: false,
+seen.saidKept = said().textContent;
+card("vol02").job = { running: false, code: 1, retake: false, // the new job, ended at once
   started: "2026-12-19T10:01:00+00:00", log: "build/jobs/b.log" };
-card("vol02").job.running = false; // the new job, ended at once
-card("vol02").job.code = 1;
 await turn();
-seen.saidGone = byClass(b2, "action-said")[0].hidden;
+seen.saidGone = said().hidden;
+seen.job = shown(summary());
 console.log(JSON.stringify(seen));
 """
+)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 def test_one_volume_at_a_time_a_stale_book_and_messages_that_follow_the_state(tmp_path):
     busy = {"volume": "vol01", "what": "production"}
-    overview = {
-        "project": {"title": "T", "author": "", "language": "en", "read_up_to": None},
-        "control": "run",
-        "status": None,
-        "events": {},
-        "at_work": busy,
-        "volumes": [
-            {"volume": v, "restricted": False, "activity": None, "events": {"last_at": NOW}}
-            for v in ("vol01", "vol02", "vol03")
-        ],
-    }
-    answers = {
-        "/api/overview": overview,
-        "/api/volumes": {"volumes": [
-            block("vol01", at_work=True, standing="book",
-                  activity={"state": "running", "step": "produce.m4b"},
-                  book={"made": True, "path": "build/m4b/vol01.m4b", "library": "older",
-                        "library_path": "lib/vol01.m4b", "stale": True}),
-            block("vol02", elsewhere=busy),
-            bare("vol03"),
-        ]},
-    }  # fmt: skip
-    seen = run_page(tmp_path, STEPS, answers)
+    volumes = [
+        block("vol01", at_work=True, standing="book",
+              activity={"state": "running", "step": "produce.m4b"},
+              run={"started_at": NOW, "ended_at": None, "ok": None, "step": "m4b"},
+              estimate_seconds=120, exists=counts(chapters=3, annotated=3, assembled=3),
+              book={"made": True, "path": "build/m4b/vol01.m4b", "library": "older",
+                    "library_path": "lib/vol01.m4b", "stale": True}),
+        block("vol02", elsewhere=busy),
+        bare("vol03"),
+    ]  # fmt: skip
+    seen = run_page(tmp_path, STEPS, given(volumes, at_work=busy))
+    working = seen["home"]["working"]
+    assert "Volume 1" in working and "step 9 of 10" in working and "started today at" in working
+    assert "2 min" in working and "Chapters assembled: 3 of 3." in working
+    assert seen["home"]["buttons"] == ["pause", "stop"] and seen["home"]["waits"] == 3
+    assert seen["pill"].startswith("At work: ")
+    assert "older than" in seen["book"] and "an older book" in seen["book"]
+    assert "lib/vol01.m4b" in seen["book"] and "build/m4b/vol01.m4b" in seen["book"]
     assert seen["elsewhere"]["produceShown"] is False
     assert "Volume 1 is at work (a production)" in seen["elsewhere"]["hint"]
-    assert "Volume 1 is at work" in seen["start"]["text"] and seen["start"]["selectShown"] is False
-    assert "older than them" in seen["book"] and "an older book" in seen["book"]
     assert seen["offered"] is True
     assert seen["refused"].startswith("Volume 4 is at work (an audition)")
     assert seen["refusedKept"] == seen["refused"]
+    assert "Volume 4" not in seen["notOfAnother"]
     assert seen["refusedGone"]["error"] is True
     assert "Volume 4 is at work (an audition)" in seen["refusedGone"]["hint"]
+    assert "build/jobs/a.log" in seen["retake"]
     assert seen["saidKept"].startswith("Started")
     assert seen["saidGone"] is True
+    assert "build/jobs/b.log" in seen["job"]
 
 
 CLOCK = r"""
@@ -173,100 +193,159 @@ def test_a_journal_time_written_on_another_day_than_today_carries_its_date(tmp_p
     assert len(seen["again"]) > len(seen["before"])  # a new line too: the page was loaded before
 
 
-UNKNOWN = r"""
-const tabs = await import("./views.mjs");
-const { api } = await import("./api.mjs");
-await import("./sources.mjs");
-await import("./home.mjs");
-tabs.setShownView("home");
-const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listViews().find((item) => item.name === "home");
-const state = { overview: answers["/api/overview"], events: [] };
-const panel = new El("section");
-document.body.append(panel);
-state.volumes = await source(api, state.volumes, state);
-tab.render(panel, state);
-await settle();
-const warnings = (name) => byClass(panel, "volume-block").find((b) => b.textContent
-  .startsWith(name)).all().filter((n) => n.classList.contains("warning"))
-  .map((n) => n.textContent).join("|");
-const vol02 = byClass(panel, "volume-block").find((b) => b.textContent.startsWith("Volume 2"));
-console.log(JSON.stringify({ unknown: warnings("Volume 1"), gone: warnings("Volume 2"),
-  stepsTitles: vol02.textContent.split("Steps done").length - 1,
-  stale: vol02.textContent }));
+UNKNOWN = (
+    PAGE
+    + r"""
+const at = async (volume) => {
+  await go(`#/volume/${volume}`);
+  return byClass(summary(), "warning").map(shown).join("|");
+};
+seen.unknown = await at("vol01");
+seen.gone = await at("vol02");
+const run = byClass(summary(), "track-folder").find((n) => !n.hidden);
+seen.folded = !run.open;
+seen.run = run.textContent;
+console.log(JSON.stringify(seen));
 """
+)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 def test_a_run_that_cannot_be_told_alive_is_said_unknown_not_dead(tmp_path):
     """Corrective round (AB N-1): a status whose writer cannot be told alive stops blocking
     after a bound; the page then says that run's state is unknown, never that it died."""
-    volumes = [{"volume": v, "restricted": False, "activity": None, "events": {"last_at": NOW}}
-               for v in ("vol01", "vol02")]  # fmt: skip
-    overview = {"project": {"title": "T", "author": "", "language": "en", "read_up_to": None},
-                "control": "run", "status": None, "events": {}, "at_work": None,
-                "volumes": volumes}  # fmt: skip
-    answers = {
-        "/api/overview": overview,
-        "/api/volumes": {"volumes": [
-            block("vol01", activity={"state": "running", "step": "generate", "running": None}),
-            block("vol02", activity={"state": "running", "step": "generate", "running": False},
-                  steps=[{"step": "plan", "seconds": 1.0, "waited_seconds": 0.0}],
-                  book={"made": True, "path": "build/m4b/vol02.m4b", "library": "none",
-                        "library_path": None, "stale": True}),
-        ]},
-    }  # fmt: skip
-    seen = run_page(tmp_path, UNKNOWN, answers)
+    volumes = [
+        block("vol01", activity={"state": "running", "step": "generate", "running": None}),
+        block("vol02", activity={"state": "running", "step": "generate", "running": False},
+              steps=[{"step": "plan", "seconds": 61.0, "waited_seconds": 5.0}],
+              working_seconds=61.0,
+              book={"made": True, "path": "build/m4b/vol02.m4b", "library": "none",
+                    "library_path": None, "stale": True}),
+    ]  # fmt: skip
+    seen = run_page(tmp_path, UNKNOWN, given(volumes))
     assert "cannot be told" in seen["unknown"] and "killed" not in seen["unknown"]
     assert "no longer running" in seen["gone"]
-    # P-4: the heading of the steps once; P-6: no cause the tool does not know
-    assert seen["stepsTitles"] == 1
-    assert "older than them" in seen["stale"] and "made again" not in seen["stale"]
+    # P-6: no cause the tool does not know
+    assert "older than" in seen["gone"] and "made again" not in seen["gone"]
+    # the last run, step by step, in a folder closed until it is asked for
+    assert seen["folded"] is True
+    assert "1 min 01 s" in seen["run"] and "5 s waiting" in seen["run"]
 
 
-REQUESTS = r"""
-const tabs = await import("./views.mjs");
-const { api } = await import("./api.mjs");
-await import("./sources.mjs");
-await import("./home.mjs");
-tabs.setShownView("home");
-const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listViews().find((item) => item.name === "home");
-const panel = new El("section");
-document.body.append(panel);
-const seen = {};
-for (const [label, key] of [["few", "/api/overview"], ["many", "/many"]]) {
-  const state = { overview: answers[key], events: [] };
-  if (label === "many") answers["/api/volumes"] = answers["/six"];
-  calls.length = 0;
-  state.volumes = await source(api, state.volumes, state);
-  tab.render(panel, state);
-  await settle();
-  seen[label] = { requests: calls.length, blocks: byClass(panel, "volume-block").length };
-}
+REQUESTS = (
+    PAGE
+    + r"""
+asked();
+await turn();
+seen.few = { requests: asked().length, rows: byClass(home(), "volume-row").length };
+answers["/api/overview"] = answers["/many"];
+answers["/api/volumes"] = answers["/six"];
+await turn();
+seen.many = { requests: asked().length, rows: byClass(home(), "volume-row").length };
+await go("#/volume/vol01");
+asked();
+await turn();
+seen.summary = asked().length;
 console.log(JSON.stringify(seen));
 """
+)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 def test_a_turn_asks_as_much_for_six_volumes_as_for_two(tmp_path):
     names = [f"vol{n:02d}" for n in range(1, 7)]
-
-    def overview(volumes):
-        return {"project": {"title": "T", "author": "", "language": "en", "read_up_to": None},
-                "control": "run", "status": None, "events": {}, "at_work": None,
-                "volumes": [{"volume": v, "restricted": False, "activity": None,
-                             "events": {"last_at": NOW}} for v in volumes]}  # fmt: skip
-
-    answers = {
-        "/api/overview": overview(names[:2]),
-        "/many": overview(names),
-        "/api/volumes": {"volumes": [block(v) for v in names[:2]]},
-        "/six": {"volumes": [block(v) for v in names]},
-    }
+    six = given([block(v) for v in names])
+    answers = given([block(v) for v in names[:2]])
+    answers |= {"/many": six["/api/overview"], "/six": six["/api/volumes"]}
     seen = run_page(tmp_path, REQUESTS, answers)
-    assert seen["few"] == {"requests": 1, "blocks": 2}
-    assert seen["many"] == {"requests": 1, "blocks": 6}
+    assert seen["few"] == {"requests": 3, "rows": 2}
+    assert seen["many"] == {"requests": 3, "rows": 6}
+    assert seen["summary"] == 3
+
+
+WAITS = (
+    PAGE
+    + r"""
+const wait = (index) => { const node = byClass(home(), "waiting")[index];
+  return { state: first(node, "waiting-sign").dataset.state, text: shown(node) }; };
+seen.some = [0, 1, 2].map(wait);
+first(byClass(home(), "waiting")[1], "action").fire("click");
+await settle();
+seen.opened = location.hash;
+await go("#/");
+answers["/api/overview"].requests = { answerable: 0, transitions: 0 };
+for (const one of answers["/api/volumes"].volumes) if (one.listen) one.listen.count = 0;
+await turn();
+seen.none = [0, 1, 2].map(wait);
+card("vol01").listen = { known: "checking", count: null, chapter: null };
+await turn();
+seen.checking = wait(1);
+seen.meta = head("meta").textContent;
+seen.idle = shown(first(home(), "work-none"));
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
+    listen = {"known": "known", "count": 4, "chapter": "02"}
+    most = {**listen, "count": 9, "chapter": "05"}
+    volumes = [block("vol01", listen=listen), block("vol02", listen=most), bare("vol03")]
+    answers = given(volumes, requests={"answerable": 2, "transitions": 8})
+    answers["/api/volumes/vol02/chapters"] = {"restricted": False, "chapters": [
+        {"chapter": c, "state": "not_assembled"} for c in ("01", "05")]}  # fmt: skip
+    seen = run_page(tmp_path, WAITS, answers)
+    asked, takes, points = seen["some"]
+    assert asked["state"] == points["state"] == "warn" and takes["state"] == "none"
+    assert "2 requests wait for you" in asked["text"] and "8 transitions" in asked["text"]
+    assert "13 places to listen to" in takes["text"] and "in 2 volumes" in takes["text"]
+    assert "optional" in takes["text"] and "Volume 2" in takes["text"]  # the most of them
+    assert seen["opened"] == "#/volume/vol02/takes/05"
+    assert [one["state"] for one in seen["none"]] == ["ok", "ok", "ok"]
+    assert "Being counted" in seen["checking"]["text"] and seen["checking"]["state"] == "none"
+    assert seen["meta"] == "3 volumes · 0 books made" and seen["idle"] == "Nothing is at work."
+
+
+COPY = (
+    PAGE
+    + r"""
+posts["/api/volumes/vol01/produce"] = [202, { started: true, volume: "vol01" }];
+const look = async (fields) => {
+  Object.assign(card("vol01"), fields);
+  await turn();
+  return !byClass(summary(), "library-card")[0].all()
+    .find((n) => n.tagName === "BUTTON").hidden;
+};
+await go("#/volume/vol01");
+seen.only = await look({});
+seen.text = shown(first(summary(), "library-card"));
+byClass(summary(), "library-card")[0].all().find((n) => n.tagName === "BUTTON").fire("click");
+await settle();
+seen.posts = calls.filter((c) => c.method === "POST").map((c) => c.path);
+seen.said = shown(head("said"));
+seen.more = await look({ next_step: "retakes" });
+seen.moreText = shown(first(summary(), "library-card"));
+seen.busy = await look({ next_step: "copy", elsewhere: { volume: "vol02", what: "x" } });
+console.log(JSON.stringify(seen));
+"""
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_the_copy_to_the_library_is_offered_only_when_nothing_else_remains(tmp_path):
+    volume = block("vol01", standing="book", complete=True, next_step="copy",
+                   exists=counts(chapters=3, annotated=3, assembled=3, planned=9, made=9),
+                   book={"made": True, "path": "build/m4b/vol01.m4b", "stale": False,
+                         "library": "older", "library_path": "lib/vol01.m4b", "seconds": 60,
+                         "size": 9_000_000, "made_at": NOW,
+                         "library_at": "2026-11-10T10:00:00+00:00"})  # fmt: skip
+    seen = run_page(tmp_path, COPY, given([volume]))
+    assert seen["only"] is True and "an archive folder" in seen["text"]
+    assert seen["posts"] == ["/api/volumes/vol01/produce"]  # the same start, nothing new
+    assert seen["said"].startswith("Started") or "Started" in seen["said"]
+    assert seen["more"] is False and "would go on from the step" in seen["moreText"]
+    assert seen["busy"] is False
 
 
 COMMON = r"""
@@ -296,7 +375,7 @@ const guard = await shown("guard", {});
 console.log(JSON.stringify({
   journal: byClass(journal, "where").map((n) => n.textContent),
   common: byClass(follow, "common-work")[0].textContent,
-  startShown: !byClass(follow, "start")[0].hidden,
+  others: ["work-none", "work-elsewhere"].map((name) => byClass(follow, name)[0].hidden),
   follow: follow.textContent + journal.textContent, guard: guard.textContent }));
 """
 
@@ -321,7 +400,7 @@ def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
     seen = run_page(tmp_path, COMMON, answers)
     assert seen["journal"] and set(seen["journal"]) == {"Whole work"}
     assert "A job common to the whole work is at work (music, voices" in seen["common"]
-    assert seen["startShown"] is False
+    assert seen["others"] == [True, True]  # said once, by its own card
     assert "As read by a job common to the whole work" in seen["guard"]
     assert "This work: a job common to all volumes" in seen["guard"]
     assert name not in seen["follow"] + seen["guard"]
@@ -344,7 +423,7 @@ const turn = async (fields) => {
   tab.render(panel, state);
   await settle();
   const common = byClass(panel, "common-work")[0];
-  return { shown: !common.hidden, startShown: !byClass(panel, "start")[0].hidden,
+  return { shown: !common.hidden,
     buttons: ["pause", "run", "stop"].filter((a) => !byClass(common, `action-${a}`)[0].hidden),
     said: byClass(common, "action-said")[0].textContent };
 };
@@ -372,7 +451,7 @@ def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_bloc
     }  # fmt: skip
     posts = {"/api/common/control": [200, {"command": "pause"}]}
     seen = run_page(tmp_path, COMMON_CONTROLS, answers, posts)
-    assert seen["running"]["shown"] and not seen["running"]["startShown"]
+    assert seen["running"]["shown"]
     assert seen["running"]["buttons"] == ["pause", "stop"]
     assert seen["posts"] == [
         {"method": "POST", "path": "/api/common/control", "body": {"command": "pause"}}
@@ -384,41 +463,32 @@ def test_work_common_to_the_volumes_has_its_buttons_when_every_volume_has_a_bloc
     assert not seen["ended"]["shown"]
 
 
-STATES = r"""
-const tabs = await import("./views.mjs");
-const { api } = await import("./api.mjs");
-await import("./sources.mjs");
-await import("./home.mjs");
-tabs.setShownView("home");
-const source = tabs.listSources().find(([key]) => key === "volumes")[1];
-const tab = tabs.listViews().find((item) => item.name === "home");
-const state = { overview: answers["/api/overview"], events: [] };
-const panel = new El("section");
-document.body.append(panel);
-state.volumes = await source(api, undefined, state);
-tab.render(panel, state);
-await settle();
-const seen = { order: [], offered: byClass(panel, "start")[0].all()
-  .filter((n) => n.tagName?.toLowerCase() === "option").map((n) => n.textContent) };
-for (const root of byClass(panel, "volume-block")) {
-  const [, number] = /^Volume ([0-9]+)/.exec(byClass(root, "volume-name")[0].textContent);
-  const name = `vol${number.padStart(2, "0")}`;
-  const button = byClass(root, "action-produce")[0];
-  seen.order.push(name);
-  seen[name] = { bare: root.classList.contains("bare"), state:
-    byClass(root, "volume-state")[0].textContent, facts: byClass(root, "facts")[0].textContent,
-    button: button.hidden ? null : button.textContent,
-    hint: byClass(root, "hint")[0].textContent };
+STATES = (
+    PAGE
+    + r"""
+seen.order = byClass(home(), "volume-link").map((n) => n.textContent);
+seen.links = byClass(home(), "volume-link").map((n) => n.getAttribute("href"));
+seen.locked = byClass(home(), "volume-row").filter((n) => n.classList.contains("far")).length;
+seen.rows = Object.fromEntries(byClass(home(), "volume-row").map((row, index) =>
+  [answers["/api/volumes"].volumes[index].volume, shown(first(row, "volume-state-cell"))]));
+for (const { volume } of answers["/api/volumes"].volumes) {
+  await go(`#/volume/${volume}`);
+  const produce = button(head("actions"), "produce");
+  seen[volume] = { pill: head("pill").textContent, meta: head("meta").textContent,
+    state: shown(first(summary(), "volume-state")), text: shown(summary()),
+    button: produce.hidden ? null : produce.textContent, hint: produce.title };
 }
 console.log(JSON.stringify(seen));
 """
+)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Home")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     whole = counts(planned=5300, made=5300, chapters=24, annotated=24, assembled=24, to_mix=23,
                    mixed=23)  # fmt: skip
-    book = {"made": True, "path": "build/m4b/v.m4b", "stale": False, "library_path": None}
+    book = {"made": True, "path": "build/m4b/v.m4b", "stale": False, "library_path": None,
+            "seconds": 26640, "size": 395_000_000, "made_at": NOW, "library_at": None}  # fmt: skip
     failed = {"started_at": NOW, "ended_at": NOW, "ok": False, "step": "generate"}
     volumes = [
         block("vol01", standing="book", complete=True, exists=whole,
@@ -431,47 +501,55 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
               book={**book, "library": "unreachable"}),
         block("vol06", standing="checking", exists=counts(planned=None, made=None)),
         bare("vol07"),
-        block("vol08", restricted=True, at_work=True, activity={"state": "running"}),
+        {**bare("vol08"), "at_work": True, "activity": {"state": "running"}},
         block("vol09", standing="book", exists={**whole, "plan": "unknown", "planned": None,
                                                "made": None, "mixed": 0},
               book={**book, "library": "same"}),
         block("vol10", standing="book", exists={**whole, "plan": "checking"},
               book={**book, "library": "same"}),
-        block("vol11", standing="unknown", restricted=True,
-              exists=counts(plan="unknown", planned=None, made=None)),
+        {**bare("vol11"), "standing": "unknown",
+         "exists": counts(plan="unknown", planned=None, made=None, chapters=14, annotated=14),
+         "voices": {"known": "known", "count": 30, "missing": 5, "incomplete": 19,
+                    "to_approve": 0}},
+        block("vol12", standing="book", complete=True, exists=whole,
+              book={**book, "library": "older"}),
     ]  # fmt: skip
-    answers = {
-        "/api/overview": {"at_work": None, "volumes": [{"volume": v["volume"]} for v in volumes]},
-        "/api/volumes": {"volumes": volumes},
-    }
+    answers = given(volumes, at_work={"volume": "vol08", "what": "production"})
     seen = run_page(tmp_path, STATES, answers)
-    assert seen["order"] == [  # at work: first
-        "vol08", *(f"vol{n:02d}" for n in (*range(1, 8), 9, 10, 11))]  # fmt: skip
-    assert seen["vol01"]["state"] == "Finished: the book is made."
-    assert "this very book" in seen["vol01"]["facts"]
-    assert "Takes made: 5,300 of 5,300." in seen["vol01"]["facts"]
+    # every volume in its order, each with the way to its page; nothing else to choose from
+    assert seen["order"] == [f"Volume {n}" for n in range(1, 13)]
+    assert seen["links"][6] == "#/volume/vol07" and seen["locked"] == 3
+    assert seen["vol01"]["pill"] == "Book made" and seen["vol01"]["state"] == ""
+    assert seen["vol01"]["meta"] == "24 chapters · 7 h 24 · 5,300 takes"
+    assert "this very book" in seen["vol01"]["text"] and "395 MB" in seen["vol01"]["text"]
+    assert "5,300 / 5,300" in seen["vol01"]["text"]
     # nothing says "start" where something is made, nor "unchanged" where nothing ever ran
     assert seen["vol01"]["button"] == "Run the production again"
-    assert "never ran" in seen["vol01"]["hint"]
+    assert "never ran" in seen["vol01"]["hint"] and "never ran" in seen["vol01"]["text"]
     assert seen["vol02"]["state"] == "Chapters assembled: 24 of 24."
     assert seen["vol02"]["button"] == "Continue the production"
+    assert seen["vol02"]["pill"] == "To mix"
     assert seen["vol03"]["state"].startswith("Not running: its last run ended")
     assert seen["vol03"]["state"].endswith("Takes made: 5,210 of 5,300.")
+    assert "ended on the way" in seen["rows"]["vol03"]
     assert seen["vol04"]["state"] == "Not started yet."
     assert seen["vol04"]["button"] == "Start the production"
     assert seen["vol05"]["state"] == "The book is made. 1 take planned is not made."
-    assert "The library cannot be reached." in seen["vol05"]["facts"]
-    assert (
-        seen["vol06"]["state"].startswith("Looking at") and "not counted" in seen["vol06"]["facts"]
-    )
-    assert seen["vol07"]["bare"] and seen["vol07"]["state"] == "" and seen["vol07"]["facts"] == ""
-    assert seen["vol08"]["state"] == "At work." and not seen["vol08"]["bare"]
+    assert seen["vol05"]["pill"] == "Book incomplete"
+    assert "The library cannot be reached." in seen["vol05"]["text"]
+    assert seen["vol06"]["state"].startswith("Looking at") and "?" in seen["vol06"]["text"]
+    assert seen["vol07"]["button"] == "Start the production"  # from its own page
+    assert "past what you have read" in seen["vol07"]["meta"]
+    assert seen["vol08"]["pill"] == "At work"
     state = seen["vol09"]["state"]
     assert state.startswith("The book is made. ") and "0 of 23" in state
     assert "cannot be planned" in state
     assert seen["vol10"]["state"].endswith("missing is still to be checked.")
     assert "not counted" in seen["vol11"]["state"] and "voices" not in seen["vol11"]["state"]
-    assert seen["offered"] == ["Volume 7"]  # the only one without its own button
+    assert "Voices to complete 5 voices to create, 19 to complete" in seen["rows"]["vol11"]
+    # an older book in the library: said in both places, the volume still made
+    assert "Book made Library: older book" in seen["rows"]["vol12"]
+    assert "an older book" in seen["vol12"]["text"]
 
 
 QUIET = r"""

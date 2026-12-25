@@ -14,7 +14,8 @@ START = r"""
 // the page's fixed parts (index.html) and what the shell asks of the browser
 const parts = new Map(["menu", "work-title", "page-volume", "theme", "connection",
   "connection-text", "retry", "work-notice", "rail", "main", "page-head", "page-title",
-  "page-meta", "volume-tabs", "panels"].map((id) => [id, new El("div")]));
+  "page-pill", "page-meta", "page-actions", "page-said", "volume-tabs",
+  "panels"].map((id) => [id, new El("div")]));
 document.body.append(...parts.values());
 document.getElementById = (id) => parts.get(id) ?? null;
 document.documentElement = new El("html");

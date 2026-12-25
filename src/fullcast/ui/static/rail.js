@@ -10,6 +10,7 @@
 
 import { icon } from "./icons.js";
 import { hashOf } from "./routes.js";
+import { volumeState } from "./stages.js";
 import { t, tn, volumeName } from "./strings.js";
 import { volumesOf } from "./views.js";
 
@@ -26,27 +27,6 @@ function element(tag, className, text) {
 function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
   node.hidden = text === "";
-}
-
-// The state of a volume as its dot says it: run (at work), ok (its book is made, nothing known
-// to be missing or older), warn (begun, or something to look at), none (nothing made here),
-// unknown (not answered, still looked at, not counted, or no news of it). `card`: the volume's card (null: not answered); `fact`: its line of the overview,
-// all there is of a volume past the reading with no news.
-export function volumeState(card, fact, atWork) {
-  if (atWork || card?.at_work) return "run";
-  const { exists, book } = card ?? {};
-  if (!exists) {
-    if (!card) return "unknown";
-    if (fact?.book_made) return "ok";
-    return fact?.steps_done?.length ? "warn" : "unknown";
-  }
-  if (card.standing === "book") {
-    const missing = book?.stale || exists.made < exists.planned
-      || exists.assembled < exists.chapters || exists.mixed < exists.to_mix;
-    return missing ? "warn" : "ok";
-  }
-  if (["mixed", "assembled", "takes"].includes(card.standing)) return "warn";
-  return ["empty", "library"].includes(card.standing) ? "none" : "unknown";
 }
 
 function entry(className) {
@@ -140,7 +120,7 @@ export function buildRail(nav) {
       const node = volumes.get(name);
       const card = state.volumes?.[name] ?? null;
       const fact = overview.volumes.find((one) => one.volume === name);
-      const dot = volumeState(card, fact, overview.at_work?.volume === name);
+      const dot = volumeState(card, fact, overview.at_work?.volume === name).state;
       if (node.dot.dataset.state !== dot) {
         node.dot.dataset.state = dot;
         node.root.title = node.state.textContent = t(`rail.state.${dot}`);

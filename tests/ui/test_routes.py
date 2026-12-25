@@ -13,7 +13,7 @@ import takes_builder
 import voices_builder
 from page_driver import run_page
 from test_closed_tabs import START
-from test_follow_tab import block, counts
+from test_follow_tab import bare, block, counts
 from test_page_opening import answers
 from ui_client import TOKEN, call
 
@@ -53,10 +53,12 @@ def work_answers(**more: Any) -> dict[str, Any]:
     whole = counts(planned=9, made=9, chapters=3, annotated=3, assembled=3)
     given["/api/volumes"] = {"volumes": [
         block("vol01", standing="book", complete=True, exists=whole,
+              listen={"known": "known", "count": 2, "chapter": "01"},
               book={"made": True, "stale": False, "path": "build/m4b/vol01.m4b",
                     "library": "none", "library_path": None}),
         block("vol02", at_work=True, exists=counts(chapters=4)),
-        {"volume": "vol05", "restricted": True, "followed": False}]}  # fmt: skip
+        {**bare("vol05"), "standing": "takes",
+         "exists": counts(chapters=2, annotated=1)}]}  # fmt: skip
     for volume in ("vol01", "vol02"):
         base = f"/api/volumes/{volume}"
         chapters = [{"chapter": c, "state": "assembled", "takes": 1, "seconds": 2.0,
@@ -67,8 +69,6 @@ def work_answers(**more: Any) -> dict[str, Any]:
             given[f"{base}/chapters/{one['chapter']}"] = {**one, "takes": [], "audio": None,
                                                           "other_remarks": []}  # fmt: skip
         given[f"{base}/to-listen"] = {"count": 2, "entries": [], "chapters": []}
-    given["/api/volumes/vol05"] = block("vol05", restricted=True, exists=counts(chapters=2))
-    del given["/api/volumes/vol05"]["followed"]
     given["/api/volumes/vol05/chapters"] = {"restricted": True, "chapters": [
         {"chapter": "01", "state": "assembled", "takes": 7, "seconds": 61.0, "to_listen": 3},
         {"chapter": "02", "state": "not_assembled"}]}  # fmt: skip
@@ -134,7 +134,7 @@ const box = panel("summary");
 const shownText = (n) => (n.hidden ? "" : n.children.length ? n.children.map(shownText).join(" ")
   : n.textContent);
 seen.counts = shownText(box);
-seen.actions = byClass(box, "action-produce").filter((n) => !n.hidden).length;
+seen.actions = byClass(parts.get("page-actions"), "action-produce").filter((n) => !n.hidden).length;
 await go("#/volume/vol01");
 seen.read = shownText(box);
 await turn();
@@ -153,7 +153,7 @@ def test_the_page_follows_its_address(tmp_path):
     assert summary["current"] == ["#/volume/vol01"]
     assert summary["tabs"] == [["tab-summary", "true", 0], ["tab-takes", "false", -1],
                                ["tab-voices", "false", -1], ["tab-music", "false", -1]]  # fmt: skip
-    assert seen["meta"] == "3 chapters"
+    assert seen["meta"] == "3 chapters · 9 takes"
     takes = seen["takes"]
     assert takes["hash"] == "#/volume/vol01/takes" and takes["open"] == ["panel-takes"]
     assert takes["focused"] is True and takes["tabs"][1] == ["tab-takes", "true", 0]
@@ -179,15 +179,18 @@ def test_a_volume_past_the_reading_has_its_summary_only_with_every_count(tmp_pat
     assert past["tabs"] == [["tab-summary", "true", 0]]
     assert "past what you have read" in past["meta"]
     own = [path for path in past["asked"] if "vol05" in path]
-    assert sorted(own) == ["/api/volumes/vol05", "/api/volumes/vol05/chapters",
-                           "/api/volumes/vol05/music", "/api/volumes/vol05/voices"]  # fmt: skip
+    assert sorted(own) == [
+        "/api/volumes/vol05/chapters",
+        "/api/volumes/vol05/music",
+        "/api/volumes/vol05/voices",
+    ]
     text = seen["counts"]
     assert "Chapter 01 7 1 min 01 s 3" in text and "not assembled yet" in text
     assert "approved 4" in text and "to approve 1" in text
     assert "9 chapters, 2 of them bookends · 3 plans · 2 mixed · 1 mix up to date" in text
     assert seen["actions"] == 1  # its production can be started from here
     # a volume read: its card, no table of counts, and nothing of its own asked
-    assert "Volume 1" in seen["read"] and "bookends" not in seen["read"]
+    assert "9 / 9" in seen["read"] and "bookends" not in seen["read"]
     assert seen["steady"] == ["/api/overview", "/api/volumes", "/api/events"]
 
 
@@ -349,19 +352,20 @@ def test_what_was_typed_open_or_playing_in_a_volume_stays_while_the_work_is_look
 
 
 DOTS = r"""
-const { volumeState } = await import("./rail.mjs");
+const { volumeState } = await import("./stages.mjs");
 const { t } = await import("./strings.mjs");
+const dot = (card, fact) => volumeState(card, fact, false).state;
 const seen = Object.fromEntries(["empty", "library", "checking", "unknown", "uncounted", "takes"]
-  .map((standing) => [standing, volumeState({ standing, exists: {}, book: {} }, null, false)]));
-seen.unanswered = volumeState(null, null, false);
-seen.noNews = volumeState({ followed: false }, { steps_done: [], book_made: false }, false);
+  .map((standing) => [standing, dot({ ...answers.card, standing })]));
+seen.unanswered = dot(null);
+seen.noNews = dot(null, { steps_done: [], book_made: false });
 seen.words = [t("rail.state.none"), t("rail.state.unknown")];
 console.log(JSON.stringify(seen));
 """
 
 
 def test_a_dot_says_nothing_made_only_when_it_is_known(tmp_path):
-    seen = run_page(tmp_path, DOTS, {})
+    seen = run_page(tmp_path, DOTS, {"card": block("vol01")})
     assert (seen["empty"], seen["library"], seen["takes"]) == ("none", "none", "warn")
     for name in ("checking", "unknown", "uncounted", "unanswered", "noNews"):
         assert seen[name] == "unknown", name
@@ -377,14 +381,16 @@ let release;
 held.set("/api/volumes/vol05/voices", new Promise((resolve) => { release = resolve; }));
 const shownText = (n) => (n.hidden ? "" : n.children.length ? n.children.map(shownText).join(" ")
   : n.textContent);
+const [VOICES, MUSIC, TAKES] = [0, 1, 2]; // in the order of the page
 const part = (index) => shownText(byClass(panel("summary"), "summary-counts")[index]);
 await import("./theme.mjs");
 await import("./app.mjs");
 await settle();
-seen.before = [part(0), part(1), part(2), byClass(panel("summary"), "volume-block").length];
+const folder = byClass(panel("summary"), "summary-counts")[TAKES].parentElement.parentElement;
+seen.before = [part(TAKES), part(VOICES), part(MUSIC), folder.open];
 release();
 await settle();
-seen.after = part(1);
+seen.after = part(VOICES);
 const boxes = parts.get("panels").children;
 seen.failure = shownText(boxes[boxes.indexOf(panel("summary")) - 1]);
 console.log(JSON.stringify(seen));
@@ -397,8 +403,8 @@ def test_each_count_of_a_volume_past_the_reading_comes_at_its_own_answer(tmp_pat
     given = work_answers()
     del given["/api/volumes/vol05/music"]
     seen = run_page(tmp_path / "page", PARTS, given)
-    takes, voices, music, cards = seen["before"]
-    assert "Chapter 01 7" in takes and cards == 1
+    takes, voices, music, opened = seen["before"]
+    assert "Chapter 01 7" in takes and opened is False  # closed until it is asked for
     assert "Loading" in voices and "Loading" not in music
     assert "approved 4" in seen["after"] and "Loading" not in seen["after"]
     assert seen["failure"].startswith("This view could not be brought up to date")

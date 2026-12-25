@@ -95,9 +95,7 @@ registerSource("takes", async (client, previous, state) => {
   return loading ?? load(client, previous); // the render may be fetching a choice already
 }, { view: "takes" });
 
-registerView("takes", render, {
-  badge: (state) => (state.takes?.volume === shownVolume() && state.takes?.listen?.count) || null,
-});
+registerView("takes", render);
 
 // What another view asked this one to show first (state.focus.takes): its list.
 function followFocus(state) {

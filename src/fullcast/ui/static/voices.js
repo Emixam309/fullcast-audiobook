@@ -55,12 +55,7 @@ registerSource("voices", async (client, previous, state) => {
   return loading ?? load(client); // the render may be fetching a choice already
 }, { view: "voices" });
 
-registerView("voices", render, {
-  badge: (state) => {
-    const list = state.voices?.volume === shownVolume() ? state.voices?.voices ?? [] : [];
-    return list.filter((v) => v.required && v.state !== "approved").length || null;
-  },
-});
+registerView("voices", render);
 
 // What another view asked this one to show first (state.focus.voices): a voice of the volume,
 // and the request the owner came from.

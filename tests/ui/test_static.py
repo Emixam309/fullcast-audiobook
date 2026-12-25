@@ -20,7 +20,8 @@ EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "views.
             "volume_card.js", "home.js", "journal_view.js", "summary.js", "library.js",
             "guard.js", "requests.js", "player.js", "playback.js", "answers.js", "takes.js",
             "voices.js", "transition.js", "music.js", "media_voices.js", "components.js",
-            "icon.svg", "components.css", "home.css", "requests.css", "takes.css", "voices.css",
+            "stages.js", "volume_head.js", "icon.svg", "components.css", "home.css",
+            "requests.css", "takes.css", "voices.css",
             "music.css", "guard.css"}  # fmt: skip
 # view -> the module that registers it
 VIEWS = {"home": "home.js", "requests": "requests.js", "guard": "guard.js",
@@ -197,7 +198,9 @@ def test_the_count_on_a_tab_is_read_as_a_sentence(static):
     app = static["app.js"]
     assert "aria-label" not in app.split("function renderBadges", 1)[1].split("\n}\n", 1)[0]
     assert "visually-hidden" in app and "visually-hidden" in static["style.css"]
-    assert 'tn("view.badge", count)' in app  # its plural forms (fix round 1)
+    # its plural forms: the column's counts, and those of a volume's tabs
+    assert 'tn("view.badge", count)' in static["rail.js"]
+    assert 'tn("count.to_listen", ' in static["stages.js"]
 
 
 def test_an_empty_state_can_be_left(static):
@@ -250,7 +253,8 @@ def test_small_text_is_readable_on_its_ground(static, selector):
     for text, grounds in {"--text": ("--bg", "--panel", "--raised"), "--muted": ("--bg", "--panel"),
                           "--accent": ("--accent-soft", "--bg"), "--on-accent": ("--accent",),
                           "--muted-text": ("--panel", "--raised"),
-                          "--run-text": ("--run-soft",), "--bad": ("--panel", "--bad-soft"),
+                          "--run-text": ("--run-soft",),
+                          "--bad": ("--panel", "--raised", "--bad-soft"),
                           "--ok-text": ("--bg", "--panel", "--ok-soft"),
                           "--warn-text": ("--bg", "--panel", "--warn-soft")}.items():  # fmt: skip
         for ground in grounds:
@@ -279,7 +283,7 @@ def test_the_built_wheel_holds_the_page(tmp_path):
 
 def test_no_tab_runs_its_own_timer(static):
     for name in {*VIEWS.values(), "volume_card.js", "journal.js", "sources.js", "answers.js",
-                 "rail.js"}:  # fmt: skip
+                 "rail.js", "stages.js", "volume_head.js"}:  # fmt: skip
         text = code_of(static[name])
         assert "setTimeout" not in text and "setInterval" not in text, name
     # one timer outside the loop: the end of a region (a take alone), armed from the sound's
@@ -496,9 +500,9 @@ def test_a_retake_is_confirmed_on_the_page_and_says_what_it_costs(static):
 
 
 def test_the_follow_up_sends_the_takes_below_the_threshold_to_the_takes_tab(static):
-    follow = code_of(static["volume_card.js"])
-    assert 'openView("takes", { volume: block.name, list: "to-listen" })' in follow
-    assert "belowList" not in follow and "line-more" not in follow  # listed once, in Takes
+    summary = code_of(static["summary.js"])
+    way = summary.split("page.listen.open = ", 1)[1].split(";", 1)[0]
+    assert 'openView("takes", { volume: page.shown,' in way and 'list: "to-listen"' in way
     journal = code_of(static["journal_view.js"])
     assert "journalEarlier" in journal and "eventsLog?.earlier" in journal
 
@@ -511,9 +515,8 @@ def test_follow_up_retires_control_messages_when_the_report_catches_up(static):
 
 
 def test_the_follow_up_labels_the_last_runs_figures_and_says_the_count_once(static):
-    follow = code_of(static["volume_card.js"])
-    assert '"follow.fact.below"' not in follow  # the count is said above its button only
-    assert "data.job?.retake === true" in follow and 't("follow.last_run.retake")' in follow
+    summary = code_of(static["summary.js"])
+    assert "card.job?.retake === true" in summary and 't("follow.last_run.retake")' in summary
     strings = string_table(static)["en"]
     for key in ("follow.fact.tries", "follow.fact.working", "follow.fact.waiting"):
         assert strings[key].endswith("last run"), key
@@ -559,6 +562,8 @@ def test_the_takes_voices_journal_and_follow_up_tabs_write_no_visible_sign_of_th
         "journal_view.js",
         "summary.js",
         "rail.js",
+        "stages.js",
+        "volume_head.js",
     ):
         code = code_of(static[name])
         for sign in signs:

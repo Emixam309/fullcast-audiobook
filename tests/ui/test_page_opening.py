@@ -67,15 +67,16 @@ def test_the_shell_and_home_do_not_wait_for_a_late_source(tmp_path):
         + 'hold("/api/overview"); hold("/api/events"); hold("/api/volumes");\n'
         + OPEN
         + r"""
-const cards = () => byClass(panel("home"), "volume-block").length;
-const start = () => byClass(panel("home"), "start")[0];
+const cards = () => byClass(panel("home"), "volume-row").length;
+const marks = () => byClass(panel("home"), "volume-row")
+  .flatMap((n) => byClass(n, "step-mark")).length;
 seen.shell = [byClass(parts.get("rail"), "nav-link").filter((n) => !n.parentElement.hidden)
   .length, shown(panel("home"))];
 await free("/api/overview");
-seen.overview = [title(), badge("#/requests"), connection(), cards(), start().hidden,
+seen.overview = [title(), badge("#/requests"), connection(), cards(), marks(),
   shown(panel("home"))];
 await free("/api/volumes"); // the events have still not answered
-seen.volumes = [cards(), connection(), start().hidden, next === null];
+seen.volumes = [cards(), connection(), marks(), next === null];
 location.hash = "#/journal";
 await settle();
 seen.journal = shown(panel("journal"));
@@ -89,9 +90,9 @@ console.log(JSON.stringify(seen));
     assert entries == 5  # no volume known yet, nor whether the work has episode voices
     assert "Loading" in text and "No volume yet" not in text
     *drawn, text = seen["overview"]
-    assert drawn == ["The Work", "2", "connecting", 0, True]
+    assert drawn == ["The Work", "2", "connecting", 2, 0]  # their names, no step said yet
     assert "Loading" in text and "No volume yet" not in text
-    assert seen["volumes"] == [2, "connecting", False, True]  # one turn at a time: no timer yet
+    assert seen["volumes"] == [2, "connecting", 16, True]  # one turn at a time: no timer yet
     assert "Loading" in seen["journal"]
     connection, journal = seen["events"]
     assert connection == "connected" and "Loading" not in journal

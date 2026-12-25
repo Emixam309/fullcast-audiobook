@@ -38,8 +38,17 @@
 }
 
 .stat-note {
+  display: block;
   color: var(--muted);
   font-size: 12.5px;
+}
+
+.stat-note.warning {
+  color: var(--warn-text);
+}
+
+.stat > .action {
+  margin: 4px 0;
 }
 
 /* -- buttons ---------------------------------------------------------------------------- */
@@ -82,6 +91,12 @@
 .action-submit:hover:not(:disabled) {
   background: var(--accent);
   filter: brightness(1.08);
+}
+
+/* what puts an end to a work */
+.action-stop {
+  border-color: var(--bad);
+  color: var(--bad);
 }
 
 .controls {
@@ -201,6 +216,69 @@
   height: 14px;
   border: 1.5px solid var(--none);
   border-radius: 50%;
+}
+
+.step-mark:is([data-state="checking"], [data-state="unknown"], [data-state="absent"]) {
+  background: var(--raised);
+  color: var(--muted-text);
+}
+
+.step-mark[data-state="absent"] {
+  background: none;
+}
+
+/* a row of steps, each with its square and what is said of it */
+.steps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 5px 10px;
+}
+
+.step > b {
+  font-weight: 600;
+}
+
+.step > :last-child:not(b, .step-mark) {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* cards side by side, as many as fit */
+.grid {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.grid > .card {
+  margin: 0;
+}
+
+.grid.two {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.grid.three {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.grid.four {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 /* -- how far a work is ------------------------------------------------------------------ */

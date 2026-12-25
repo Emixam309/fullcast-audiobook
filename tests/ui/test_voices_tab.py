@@ -78,7 +78,6 @@ seen.items = items().map((n) => n.getAttribute("aria-label"));
 seen.pills = items().map((n) => n.children.at(-1).textContent);
 seen.stops = items().map((n) => n.tabIndex);
 seen.audiosClosed = audios().length;
-seen.badge = tab.badge(state);
 
 // the arrows move the focus along the list, one stop of the Tab key
 items()[0].focus();
@@ -170,7 +169,7 @@ tabs.setShownView("voices", { volume: "vol02" });
 tab.render(panel, state);
 const textOf = (n) => (n.hidden ? "" : n.children.length ? n.children.map(textOf).join(" ")
   : n.textContent);
-seen.elsewhere = { text: textOf(panel), audios: audios().length, badge: tab.badge(state) };
+seen.elsewhere = { text: textOf(panel), audios: audios().length };
 console.log(JSON.stringify(seen));
 """
 )
@@ -223,7 +222,6 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     assert seen["pills"][0] == "approved" and "to approve" in seen["pills"][2]
     assert seen["stops"] == [0, -1, -1]  # one stop of the Tab key
     assert seen["audiosClosed"] == 0  # no player before a voice is opened
-    assert seen["badge"] == 1  # one voice whose approval is needed
     assert seen["arrow"] == {"taken": True, "focused": True, "stops": [-1, 0, -1]}
     opened = seen["open"]
     assert opened["title"] == "Ilse" and opened["state"].startswith("Not approved yet.")
@@ -260,6 +258,6 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     assert seen["arrived"]["title"] == "Brann"
     assert seen["arrived"]["note"] and "Zq approve Brann?" in seen["arrived"]["note"][0]
     left = seen["elsewhere"]
-    assert left["audios"] == 0 and left["badge"] is None and "Loading" in left["text"]
+    assert left["audios"] == 0 and "Loading" in left["text"]
     for secret in ("Zq", "Ilse", "Brann", "narrator"):
         assert secret not in left["text"], secret

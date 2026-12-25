@@ -14,9 +14,11 @@ import { volumeControl } from "./player.js";
 import { createPoller, fetchSources } from "./poller.js";
 import { buildRail } from "./rail.js";
 import { hashOf, HOME, parseRoute, VOLUME_VIEWS } from "./routes.js";
-import { pageTitle, projectNotice, t, tn, translatePage, volumeName } from "./strings.js";
+import { tabCount } from "./stages.js";
+import { pageTitle, projectNotice, t, translatePage, volumeName } from "./strings.js";
 import { listSources, listViews, setShownView, setViewOpener, shownView, sourceView,
   volumesOf } from "./views.js";
+import { updateVolumeHead } from "./volume_head.js";
 import "./sources.js";
 import "./home.js";
 import "./requests.js";
@@ -44,6 +46,9 @@ const chapters = new Map(); // volume -> the chapter last shown there: its Takes
 const answered = new Set(); // the sources that have answered since the page was opened
 
 const part = (id) => document.getElementById(id);
+// where the head of a volume says its state and offers its actions
+const HEAD = { get pill() { return part("page-pill"); }, get meta() { return part("page-meta"); },
+  get actions() { return part("page-actions"); }, get said() { return part("page-said"); } };
 
 // -- the views -----------------------------------------------------------------------------
 
@@ -152,11 +157,11 @@ function renderHead() {
   const { volume } = route;
   const title = volume ? volumeName(volume) : t(`view.${route.view}`);
   if (part("page-title").textContent !== title) part("page-title").textContent = title;
-  const chapters = state.volumes?.[volume]?.exists?.chapters;
-  const own = listViews().find((item) => item.name === route.view)?.meta?.(state);
-  const meta = own ?? (isRestricted(volume) ? t("follow.restricted")
-    : chapters ? tn("music.count.chapters", chapters) : "");
-  if (part("page-meta").textContent !== meta) part("page-meta").textContent = meta;
+  updateVolumeHead(HEAD, state, volume);
+  if (!volume) {
+    const own = listViews().find((item) => item.name === route.view)?.meta?.(state) ?? "";
+    if (part("page-meta").textContent !== own) part("page-meta").textContent = own;
+  }
   part("volume-tabs").hidden = !volume;
   for (const [name, button] of tabButtons) {
     button.setAttribute("aria-selected", String(name === route.view));
@@ -167,14 +172,15 @@ function renderHead() {
   measureHead();
 }
 
+// The counts of a volume's tabs, from its card: right without opening any of them.
 function renderBadges() {
-  for (const view of listViews()) {
-    const badge = tabButtons.get(view.name)?.querySelector(".badge");
-    if (!badge) continue;
-    const count = view.badge ? view.badge(state) : null;
-    badge.hidden = !count;
-    badge.querySelector(".badge-count").textContent = count ? String(count) : "";
-    badge.querySelector(".badge-text").textContent = count ? tn("view.badge", count) : "";
+  for (const [name, button] of tabButtons) {
+    const badge = button.querySelector(".badge");
+    const found = tabCount(name, state.volumes?.[route.volume]);
+    badge.hidden = !found;
+    badge.classList.toggle("quiet", found?.waits === false);
+    badge.querySelector(".badge-count").textContent = found ? String(found.count) : "";
+    badge.querySelector(".badge-text").textContent = found?.text ?? "";
   }
 }
 

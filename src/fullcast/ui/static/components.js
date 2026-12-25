@@ -5,7 +5,8 @@
 //   pill("ok", "mixed")              a state in a word: ok (with a check), warn, run, none, bad
 //   setPill(node, "warn", text)      the same, in place; an empty text hides it
 //   stepMark("ok", label)            the square of a step, its label read and in its tooltip:
-//                                    ok, warn, run, none
+//                                    ok, warn, run, none (not begun), checking, unknown,
+//                                    absent (this work has none)
 //   statCard("Takes", "38", "of 40") a card with one figure: its name, the figure, a note
 //   playButton("Play", "own-class")  the round button of the player, before there is a player
 //   keyLine(li, "Space: play")       a line of the shortcuts, its keys (up to the colon) as keys
@@ -34,6 +35,8 @@ export function pill(state, text, className = "") {
   return setPill(element("span", className), state, text);
 }
 
+const SIGNS = { checking: "\u2026", unknown: "?", absent: "\u2013" };
+
 export function stepMark(state, label) {
   const node = element("span", "step-mark");
   node.dataset.state = state;
@@ -43,6 +46,7 @@ export function stepMark(state, label) {
   if (state === "ok") node.append(icon("check"));
   else if (state === "warn") node.append("!");
   else if (state === "run") node.append(element("span", "dot"));
+  else if (state in SIGNS) node.append(SIGNS[state]);
   return node;
 }
 

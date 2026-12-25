@@ -145,7 +145,6 @@ const byClass = (name) => all().filter((n) => n.classList.contains(name));
 const cells = () => byClass("take-cell");
 const strip = byClass("take-strip")[0];
 const audios = () => all().filter((n) => n.tagName === "AUDIO");
-seen.badge = tab.badge(state);
 seen.cells = cells().map((c) => c.textContent);
 seen.cellMarks = cells().map((c) => c.className);
 seen.labels = cells().map((c) => c.getAttribute("aria-label"));
@@ -302,7 +301,7 @@ tabs.setShownView("takes", { volume: "vol02" });
 tab.render(panel, state);
 const textOf = (n) => (n.hidden ? "" : n.children.length ? n.children.map(textOf).join(" ")
   : n.textContent);
-seen.other = { text: textOf(panel), badge: tab.badge(state) };
+seen.other = { text: textOf(panel) };
 await settle();
 seen.otherAsked = calls.at(-1).path;
 // back, then the view emptied (no volume any more): its players stopped, none left sounding
@@ -362,7 +361,6 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert "mark-below" in seen["cellMarks"][2] and "mark-listen" in seen["cellMarks"][2]
     assert "mark-below" not in seen["cellMarks"][0]
     assert seen["labels"][0].startswith("Take 1 of 6")
-    assert seen["badge"] == answers["/api/volumes/vol01/to-listen"]["count"]
     assert seen["listen"] == 5  # the first five: the others are not in the page until asked for
     assert any("spoken alone" in why for why in seen["listenWhy"])
     # beside each player, without a click: the take's score, reasons with values, its words
@@ -418,5 +416,4 @@ def test_the_takes_tab_plays_a_take_alone_follows_the_sound_and_sends_remarks_an
     assert "written again" in seen["listenAgain"]
     assert seen["dropped"] == {"paused": True, "src": ""}
     assert "Zq" not in seen["other"]["text"] and "Loading" in seen["other"]["text"]
-    assert seen["other"]["badge"] is None
     assert seen["otherAsked"] == "/api/volumes/vol02/chapters"

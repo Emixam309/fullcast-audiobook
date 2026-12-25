@@ -1,27 +1,23 @@
-// What the page says of a volume's production, in one block: its state (what the production
-// reports, then what exists on the disk), the actions that apply to it, its progress or its
-// totals and its book, how many takes were kept below the threshold with the way to the
-// volume's Takes, where they are heard. And the block of a job common to the whole work.
+// What the page says and permits of a volume's production, shared by Home, a volume's head
+// (volume_head.js) and its Summary: its state in a sentence (what the production reports, then
+// what exists on the disk), the actions that apply to it and what they answer, the card of the
+// volume at work, and that of a job common to the whole work.
 //
-//   const block = buildBlock(name, place)   built once; block.root goes in the page (place: a
-//                                           word that keeps its ids apart from another view's)
-//   updateBlock(block, card)                updated in place from a card of `volumes`
-//   buildCommon(), updateCommon(block, overview)
-// Home shows one per volume, a volume's Summary its own.
+//   const work = buildWork(name, { actions: true })   built once; work.root goes in the page
+//   updateWork(work, card)                            updated in place from a card of `volumes`
+//   buildCommon(), updateCommon(block, overview)      the same for the common work
+//   buildControls(block, offered), updateControls(block, card)   the buttons alone, their
+//                                                     answers in block.said and block.error
 
 import { api, ApiError } from "./api.js";
-import { pill } from "./components.js";
-import { word } from "./journal.js";
+import { setPill } from "./components.js";
+import { baseStep, outOf, stepName } from "./stages.js";
 import { format, refusalText, t, tn, volumeName } from "./strings.js";
-import { openView } from "./views.js";
 
 // Whether the cards are still to come: not once their first request failed (the header says it).
 export function awaitingCards(state) {
   return !state.volumes && ["connecting", "connected", undefined].includes(state.connection);
 }
-
-// A volume past the boundary with no news: its name only.
-export const isBare = (card) => card.restricted && !card.followed;
 
 // -- small builders -----------------------------------------------------------------------
 
@@ -48,14 +44,8 @@ export function errorText(error) {
   return text === key ? t("error.generic", { code }) : text;
 }
 
-function stepName(step) {
-  if (!step) return null;
-  const base = String(step).replace(/^produce\.?/, "").split(":")[0];
-  return word(t, "step", base || "start");
-}
-
 // A definition list of [label key, value] rows: only rows with a value exist.
-function updateFacts(list, rows) {
+export function updateFacts(list, rows) {
   const shown = rows.filter(([, value]) => value !== null && value !== undefined && value !== "");
   const key = shown.map(([label]) => label).join("|");
   if (list.dataset.rows !== key) {
@@ -73,19 +63,15 @@ function updateFacts(list, rows) {
   });
 }
 
-// -- one volume ---------------------------------------------------------------------------
+// -- the state in words ------------------------------------------------------------------
 
 const ACTIVE = ["running", "waiting_gpu", "paused", "paused_game"];
-
-const outOf = (key, made, total) => (typeof total === "number"
-  ? t(`follow.made.${key}`, { done: format.number(made), whole: format.number(total) })
-  : t(`follow.made.${key}_only`, { done: format.number(made) }));
 
 // How far the volume is, by what exists on the disk (the server's `standing`): the furthest
 // thing made, and what is known to be missing before it. `alone`: no run's end is said first.
 // A volume past the boundary, or beside another one at work, is not planned: its annotations
 // and voices are not said to miss anything.
-function standingText(data, alone) {
+export function standingText(data, alone) {
   const { exists } = data;
   const missing = exists.planned - exists.made; // 0 while the takes planned are not known
   const notPlanned = data.restricted || Boolean(data.elsewhere);
@@ -110,9 +96,9 @@ function standingText(data, alone) {
   }
 }
 
-const hasRun = (data) => Boolean(data.steps?.length || data.run?.started_at);
+export const hasRun = (data) => Boolean(data.steps?.length || data.run?.started_at);
 
-function stateText(data) {
+export function stateText(data) {
   const state = data.activity?.state;
   const active = ACTIVE.includes(state);
   // a run going on, or ended before the end of the chain, is said first
@@ -130,7 +116,7 @@ function stateText(data) {
 // What can be done in the state the production reports, and the line that says what the
 // start button will do. Another volume at work: no start (one volume of the work at a time),
 // the line says which and why.
-function actions(data) {
+export function actions(data) {
   const jobRunning = data.job?.running === true;
   if (data.at_work) {
     const state = data.activity?.state;
@@ -184,7 +170,7 @@ function progressNode(block, takes) {
 }
 
 // The buttons of a block and what they answer (block.said, block.error); returns their row.
-function buildControls(block, offered) {
+export function buildControls(block, offered) {
   const controls = element("div", "controls");
   block.buttons = {};
   for (const [action, key] of offered) {
@@ -203,68 +189,8 @@ function buildControls(block, offered) {
   return controls;
 }
 
-const CONTROLS = [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
+export const CONTROLS = [["pause", "follow.action.pause"], ["run", "follow.action.resume"],
   ["stop", "follow.action.stop"]];
-
-export function buildBlock(name, place) {
-  const block = { name, busy: false };
-  const root = element("article", "volume-block card pad");
-  const heading = element("h2", "volume-name");
-  heading.id = `${place}-${name}`;
-  root.setAttribute("aria-labelledby", heading.id);
-  block.tag = pill("none", t("follow.restricted"));
-  block.tag.hidden = true;
-  heading.append(element("span", null, volumeName(name)), " ", block.tag);
-  block.state = element("p", "volume-state");
-  block.warning = element("p", "warning");
-  block.warning.hidden = true;
-
-  const controls = buildControls(block, [...CONTROLS, ["produce", "follow.action.start"]]);
-  block.hint = element("p", "hint");
-  block.hint.hidden = true;
-
-  block.facts = element("dl", "facts");
-  block.lastRun = element("p", "hint");
-  block.lastRun.hidden = true;
-
-  // the takes kept under the threshold are listened to in the Takes view (its "to listen"
-  // list, which holds them with the other places to hear): here, their count and the way
-  block.below = element("div", "below");
-  block.belowSummary = element("p");
-  block.belowOpen = element("button", "action small", t("follow.below.open"));
-  block.belowOpen.type = "button";
-  block.belowOpen.addEventListener("click", () =>
-    openView("takes", { volume: block.name, list: "to-listen" }));
-  block.below.append(block.belowSummary, block.belowOpen);
-  block.below.hidden = true;
-
-  block.report = element("section", "report");
-  const reportTitle = element("h3", null, t("follow.steps.title"));
-  reportTitle.id = `${place}-${name}-steps`;
-  block.stepsTable = element("table", "steps");
-  // named by the heading above it: the same words are not written twice (P-4)
-  block.stepsTable.setAttribute("aria-labelledby", reportTitle.id);
-  const head = element("tr");
-  for (const key of ["follow.steps.step", "follow.steps.work", "follow.steps.wait"]) {
-    const cell = element("th", null, t(key));
-    cell.scope = "col";
-    head.append(cell);
-  }
-  const thead = element("thead");
-  thead.append(head);
-  block.stepsBody = element("tbody");
-  block.stepsTable.append(thead, block.stepsBody);
-  block.log = element("p", "job-log");
-  block.report.append(reportTitle, block.stepsTable, block.log);
-  block.report.hidden = true;
-
-  block.body = element("div");
-  block.body.append(block.state, block.warning, controls, block.hint, block.said, block.error,
-    block.lastRun, block.facts, block.below, block.report);
-  root.append(heading, block.body);
-  block.root = root;
-  return block;
-}
 
 // The work common to all volumes, which has no block of its own: its sentence, its state and
 // the same Pause, Resume and Stop as a volume's.
@@ -289,7 +215,7 @@ export function updateCommon(block, overview) {
   updateControls(block, data);
 }
 
-async function act(block, action) {
+export async function act(block, action) {
   if (block.busy) return;
   block.busy = true;
   block.pending = null;
@@ -320,7 +246,7 @@ async function act(block, action) {
 
 // The buttons that apply to the state, and the refusal or the acknowledgement it ends;
 // returns what ``actions`` offers.
-function updateControls(block, data) {
+export function updateControls(block, data) {
   const activity = data.activity;
   const key = stateKey(data);
   block.lastKey = key;
@@ -347,7 +273,7 @@ function updateControls(block, data) {
 }
 
 // What exists on the disk, whole or not: each count beside its total.
-function existsText(exists) {
+export function existsText(exists) {
   const parts = [];
   if (exists.annotated < exists.chapters) {
     parts.push(outOf("annotated", exists.annotated, exists.chapters));
@@ -359,34 +285,9 @@ function existsText(exists) {
   return format.sentences(parts);
 }
 
-// The book made, and the library's beside it.
-function bookText(data) {
-  const { book } = data;
-  const said = [];
-  if (book.made) {
-    said.push(data.restricted ? t("follow.book.at_restricted", { volume: data.volume })
-      : t("follow.book.at", { path: book.path }));
-  }
-  if (book.library && (book.made || !["none", "checking"].includes(book.library))) {
-    const key = !book.made && book.library !== "unreachable" ? "alone" : book.library;
-    said.push(t(`follow.library.${key}`));
-    if (book.library_path) said.push(t("follow.library.at", { path: book.library_path }));
-  }
-  // a chapter made again since (a retake from the Takes view): rebuilding the book stays the
-  // owner's own action
-  if (book.stale) said.push(t("follow.book.stale"));
-  return format.sentences(said);
-}
-
-export function updateBlock(block, data) {
-  block.tag.hidden = !data.restricted;
-  const bare = isBare(data);
-  block.root.classList.toggle("bare", bare);
-  block.body.hidden = bare;
-  if (bare) return;
-  setText(block.state, stateText(data));
-  const activity = data.activity;
-  const offer = updateControls(block, data);
+// What is to be known of the last run besides its state.
+export function warningsText(data) {
+  const { activity } = data;
   const warnings = [];
   if (data.state_file === "unreadable") warnings.push(t("follow.warning.state_file"));
   if (activity && !data.at_work && ACTIVE.includes(activity.state)) {
@@ -396,61 +297,74 @@ export function updateBlock(block, data) {
       : "follow.warning.not_running"));
   }
   if (data.at_work && activity?.guard === "blind") warnings.push(t("follow.warning.guard_blind"));
-  setText(block.warning, format.sentences(warnings));
+  return format.sentences(warnings);
+}
 
-  if (offer.label) block.buttons.produce.textContent = t(offer.label);
-  setText(block.hint, offer.hintText ?? (offer.hint ? t(offer.hint) : ""));
-
+// The figures of the last run, as rows of ``updateFacts``.
+export function runRows(data) {
   const takes = data.takes ?? {};
-  const running = data.at_work && takes.generating && typeof takes.to_make === "number";
   const tries = takes.mean_attempts;
-  // the volume's count (the relisten step's) is said once, above its button; a run's own
-  // count only when the volume has none yet
+  // the volume's count (the relisten step's) is said once, beside the way to its takes; a
+  // run's own count only when the volume has none yet
   const runBelow = data.below?.count ? 0 : (takes.below_threshold || 0);
-  updateFacts(block.facts, [
-    ["follow.fact.step", data.at_work ? stepName(activity?.step) : null],
-    ["follow.fact.takes", running ? progressNode(block, takes) : null],
-    ["follow.fact.exists", existsText(data.exists)],
+  return [
     ["follow.fact.below_run", runBelow ? tn("count.below", runBelow) : null],
     ["follow.fact.tries", typeof tries === "number" ? format.number(tries) : null],
     ["follow.fact.working", data.working_seconds ? format.duration(data.working_seconds) : null],
     ["follow.fact.waiting", data.waiting_seconds ? format.duration(data.waiting_seconds) : null],
-    ["follow.fact.estimate", running && typeof data.estimate_seconds === "number"
-      ? t("follow.estimate", { time: format.duration(data.estimate_seconds) }) : null],
-    ["follow.fact.book", bookText(data)],
-  ]);
+  ];
+}
 
-  // the figures above are the last run's: a retake from the Takes view made one take again
-  setText(block.lastRun, data.job?.retake === true && !data.at_work
-    ? t("follow.last_run.retake") : "");
+// -- the volume at work -------------------------------------------------------------------
 
-  const count = data.below?.count ?? 0;
-  // a restricted volume's takes cannot be heard on the page: the count only
-  block.below.hidden = count === 0;
-  setText(block.belowSummary, count ? tn("count.below", count) : "");
-  block.belowOpen.hidden = data.restricted || count === 0;
+const STEPS = ["check", "plan", "generate", "audit", "retakes", "assemble", "relisten", "music",
+  "m4b", "copy"];
 
-  const steps = data.steps ?? [];
-  const stepsKey = JSON.stringify(steps);
-  if (block.stepsKey !== stepsKey) {
-    block.stepsKey = stepsKey;
-    block.stepsBody.replaceChildren(...steps.map((step) => {
-      const row = element("tr");
-      const name = element("th", null, stepName(`produce.${step.step}`));
-      name.scope = "row";
-      row.append(name,
-        element("td", null, step.seconds === null ? "" : format.duration(step.seconds)),
-        element("td", null, step.waited_seconds ? format.duration(step.waited_seconds) : ""));
-      return row;
-    }));
-  }
-  let jobText = "";
-  if (data.job) {
-    jobText = data.job.running ? t("follow.job.running")
-      : t("follow.job.ended", { code: data.job.code ?? "?" });
-    if (data.job.log) jobText = format.sentences([jobText, t("follow.job.log", { path: data.job.log })]);
-  }
-  setText(block.log, jobText);
-  block.stepsTable.hidden = steps.length === 0;
-  block.report.hidden = steps.length === 0 && !jobText;
+// The card of a volume at work: its step, how far it is, when it started, what is left of it,
+// its takes and its state; on Home with its buttons (in its own views they are in the head).
+export function buildWork(name, { actions: withActions }) {
+  const block = { name, busy: false, buttons: {} };
+  block.root = element("article", "work-card card pad");
+  block.root.setAttribute("aria-label", volumeName(name));
+  const top = element("div", "work-top");
+  block.tag = element("span");
+  const said = element("p", "work-line");
+  block.step = element("b", "work-step");
+  block.about = element("span", "hint");
+  said.append(block.step, " ", block.about);
+  top.append(block.tag, said);
+  block.state = element("p", "volume-state");
+  block.warning = element("p", "warning");
+  block.facts = element("dl", "facts");
+  block.root.append(top);
+  if (withActions) top.append(buildControls(block, CONTROLS));
+  block.place = element("div");
+  block.root.append(block.place, block.state, block.warning, block.facts);
+  if (withActions) block.root.append(block.said, block.error);
+  return block;
+}
+
+export function updateWork(block, data) {
+  const { activity } = data;
+  const state = activity?.state;
+  const step = activity?.step;
+  const rank = STEPS.indexOf(baseStep(step)) + 1;
+  const inChain = String(step ?? "").startsWith("produce");
+  setPill(block.tag, "run", volumeName(block.name));
+  setText(block.step, stepName(step) ?? t("step.start"));
+  setText(block.about, ["", ...[
+    inChain && rank ? t("work.rank", { rank, steps: STEPS.length }) : "",
+    data.run?.started_at ? t("work.started", { time: format.moment(data.run.started_at) }) : "",
+    typeof data.estimate_seconds === "number"
+      ? t("follow.estimate", { time: format.duration(data.estimate_seconds) }) : "",
+  ].filter((part) => part)].join(t("music.transition.sep")));
+  // the pill says "at work" already: only what holds it back is said in words
+  setText(block.state, state === "running" ? "" : stateText(data));
+  setText(block.warning, warningsText(data));
+  const takes = data.takes ?? {};
+  const going = takes.generating && typeof takes.to_make === "number";
+  if (going) block.place.replaceChildren(progressNode(block, takes));
+  else block.place.replaceChildren();
+  updateFacts(block.facts, [["follow.fact.exists", existsText(data.exists)], ...runRows(data)]);
+  if (block.said) updateControls(block, data);
 }

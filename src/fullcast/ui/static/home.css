@@ -1,53 +1,269 @@
-/* A volume's block (Home, and the Summary of a volume), the work common to all, the start of
-   another volume, the counts of a volume past the reading. */
+/* Home (what waits, the work under way, the table of the volumes) and the Summary of a volume
+   (its figures, its steps, its library, its last run). */
 
-.volume-name {
-  font-size: 15px;
-  margin-bottom: 4px;
+.home h2 > .hint {
+  margin-left: 8px;
+  font-weight: 400;
 }
 
-.volume-name > .pill {
-  vertical-align: 1px;
-  margin-left: 6px;
+/* -- what waits ------------------------------------------------------------------------- */
+
+.waiting {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
 }
 
-/* a volume that shows its name only */
-.volume-block.bare {
-  padding: 8px 16px;
-  margin-bottom: 8px;
+.waiting-sign {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--raised);
+  color: var(--muted-text);
 }
 
-.volume-block.bare .volume-name {
+.waiting-sign[data-state="warn"] {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.waiting-sign[data-state="ok"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.waiting-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.waiting .hint {
   margin: 0;
+}
+
+.waiting .action {
+  margin-top: 8px;
+}
+
+/* -- the work under way ------------------------------------------------------------------ */
+
+.work-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.work-line {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.work-top > .controls {
+  margin: 0;
+}
+
+.work-card .progress-line {
+  margin-top: 8px;
+}
+
+.work-card .progress-line > progress {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.work-card > .volume-state,
+.work-card > .warning {
+  margin: 8px 0 0;
+}
+
+.work-none,
+.work-elsewhere {
+  padding: 10px 16px;
 }
 
 .volume-state {
   font-weight: 600;
 }
 
-.progress-line,
-.below {
+.progress-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
 }
 
-.below {
-  margin: 10px 0;
+/* -- the table of the volumes ------------------------------------------------------------ */
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
 }
 
-.below > p {
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.volumes-table {
   margin: 0;
 }
 
-.report > .steps {
-  max-width: 560px;
+.volumes-table :is(th, td) {
+  padding: 7px 10px;
+}
+
+/* the names of the columns stay under the head of the page while the lines pass */
+.volumes-table thead th {
+  position: sticky;
+  top: var(--head, 0);
+  z-index: 3;
+  background: var(--panel);
+  overflow-wrap: normal;
+}
+
+.volumes-table thead th:first-child {
+  border-top-left-radius: 9px;
+}
+
+.volumes-table thead th:last-child {
+  border-top-right-radius: 9px;
+}
+
+.volumes-table .number {
+  white-space: nowrap;
+}
+
+.volumes-table .stage {
+  width: 74px;
+  padding-left: 2px;
+  padding-right: 2px;
+  text-align: center;
+}
+
+.volumes-table td.stage {
+  line-height: 1;
+}
+
+.volume-row {
+  cursor: pointer;
+}
+
+.volume-row:hover > * {
+  background: var(--raised);
+}
+
+.volume-row > th {
+  white-space: nowrap;
+}
+
+.volume-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.volume-row.far > * {
+  color: var(--muted-text);
+}
+
+.volume-lock .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 6px;
+  vertical-align: -1px;
+}
+
+.volume-state-cell > .pill {
+  margin-right: 10px;
+}
+
+.volume-note {
+  color: var(--muted-text);
+  font-size: 12.5px;
+}
+
+@media (max-width: 1320px) {
+  .volumes-table :is(th, td) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .volumes-table .stage {
+    width: 50px;
+    padding-left: 1px;
+    padding-right: 1px;
+    font-size: 10.5px;
+  }
+
+  /* the note goes under its pill */
+  .volume-note {
+    display: block;
+    font-size: 11.5px;
+  }
+}
+
+/* -- the Summary of a volume ------------------------------------------------------------- */
+
+.library-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.library-card > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.library-card .hint {
+  margin: 0;
+}
+
+.paths,
+.job-log {
+  overflow-wrap: anywhere;
 }
 
 .job-log {
   color: var(--muted);
   font-size: 12.5px;
-  overflow-wrap: anywhere;
   margin: 0;
+}
+
+.far-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.far-card > .icon {
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.far-card > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.far-card h4 {
+  margin: 8px 0;
 }

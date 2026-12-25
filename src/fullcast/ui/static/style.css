@@ -4,8 +4,8 @@
    itself is too pale to be read in small letters.
 
    This file: the theme, the base, the three zones and the head of a page. components.css: what
-   every view is made of. Then a file per view (home.css holds a volume's block, on Home and on
-   its Summary; voices.css the voices of the episodes too; music.css the tracks and a splice;
+   every view is made of. Then a file per view (home.css holds Home and a volume's
+   Summary; voices.css the voices of the episodes too; music.css the tracks and a splice;
    guard.css the journal too), for its own layout only. */
 
 :root {
@@ -395,6 +395,11 @@ h1 {
   color: var(--warn-text);
 }
 
+.badge.quiet {
+  background: var(--raised);
+  color: var(--muted-text);
+}
+
 /* -- the page: its head, a volume's tabs ------------------------------------------------ */
 
 /* The main part scrolls alone. Its head stays at its top (--head: its height, set by app.js);
@@ -440,6 +445,19 @@ main {
 
 .page-meta {
   color: var(--muted);
+}
+
+.page-actions {
+  margin-left: auto;
+}
+
+.page-actions > .controls {
+  margin: 0;
+}
+
+.page-said > p {
+  margin: 0;
+  padding-bottom: 10px;
 }
 
 .tabs {
