@@ -710,3 +710,15 @@ def test_a_project_file_that_cannot_be_read_restricts_every_volume(server, proje
     assert server.app.media_url(path, volume="vol01") is None
     project.config_path.write_text(original + "\n", encoding="utf-8")
     assert overview_of(server)["project"]["unreadable"] is False
+
+
+def test_a_page_that_asks_all_its_files_at_once_is_never_refused_a_connection(project):
+    waiting = []  # nothing accepts yet: each connection waits in the queue of the socket
+    server = make_server(project)
+    try:
+        for _ in range(2 * len(server_module.static_files())):
+            waiting.append(socket.create_connection(("127.0.0.1", server.port), timeout=5))
+    finally:
+        for connection in waiting:
+            connection.close()
+        server.stop()

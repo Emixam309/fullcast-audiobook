@@ -499,6 +499,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _HTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    # the page asks for all its files at once: past the queue (5 by default) Windows refuses
+    # the connection, and a page that misses one module stays blank
+    request_queue_size = 128
     allow_reuse_address = False  # on Windows it would let two servers share the port
     allow_reuse_port = False
     app: App
