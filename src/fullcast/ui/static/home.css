@@ -49,6 +49,24 @@
   margin-top: 8px;
 }
 
+/* the takes to listen to if they like: a quiet line under the cards */
+.waiting-takes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 10px 2px 0;
+}
+
+.waiting-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.waiting-link:hover {
+  text-decoration: underline;
+}
+
 /* -- the work under way ------------------------------------------------------------------ */
 
 .work-top {

@@ -84,7 +84,8 @@ const head = (name) => parts.get(`page-${name}`);
 STEPS = (
     PAGE
     + r"""
-seen.home = { working: shown(first(home(), "work-card")), waits: byClass(home(), "waiting").length,
+seen.home = { working: shown(first(home(), "work-card")),
+  waits: byClass(home(), "waiting").filter((n) => !n.hidden).length,
   buttons: ["pause", "run", "stop"].filter((a) => !button(home(), a).hidden) };
 await go("#/volume/vol01");
 seen.book = shown(summary());
@@ -270,21 +271,39 @@ WAITS = (
     + r"""
 const wait = (index) => { const node = byClass(home(), "waiting")[index];
   return { state: first(node, "waiting-sign").dataset.state, text: shown(node) }; };
+const takes = () => shown(first(home(), "waiting-takes"));
 seen.some = [0, 1, 2].map(wait);
+seen.takes = takes();
+seen.badges = {};
+for (const name of ["vol01", "vol02"]) {
+  await go(`#/volume/${name}`);
+  const tab = parts.get("volume-tabs").children.find((n) => n.id === "tab-takes");
+  seen.badges[name] = first(tab, "badge").textContent;
+}
+await go("#/");
+seen.link = first(first(home(), "waiting-takes"), "waiting-link").getAttribute("href");
 first(byClass(home(), "waiting")[1], "action").fire("click");
 await settle();
 seen.opened = location.hash;
 await go("#/");
+seen.over = byClass(home(), "waiting").at(-1).hidden;
+card("vol02").run.ok = false;
+await turn();
+seen.ended = wait(3);
+card("vol02").run.ok = null;
 answers["/api/overview"].requests = { answerable: 0, transitions: 0 };
-for (const one of answers["/api/volumes"].volumes) if (one.listen) one.listen.count = 0;
+for (const one of answers["/api/volumes"].volumes) if (one.listen) {
+  one.listen.count = one.voices.to_approve = 0;
+}
 await turn();
 seen.none = [0, 1, 2].map(wait);
+seen.noTakes = takes();
 card("vol01").listen = { known: "checking", count: null, chapter: null };
 await turn();
-seen.checking = wait(1);
+seen.checking = takes();
 card("vol01").listen = { known: "unknown" };
 await turn();
-seen.failed = wait(1);
+seen.failed = takes();
 seen.meta = head("meta").textContent;
 seen.idle = shown(first(home(), "work-none"));
 console.log(JSON.stringify(seen));
@@ -296,20 +315,32 @@ console.log(JSON.stringify(seen));
 def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     listen = {"known": "known", "count": 4, "chapter": "02"}
     most = {**listen, "count": 9, "chapter": "05"}
-    volumes = [block("vol01", listen=listen), block("vol02", listen=most), bare("vol03")]
+    approve = {"known": "known", "count": 5, "missing": 0, "incomplete": 0, "to_approve": 3}
+    volumes = [block("vol01", listen=listen), block("vol02", listen=most, voices=approve),
+               bare("vol03")]  # fmt: skip
     answers = given(volumes, requests={"answerable": 2, "transitions": 8})
+    answers["/api/volumes/vol02/voices"] = {"restricted": False, "voices": []}
     answers["/api/volumes/vol02/chapters"] = {"restricted": False, "chapters": [
         {"chapter": c, "state": "not_assembled"} for c in ("01", "05")]}  # fmt: skip
     seen = run_page(tmp_path, WAITS, answers)
-    asked, takes, points = seen["some"]
-    assert asked["state"] == points["state"] == "warn" and takes["state"] == "none"
+    asked, voices, points = seen["some"]
+    assert asked["state"] == voices["state"] == points["state"] == "warn"
     assert "2 requests wait for you" in asked["text"] and "8 transitions" in asked["text"]
-    assert "13 places to listen to" in takes["text"] and "in 2 volumes" in takes["text"]
-    assert "optional" in takes["text"] and "Volume 2" in takes["text"]  # the most of them
-    assert seen["opened"] == "#/volume/vol02/takes/05"
+    assert "3 voices to approve" in voices["text"] and "Volume 2" in voices["text"]
+    assert seen["opened"] == "#/volume/vol02/voices"
+    # the takes: one line for the whole work, the sum of the tabs' badges, to the first volume
+    assert "13 takes to listen to" in seen["takes"] and "in 2 volumes" in seen["takes"]
+    assert "optional" in seen["takes"] and "Volume 1" in seen["takes"]
+    # (a badge's figure, then its words as read out)
+    assert seen["badges"] == {"vol01": "44 to listen to", "vol02": "99 to listen to"}
+    assert seen["link"] == "#/volume/vol01/takes/02"
+    assert seen["over"] is True and seen["ended"]["state"] == "warn"
+    assert (
+        "1 production ended early" in seen["ended"]["text"] and "Volume 2" in seen["ended"]["text"]
+    )
     assert [one["state"] for one in seen["none"]] == ["ok", "ok", "ok"]
-    assert "Being counted" in seen["checking"]["text"] and seen["checking"]["state"] == "none"
-    assert "Cannot be counted" in seen["failed"]["text"]
+    assert seen["noTakes"].strip() == "No take to listen to"
+    assert "Being counted" in seen["checking"] and "Cannot be counted" in seen["failed"]
     assert not any("filed" in one["text"] for one in seen["none"])  # sent is not filed yet
     assert seen["meta"] == "3 volumes · 0 books made" and seen["idle"] == "Nothing is at work."
 

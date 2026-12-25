@@ -103,15 +103,19 @@ export function stagesOf(card) {
 const WAITING = { paused: "pill.paused", paused_game: "pill.paused_game",
   waiting_gpu: "pill.waiting_gpu" };
 
+// Whether the last production of a volume stopped or failed before its end (none now at work).
+export function endedEarly(card) {
+  return !card.at_work
+    && (card.run?.ok === false || ["failed", "stopped"].includes(card.activity?.state));
+}
+
 function noteOf(card) {
-  const { exists, book, voices, activity } = card;
+  const { exists, book, voices } = card;
   if (card.at_work) {
     return typeof card.estimate_seconds === "number"
       ? t("work.left", { time: format.duration(card.estimate_seconds) }) : "";
   }
-  if (card.run?.ok === false || ["failed", "stopped"].includes(activity?.state)) {
-    return t("note.ended");
-  }
+  if (endedEarly(card)) return t("note.ended");
   if (voicesText(voices)) return voicesText(voices);
   if (exists.made < exists.planned) return tn("follow.missing.takes", exists.planned - exists.made);
   if (exists.plan === "checking") return t("note.checking");
