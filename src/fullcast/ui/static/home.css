@@ -199,6 +199,11 @@
   font-size: 12.5px;
 }
 
+.volume-note.warning {
+  color: var(--warn-text);
+  font-weight: inherit;
+}
+
 @media (max-width: 1320px) {
   .volumes-table :is(th, td) {
     padding-left: 6px;

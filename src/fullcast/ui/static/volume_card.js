@@ -65,6 +65,8 @@ export function updateFacts(list, rows) {
 
 // -- the state in words ------------------------------------------------------------------
 
+const STEPS = ["check", "plan", "generate", "audit", "retakes", "assemble", "relisten", "music",
+  "m4b", "copy"];
 const ACTIVE = ["running", "waiting_gpu", "paused", "paused_game"];
 
 // How far the volume is, by what exists on the disk (the server's `standing`): the furthest
@@ -137,6 +139,22 @@ export function actions(data) {
   }
   return { shown: ["produce"], label,
     hint: data.standing === "book" ? "follow.hint.again" : "follow.hint.continue" };
+}
+
+// What the start would do, in full: on from which step, as far as the server knows it
+// (`next_step`). A few seconds is promised only when nothing at all is left to do again.
+export function startHint(data, offer = actions(data)) {
+  if (!offer.hint) return "";
+  const step = data.next_step;
+  let from = "";
+  if (step === "copy") {
+    from = ["same", null].includes(data.book.library) ? t("follow.hint.nothing")
+      : data.book.library === "checking" ? "" : t("follow.hint.copy");
+  } else if (step) {
+    const takes = STEPS.indexOf(step) <= STEPS.indexOf("retakes");
+    from = t(`follow.hint.${takes ? "takes" : "from"}`, { step: stepName(step) });
+  }
+  return format.sentences([t(offer.hint), from]);
 }
 
 // What the block's actions depend on: a refusal shown stays only while it does not change.
@@ -316,9 +334,6 @@ export function runRows(data) {
 }
 
 // -- the volume at work -------------------------------------------------------------------
-
-const STEPS = ["check", "plan", "generate", "audit", "retakes", "assemble", "relisten", "music",
-  "m4b", "copy"];
 
 // The card of a volume at work: its step, how far it is, when it started, what is left of it,
 // its takes and its state; on Home with its buttons (in its own views they are in the head).

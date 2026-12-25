@@ -11,7 +11,8 @@ import { setPill } from "./components.js";
 import { volumeState } from "./stages.js";
 import { format, t, tn } from "./strings.js";
 import { volumesOf } from "./views.js";
-import { act, buildControls, CONTROLS, element, setText, updateControls } from "./volume_card.js";
+import { act, buildControls, CONTROLS, element, setText, startHint,
+  updateControls } from "./volume_card.js";
 
 const heads = new Map(); // volume -> its buttons: what an action answered stays with it
 let shown = null; // the one in the page
@@ -64,6 +65,6 @@ export function updateVolumeHead(places, state, volume) {
   }
   const offer = updateControls(block, card);
   if (offer.label) block.buttons.produce.textContent = t(offer.label);
-  block.buttons.produce.title = offer.hint ? t(offer.hint) : "";
+  block.buttons.produce.title = startHint(card, offer);
   setText(block.hint, offer.hintText ?? "");
 }

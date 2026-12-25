@@ -11,13 +11,17 @@ import music_ui_builder
 import pytest
 import takes_builder
 import voices_builder
+from test_follow import write_plan
 from test_kept_answers import MISHEARD
 from test_music_volume_api import rendered
 
-from fullcast import produce
+from fullcast import produce, produce_state
 from fullcast.assembly import m4b
+from fullcast.music import paths
 from fullcast.produce_state import STATE_FORMAT
 from fullcast.ui import facts, standing, views, voices_api, warmup
+from music_builder import cue, kept, mixable, plan_data, write_registry
+from music_builder import write_plan as write_music_plan
 
 OTHER = [{"volume": "vol09", "what": "production"}]
 
@@ -162,6 +166,76 @@ def test_the_step_a_run_would_start_from(tmp_path, monkeypatch):
     assert settled(project)["vol01"]["next_step"] == "copy"  # no file changed: not read again
     (project.root / "lexicon.tsv").write_text("heading\theddin\n", encoding="utf-8")
     assert settled(project)["vol01"]["next_step"] == "retakes"
+
+
+@pytest.fixture
+def only_the_copy(tmp_path):
+    """vol01 with references, a plan kept and a chapter whose music cites a loop, as a run that
+    ended would leave it: every step but the copy done with the files as they are."""
+    project = mixable(voices_builder.work(tmp_path), "vol01", ("02",))
+    write_registry(project, kept("x00001"))
+    write_music_plan(project, plan_data(cue(path=["x00001"]), chapter="02"), chapter="02")
+    audit = project.root / "build" / "audit" / "vol01.json"
+    audit.parent.mkdir(parents=True)
+    audit.write_text("{}", encoding="utf-8")
+    write_plan(project, "vol01", ["abc"])
+    plan = project.root / "build" / "produce" / "vol01.plan.json"
+    plan.write_text(plan.read_text("utf-8").replace('"01"', '"02"'), encoding="utf-8")
+    state = produce_state.State.load(project.root, "vol01")
+    state.audit_file = "build/audit/vol01.json"
+    state.save()
+    run = run_of(project)
+    for step in produce.STEPS[:-1]:
+        assert run.fp(step) is not None, step
+        run.state.record(step, run.fp(step), 1.0)
+    run.state.save()
+    return project
+
+
+def run_of(project):
+    return produce._Run(project, "vol01", produce.Options(), open_session=None, out=print,
+                        clock=time.monotonic, sleep=time.sleep,
+                        progress=produce.Progress())  # fmt: skip
+
+
+def a_transition(project):
+    write_registry(project, kept("x00001", decided_at="2026-12-24T09:30:00+00:00"))
+
+
+def a_retake(project):
+    path = project.root / "retakes" / "vol01.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"0001": 1}', encoding="utf-8")
+
+
+def a_reference(project):
+    voices_builder.write_wav(next((project.root / "voices").rglob("*.wav")), seconds=0.4)
+
+
+@pytest.mark.parametrize(("change", "step"), [(a_transition, "music"), (a_retake, "plan"),
+                                              (a_reference, "check")])  # fmt: skip
+def test_the_copy_is_no_longer_said_alone_once_a_file_of_a_step_changed(
+    only_the_copy, change, step
+):
+    assert settled(only_the_copy)["vol01"]["next_step"] == "copy"
+    change(only_the_copy)
+    assert settled(only_the_copy)["vol01"]["next_step"] == step
+
+
+def test_every_file_the_fingerprints_look_at_renews_the_step(only_the_copy, monkeypatch):
+    """What a step's fingerprint reads and ``_files_of`` leaves out would keep an old answer."""
+    looked = set()
+    for name in ("content", "stat"):
+        whole = getattr(produce_state.Print, name)
+        monkeypatch.setattr(produce_state.Print, name, lambda self, path, whole=whole: (
+            looked.add(path), whole(self, path))[1])  # fmt: skip
+    run = run_of(only_the_copy)
+    for step in produce.STEPS[:-1]:
+        run.fp(step)
+    stamped = {name for name, _ in facts._files_of(only_the_copy, "vol01")}
+    looked = {p for p in looked if p.is_file() and p.parent.name != "takes"}  # by their folder
+    assert paths.decoded_path(only_the_copy, "t0001") in looked and len(looked) > 10
+    assert [p for p in looked if str(p) not in stamped] == []
 
 
 def test_the_counts_of_each_step_as_it_goes_on(tmp_path, monkeypatch):

@@ -66,13 +66,17 @@ function updateWaits(state) {
   const most = some.reduce((best, card) => (best && best.listen.count >= card.listen.count
     ? best : card), null);
   const partly = !state.volumes || known.length < read.length;
+  // some could not be counted, and nothing is still being counted
+  const failed = Boolean(state.volumes) && partly
+    && !read.some((card) => card.listen.known === "checking");
   // beside a work, the takes are not looked at: the count comes after it
-  const pending = t(state.overview?.at_work ? "home.listen.later" : "home.listen.checking");
+  const pending = t(failed ? "home.listen.unknown"
+    : state.overview?.at_work ? "home.listen.later" : "home.listen.checking");
   updateWaiting(listen, total || partly ? "none" : "ok",
     total ? tn("count.places_to_listen", total)
       : partly ? pending : t("home.listen.none"),
     total ? dotted([tn("count.in_volumes", some.length), t("home.listen.optional"),
-      partly ? t("home.listen.partly") : ""]) : partly ? "" : t("home.listen.done"),
+      partly ? t(failed ? "home.listen.partly_unknown" : "home.listen.partly") : ""]) : partly ? "" : t("home.listen.done"),
     most ? t("home.listen.open", { volume: volumeName(most.volume) }) : "",
     () => openView("takes", { volume: most.volume, chapter: most.listen.chapter,
       list: "to-listen" }));
@@ -132,13 +136,14 @@ function buildRow(name) {
 }
 
 function updateRow(node, card, fact, atWork) {
-  const { state, label, note } = volumeState(card, fact, atWork);
+  const { state, label, note, late } = volumeState(card, fact, atWork);
   node.root.classList.toggle("far", (card ?? fact)?.restricted === true);
   node.lock.hidden = (card ?? fact)?.restricted !== true;
   node.chapters.textContent = card?.exists?.chapters ? format.number(card.exists.chapters) : "";
   node.length.textContent = card?.book?.seconds ? format.length(card.book.seconds) : "";
   setPill(node.pill, state === "unknown" ? "none" : state, label);
   setText(node.note, note);
+  node.note.classList.toggle("warning", late === true);
   const stages = card ? stagesOf(card) : [];
   const key = JSON.stringify(stages);
   if (node.key === key) return;
@@ -168,7 +173,7 @@ function buildPage(panel) {
 
   page.title = heading("home.volumes", "home-volumes");
   page.legend = element("span", "legend");
-  for (const state of ["ok", "run", "warn", "none", "unknown"]) {
+  for (const state of ["ok", "run", "warn", "none", "checking", "unknown", "absent"]) {
     const one = element("span");
     const mark = stepMark(state, t(`stage.state.${state}`));
     mark.setAttribute("aria-hidden", "true"); // the word beside it says the same

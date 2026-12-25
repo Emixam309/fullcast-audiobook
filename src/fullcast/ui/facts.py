@@ -19,6 +19,8 @@ read only.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -206,19 +208,63 @@ def _next_step(project: Project, volume: str) -> Label | None:
 
 
 def _files_of(project: Project, volume: str) -> tuple[Any, ...]:
-    """The times of what the steps read and write, looked at instead of read."""
+    """The sizes and times of everything the fingerprints of the steps look at (``produce``,
+    ``mixes.chapter_print``), looked at instead of read: a file they read that were missing
+    here would leave an old answer. The takes by their folder alone, which each one made or
+    replaced changes."""
     from fullcast.assembly import m4b
     from fullcast.assembly.chapter import CHAPTERS_DIR
+    from fullcast.assembly.relisten import RELISTEN_DIR
+    from fullcast.casting.cast import Cast
+    from fullcast.engine.retakes import Retakes
     from fullcast.music import paths
+    from fullcast.quality.audit_command import AUDIT_DIR
+    from fullcast.review.requests import RequestStore
 
     root = Path(project.root)
-    plans = paths.bookends_plan_path(project, volume).parent
-    folders = (root, project.annotations_dir / volume, project.text_dir / volume,
-               root / CHAPTERS_DIR / volume, plans)  # fmt: skip
-    files = [p for f in folders if f.is_dir() for p in sorted(f.iterdir()) if p.is_file()]
-    files += [root / TAKES_DIR, root / STATE_DIR / f"{volume}.json",
-              root / STATE_DIR / f"{volume}.plan.json", m4b.book_path(project, volume)]  # fmt: skip
-    return tuple((str(path), filememo.stamp(path)) for path in files)
+    music = paths.music_dir(project)
+    trees = [project.annotations_dir / volume, project.text_dir / volume,
+             root / CHAPTERS_DIR / volume, root / RELISTEN_DIR / volume, root / AUDIT_DIR,
+             root / m4b.COVERS_DIR, paths.bookends_plan_path(project, volume).parent,
+             paths.sheet_path(project, "t").parent, paths.decoded_path(project, "t").parent,
+             RequestStore(project).base]  # fmt: skip
+    files = [root / TAKES_DIR, root / STATE_DIR / f"{volume}.json",
+             root / STATE_DIR / f"{volume}.plan.json", Retakes.path_for(project, volume),
+             m4b.book_path(project, volume)]  # fmt: skip
+    try:
+        cast = Cast.load(project, volume)
+    except FullcastError:
+        cast = None  # cast.json itself is among the files of the project
+    for voice in cast.voices.values() if cast is not None else ():
+        for relative in voice.refs.values():
+            ref = cast.ref_path(relative)
+            files += [ref, ref.with_suffix(".txt")]
+        lora = cast.lora_path(voice)
+        if lora is not None:
+            trees.append(lora)
+    found = [(str(path), filememo.stamp(path)) for path in dict.fromkeys(files)]
+    found += [entry for folder in (root, music) for entry in _listed(folder, deep=False)]
+    found += [entry for folder in dict.fromkeys(trees) for entry in _listed(folder)]
+    return tuple(found)
+
+
+def _listed(folder: Path, *, deep: bool = True) -> list[tuple[str, Any]]:
+    """The files of ``folder`` (of its folders too when ``deep``) with their sizes and times,
+    from its listing: one look per folder, not per file."""
+    try:
+        with os.scandir(folder) as entries:
+            inside = sorted(entries, key=lambda entry: entry.name)
+    except OSError:
+        return []
+    found: list[tuple[str, Any]] = []
+    for entry in inside:
+        if entry.is_dir():
+            found += _listed(Path(entry.path)) if deep else []
+            continue
+        with contextlib.suppress(OSError):  # gone since the listing
+            seen = entry.stat()
+            found.append((entry.path, (seen.st_size, seen.st_mtime_ns)))
+    return found
 
 
 FACTS: tuple[tuple[str, Callable[[Project, str], Any]], ...] = (

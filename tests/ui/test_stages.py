@@ -86,6 +86,7 @@ TABLE = [
     ("music", "warn", "1 of 2", exists(mixed=1)),
     ("music", "none", "0 of 2", exists(mixed=0)),
     ("music", "none", "No chapter has its music", exists(to_mix=0, mixed=0)),
+    ("music", "unknown", "music plans cannot be read", exists(to_mix=None)),
     ("music", "absent", "no music", {"music": None, **exists(to_mix=0, mixed=0)}),
     ("music", "run", "", working("produce.music")),
     ("book", "ok", "", {}),

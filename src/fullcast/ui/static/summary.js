@@ -18,7 +18,7 @@ import { format, t, tn } from "./strings.js";
 import { createFolder } from "./transition.js";
 import { awaiting, openView, registerSource, registerView, shownVolume,
   volumesOf } from "./views.js";
-import { actions, awaitingCards, buildWork, element, existsText, runRows, setText, stateText,
+import { actions, awaitingCards, buildWork, element, existsText, runRows, setText, startHint, stateText,
   updateFacts, updateWork, warningsText } from "./volume_card.js";
 import { startProduction } from "./volume_head.js";
 
@@ -254,7 +254,8 @@ function updateFigures(card, stages) {
   page.listen.chapter = listen?.chapter;
   updateFigure(page.listen, known ? format.number(listen.count) : t("summary.unknown"),
     known ? t(listen.count ? "home.listen.optional" : "home.listen.none")
-      : t(card.at_work || card.elsewhere ? "home.listen.later" : "home.listen.checking"),
+      : listen?.known === "unknown" ? t("home.listen.unknown")
+        : t(card.at_work || card.elsewhere ? "home.listen.later" : "home.listen.checking"),
     { extra: below ? tn("count.below", below) : "" });
   page.listen.button.hidden = !(known ? listen.count : below);
 
@@ -293,6 +294,7 @@ function updateLibrary(card, stages) {
     const mark = stepMark(stage.state === "absent" ? "ok" : stage.state, stage.text);
     page.library.sign.replaceChildren(mark);
   });
+  page.library.text.classList.toggle("warning", stage.state === "warn");
   setText(page.library.text, book.library ? libraryText(book) : t("follow.state.book"));
   // what the copy does to an older book, or why a start would do more than copy
   const start = actions(card).shown.includes("produce");
@@ -372,7 +374,7 @@ function updateCard(card) {
   updateRun(card);
   const offer = actions(card);
   setText(page.hint, offer.hint ? t("summary.start_hint", { action: t(offer.label),
-    text: t(offer.hint) }) : "");
+    text: startHint(card, offer) }) : "");
 }
 
 // The count beside a step's name: done out of the whole, or what is lacking.

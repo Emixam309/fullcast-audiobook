@@ -7,8 +7,9 @@
 //                               ok, warn (to see), run (at work), none (not begun), checking
 //                               (still looked at), unknown (cannot be told), absent (the work
 //                               has none); the text its whole sentence, counts included
-//   volumeState(card, fact, atWork)   { state, label, note }: ok, warn, run, none or unknown,
-//                               the words of its pill, and the line beside it ("" when none).
+//   volumeState(card, fact, atWork)   { state, label, note, late }: ok, warn, run, none or
+//                               unknown, the words of its pill, and the line beside it (""
+//                               when none); late: that line is of a library to see to
 //                               `fact`: its line of the overview, before its card has come
 //   tabCount(view, card)        { count, waits, text } of a volume's tab, null when none is known
 
@@ -69,6 +70,7 @@ const READ = {
   music({ exists, music }) {
     if (!music && !exists.to_mix && !exists.mixed) return ["absent", t("stage.no_music")];
     if (exists.to_mix === 0) return ["none", t("stage.no_plan")];
+    if (typeof exists.to_mix !== "number") return ["unknown", t("stage.uncounted_music")];
     return share("mixed", exists.mixed, exists.to_mix);
   },
   book({ book }) {
@@ -114,8 +116,14 @@ function noteOf(card) {
   if (exists.made < exists.planned) return tn("follow.missing.takes", exists.planned - exists.made);
   if (exists.plan === "checking") return t("note.checking");
   if (book.stale) return t("note.stale");
-  if (!book.made && ["none", "checking"].includes(book.library)) return "";
-  if (!book.library || book.library === "same") return "";
+  if (book.library === "checking") return book.made ? t("note.library.checking") : "";
+  if (book.library === "none") return book.made ? t("note.library.none") : "";
+  return libraryNote(card);
+}
+
+// The library's own book is another one than this one, or cannot be seen.
+function libraryNote({ book }) {
+  if (!["older", "newer", "unreachable"].includes(book.library)) return "";
   return t(`note.library.${book.made || book.library === "unreachable" ? book.library : "alone"}`);
 }
 
@@ -126,7 +134,9 @@ export function volumeState(card, fact, atWork = false) {
     return { state: "run", note: card ? noteOf(card) : "",
       label: waiting ? t(waiting) : step ? t("pill.work_step", { step }) : t("pill.work") };
   }
-  const said = (state, key) => ({ state, label: t(`pill.${key}`), note: card ? noteOf(card) : "" });
+  const note = card ? noteOf(card) : "";
+  const late = note !== "" && note === libraryNote(card);
+  const said = (state, key) => ({ state, label: t(`pill.${key}`), note, late });
   if (!card) { // its line of the overview, until its card has come
     if (fact?.book_made) return said("ok", "book");
     return fact?.steps_done?.length ? said("warn", "begun") : said("unknown", "checking");

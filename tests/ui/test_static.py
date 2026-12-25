@@ -256,7 +256,8 @@ def test_small_text_is_readable_on_its_ground(static, selector):
                           "--run-text": ("--run-soft",),
                           "--bad": ("--panel", "--raised", "--bad-soft"),
                           "--ok-text": ("--bg", "--panel", "--ok-soft"),
-                          "--warn-text": ("--bg", "--panel", "--warn-soft")}.items():  # fmt: skip
+                          "--warn-text": ("--bg", "--panel", "--raised",
+                                          "--warn-soft")}.items():  # fmt: skip
         for ground in grounds:
             high, low = sorted((luminance(colours[text]), luminance(colours[ground])), reverse=True)
             assert (high + 0.05) / (low + 0.05) >= 4.5, (text, ground)

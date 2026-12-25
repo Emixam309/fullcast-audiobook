@@ -280,6 +280,9 @@ seen.none = [0, 1, 2].map(wait);
 card("vol01").listen = { known: "checking", count: null, chapter: null };
 await turn();
 seen.checking = wait(1);
+card("vol01").listen = { known: "unknown" };
+await turn();
+seen.failed = wait(1);
 seen.meta = head("meta").textContent;
 seen.idle = shown(first(home(), "work-none"));
 console.log(JSON.stringify(seen));
@@ -304,6 +307,8 @@ def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     assert seen["opened"] == "#/volume/vol02/takes/05"
     assert [one["state"] for one in seen["none"]] == ["ok", "ok", "ok"]
     assert "Being counted" in seen["checking"]["text"] and seen["checking"]["state"] == "none"
+    assert "Cannot be counted" in seen["failed"]["text"]
+    assert not any("filed" in one["text"] for one in seen["none"])  # sent is not filed yet
     assert seen["meta"] == "3 volumes · 0 books made" and seen["idle"] == "Nothing is at work."
 
 
@@ -326,6 +331,16 @@ seen.posts = calls.filter((c) => c.method === "POST").map((c) => c.path);
 seen.said = shown(head("said"));
 seen.more = await look({ next_step: "retakes" });
 seen.moreText = shown(first(summary(), "library-card"));
+seen.orange = byClass(first(summary(), "library-card"), "warning").map((n) => n.textContent);
+const hint = async (next_step, library = "older") => {
+  card("vol01").book.library = library;
+  await look({ next_step });
+  return [button(head("actions"), "produce").title, shown(summary())];
+};
+seen.hints = { retakes: await hint("retakes"), m4b: await hint("m4b"), copy: await hint("copy"),
+  same: await hint("copy", "same"), unknown: await hint(null, "same") };
+card("vol01").book.library = "older";
+await turn();
 seen.busy = await look({ next_step: "copy", elsewhere: { volume: "vol02", what: "x" } });
 console.log(JSON.stringify(seen));
 """
@@ -346,6 +361,16 @@ def test_the_copy_to_the_library_is_offered_only_when_nothing_else_remains(tmp_p
     assert seen["said"].startswith("Started") or "Started" in seen["said"]
     assert seen["more"] is False and "would go on from the step" in seen["moreText"]
     assert seen["busy"] is False
+    # the sentence itself in the colour of what is to see to
+    assert len(seen["orange"]) == 1 and "an older book" in seen["orange"][0]
+    # what the start says it will do is what it would: seconds only when nothing is left
+    hints = seen["hints"]
+    words = {"retakes": "on the GPU", "m4b": "go on from the step", "copy": "Only the copy",
+             "same": "takes seconds", "unknown": "never ran"}  # fmt: skip
+    for name, (title, text) in hints.items():
+        assert words[name] in title and title in text, name
+        assert ("takes seconds" in title) is (name == "same"), name
+        assert ("GPU" in title) is (name == "retakes"), name
 
 
 COMMON = r"""
@@ -468,6 +493,8 @@ STATES = (
     + r"""
 seen.order = byClass(home(), "volume-link").map((n) => n.textContent);
 seen.links = byClass(home(), "volume-link").map((n) => n.getAttribute("href"));
+seen.late = byClass(home(), "volume-note").filter((n) => n.classList.contains("warning"))
+  .map((n) => n.textContent);
 seen.locked = byClass(home(), "volume-row").filter((n) => n.classList.contains("far")).length;
 seen.rows = Object.fromEntries(byClass(home(), "volume-row").map((row, index) =>
   [answers["/api/volumes"].volumes[index].volume, shown(first(row, "volume-state-cell"))]));
@@ -550,6 +577,7 @@ def test_the_state_of_a_volume_is_what_exists_of_it(tmp_path):
     # an older book in the library: said in both places, the volume still made
     assert "Book made Library: older book" in seen["rows"]["vol12"]
     assert "an older book" in seen["vol12"]["text"]
+    assert seen["late"] == ["Library: older book"]
 
 
 QUIET = r"""
