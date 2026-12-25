@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fullcast import filememo
 from fullcast.media import paths
 from fullcast.media.boundary import is_readable
 from fullcast.media.config import EpisodeRef, MediaConfig
@@ -174,6 +175,36 @@ def covered(config: MediaConfig, table: Table, row: Row) -> list[EpisodeRef]:
     return [ref for ref in refs if not any(_within(ranges, ref) for ranges in taken)]
 
 
+def _folded(name: str) -> str:
+    """A name as ``same_speaker`` compares it."""
+    return name.strip().casefold()
+
+
+# by cues file: its stamp when read, and the names its lines say (None: unreadable)
+_SAID: dict[Path, tuple[tuple[int, ...], frozenset[str] | None]] = {}
+
+
+def _said(project: Project, ref: EpisodeRef) -> frozenset[str] | None:
+    """The speaker names the episode's subtitle lines say, folded; None when its cues cannot
+    be read. Kept while the file does not change (``filememo.stamp_of``), in a command as in
+    the page: every line of the table asks every episode it covers, and a table of some
+    hundred lines read each file as many times. Raises ``OSError`` when the file is not
+    there."""
+    path = cues_path(project, ref)
+    stamp = filememo.stamp(path)
+    if stamp is None:
+        raise FileNotFoundError(path)
+    kept = _SAID.get(path)
+    if kept is None or kept[0] != stamp:
+        try:
+            cues = read_cues(project, ref)
+            names = frozenset(_folded(name) for cue in cues for name in cue.speakers)
+        except ValueError:
+            names = None
+        kept = _SAID[path] = (stamp, names)
+    return kept[1]
+
+
 def _heard_names(project: Project, ref: EpisodeRef, row: Row) -> set[int] | None:
     """Which of the line's names (by rank in ``row.names()``) a subtitle line of the episode
     says, a shared line included; None when the episode's cues are not there (its absence
@@ -182,14 +213,13 @@ def _heard_names(project: Project, ref: EpisodeRef, row: Row) -> set[int] | None
     names = row.names()
     if _GROUP_RE.fullmatch(row.speaker):
         return set(range(len(names)))
-    if not cues_path(project, ref).is_file():
-        return None
     try:
-        cues = read_cues(project, ref)
-    except ValueError:
+        said = _said(project, ref)
+    except OSError:
+        return None
+    if said is None:
         return set()  # unreadable: the episode proves nothing
-    said = [name for cue in cues for name in cue.speakers]
-    return {i for i, known in enumerate(names) if any(same_speaker(s, known) for s in said)}
+    return {i for i, known in enumerate(names) if _folded(known) in said}
 
 
 def _stored_held(project: Project, dub: str) -> dict[str, tuple[str, ...]]:

@@ -51,11 +51,16 @@ ACTIONS = ("name", "merge", "split", "discard", "confirm")
 PREPARED_STEP = "transcribe"
 
 
-def _voices(project: Project) -> list[str]:
+def _shown(project: Project) -> set[str] | None:
+    """The voices that may be named, None without a reading boundary. Read once per answer:
+    it reads the annotations of every volume read."""
+    return shown_voices(project) if project.read_up_to is not None else None
+
+
+def _voices(project: Project, shown: set[str] | None) -> list[str]:
     """The voices of ``cast.json`` that ``cast show`` without a volume would name, in order."""
     try:
         cast = Cast.load(project, None)
-        shown = shown_voices(project)
     except CastingError:
         return []
     return [name for name in cast.voices if shown is None or name in shown]
@@ -69,9 +74,15 @@ class _Dub:
     """What one dub's view and gestures read: the table, the rows as ``media/speakers.tsv``
     holds them, the readable episodes, the groups, the hidden lines."""
 
-    def __init__(self, project: Project, config: MediaConfig, table: Table, dub: str) -> None:
+    def __init__(
+        self,
+        project: Project,
+        config: MediaConfig,
+        table: Table,
+        dub: str,
+        shown: set[str] | None,
+    ) -> None:
         self.project, self.config, self.table, self.dub = project, config, table, dub
-        shown = shown_voices(project) if project.read_up_to is not None else None
         self.readable = {str(ref) for ref in readable_refs(project, config, dub)}
         self.groups = scout_groups.read_groups(project, dub)
         self.raw = {row.id: row for row in read_rows(speakers_path(project))[0] if row.dub == dub}
@@ -179,7 +190,11 @@ class _Dub:
 
 
 def _empty(project: Project) -> dict[str, Any]:
-    return {"stamp": "", "pending_reveal": False, "voices": _voices(project), "dubs": []}
+    try:
+        voices = _voices(project, _shown(project))
+    except CastingError:
+        voices = []
+    return {"stamp": "", "pending_reveal": False, "voices": voices, "dubs": []}
 
 
 def has_dubs(project: Project) -> bool:
@@ -200,11 +215,12 @@ def voices_view(request: Request) -> dict[str, Any]:
         return _empty(project)
     config = load_config(project)
     table = load_table(project)
-    dubs = [_Dub(project, config, table, dub) for dub in config.dubs()]
+    shown = _shown(project)
+    dubs = [_Dub(project, config, table, dub, shown) for dub in config.dubs()]
     return {
         "stamp": table.stamp,
         "pending_reveal": any(d.pending for d in dubs),
-        "voices": _voices(project),
+        "voices": _voices(project, shown),
         "dubs": [d.view(request) for d in dubs],
     }
 
@@ -263,7 +279,8 @@ def post_group(request: Request) -> dict[str, Any]:
     if dub not in config.dubs():
         raise ApiError(404, "media_unknown_dub")
     table = load_table(project)
-    found = _Dub(project, config, table, dub)
+    shown = _shown(project)
+    found = _Dub(project, config, table, dub, shown)
     rows = {row.id: row for row in table.of_dub(dub)}
     if ident not in rows or ident not in {g.id for g in found.groups}:
         raise ApiError(404, "media_unknown_group")
@@ -272,7 +289,7 @@ def post_group(request: Request) -> dict[str, Any]:
         raise ApiError(409, "media_group_hidden")
     if found.pending:
         raise ApiError(409, "media_reveal_pending")
-    if action == "name" and values["voice"] and values["voice"] not in _voices(project):
+    if action == "name" and values["voice"] and values["voice"] not in _voices(project, shown):
         raise ApiError(409, "media_voice_not_shown")
     if action == "merge" and (
         values["target"] == ident or values["target"] not in {g.id for g in found.shown_groups}

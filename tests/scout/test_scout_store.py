@@ -204,3 +204,31 @@ def test_a_typed_alias_does_not_hide_a_line_when_unread_episodes_have_no_cues(tm
     store.reconcile(project)
     store.reconcile(project)
     assert read_rows(table_path(project))[0] == [line]
+
+
+def test_the_cues_of_an_episode_are_read_once_for_every_line_and_again_once_changed(
+    tmp_path, monkeypatch
+):
+    from fullcast.scout import speakers
+
+    project = setup(tmp_path)  # e01 (read): Ilse and Guard; e02 (not read): the hidden name
+    config = load_config(project)
+    rows = [Row(f"spk-{n:04d}", "serie-s1", who) for n, who in enumerate(("Ilse", "Guard"), 1)]
+    write_by_hand(project, *rows)
+    table = load_table(project)
+    read = []
+    kept = speakers.read_cues
+    monkeypatch.setattr(speakers, "read_cues", lambda p, ref: read.append(ref.code) or kept(p, ref))
+    speakers._SAID.clear()
+
+    def hidden() -> list[bool]:
+        return [speakers.is_hidden(project, config, table, row, None) for row in table.rows]
+
+    assert hidden() == [False, False]
+    assert sorted(read) == ["e01", "e02"]  # each file once, whatever the number of lines
+    assert hidden() == [False, False]
+    assert sorted(read) == ["e01", "e02"]
+
+    write_cues(project, "e01", [(1.0, 2.0, "Ilse", "We ride at dawn, all of us")])
+    assert hidden() == [False, True]  # no readable episode names Guard any more
+    assert sorted(read) == ["e01", "e01", "e02"]
