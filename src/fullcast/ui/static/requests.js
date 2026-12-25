@@ -248,7 +248,7 @@ function countFolder(block) {
   else block.folder.setCountText(t(done ? "requests.to_send" : "requests.to_answer"), done ? "ok" : "warn");
 }
 
-// Above the folders, when several tracks wait: "N tracks, M transitions to hear".
+// Above the folders, when several tracks wait: "N tracks, M transitions without an answer yet".
 function showTransitionsLine() {
   if (!view) return;
   const folders = [...blocks.values()]
@@ -256,7 +256,7 @@ function showTransitionsLine() {
   const waiting = folders.reduce((sum, block) => sum + waitingIn(block), 0);
   const text = folders.length > 1 ? t("music.folders.line", {
     tracks_text: tn("music.count.tracks", folders.length),
-    transitions_text: tn("music.count.to_hear", waiting),
+    transitions_text: tn("music.count.unanswered", waiting),
   }) : "";
   if (view.transitions.textContent !== text) view.transitions.textContent = text;
   view.transitions.hidden = !text;

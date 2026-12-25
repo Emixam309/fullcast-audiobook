@@ -96,7 +96,7 @@ def test_the_tracks_view(tmp_path):
     seen = run_page(tmp_path / "page", STEPS, answers, posts)
 
     assert seen["counts"] == "3 analyzed · 0 in degraded mode · 3 with a sheet · 0 sung"
-    assert seen["meta"] == "3 tracks · 2 transitions to hear"  # as the column's badge
+    assert seen["meta"] == "3 tracks · 2 transitions in the open requests"  # as the column's badge
     assert seen["chips"] == ["All", "To hear · 1", "Analyzed · 3", "With kept transitions · 3"]
     assert seen["rows"] == 3 and seen["hear"] == ["2 transitions to hear"]
     assert seen["filtered"] == ["Rain Over Fields"]

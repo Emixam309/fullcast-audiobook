@@ -176,7 +176,7 @@ def test_a_folder_per_track_compact_transitions_and_one_volume(tmp_path, server,
     seen = run_page(tmp_path / "page", STEPS, answers)
 
     assert seen["folders"] == 2 and seen["open"] == [True, False]  # the first waiting, alone
-    assert seen["line"] == "2 tracks, 3 transitions to hear"
+    assert seen["line"] == "2 tracks, 3 transitions without an answer yet"
     # the label by the titles rule: t0012 named, t0013 hidden behind its id
     assert seen["names"] == [TITLE, "t0013"] and seen["ids"] == ["t0012"]
     assert seen["counts"] == ["0 of 2 answered", "to answer"]
@@ -186,7 +186,7 @@ def test_a_folder_per_track_compact_transitions_and_one_volume(tmp_path, server,
     assert seen["facts"] == ["Fade"] and seen["question"] is False
     assert seen["state"] == "✓ Kept" and seen["kept"] is True
     assert seen["countsAfter"][0] == "1 of 2 answered"
-    assert seen["lineAfter"] == "2 tracks, 2 transitions to hear"
+    assert seen["lineAfter"] == "2 tracks, 2 transitions without an answer yet"
     assert seen["same"] is True and seen["openAfter"] == [True, True]
     assert seen["before"] == [1] and seen["after"] == [0.4] and seen["made"] == 0.4
     assert seen["stored"] == "0.4" and seen["reloaded"] == 0.4 and seen["reloadedSlider"] == "40"

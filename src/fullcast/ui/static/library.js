@@ -420,7 +420,7 @@ function renderToListen(data) {
     delete view.waiting.dataset.state;
     setText(view.waiting, t("music.folders.line", {
       tracks_text: tn("music.count.tracks", folders.size),
-      transitions_text: tn("music.count.to_hear", waiting),
+      transitions_text: tn("music.count.unanswered", waiting),
     }));
   }
   view.how.hidden = none;
@@ -563,7 +563,7 @@ function meta(state) {
   const total = state?.musicLibrary?.tracks?.length;
   const waiting = state?.overview?.requests?.transitions;
   return [total ? tn("music.count.tracks", total) : "",
-    waiting ? tn("music.count.to_hear", waiting) : ""].filter(Boolean)
+    waiting ? tn("music.count.asked", waiting) : ""].filter(Boolean)
     .join(t("music.transition.sep"));
 }
 
