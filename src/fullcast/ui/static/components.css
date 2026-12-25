@@ -146,10 +146,16 @@
   max-width: 100%;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 12px; /* round on one line; long words may take two */
+  border-radius: 12px;
   padding: 1px 9px;
+  white-space: nowrap;
   background: var(--raised);
   color: var(--muted-text);
+}
+
+/* those whose words can be long: on several lines rather than out of the page */
+:is(.page-pill, .voice-facts > .pill, .log > .where) {
+  white-space: normal;
 }
 
 .pill[data-state="ok"] {
@@ -543,11 +549,6 @@ progress::-moz-progress-bar {
 
 .track-folder[open] > .folder-head:hover {
   background: var(--raised);
-}
-
-/* the head of a folder keeps to one line */
-.folder-head .pill {
-  white-space: nowrap;
 }
 
 .folder-count {
