@@ -56,11 +56,13 @@ const VARIANTS = {
   produce_step: (fields) => (fields.ran === false ? "skipped" : "ran"),
   take_kept: (fields) => (fields.accepted === false ? "below" : "kept"),
   guard_resumed: (fields) => (fields.switched_off === true ? "off" : "clear"),
+  scout_clips: (fields) => (fields.errors > 0 ? "errors" : null),
 };
 // Counted fields, as phrases (<name>_text in the sentences).
 const PHRASES = {
   generate_start: [["takes", "count.takes_to_make", "takes_text"]],
   generate_end: [["made", "count.takes_made", "made_text"], ["errors", "count.errors", "errors_text"]],
+  scout_clips: [["errors", "count.errors", "errors_text"]],
   take_kept: [["attempts", "count.tries", "tries_text"]],
   worker_hang: [["left", "count.takes_left", "left_text"]],
   music_answers_recorded: [["kept", "music.count.kept", "kept_text"],
@@ -115,6 +117,9 @@ export function describe(event, t, format) {
 // -- what went wrong ----------------------------------------------------------------------
 
 const BAD = new Set(["take_failed", "music_plan_refused", "worker_crash", "worker_hang"]);
+const BAD_IF = {
+  media_episode: (fields) => fields.state === "failed",
+};
 const WARN = new Set(["guard_blind", "guard_settings_unreadable", "guard_project_keys",
   "worker_cuda_leak", "worker_close_failed"]);
 const WARN_IF = {
@@ -124,12 +129,14 @@ const WARN_IF = {
   media_episode: (fields) => fields.state === "suspect",
   music_analyzed: (fields) => fields.degraded > 0,
   music_chapter_done: (fields) => fields.warnings > 0,
+  scout_clips: (fields) => fields.errors > 0,
 };
 
 // The line of an error ("bad") or of a warning ("warn"), which never joins a run; else null.
 function trouble(event) {
-  if (BAD.has(event.kind)) return "bad";
-  return WARN.has(event.kind) || WARN_IF[event.kind]?.(event.fields ?? {}) ? "warn" : null;
+  const fields = event.fields ?? {};
+  if (BAD.has(event.kind) || BAD_IF[event.kind]?.(fields)) return "bad";
+  return WARN.has(event.kind) || WARN_IF[event.kind]?.(fields) ? "warn" : null;
 }
 
 // The state of an event's pill.

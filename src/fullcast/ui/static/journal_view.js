@@ -79,13 +79,19 @@ function setStamp(stamp, when) {
   if (when) stamp.dateTime = when;
 }
 
+// An error and a warning differ by the colour of their pill only: the word is read.
+function troubleWord(state) {
+  return state === "bad" || state === "warn" ? t(`journal.state.${state}`) : "";
+}
+
 // An event of no volume (answers filed) is of the whole work.
 function lineOf(when, volume, state, text, tag = "li") {
   const item = element(tag, "log");
   const stamp = element("time", "when");
   setStamp(stamp, when);
   item.append(stamp, " ",
-    pill(state, volume ? whereName(volume) : t("common.where"), "where"), " ", text);
+    pill(state, volume ? whereName(volume) : t("common.where"), "where"), " ",
+    element("span", "visually-hidden trouble", troubleWord(state)), " ", text);
   return item;
 }
 
@@ -129,7 +135,9 @@ function updateLine(item, entry) {
   const text = item.querySelector(".line-text");
   if (text.textContent !== sentence) text.textContent = sentence;
   const where = item.querySelector(".where");
-  setPill(where, entryState(entry), where.textContent);
+  const state = entryState(entry);
+  setPill(where, state, where.textContent);
+  item.querySelector(".trouble").textContent = troubleWord(state);
   const last = entry.events?.[entry.events.length - 1];
   setStamp(item.querySelector(".when"), last ? last.ts : entry.ts);
   if (!last) return;

@@ -99,15 +99,30 @@ add(mixed(), refused(), refused(), mixed(), mixed());
 add(mixed("vol01", 2), mixed("vol01", 1)); // work done, with warnings: a line each
 add(ev("guard_blind", "vol01", { reason: "probe_failed" }));
 add(ev("produce_end", "vol01", { ok: false, step: "music" }));
-add(ev("take_kept", "vol01", { accepted: false, attempts: 5 }), ev("take_failed", "vol01"));
+add(ev("take_kept", "vol01", { accepted: false, attempts: 5 }));
+const word = () => byClass(list(), "trouble").at(-1).textContent;
+seen.words = [word()];
+add(ev("take_failed", "vol01")); // the same line, now an error
+seen.words.push(word());
 seen.lines = look().slice(1).map((line) => line[1]);
 seen.runs = byClass(list(), "run").length;
+const from = look().length;
+const episode = (state) => ev("media_episode", "vol02", { step: "extract", state });
+add(...["done", "failed", "failed", "suspect", "done", "skipped"].map(episode));
+add(ev("scout_clips", null, { clips: 3, errors: 0 }), ev("scout_clips", null, { errors: 2 }));
+seen.sources = look().slice(from).map((line) => line[1]);
+seen.clips = look().at(-1)[0];
 console.log(JSON.stringify(seen));
 """
     )
     seen = run_page(tmp_path, steps, {})
     assert seen["lines"] == ["none", "bad", "bad", "none", "warn", "warn", "warn", "warn", "bad"]
     assert seen["runs"] == 1
+    # what the preparation of episodes and the cutting of clips could not do, too
+    assert seen["sources"] == ["none", "bad", "bad", "warn", "none", "none", "warn"]
+    assert seen["clips"].endswith("with 2 errors.")
+    # the colour is not all that tells them apart
+    assert seen["words"] == ["Warning:", "Error:"]
 
 
 def test_each_day_has_its_heading_and_ends_a_run(tmp_path):
