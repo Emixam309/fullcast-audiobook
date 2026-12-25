@@ -289,6 +289,10 @@ await settle();
 seen.voice = { ...look(), item: byClass(panel("voices"), "voice-title")[0].textContent };
 await back(); // the voice named itself in the address: nothing more to go back through
 seen.left = location.hash;
+openView("voices", { volume: "vol02", list: "to_approve" }); // from Home
+await settle();
+seen.filter = [byClass(panel("voices"), "chip").find((n) => n.getAttribute("aria-pressed")
+  === "true").textContent, byClass(panel("voices"), "voice-item").length];
 console.log(JSON.stringify(seen));
 """
 )
@@ -304,6 +308,7 @@ def test_a_view_opened_by_another_still_shows_what_it_was_opened_for(tmp_path):
     brann = next(v["id"] for v in voices["voices"] if v["name"] == "Brann")
     assert seen["voice"]["hash"] == f"#/volume/vol02/voices/{brann}"
     assert seen["voice"]["item"] == "Brann" and seen["left"] == "#/requests"
+    assert seen["filter"] == ["To approve \u00b7 1", 1]
 
 
 KEPT = (

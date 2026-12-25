@@ -87,6 +87,7 @@ STEPS = (
     + r"""
 const [dub] = folders();
 seen.dubOpen = Boolean(dub.open);
+seen.meta = view.meta(state);
 seen.dubCount = byClass(dub, "folder-count")[0].textContent;
 seen.facts = byClass(root, "media-dub-facts")[0].textContent;
 seen.hint = byClass(dub, "hint")[0].textContent;
@@ -100,6 +101,7 @@ const [first, second] = groupsOf();
 first.open = true;
 first.fire("toggle");
 seen.audiosOpen = nodes(first, "AUDIO").length;
+seen.lengths = byClass(first, "player-time").map((n) => n.textContent);
 seen.clipIds = byClass(first, "media-clip").map((c) => byClass(c, "track-id")[0].textContent);
 const [voice, target] = nodes(first, "SELECT");
 seen.voices = nodes(voice, "OPTION").map((o) => o.value);
@@ -143,6 +145,8 @@ def test_the_section_shows_each_group_and_sends_each_gesture_with_the_stamp(tmp_
     seen = run_page(tmp_path / "page", STEPS, {PATH: VIEW}, posts)
 
     assert seen["dubOpen"] is True
+    assert seen["meta"] == "0 / 2 groups decided"
+    assert seen["lengths"] == ["0:00 / 0:02"] * 2  # known before a clip plays
     assert seen["dubCount"] == "0 / 2 groups decided, 1 to listen to again"
     assert seen["facts"] == ("2 / 3 episodes prepared. Lines matched to a voice: 1; "
                              "not matched: 2. 1 alert.")  # fmt: skip

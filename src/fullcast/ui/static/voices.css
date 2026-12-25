@@ -203,10 +203,12 @@
   padding-left: 16px;
 }
 
-.voice-part .remark-form {
+.voice-part > .remark-form,
+.remark-form > h3:first-child {
   margin-top: 0;
 }
 
+.voices-audition > .confirm > p,
 .voice-part .confirm > p {
   font-weight: 400;
 }
@@ -256,12 +258,6 @@
 
 .media-clip > .track-id {
   margin-left: 0;
-}
-
-.media-clip-length {
-  color: var(--muted);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
 }
 
 .media-name label,

@@ -8,8 +8,8 @@ search and filters whose counts are the volume's; no player before a voice is op
 then one per reference and audition file of that voice only; a refusal that needs a remark and
 is confirmed on the page; an approval confirmed on the page; an audition of the voice with its
 cost; a voice that cannot be approved is not offered approval; another voice opened lets the
-first one's players go, and a remark begun is found again; arriving from a request opens its voice and names the request; another
-volume in the address, of which nothing is known yet.
+first one's players go, and a remark begun is found again; arriving from a request opens its
+voice and names the request; another volume in the address, of which nothing is known yet.
 """
 
 import json
@@ -111,7 +111,8 @@ seen.arrow = { taken: moved.defaultPrevented, focused: document.activeElement ==
 byClass("voice-items")[0].fire("click", items()[0]);
 await settle();
 const detail = byClass("voice-detail")[0];
-seen.open = { title: byClass("voice-title")[0].textContent, state: byClass("voice-state")[0].textContent,
+seen.open = { title: byClass("voice-title")[0].textContent,
+  state: byClass("voice-state")[0].textContent,
   audios: audios().length, preload: [...new Set(audios().map((a) => a.preload))],
   transcript: byClass("voice-transcript").map((n) => n.textContent),
   findings: byClass("voice-findings")[0].children.map((n) => n.textContent),
@@ -177,7 +178,8 @@ ilse.blocked = [{ code: "ref_missing", key: "anger" }];
 byClass("voice-items")[0].fire("click", items()[0]);
 seen.draft = all().find((n) => n.tagName === "TEXTAREA").value;
 await turn();
-seen.blocked = { card: byClass2(items()[0], "voice-key").map((n) => n.textContent), approveShown: Boolean(named(strings["voices.approve"])),
+seen.blocked = { card: byClass2(items()[0], "voice-key").map((n) => n.textContent),
+  approveShown: Boolean(named(strings["voices.approve"])),
   why: byClass("voice-detail")[0].all().map((n) => n.textContent)
     .filter((x) => x.startsWith("Approval is not offered")) };
 
@@ -239,7 +241,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     voices = answers["/api/volumes/vol01/voices"]["voices"]
     ilse = voices[1]
     assert seen["items"] == [
-        "Ilse \u2014 to approve, its approval is needed \u2014 to complete \u2014 3 lines"
+        "Ilse \u2014 to approve \u2014 to complete \u2014 3 lines"
         " \u2014 fear missing",
         "Narrator \u2014 approved \u2014 2 lines",
         "Brann \u2014 approval optional \u2014 1 line",

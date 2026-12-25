@@ -85,6 +85,8 @@ function decided(group) {
     || group.use === "no");
 }
 
+const settled = (groups) => groups.filter((g) => decided(g) && !g.recheck).length;
+
 function stateWord(group, groups) {
   if (group.recheck) return t("media.group.state.recheck");
   if (group.same_as) {
@@ -165,8 +167,9 @@ function updateDub(dub, data) {
   const hidden = (dub.hidden?.rows ?? 0) + (dub.hidden?.groups ?? 0);
   setText(block.hidden, hidden ? tn("media.hidden", hidden) : "");
   block.empty.hidden = groups.length > 0;
-  const done = groups.filter((g) => decided(g) && !g.recheck).length;
-  block.folder.setCount(done, groups.length, "media.folder.count");
+  const done = settled(groups);
+  if (groups.length) block.folder.setCount(done, groups.length, "media.folder.count");
+  else block.folder.setCountText(t("media.folder.none"));
   const recheck = groups.filter((g) => g.recheck).length;
   if (recheck) {
     block.folder.setCountText(format.list([tn("media.folder.count", groups.length,
@@ -293,7 +296,7 @@ function updateGroup(block, group, groups, data) {
   const label = head?.children[0];
   if (label && label.textContent !== shown.label) label.textContent = shown.label;
   head?.setAttribute("title", trackText(shown));
-  item.folder.setCountText(stateWord(group, groups), group.recheck ? "warn"
+  item.folder.setCountText(stateWord(group, groups), group.recheck || !decided(group) ? "warn"
     : nameOf(group) && !group.same_as && group.split !== "yes" && group.use !== "no" ? "ok" : "none");
   item.folder.root.classList.toggle("folder-done", decided(group) && !group.recheck);
 
@@ -341,10 +344,9 @@ function updateSounds(item) {
     let entry = item.players.get(sound.clip);
     if (!entry) {
       const player = createPlayer({ url: sound.url, label: t("media.group.clip_player",
-        { clip: sound.clip, name }) });
+        { clip: sound.clip, name }), seconds: sound.seconds ?? NaN });
       const row = element("div", "media-clip");
-      row.append(element("span", "track-id", sound.clip), element("span", "media-clip-length",
-        format.duration(sound.seconds ?? 0)), player.element);
+      row.append(element("span", "track-id", sound.clip), player.element);
       entry = { player, row };
       item.players.set(sound.clip, entry);
     } else entry.player.setUrl(sound.url);
@@ -396,4 +398,11 @@ async function send(item, body) {
   render(view.panel, view.state);
 }
 
-registerView("media", render);
+// Beside the title: how far the groups of every dub are.
+function meta(state) {
+  const groups = (state?.media_voices?.dubs ?? []).flatMap((dub) => dub.groups ?? []);
+  return groups.length ? tn("media.folder.count", groups.length,
+    { answered: format.number(settled(groups)) }) : "";
+}
+
+registerView("media", render, { meta });

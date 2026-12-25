@@ -452,11 +452,12 @@ function missingOf(voice) {
 }
 
 // Its state in short; to see (orange) when the volume waits for it, or it changed or lacks a
-// file. An optional approval is said optional: "to approve" is what the volume waits for.
+// file. "To approve" alone is what the volume waits for: an optional approval is said optional.
 function itemState(voice) {
   const said = FILTERS.optional(voice) && voice.state === "to_approve"
     ? t("voices.item.optional") : word("voices.state", voice.state);
-  const parts = [FILTERS.to_approve(voice) ? format.list([said, t("voices.required")]) : said];
+  const asked = FILTERS.to_approve(voice) && voice.state !== "to_approve";
+  const parts = [asked ? format.list([said, t("voices.required")]) : said];
   if (FILTERS.incomplete(voice)) parts.push(t("voices.item.incomplete"));
   const warn = parts.length > 1 || FILTERS.to_approve(voice)
     || ["changed", "blocked"].includes(voice.state);
