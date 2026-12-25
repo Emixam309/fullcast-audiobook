@@ -1,4 +1,5 @@
-/* The Voices view of a volume, then the voices of the episodes. */
+/* The Voices view of a volume: a card per voice, the one open in a panel at their right; then
+   the voices of the episodes. */
 
 .voices-cast-message {
   white-space: pre-wrap;
@@ -6,46 +7,55 @@
   font-size: 12.5px;
 }
 
-.voices-audition {
-  margin: 10px 0;
+.voices-unvoiced {
+  border-color: var(--warn);
+}
+
+.voices-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 18px;
+  align-items: start;
+}
+
+/* -- the voices ------------------------------------------------------------------------- */
+
+.voice-search {
+  width: 240px;
+}
+
+.voice-filters {
+  margin: 0;
+}
+
+.voices-sorted {
+  margin-left: auto;
+}
+
+.voices-audition,
+.voices-audition-state {
+  margin: 0 0 14px;
 }
 
 .voice-items {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 12px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .voice-item {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
   text-align: left;
-  padding: 8px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
 }
 
 .voice-item:hover {
-  background: var(--raised);
-}
-
-.voice-item-name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.voice-item-lines {
-  color: var(--muted-text);
-  font-size: 12.5px;
-}
-
-.voice-item > .pill {
-  margin-left: auto;
+  border-color: var(--accent);
 }
 
 .voice-item[aria-pressed="true"] {
@@ -53,30 +63,168 @@
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.voice-detail {
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-  padding-top: 18px;
+.voice-initial {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
 }
 
-.voice-detail > h2 {
+.voice-item-body {
+  min-width: 0;
+}
+
+.voice-item-name {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.voice-item-facts {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-item-state.warn {
+  color: var(--warn-text);
+}
+
+.voice-item-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.voice-key {
+  border-radius: 5px;
+  padding: 0 6px;
+  background: var(--raised);
+  color: var(--muted-text);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.voice-key.missing {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+/* -- the open voice ---------------------------------------------------------------------- */
+
+/* stays in view under the head of the page, and scrolls by itself when it is longer */
+.voice-detail,
+.voice-pick {
+  position: sticky;
+  top: calc(var(--head, 0px) + 16px);
+  margin: 0;
+}
+
+.voice-detail {
+  max-height: calc(100vh - var(--head, 0px) - 100px);
+  overflow-y: auto;
+}
+
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.voice-title {
   font-size: 15px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.voice-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.voice-facts > .pill {
+  white-space: normal;
+}
+
+.voice-part {
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+}
+
+.voice-part > :first-child {
   margin-top: 0;
 }
 
-.voice-ref,
-.voice-example {
-  max-width: 640px;
+.voice-part > :last-child {
+  margin-bottom: 0;
 }
 
-.voice-ref h4,
-.voice-example h4 {
+.voice-part :is(p, li) {
+  overflow-wrap: anywhere;
+}
+
+.voice-ref-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin-bottom: 4px;
+}
+
+.voice-part h4 {
   font-size: 14px;
+  margin: 0;
 }
 
-.voice-ref > .player,
-.voice-example > .player {
+.voice-part > .player {
   margin-bottom: 8px;
+}
+
+.voice-state,
+.voice-transcript,
+.voice-part :is(ul, .confirm) {
+  font-size: 12.5px;
+}
+
+.voice-part ul {
+  padding-left: 16px;
+}
+
+.voice-part .remark-form {
+  margin-top: 0;
+}
+
+.voice-part .confirm > p {
+  font-weight: 400;
+}
+
+/* a narrow window: the open voice under the cards (voices.js NARROW) */
+@media (max-width: 1199px) {
+  .voices-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .voice-detail {
+    position: static;
+    max-height: none;
+  }
+
+  .voice-pick {
+    display: none;
+  }
 }
 
 /* -- the voices found in the episodes: a folder per dub, one per group in it -------------- */

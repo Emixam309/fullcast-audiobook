@@ -30,7 +30,7 @@ const turn = async () => {
 };
 const seen = {};
 await turn();
-const item = (name) => byClass(panel, "voice-item").find((n) => n.textContent.startsWith(name));
+const item = (name) => byClass(panel, "voice-item").find((n) => n.textContent.includes(name));
 byClass(panel, "voice-items")[0].fire("click", item("Brann"));
 await settle();
 seen.fallback = byClass(panel, "voice-example").map((n) => n.textContent);
@@ -41,7 +41,7 @@ const buttons = () => detail.all().filter((n) => n.tagName === "BUTTON");
 const approveButton = () => buttons().find((b) => b.textContent === "Approve");
 approveButton().fire("click");
 await settle();
-const confirm = byClass(detail, "confirm")[0];
+const confirm = byClass(byClass(detail, "remark-form")[0], "confirm")[0];
 seen.question = confirm.children[0].textContent;
 // a poll brings the voice with an example written again meanwhile
 const loaded = structuredClone(answers[path].voices.find((v) => v.name === "Ilse"));

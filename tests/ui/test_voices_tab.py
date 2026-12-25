@@ -2,12 +2,13 @@
 gives for the work of ``voices_builder``, with the Takes tab's stand-in for the document and a
 stand-in for ``fetch``.
 
-What it walks through: the voices in the order of the cast with their state in words; the list
-as one stop of the Tab key, the arrows moving the focus; no player before a voice is opened,
+What it walks through: a card per voice, those with the most lines first, with their state and
+what they lack in words; the cards as one stop of the Tab key, the arrows moving the focus; a
+search and filters whose counts are the volume's; no player before a voice is opened,
 then one per reference and audition file of that voice only; a refusal that needs a remark and
 is confirmed on the page; an approval confirmed on the page; an audition of the voice with its
 cost; a voice that cannot be approved is not offered approval; another voice opened lets the
-first one's players go; arriving from a request opens its voice and names the request; another
+first one's players go, and a remark begun is found again; arriving from a request opens its voice and names the request; another
 volume in the address, of which nothing is known yet.
 """
 
@@ -67,6 +68,7 @@ const seen = {};
 await turn();
 const all = () => panel.all();
 const byClass = (name) => all().filter((n) => n.classList.contains(name));
+const byClass2 = (root, name) => root.all().filter((n) => n.classList.contains(name));
 const items = () => byClass("voice-item");
 const audios = () => all().filter((n) => n.tagName === "AUDIO");
 const buttonsIn = (node) => node.all().filter((n) => n.tagName === "BUTTON");
@@ -75,9 +77,29 @@ const named = (text) => all().find((n) => n.tagName === "BUTTON" && n.textConten
   && !n.hidden);
 
 seen.items = items().map((n) => n.getAttribute("aria-label"));
-seen.pills = items().map((n) => n.children.at(-1).textContent);
+seen.names = items().map((n) => byClass2(n, "voice-item-name")[0].textContent);
+seen.keys = items().map((n) => byClass2(n, "voice-key").map((k) => [k.textContent,
+  k.classList.contains("missing")]));
 seen.stops = items().map((n) => n.tabIndex);
 seen.audiosClosed = audios().length;
+
+// the filters with a voice in them, and a search without accents nor capitals
+const chips = () => byClass("chip").filter((n) => !n.hidden).map((n) => n.textContent);
+const chip = (name) => byClass("chip").find((n) => n.textContent.startsWith(name));
+const shownNames = () => items().map((n) => byClass2(n, "voice-item-name")[0].textContent);
+seen.chips = chips();
+chip("Approval optional").fire("click");
+seen.optional = shownNames();
+chip("All").fire("click");
+const field = all().find((n) => n.tagName === "INPUT" && n.type === "search");
+field.value = " \u00cfLS";
+field.fire("input");
+seen.found = [shownNames(), chips()[0]];
+field.value = "nobody";
+field.fire("input");
+seen.nobody = all().filter((n) => !n.hidden && n.textContent.startsWith("No voice matches")).length;
+field.value = "";
+field.fire("input");
 
 // the arrows move the focus along the list, one stop of the Tab key
 items()[0].focus();
@@ -86,14 +108,14 @@ seen.arrow = { taken: moved.defaultPrevented, focused: document.activeElement ==
   stops: items().map((n) => n.tabIndex) };
 
 // a voice opened: its references and audition files have players, no other voice has one
-byClass("voice-items")[0].fire("click", items()[1]);
+byClass("voice-items")[0].fire("click", items()[0]);
 await settle();
 const detail = byClass("voice-detail")[0];
-seen.open = { title: detail.children[0].textContent, state: byClass("voice-state")[0].textContent,
+seen.open = { title: byClass("voice-title")[0].textContent, state: byClass("voice-state")[0].textContent,
   audios: audios().length, preload: [...new Set(audios().map((a) => a.preload))],
   transcript: byClass("voice-transcript").map((n) => n.textContent),
   findings: byClass("voice-findings")[0].children.map((n) => n.textContent),
-  focused: document.activeElement === detail.children[0],
+  focused: document.activeElement === byClass("voice-title")[0],
   pressed: items().map((n) => n.getAttribute("aria-pressed")) };
 
 // a refusal needs a remark, and is confirmed on the page
@@ -139,11 +161,12 @@ seen.audition = calls.slice(auditions).filter((c) => c.method === "POST")
   .map((c) => [c.path, c.body]);
 
 // another voice: the first one's players are let go
+remark.value = "Zq begun";
 const firstAudio = audios()[0];
 await firstAudio.play();
 byClass("voice-items")[0].fire("click", items()[2]);
 await settle();
-seen.other = { title: byClass("voice-detail")[0].children[0].textContent,
+seen.other = { title: byClass("voice-title")[0].textContent,
   audios: audios().length, firstStopped: firstAudio.paused && firstAudio.src === "" };
 
 // a voice whose reference cannot be heard: approval is not offered
@@ -151,16 +174,17 @@ const path = "/api/volumes/vol01/voices";
 const ilse = answers[path].voices[1];
 ilse.state = "blocked";
 ilse.blocked = [{ code: "ref_missing", key: "anger" }];
-byClass("voice-items")[0].fire("click", items()[1]);
+byClass("voice-items")[0].fire("click", items()[0]);
+seen.draft = all().find((n) => n.tagName === "TEXTAREA").value;
 await turn();
-seen.blocked = { approveShown: Boolean(named(strings["voices.approve"])),
+seen.blocked = { card: byClass2(items()[0], "voice-key").map((n) => n.textContent), approveShown: Boolean(named(strings["voices.approve"])),
   why: byClass("voice-detail")[0].all().map((n) => n.textContent)
     .filter((x) => x.startsWith("Approval is not offered")) };
 
 // arriving from a request: its voice opened, the request named
 state.focus = { voices: { voice: "Brann", volume: "vol01", request: answers.request } };
 await turn();
-seen.arrived = { title: byClass("voice-detail")[0].children[0].textContent,
+seen.arrived = { title: byClass("voice-title")[0].textContent,
   note: byClass("voice-detail")[0].all().map((n) => n.textContent)
     .filter((x) => x.includes("waits for this decision")) };
 
@@ -215,11 +239,18 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     voices = answers["/api/volumes/vol01/voices"]["voices"]
     ilse = voices[1]
     assert seen["items"] == [
-        "narrator \u2014 approved \u2014 2 lines",
-        "Ilse \u2014 to approve \u2014 its approval is needed \u2014 3 lines",
-        "Brann \u2014 to approve \u2014 1 line",
+        "Ilse \u2014 to approve, its approval is needed \u2014 to complete \u2014 3 lines"
+        " \u2014 fear missing",
+        "Narrator \u2014 approved \u2014 2 lines",
+        "Brann \u2014 approval optional \u2014 1 line",
     ]
-    assert seen["pills"][0] == "approved" and "to approve" in seen["pills"][2]
+    assert seen["names"] == ["Ilse", "Narrator", "Brann"]
+    assert seen["keys"][0] == [["anger", False], ["calm", False], ["fear missing", True]]
+    assert seen["chips"] == ["All \u00b7 3", "To approve \u00b7 1", "To complete \u00b7 1",
+                             "Approved \u00b7 1", "Approval optional \u00b7 1"]  # fmt: skip
+    assert seen["optional"] == ["Brann"]
+    assert seen["found"] == [["Ilse"], "All \u00b7 3"]  # the counts stay those of the volume
+    assert seen["nobody"] == 1
     assert seen["stops"] == [0, -1, -1]  # one stop of the Tab key
     assert seen["audiosClosed"] == 0  # no player before a voice is opened
     assert seen["arrow"] == {"taken": True, "focused": True, "stops": [-1, 0, -1]}
@@ -232,7 +263,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
         in (opened["transcript"])
     )
     assert any("emotion fear" in f for f in opened["findings"])
-    assert opened["focused"] is True and opened["pressed"] == ["false", "true", "false"]
+    assert opened["focused"] is True and opened["pressed"] == ["true", "false", "false"]
     assert seen["refuseEmpty"]["posted"] == 0 and seen["refuseEmpty"]["confirm"] is False
     assert any("Write a remark first" in e for e in seen["refuseEmpty"]["error"])
     assert seen["refuseConfirm"]["shown"] is True and seen["refuseConfirm"]["yesFocused"] is True
@@ -254,10 +285,12 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     assert seen["audition"] == [["/api/volumes/vol01/audition", {"voices": [ilse["id"]]}]]
     assert seen["other"]["title"] == "Brann" and seen["other"]["firstStopped"] is True
     assert seen["other"]["audios"] == len(voices[2]["refs"])
+    assert seen["draft"] == "Zq begun"
+    assert "recording of anger missing" in seen["blocked"]["card"]
     assert seen["blocked"]["approveShown"] is False and seen["blocked"]["why"]
     assert seen["arrived"]["title"] == "Brann"
     assert seen["arrived"]["note"] and "Zq approve Brann?" in seen["arrived"]["note"][0]
     left = seen["elsewhere"]
     assert left["audios"] == 0 and "Loading" in left["text"]
-    for secret in ("Zq", "Ilse", "Brann", "narrator"):
+    for secret in ("Zq", "Ilse", "Brann", "arrator"):
         assert secret not in left["text"], secret

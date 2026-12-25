@@ -88,7 +88,7 @@ function updateWaits(state) {
     approve.total ? dotted([tn("count.in_volumes", approve.some.length), partlyText(approve)])
       : approve.partly ? pendingText(state, approve.failed) : t("home.voices.done"),
     first ? t("home.voices.open", { volume: volumeName(first) }) : "",
-    () => openView("voices", { volume: first }));
+    () => openView("voices", { volume: first, list: "to_approve" }));
 
   const points = asked?.transitions ?? 0;
   updateWaiting(transitions, !asked ? "none" : points ? "warn" : "ok",

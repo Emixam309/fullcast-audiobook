@@ -286,7 +286,9 @@ seen.list = { ...look(), focused: document.activeElement?.textContent };
 await go("#/requests");
 openView("voices", { voice: "Brann", volume: "vol02", request: { id: "r", title: "Approve?" } });
 await settle();
-seen.voice = { ...look(), item: byClass(panel("voices"), "voice-detail")[0].textContent };
+seen.voice = { ...look(), item: byClass(panel("voices"), "voice-title")[0].textContent };
+await back(); // the voice named itself in the address: nothing more to go back through
+seen.left = location.hash;
 console.log(JSON.stringify(seen));
 """
 )
@@ -299,8 +301,9 @@ def test_a_view_opened_by_another_still_shows_what_it_was_opened_for(tmp_path):
     seen = run_page(tmp_path / "page", OPENED, given)
     assert seen["list"]["hash"] == "#/volume/vol01/takes"
     assert seen["list"]["focused"] == "To listen to"
-    assert seen["voice"]["hash"] == "#/volume/vol02/voices"
-    assert seen["voice"]["item"].startswith("Brann")
+    brann = next(v["id"] for v in voices["voices"] if v["name"] == "Brann")
+    assert seen["voice"]["hash"] == f"#/volume/vol02/voices/{brann}"
+    assert seen["voice"]["item"] == "Brann" and seen["left"] == "#/requests"
 
 
 KEPT = (
@@ -314,6 +317,7 @@ byClass(panel("voices"), "voice-items")[0].fire("click",
   byClass(panel("voices"), "voice-item")[1]);
 await settle();
 typed("voices").value = "half a voice";
+seen.address = location.hash;
 await go("#/volume/vol01/takes/01");
 byClass(panel("takes"), "take-strip")[0].fire("click", byClass(panel("takes"), "take-cell")[2]);
 await settle();
@@ -327,7 +331,10 @@ for (const hash of ["#/guard", "#/", "#/volume/vol01", "#/requests"]) {
   await turn();
 }
 seen.playing = Boolean(sound) && !sound.paused;
-await go("#/volume/vol01/voices");
+await go("#/volume/vol01");
+tabButton("voices").fire("click"); // on the voice left open
+await settle();
+seen.same = location.hash === seen.address && seen.address.split("/").length === 5;
 seen.voice = [typed("voices").value, byClass(panel("voices"), "voice-detail")[0].hidden];
 await go("#/volume/vol01/takes/01");
 seen.take = [typed("takes").value, byClass(panel("takes"), "take-detail")[0].hidden];
@@ -337,6 +344,11 @@ seen.folder = byClass(panel("music"), "music-chapter")[0] === folder && folder.o
 await go("#/guard");
 await go("#/volume/vol02/takes");
 seen.other = [typed("takes").value, sound.paused];
+// back to the voices with none named: none is open; what was typed is found with its voice
+await go("#/volume/vol01/voices");
+const closed = byClass(panel("voices"), "voice-detail")[0].hidden;
+await go(seen.address);
+seen.again = [closed, typed("voices").value];
 console.log(JSON.stringify(seen));
 """
 )
@@ -357,7 +369,8 @@ def test_what_was_typed_open_or_playing_in_a_volume_stays_while_the_work_is_look
         {"chapter": "01", "plan": "none", "coverage": None, "warnings": 0, "errors": 0,
          "cues": [], "relisten": []}]}  # fmt: skip
     seen = run_page(tmp_path / "page", KEPT, given)
-    assert seen["voice"] == ["half a voice", False]
+    assert seen["voice"] == ["half a voice", False] and seen["same"] is True
+    assert seen["again"] == [True, "half a voice"]
     assert seen["take"] == ["half a take", False]
     assert seen["playing"] is True and seen["folder"] is True
     assert seen["other"] == ["", True]

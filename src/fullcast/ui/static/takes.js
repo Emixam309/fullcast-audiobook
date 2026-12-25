@@ -28,7 +28,7 @@ import { icon } from "./icons.js";
 import { indexAt, mayFollow } from "./playback.js";
 import { createPlayer, installShortcuts, shortcutHelp } from "./player.js";
 import { hashOf } from "./routes.js";
-import { format, refusalText, t, tn } from "./strings.js";
+import { emotionName, format, refusalText, t, tn } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
   shownChapter, shownView, shownVolume, volumesOf } from "./views.js";
 
@@ -974,8 +974,8 @@ function updateDetail(chapter) {
   detail.title.hidden = false;
   setText(detail.text, take.text ?? t("takes.no_text"));
   detail.text.hidden = false;
-  const emotion = take.emotion ? (take.nuance ? format.aside(take.emotion, take.nuance)
-    : take.emotion) : null;
+  const emotion = take.emotion ? (take.nuance
+    ? format.aside(emotionName(take.emotion), take.nuance) : emotionName(take.emotion)) : null;
   updateFacts(detail.facts, [
     ["takes.fact.voice", voiceName(take.voice)],
     ["takes.fact.emotion", emotion],
