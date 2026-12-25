@@ -150,8 +150,12 @@
   gap: 8px 12px;
 }
 
-.music-idle > * {
+.music-idle > :is(p, .music-record) {
   margin: 0;
+}
+
+.music-idle .hint:empty {
+  position: absolute; /* no room kept for an answer not given yet */
 }
 
 .music-counts {
@@ -307,11 +311,11 @@
 
 /* the name in a column, the part covered as a bar and in words, the pills at the end */
 .music-chapter > .folder-head > .track-name {
-  flex: 0 1 150px;
+  flex: 0 0 150px;
 }
 
 .music-chapter > .folder-head > .folder-count {
-  flex: 0 1 auto;
+  flex: 0 0.001 auto; /* a point short would already cut a word */
   min-width: 0;
   margin-left: 0;
   overflow: hidden;
@@ -323,8 +327,8 @@
 }
 
 .music-cover {
-  flex: none;
-  width: 150px;
+  flex: 0 1 150px; /* narrower before the words beside it are cut */
+  min-width: 60px;
   height: 6px;
   border-radius: 3px;
   background: linear-gradient(to right, var(--ok) calc(100% * var(--share, 0)), var(--track) 0);
@@ -446,10 +450,6 @@
 
 .music-cue .splice-row {
   padding: 4px 0;
-}
-
-.music-cue .player {
-  flex: 0 1 460px;
 }
 
 .music-part {

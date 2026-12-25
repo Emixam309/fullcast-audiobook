@@ -358,14 +358,15 @@ sound; approving, refusing and auditioning are refused there.
 
 ## Music
 
-The work's music (see [music](music.md)), in three parts. *To listen* comes first: the open
+The work's music (see [music](music.md)), in two views: *Tracks* for the whole work, and the
+*Music* tab of each volume. In Tracks, *To listen* comes first: the open
 requests of kind `transition`, one folder per track, each transition shown and answered as in
 the Requests tab (`k` keeps, `r` refuses the one in focus; the draft and the answer go through
 the same requests, and a draft saved in the Requests tab is taken here as that tab takes one,
 never written over); a button starts `fullcast music record`, which files the answers sent into
 the register, and is refused while a production of the work runs. *Library*: its counts
 (tracks, analyzed, in degraded mode, with a sheet, sung), a text filter (label or id) and quick
-filters (all, to hear, analyzed, with kept transitions), then one line per track: its label (by
+filters (all, to hear, analyzed, with kept transitions, each with how many), then one line per track: its label (by
 the titles rule, its id in small beside it), its length, the state of its analysis, its
 transitions kept, refused and to hear again, how many cues of the plans use it, and a button
 that plays its canonical decoding; a track with transitions to hear has a button that opens its
@@ -377,21 +378,31 @@ before `Disc 10`), then the tracks under no entry. A collection is named by its 
 entry (`Box set / Disc 2`), or by the entry's own folder name for the files directly in it, only
 when every one of its tracks may show its title, else "Collection 1", "Collection 2"…
 
-*Volume* comes between the two, for the volume chosen at its head (the last volume read at
-first): a folder per chapter, closed when the volume has more than four chapters, its head
+The *Music* tab of a volume has a line of counts (chapters, those with music, plans, mixed, the
+share of the volume under music), a filter (all, or with a warning or an error), then a folder
+per chapter, closed when the volume has more than four chapters, its head
 saying the state of the chapter's plan (no plan; written, with errors by `fullcast music
 check`; checked, not mixed; mixed; mixed but out of date), the coverage of its mix and its
 counts of warnings and errors. A chapter of `music/bookends.toml` is shown as the opening, the
 quote or the ending, never as a chapter without a plan: its state is that of its part of the
 bookends plan, in the same words, or what keeps it from being mixed (its track is not in the
 library, the bookends plan is missing or out of date…); a quote is said by the voice alone. The
-counts at the head say how many of the chapters are bookends, and count none as a plan. While
-the volume chosen is loading, or when it could not be loaded, no other volume's chapters show.
-Inside: its cues (the track by its label under the titles rule,
-its id in small, where it starts in the mix, how it ends), its extracts to hear again
-(`build/music/relisten/<vol>/<CC>/`, each played on the page's one volume) and a button,
-"Remix this chapter", that starts `fullcast music render <vol> <CC>`; the button is refused
-while a production of the work runs, or while another remix runs. A volume past the owner's
+counts say how many of the chapters are bookends, and count none as a plan. While
+the volume is loading, or when it could not be loaded, no other volume's chapters show.
+The address names the last chapter opened (`#/volume/<vol>/music/<CC>`).
+
+Inside an open chapter: a frieze of its whole length, a coloured block per track where it plays
+and a line per splice; a row per track (from when to when in the mix, its label under the
+titles rule, its id in small, in one piece or by which transitions, a song or not, how it ends,
+whether its transitions are kept) with a player for each of its splices, the splice marked on
+the bar and its time in the chapter beside it; what `fullcast music check` says, in sentences;
+its extracts to hear again (`build/music/relisten/<vol>/<CC>/`, each played on the page's one
+volume), each said in words (the start of a track, a splice, its end, and when) with the name of
+its file in small. A mix made from another plan than the present one gives no place: the tracks
+are listed without their times, until the chapter is mixed again; extracts whose names are not
+those of the mix are listed by their names alone. Last, a button, "Remix this chapter", that
+starts `fullcast music render <vol> <CC>`; the button is refused while a production of the work
+runs, or while another remix runs. A volume past the owner's
 reading shows counts only: chapters, bookends among them, plans, mixes and mixes up to date; never a cue, a plan's
 reason or notes, or an extract.
 

@@ -167,13 +167,14 @@ function frieze(chapter, tones) {
 const KEPT_STATES = { ok: "ok", to_verify: "warn", to_relisten: "warn", not_kept: "bad" };
 const SPLICED = ["splice", "cross", "enter", "stop"]; // an extract on a transition
 
-// How it is laid: whole or by its transitions, a song, how it ends.
+// How it is laid: whole or by its transitions (none inside it when it only starts or stops by
+// one), a song, how it ends.
 function manner(cue) {
   const taken = cue.taken ?? [];
   const kinds = [...new Set(taken)].map((kind) => t(`music.cue.kind.${kind}`)).join(", ");
   return joined([cue.sung ? t("music.cue.sung") : "", taken.length
     ? t("music.cue.kinds", { splices_text: tn("music.count.splices", taken.length), kinds })
-    : t("music.cue.whole"), t(`music.end.${cue.end}`)]);
+    : cue.kept ? "" : t("music.cue.whole"), t(`music.end.${cue.end}`)]);
 }
 
 function extractPlayer(entry, extract, label) {

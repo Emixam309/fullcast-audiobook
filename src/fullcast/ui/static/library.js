@@ -96,7 +96,8 @@ function buildRow(track) {
   row.play = playButton(t("music.library.play"));
   row.play.addEventListener("click", () => {
     // the player made at the first click: a long list does not hold a player per track
-    const player = createPlayer({ url: row.track.url, label: t("music.library.player") });
+    const player = createPlayer({ url: row.track.url, label: t("music.library.player"),
+      seconds: row.track.seconds ?? NaN });
     row.slot.replaceChildren(player.element);
     player.button.click();
   });
