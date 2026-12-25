@@ -37,12 +37,13 @@ const MAX_POLL_MS = 30000;
 const state = { overview: null, volumes: null, events: null, eventsNext: null,
   connection: "connecting",
   failures: {} }; // what a view's source failed with in the last turn, by key (fetchSources)
-let route = null; // the address shown: { view, volume, chapter }
+let route = null; // the address shown: { view, volume, chapter, voice }
 let volumeShown = null; // the last volume shown: its data stays while a view of the work is
 let arriving = null; // the address openView asked for: its view then takes the focus
 let rail = null;
 let leaving = false; // the page is being loaded again: nothing more is asked
-const chapters = new Map(); // volume -> the chapter last shown there: its Takes open on it again
+// "volume/view" -> the address last shown there: Takes open again on its chapter, Voices on its voice
+const places = new Map();
 const answered = new Set(); // the sources that have answered since the page was opened
 
 const part = (id) => document.getElementById(id);
@@ -206,7 +207,7 @@ function allowed(wanted) {
   if (!wanted.volume || !state.overview) return wanted;
   if (!volumesOf(state.overview).some((one) => one.name === wanted.volume)) return HOME;
   if (wanted.view !== "summary" && isRestricted(wanted.volume)) {
-    return { view: "summary", volume: wanted.volume, chapter: null };
+    return { ...HOME, view: "summary", volume: wanted.volume };
   }
   return wanted;
 }
@@ -214,7 +215,7 @@ function allowed(wanted) {
 // A tab of the volume shown: its address, then onAddress shows it, as for Back and Forward.
 function goTab(view) {
   const { volume } = route;
-  location.hash = hashOf(allowed({ view, volume, chapter: chapters.get(volume) ?? null }));
+  location.hash = hashOf(allowed(places.get(`${volume}/${view}`) ?? { ...HOME, view, volume }));
 }
 
 // The address as it is now, shown; one that cannot be shown is replaced by what is.
@@ -234,7 +235,7 @@ function onAddress() {
 function show(wanted, focus) {
   const left = route;
   route = wanted;
-  if (route.view === "takes") chapters.set(route.volume, route.chapter);
+  if (route.volume) places.set(`${route.volume}/${route.view}`, route);
   setShownView(route.view, route);
   const elsewhere = left?.view !== route.view || left?.volume !== route.volume;
   if (route.volume && route.volume !== volumeShown) {
@@ -269,7 +270,8 @@ function openView(name, focus) {
   const volume = VOLUME_VIEWS.includes(name)
     ? focus?.volume ?? route.volume ?? read[read.length - 1]?.name ?? null : null;
   if (VOLUME_VIEWS.includes(name) && !volume) return;
-  const wanted = allowed({ view: name, volume, chapter: focus?.chapter ?? null });
+  const wanted = allowed({ view: name, volume, chapter: focus?.chapter ?? null,
+    voice: focus?.id ?? null });
   state.focus = { ...(state.focus ?? {}), [name]: focus };
   if (focus?.quiet !== true) arriving = hashOf(wanted);
   if (focus?.replace === true) { // the same place, named right: nothing to go back to

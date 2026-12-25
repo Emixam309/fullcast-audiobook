@@ -21,12 +21,13 @@
 //                                              flush(): called on each turn while the view is
 //                                              left, to save what was typed there
 //                                              (fetchSources in poller.js holds these rules)
-//   shownView(), shownVolume(),               the view shown, the volume and the chapter its
-//   shownChapter()                            address names (null: none)
+//   shownView(), shownVolume(),               the view shown, the volume, the chapter and the
+//   shownChapter(), shownVoice()              voice (its id) its address names (null: none)
 //   openView("voices", { volume, voice })     go to another view (its address: routes.js), with
 //                                              what it should show first: kept in the page's
 //                                              state as state.focus.voices, never in the address,
-//                                              which holds the volume and the chapter only
+//                                              which holds the volume, the chapter and the
+//                                              voice (focus.id) only
 // render runs while its view is shown, at each answer of the view's sources, and when the view
 // is opened: some of its data may not have answered yet (awaiting below: that part says it is
 // loading, never that there is nothing). It updates the panel in place (a player that is playing
@@ -40,7 +41,7 @@ import { t } from "./strings.js";
 
 const views = [];
 const sources = new Map();
-let shown = { name: null, volume: null, chapter: null };
+let shown = { name: null, volume: null, chapter: null, voice: null };
 
 export function registerView(name, render, options = {}) {
   const view = { name, render, meta: options.meta ?? null, actions: options.actions ?? null,
@@ -70,8 +71,8 @@ export function openView(name, focus = null) {
   if (opener) opener(name, focus);
 }
 
-export function setShownView(name, { volume = null, chapter = null } = {}) {
-  shown = { name, volume, chapter };
+export function setShownView(name, { volume = null, chapter = null, voice = null } = {}) {
+  shown = { name, volume, chapter, voice };
 }
 
 export function shownView() {
@@ -84,6 +85,10 @@ export function shownVolume() {
 
 export function shownChapter() {
   return shown.chapter;
+}
+
+export function shownVoice() {
+  return shown.voice;
 }
 
 export function listViews() {

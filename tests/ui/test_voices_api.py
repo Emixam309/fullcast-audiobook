@@ -167,6 +167,7 @@ def test_the_voices_of_a_volume_come_in_the_order_of_the_cast_with_their_state(s
     calm = next(r for r in ilse["refs"] if r["key"] == "calm")
     assert calm["audio"].startswith("/media/")
     assert calm["transcript"] == "Zq words of the calm reference."
+    assert calm["seconds"] == 0.3  # its length, read from its header
     assert calm["lines"] == 1 and calm["heard"] == "never"
     assert brann["fallbacks"] == [{"from": "anger", "to": "calm", "lines": 1}]
 

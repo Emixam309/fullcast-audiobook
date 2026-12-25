@@ -5,18 +5,20 @@
 //   #/music                             library: the work's tracks, the transitions to hear
 //   #/media-voices                      media: the voices found in episodes
 //   #/volume/<vol>                      summary of a volume, then its other views:
-//   #/volume/<vol>/takes[/<chapter>]  /voices  /music
+//   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music
+//                                       (a voice by its id: 16 hex digits, never its name)
 //
 // Pure: app.js reads and writes the address, and says what an unknown one becomes.
 
 const WORK_VIEWS = { home: "", requests: "requests", guard: "guard", journal: "journal",
   library: "music", media: "media-voices" };
 export const VOLUME_VIEWS = ["summary", "takes", "voices", "music"];
-export const HOME = { view: "home", volume: null, chapter: null };
+export const HOME = { view: "home", volume: null, chapter: null, voice: null };
 
-const VOLUME_ADDRESS = /^volume\/([A-Za-z0-9_-]+)(?:\/(takes|voices|music)(?:\/([0-9]{1,4}))?)?$/;
+const VOLUME_ADDRESS = /^volume\/([A-Za-z0-9_-]+)(?:\/(takes|voices|music)(?:\/([0-9a-f]+))?)?$/;
+const PLACES = { takes: /^[0-9]{1,4}$/, voices: /^[0-9a-f]{16}$/ }; // what may follow the view
 
-// { view, volume, chapter } of an address (location.hash), or null when it names nothing.
+// { view, volume, chapter, voice } of an address (location.hash), or null when it names nothing.
 export function parseRoute(hash) {
   const path = String(hash).replace(/^#?\/?/, "").replace(/\/$/, "");
   for (const [view, address] of Object.entries(WORK_VIEWS)) {
@@ -24,15 +26,17 @@ export function parseRoute(hash) {
   }
   const found = VOLUME_ADDRESS.exec(path);
   if (!found) return null;
-  const [, volume, view = "summary", chapter = null] = found;
-  if (chapter !== null && view !== "takes") return null;
-  return { view, volume, chapter };
+  const [, volume, view = "summary", place = null] = found;
+  if (place !== null && !PLACES[view]?.test(place)) return null;
+  return { view, volume, chapter: view === "takes" ? place : null,
+    voice: view === "voices" ? place : null };
 }
 
-export function hashOf({ view, volume = null, chapter = null }) {
+export function hashOf({ view, volume = null, chapter = null, voice = null }) {
   if (view in WORK_VIEWS) return `#/${WORK_VIEWS[view]}`;
   const parts = ["#", "volume", volume];
   if (view !== "summary") parts.push(view);
   if (view === "takes" && chapter) parts.push(chapter);
+  if (view === "voices" && voice) parts.push(voice);
   return parts.join("/");
 }

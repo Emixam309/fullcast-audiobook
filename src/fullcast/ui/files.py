@@ -33,12 +33,15 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import struct
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+
+from fullcast import filememo
 
 AUDIO_TYPES = {
     ".wav": "audio/wav",
@@ -86,6 +89,32 @@ class ByteRange:
     @property
     def length(self) -> int:
         return self.end - self.start + 1
+
+
+def wav_seconds(path: Path) -> float | None:
+    """The length of a WAV file, of any sample format, by its header; None for another file
+    or a header that does not say it. Kept while the file does not change (``filememo``)."""
+
+    def read() -> float | None:
+        rate = 0
+        try:
+            with path.open("rb") as handle:
+                head = handle.read(12)
+                if head[:4] != b"RIFF" or head[8:] != b"WAVE":
+                    return None
+                while len(chunk := handle.read(8)) == 8:
+                    name, size = chunk[:4], struct.unpack("<I", chunk[4:])[0]
+                    if name == b"data":
+                        return round(size / rate, 3) if rate else None
+                    if name == b"fmt ":
+                        rate = struct.unpack("<8xI", handle.read(12))[0]  # bytes per second
+                        size -= 12
+                    handle.seek(size + (size & 1), os.SEEK_CUR)
+        except (OSError, struct.error):
+            pass
+        return None
+
+    return filememo.read("wav_seconds", path, read)
 
 
 class FileRegistry:

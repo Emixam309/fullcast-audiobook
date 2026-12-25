@@ -3,11 +3,11 @@ audition launched.
 
 - ``GET /api/volumes/<volume>/voices``: the voices that read a line of the volume, in the order
   of ``cast.json``, each with its state (approved, and when; to approve; changed since its
-  approval; cannot be approved yet, and why), its references by key (a sound address, the
-  transcript, how many lines of the volume read with it, whether an audition made it heard as
-  it is now, what ``cast check`` says of it), what ``cast check`` says of the voice, its
-  fallbacks written in the cast, its audition examples (``build/audition/<vol>/``), and the
-  open ``voice`` requests about it. Then the state of the audition the page started.
+  approval; cannot be approved yet, and why), its references by key (a sound address and how
+  long it is, the transcript, how many lines of the volume read with it, whether an audition
+  made it heard as it is now, what ``cast check`` says of it), what ``cast check`` says of the
+  voice, its fallbacks written in the cast, its audition examples (``build/audition/<vol>/``),
+  and the open ``voice`` requests about it. Then the state of the audition the page started.
 - ``POST /api/volumes/<volume>/voices/<voice>/approve`` ``{"revision", "sounds"}`` (what the
   page's players were loaded from: another pair is refused, 409 ``voice_changed``): lot 1's own
   ``approval.approve_voice``, the function ``fullcast cast approve`` calls (the same record:
@@ -62,7 +62,7 @@ from fullcast.spoilers import FullcastError, Label
 from fullcast.text.chapters import CHAPTERS_FILE
 from fullcast.text.lexicon import LEXICON_FILE
 from fullcast.ui import facts, follow, jobs, views
-from fullcast.ui.files import AUDIO_TYPES
+from fullcast.ui.files import AUDIO_TYPES, wav_seconds
 from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the refusals of these routes: each has a sentence in the page's string table
@@ -693,6 +693,7 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
             {
                 "key": ref.key,
                 "audio": _sound(request, ref.path, volume) if ref.exists else None,
+                "seconds": wav_seconds(ref.path) if ref.exists else None,
                 "transcript": ref.transcript,
                 "lines": ref.lines,
                 "heard": ref.heard,
@@ -709,7 +710,9 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
                 "key": e["key"],
                 "from": e["from"],
                 "reference": _sound(request, e["reference"], volume),
+                "reference_seconds": wav_seconds(e["reference"]) if e["reference"] else None,
                 "example": _sound(request, e["example"], volume),
+                "example_seconds": wav_seconds(e["example"]) if e["example"] else None,
                 "current": e["current"],
                 "differs": e["differs"],
             }
