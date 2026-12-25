@@ -146,9 +146,8 @@
   max-width: 100%;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 20px;
+  border-radius: 12px; /* round on one line; long words may take two */
   padding: 1px 9px;
-  white-space: nowrap;
   background: var(--raised);
   color: var(--muted-text);
 }
@@ -546,6 +545,11 @@ progress::-moz-progress-bar {
   background: var(--raised);
 }
 
+/* the head of a folder keeps to one line */
+.folder-head .pill {
+  white-space: nowrap;
+}
+
 .folder-count {
   flex: none;
   margin-left: auto;
@@ -839,12 +843,6 @@ kbd {
   color: var(--muted);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-}
-
-/* the work common to several volumes names them all: on several lines */
-.log > .where {
-  border-radius: 12px;
-  white-space: normal;
 }
 
 .line-text {

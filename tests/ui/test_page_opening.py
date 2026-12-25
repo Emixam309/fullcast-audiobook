@@ -238,3 +238,27 @@ console.log(JSON.stringify(seen));
     home, connection = run_page(tmp_path / "page", steps, given)["home"]
     assert connection == "failed"
     assert "Loading" not in home and "Start" not in home  # nor offers what it does not know
+
+
+def test_the_column_of_a_narrow_window_is_closed_by_escape_and_by_the_page(tmp_path):
+    steps = (
+        HOLD
+        + OPEN
+        + r"""
+const rail = parts.get("rail");
+const menu = parts.get("menu");
+const where = () => [rail.classList.contains("open"), menu.getAttribute("aria-expanded")];
+menu.fire("click");
+seen.opened = where();
+rail.fire("keydown", undefined, { key: "Escape" });
+seen.escape = [...where(), document.activeElement === menu];
+menu.fire("click");
+parts.get("main").fire("click");
+seen.page = where();
+console.log(JSON.stringify(seen));
+"""
+    )
+    seen = run_page(tmp_path / "page", steps, answers())
+    assert seen["opened"] == [True, "true"]
+    assert seen["escape"] == [False, "false", True]
+    assert seen["page"] == [False, "false"]

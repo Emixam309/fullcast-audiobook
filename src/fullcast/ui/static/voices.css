@@ -155,10 +155,6 @@
   font-size: 12.5px;
 }
 
-.voice-facts > .pill {
-  white-space: normal;
-}
-
 .voice-part {
   border-top: 1px solid var(--line);
   padding: 10px 16px;

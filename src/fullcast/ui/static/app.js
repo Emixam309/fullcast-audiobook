@@ -316,6 +316,12 @@ function closeRail() {
   part("menu").setAttribute("aria-expanded", "false");
 }
 
+function closeByEscape(event) {
+  if (event.key !== "Escape" || !part("rail").classList.contains("open")) return;
+  closeRail();
+  part("menu").focus();
+}
+
 function buildHeader() {
   part("page-volume").append(volumeControl()); // every view's players
   const theme = globalThis.fullcastTheme;
@@ -328,6 +334,9 @@ function buildHeader() {
     part("rail").classList.toggle("open", open);
     part("menu").setAttribute("aria-expanded", String(open));
   });
+  part("main").addEventListener("click", closeRail);
+  part("rail").addEventListener("keydown", closeByEscape);
+  part("menu").addEventListener("keydown", closeByEscape);
 }
 
 // -- the polling loop ---------------------------------------------------------------------

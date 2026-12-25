@@ -180,6 +180,16 @@
   line-height: 1;
 }
 
+@media (max-width: 760px) {
+  .volumes-table :is(th, td) {
+    padding-inline: 5px;
+  }
+
+  .volumes-table .stage {
+    width: 64px;
+  }
+}
+
 .volume-row {
   cursor: pointer;
 }

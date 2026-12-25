@@ -218,4 +218,5 @@ console.log(JSON.stringify(seen));
     seen = run_page(tmp_path, steps, answers)
     assert seen["chip"].startswith("Show every line") and seen["same"] is True
     assert seen["meta"].startswith("last line: Dec 20, 2026")
-    assert seen["elsewhere"] == [0, ""]
+    assert seen["elsewhere"] == [
+        0, "puts productions on pause while another program uses the GPU"]  # fmt: skip
