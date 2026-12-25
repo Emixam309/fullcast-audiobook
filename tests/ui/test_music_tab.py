@@ -101,13 +101,13 @@ def test_the_tracks_view(tmp_path):
     assert seen["rows"] == 3 and seen["hear"] == ["2 transitions to hear"]
     assert seen["filtered"] == ["Rain Over Fields"]
     assert seen["folder"] == "The Mill on the Hill"  # the library's label
-    assert seen["folderCount"] == "0 / 2 transitions answered"
+    assert seen["folderCount"] == "0 of 2 transitions answered"
     assert seen["kept"] is True and seen["next"] is True
     path, body = seen["draft"][0]
     assert path == f"/api/requests/{rid}/draft"
     assert body["items"]["x00041"]["chosen"] == ["keep"]
     assert body["items"]["x00042"]["chosen"] == []
-    assert seen["folderAfter"] == "1 / 2 transitions answered"
+    assert seen["folderAfter"] == "1 of 2 transitions answered"
     assert seen["submit"] == [f"/api/requests/{rid}/submit"]
     assert seen["empty"] and seen["empty"][0].startswith("No music yet.")
 

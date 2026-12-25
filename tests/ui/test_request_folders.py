@@ -45,11 +45,14 @@ const turn = async () => {
 await turn();
 
 const seen = {};
-const folders = () => byClass(panel, "track-folder");
+const folders = () => byClass(panel, "track-folder")
+  .filter((f) => !f.classList.contains("done-requests"));
 seen.folders = folders().length;
 seen.names = folders().map((f) => byClass(f, "track-name")[0].textContent);
 seen.titles = folders().map((f) => byClass(f, "track-name")[0].getAttribute("title"));
-seen.counts = byClass(panel, "folder-count").map((n) => n.textContent);
+seen.counts = folders().flatMap((f) => byClass(f, "folder-count")).map((n) => n.textContent);
+seen.about = byClass(panel, "request-about").map((n) => n.textContent);
+seen.meta = tab.meta(state);
 seen.open = folders().map((f) => Boolean(f.open));
 
 // a choice in the listening request: its count follows
@@ -86,9 +89,12 @@ def test_every_request_is_a_folder_with_its_count(tmp_path, server, project):
                              "How to say the name of the river?",
                              "Approve the voice of the ferryman"]  # fmt: skip
     assert seen["titles"] == seen["names"]  # the whole name, when the head cuts it
-    assert seen["counts"] == ["0 / 2 answered", "0 / 1 answered", ""]  # a voice: nothing here
+    assert seen["counts"] == ["0 of 2 answered", "to answer", "to answer"]
+    assert seen["about"] == ["Listening · Volume 1 · 5 sounds", "Choice · Volume 1",
+                             "Voice · Volume 1"]  # fmt: skip
+    assert seen["meta"] == "3 waiting"
     assert seen["open"] == [True, False, False]  # the first waiting, alone
-    assert seen["countAfter"] == "1 / 2 answered"
+    assert seen["countAfter"] == "1 of 2 answered"
     assert seen["same"] is True and seen["openAfter"] == [False, True, False]
 
 

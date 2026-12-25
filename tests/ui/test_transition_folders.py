@@ -104,8 +104,9 @@ const turn = async () => {
 await turn();
 
 const seen = {};
-const folders = () => byClass(panel, "track-folder");
-const counts = () => byClass(panel, "folder-count").map((n) => n.textContent);
+const folders = () => byClass(panel, "track-folder")
+  .filter((f) => !f.classList.contains("done-requests"));
+const counts = () => folders().flatMap((f) => byClass(f, "folder-count")).map((n) => n.textContent);
 seen.folders = folders().length;
 seen.open = folders().map((f) => Boolean(f.open));
 seen.line = byClass(panel, "folders-line")[0].textContent;
@@ -178,13 +179,13 @@ def test_a_folder_per_track_compact_transitions_and_one_volume(tmp_path, server,
     assert seen["line"] == "2 tracks, 3 transitions to hear"
     # the label by the titles rule: t0012 named, t0013 hidden behind its id
     assert seen["names"] == [TITLE, "t0013"] and seen["ids"] == ["t0012"]
-    assert seen["counts"] == ["0 / 2 transitions answered", "0 / 1 transition answered"]
+    assert seen["counts"] == ["0 of 2 answered", "to answer"]
     loop = "Loop · 0:18.585 → 0:08.985 · 9.60 s · 4 bars"
     assert seen["heads"] == [loop, loop, "wobble · 0:18.585 → 0:08.985 · 9.60 s · 4 bars"]
     assert seen["details"] == "Details" and seen["detailsOpen"] is False
     assert seen["facts"] == ["Fade"] and seen["question"] is False
     assert seen["state"] == "✓ Kept" and seen["kept"] is True
-    assert seen["countsAfter"][0] == "1 / 2 transitions answered"
+    assert seen["countsAfter"][0] == "1 of 2 answered"
     assert seen["lineAfter"] == "2 tracks, 2 transitions to hear"
     assert seen["same"] is True and seen["openAfter"] == [True, True]
     assert seen["before"] == [1] and seen["after"] == [0.4] and seen["made"] == 0.4

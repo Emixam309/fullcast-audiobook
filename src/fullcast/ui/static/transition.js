@@ -134,6 +134,7 @@ export function answered(entry) {
 //                                         // a pill: to see, then done
 //   folder.setCountText(text, state);     // another count in its head (a collection's
 //                                         // tracks); with a state (components.js), a pill
+//   folder.setTitle(text);                // another title (one made with no track)
 //   folder.marks;                         // the end of its head, for pills of the view's own
 export function createFolder(track, title = "") {
   const root = element("details", "track-folder");
@@ -175,11 +176,15 @@ export function createFolder(track, title = "") {
       name.replaceChildren(...trackNode(named).childNodes);
       name.setAttribute("title", trackText(named));
     },
+    setTitle(text) {
+      if (name.textContent === text) return;
+      name.textContent = text;
+      name.setAttribute("title", text);
+    },
     setCount(done, total, key = "music.folder.count") {
       const all = total > 0 && done >= total;
       const state = all ? "ok" : total > 0 ? "warn" : "none";
       setCountText(tn(key, total, { answered: format.number(done) }), state);
-      root.classList.toggle("folder-done", all);
     },
     setCountText,
   };
@@ -289,7 +294,7 @@ export function renderTransitionItem(item, entry, onChange) {
   problem.setAttribute("role", "alert");
   problem.hidden = true;
   // the rest, folded: where the splices are, the other facts, "not now" and a remark
-  const more = element("details", "splice-details");
+  const more = element("details", "splice-details fold");
   more.append(element("summary", null, t("music.transition.details")));
   const others = (item.facts ?? []).filter((fact) => !HEAD_FACTS.has(fact.label));
   if (others.length) more.append(factsList(others));

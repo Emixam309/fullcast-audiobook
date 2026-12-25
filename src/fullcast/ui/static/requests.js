@@ -1,18 +1,19 @@
 // The Requests view: what the AI asks the owner to hear or decide, answered on the page.
 //
 // Open requests first, each a folder (transition.js createFolder: its title, or its track for
-// a transition request, and how many of its items have an answer), closed but for the first
-// one still waiting at the first showing, and kept open or closed as the page updates. In a
-// folder, its items in the AI's own words (shown as text, never as HTML); a listening item has
+// a transition request; how many of its items have an answer, as a pill; its kind, its volume
+// and its sounds, in small), closed but for the first one still waiting at the first showing,
+// and kept open or closed as the page updates. In a folder, its items in the AI's own words (shown as text, never as HTML); a listening item has
 // its variants as players under neutral names (A, B, C... in the server's order), the choices
 // the item allows, the defects heard in each variant and a remark; a transition item is kept
 // or refused (transition.js, k and r); a choice item has its facts as a small table and its
 // sounds, when it has some, as players named by their labels, and its options side by side,
 // "other" with a text, a remark; a voice request sends the owner to the Voices view. Then the
-// requests answered or closed, folded, each read-only once opened, with the key beside the
-// answer of a blind item. Requests about volumes past the owner's reading are only counted.
-// Under the open folders, one button sends every answered open request its own button would
-// send; the folder of one that fails is opened.
+// requests answered or closed, in one folder closed until opened, each a folder too, read-only,
+// with the key beside the answer of a blind item. Requests about volumes past the owner's
+// reading are only counted. At the bottom, always in view, a bar says how many answers are
+// ready, and its one button sends every answered open request its own button would send; the
+// folder of one that fails is opened.
 //
 // Drafts. Each answer is kept in the page and saved through one write path, save(): a choice
 // at once, a text when the field is left, and the text typed meanwhile in the next turn of the
@@ -24,7 +25,7 @@
 import { choose, chooseOther, draftKey, draftMark, entriesFrom, letter, markDefect, payloadOf,
   problemOf, problemsOf, remoteEntries, withEntry } from "./answers.js";
 import { api, ApiError } from "./api.js";
-import { keyLine } from "./components.js";
+import { keyLine, pill } from "./components.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { format, t, tn, volumeInline, whereName } from "./strings.js";
 import { awaiting, emptyState, leaveEmptyState, openView, registerSource, registerView,
@@ -33,9 +34,10 @@ import { answered, createFolder, defectLabel, headLine, renderTransitionItem, tr
   transitionKeys } from "./transition.js";
 
 const MAX_TEXT = 10000; // the store's limit for a remark or another answer
+const DONE_STATES = { answered: "ok", unreadable: "warn" }; // the others: none
 
 const blocks = new Map(); // id -> the block of an open request
-const doneRows = new Map(); // id -> the folded row of a request answered or closed
+const doneRows = new Map(); // id -> the folder of a request answered or closed
 const shownAfter = new Map(); // id -> its full view once no longer open (fetched once)
 let view = null; // the panel's fixed parts
 let folderOpened = false; // the first request waiting was opened once: never again by itself
@@ -51,7 +53,7 @@ registerSource("requests", async (client) => {
   return { ...data, seqs };
 }, { view: "requests", flush: flushDrafts });
 
-registerView("requests", render);
+registerView("requests", render, { meta });
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) flushDrafts();
@@ -84,6 +86,14 @@ function metaLine(request) {
   const values = { kind: kindWord(request.kind), volume: whereName(request.volume),
     time: format.time(request.created_at) };
   return t(request.volume ? "requests.meta" : "requests.meta_novolume", values);
+}
+
+// What a request is about, in its folder's head: its kind, its volume, how many sounds.
+function aboutLine(request) {
+  const sounds = request.kind === "transition" ? 0
+    : (request.items ?? []).reduce((sum, item) => sum + (item.variants?.length ?? 0), 0);
+  return [kindWord(request.kind), request.volume ? whereName(request.volume) : "",
+    sounds ? tn("count.sounds", sounds) : ""].filter(Boolean).join(t("music.transition.sep"));
 }
 
 function factsTable(facts) {
@@ -145,7 +155,10 @@ function buildBlock(request) {
   root.setAttribute("aria-label", (transition && trackText(request.track)) || request.title);
   root.append(block.folder.root);
   const body = block.folder.body;
-  body.append(element("p", "hint", metaLine(request)));
+  const about = element("span", "request-about", aboutLine(request));
+  about.setAttribute("title", about.textContent); // whole, when cut to a line
+  block.folder.marks.append(about);
+  body.append(element("p", "hint", t("requests.asked", { time: format.time(request.created_at) })));
 
   if (!request.displayable) {
     body.append(element("p", null, t("requests.not_displayable")));
@@ -160,6 +173,7 @@ function buildBlock(request) {
     button.addEventListener("click", () => openView("voices",
       { voice: request.voice, volume: request.volume, request: request.id }));
     body.append(element("p", null, text), button);
+    block.folder.setCountText(t("requests.to_answer"), "warn");
     return block;
   }
   if (request.blind) body.append(element("p", "hint", t("requests.blind")));
@@ -224,15 +238,14 @@ function waitingIn(block) {
   return block.items.size - done;
 }
 
-// How many of its items have an answer, in its folder's head (nothing for a request without
-// items here: a voice request, one that cannot be shown).
+// How many of its items have an answer, in its folder's head; a request of one item is to be
+// answered, or ready to be sent.
 function countFolder(block) {
-  if (!block.items.size) {
-    block.folder.setCountText("");
-    return;
-  }
-  const key = block.request.kind === "transition" ? "music.folder.count" : "requests.folder.count";
-  block.folder.setCount(block.items.size - waitingIn(block), block.items.size, key);
+  const total = block.items.size;
+  if (!total) return;
+  const done = total - waitingIn(block);
+  if (total > 1) block.folder.setCount(done, total, "requests.folder.count");
+  else block.folder.setCountText(t(done ? "requests.to_send" : "requests.to_answer"), done ? "ok" : "warn");
 }
 
 // Above the folders, when several tracks wait: "N tracks, M transitions to hear".
@@ -590,8 +603,8 @@ async function send(block) {
     block.root.remove();
     const row = doneRow(answered, true);
     view.doneList.prepend(row.root);
-    view.done.hidden = false;
-    view.done.open = true; // the answer and its key, shown at once
+    showDoneCount();
+    view.done.root.open = true; // the answer and its key, shown at once
     showSendAll();
     return row;
   } catch (error) {
@@ -621,13 +634,18 @@ function ready(block) {
     && !Object.keys(problemsOf(block.request.items, block.entries)).length;
 }
 
-// Under the open folders: the button with how many requests it sends, and how many stay.
+// The bar at the bottom: how many answers are ready, in how many requests; how many requests
+// stay; the button.
 function showSendAll() {
   if (!view) return;
-  const count = [...blocks.values()].filter(ready).length;
+  const waiting = [...blocks.values()].filter(ready);
+  const count = waiting.length;
   const left = blocks.size - count;
-  const label = tn("requests.send_all", count);
-  if (view.sendButton.textContent !== label) view.sendButton.textContent = label;
+  const answers = waiting.reduce((sum, block) => sum + block.items.size, 0);
+  const said = count ? t("requests.ready", { answers_text: tn("count.answers_ready", answers),
+    requests_text: tn("count.in_requests", count) }) : t("requests.ready.none");
+  if (view.sendReady.textContent !== said) view.sendReady.textContent = said;
+  view.sendReady.hidden = !blocks.size;
   view.sendButton.hidden = !blocks.size;
   view.sendButton.disabled = sendingAll || !count;
   const stay = blocks.size && left ? tn("requests.send_all.left", left) : "";
@@ -751,31 +769,42 @@ function stateWord(state) {
   return text === key ? state : text;
 }
 
-function doneLine(request) {
+function doneTitle(request) {
   if (request.state === "unreadable") return t("requests.unreadable", { id: request.id });
-  const title = request.kind === "transition" && request.track
+  return request.kind === "transition" && request.track
     ? t("music.transition.title", { track: trackText(request.track) }) : request.title;
-  return t("requests.done.line", { title, state: stateWord(request.state),
-    time: format.time(request.created_at) });
+}
+
+// Beside its title: answered, closed or unreadable, then when it was asked.
+function showDoneState({ folder, request }) {
+  folder.setCountText(stateWord(request.state), DONE_STATES[request.state] ?? "none");
+  folder.marks.replaceChildren(...(request.created_at
+    ? [element("span", "request-about", format.time(request.created_at))] : []));
 }
 
 function doneRow(request, open = false) {
   const row = { id: request.id, request, loaded: false };
-  row.root = element("li", "done-request");
-  row.details = element("details");
-  row.summary = element("summary", null, doneLine(request));
-  row.body = element("div");
-  row.details.append(row.summary, row.body);
-  row.root.append(row.details);
-  row.details.addEventListener("toggle", () => {
-    if (row.details.open) loadDone(row);
+  row.folder = createFolder(null, doneTitle(request));
+  row.root = row.folder.root;
+  row.summary = row.folder.summary;
+  row.body = row.folder.body;
+  showDoneState(row);
+  row.root.addEventListener("toggle", () => {
+    if (row.root.open) loadDone(row);
   });
   doneRows.set(request.id, row);
   if (open) {
-    row.details.open = true;
+    row.root.open = true;
     loadDone(row);
   }
   return row;
+}
+
+// How many requests are answered or closed: the title of their folder.
+function showDoneCount() {
+  const count = view.doneList.children.length;
+  view.done.root.hidden = count === 0;
+  view.done.setTitle(tn("count.requests_done", count));
 }
 
 async function loadDone(row) {
@@ -810,14 +839,15 @@ function buildView(panel) {
   const parts = { panel };
   parts.hidden = element("p", "hint");
   parts.hidden.hidden = true;
-  parts.openTitle = element("h2", null, t("requests.open.title"));
-  parts.openNone = element("p", "hint", t("requests.open.none"));
+  parts.openNone = element("div", "card pad");
+  parts.openNone.append(pill("ok", t("requests.open.none")));
   parts.transitions = element("p", "folders-line");
   parts.transitions.hidden = true;
   parts.openList = element("div", "request-list");
   const sendRow = element("div", "send-all card pad");
   parts.sendRow = sendRow;
-  parts.sendButton = element("button", "action action-submit");
+  parts.sendReady = element("b");
+  parts.sendButton = element("button", "action action-submit", t("requests.send_all"));
   parts.sendButton.type = "button";
   parts.sendButton.hidden = true;
   parts.sendButton.addEventListener("click", sendAll);
@@ -826,14 +856,12 @@ function buildView(panel) {
   parts.sendSaid = element("p", "hint");
   parts.sendSaid.setAttribute("role", "status");
   parts.sendSaid.hidden = true;
-  sendRow.append(parts.sendButton, parts.sendLeft, parts.sendSaid);
-  parts.done = element("details", "done card");
-  parts.doneSummary = element("summary");
-  parts.doneList = element("ul", "done-list");
-  parts.done.append(parts.doneSummary, parts.doneList);
-  panel.replaceChildren(parts.hidden, parts.openTitle, parts.openNone, parts.transitions,
-    parts.openList, sendRow,
-    transitionHelp(shortcutHelp()), parts.done);
+  sendRow.append(parts.sendReady, parts.sendLeft, parts.sendSaid, parts.sendButton);
+  parts.done = createFolder(null, "");
+  parts.done.root.classList.add("done-requests");
+  parts.doneList = parts.done.body;
+  panel.replaceChildren(parts.hidden, parts.openNone, parts.transitions, parts.openList,
+    parts.done.root, transitionHelp(shortcutHelp()), sendRow);
   return parts;
 }
 
@@ -897,14 +925,14 @@ function render(panel, state) {
     if (first) first.folder.root.open = true;
   }
 
-  // answered, closed or unreadable: folded rows, newest first; a row is never rebuilt
+  // answered, closed or unreadable: a folder each, newest first, never rebuilt
   let after = null;
   for (const request of data.done) {
     let row = doneRows.get(request.id);
     if (!row) row = doneRow(request);
     else if (row.request.state !== request.state) {
       row.request = request;
-      row.summary.textContent = doneLine(request);
+      showDoneState(row);
     }
     const wanted = after ? after.root.nextSibling : view.doneList.firstChild;
     if (wanted !== row.root) {
@@ -920,8 +948,14 @@ function render(panel, state) {
       row.root.remove();
     }
   }
-  const doneCount = view.doneList.children.length;
-  view.done.hidden = doneCount === 0;
-  const summary = tn("count.requests_done", doneCount);
-  if (view.doneSummary.textContent !== summary) view.doneSummary.textContent = summary;
+  showDoneCount();
+}
+
+// Beside the page's title: how many wait, how many are answered or closed.
+function meta(state) {
+  const data = state.requests;
+  if (!data) return "";
+  return [data.open.length ? tn("count.requests_open", data.open.length) : "",
+    data.done.length ? tn("count.requests_past", data.done.length) : ""].filter(Boolean)
+    .join(t("music.transition.sep"));
 }

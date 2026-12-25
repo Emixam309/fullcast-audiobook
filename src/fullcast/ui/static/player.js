@@ -434,7 +434,7 @@ export function installShortcuts() {
 }
 
 export function shortcutHelp() {
-  const box = element("details", "shortcuts");
+  const box = element("details", "shortcuts fold");
   box.append(element("summary", null, t("player.keys.title")));
   const list = element("ul");
   for (const key of ["player.keys.space", "player.keys.arrows", "player.keys.digits",

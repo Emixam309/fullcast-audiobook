@@ -32,6 +32,7 @@
 
 .chapter-link:hover {
   background: var(--raised);
+  --muted: var(--muted-text); /* its small words, readable on that ground */
 }
 
 .chapter-link:focus-visible {

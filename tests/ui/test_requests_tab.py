@@ -240,7 +240,7 @@ yes.fire("click");
 await settle();
 seen.posted = calls.at(-1);
 seen.blockGone = !panel.contains(lBlock);
-const done = panel.all().find((n) => n.className === "done card");
+const done = panel.all().find((n) => n.className.includes("done-requests"));
 seen.doneOpen = done.open && !done.hidden;
 seen.doneText = done.textContent;
 
@@ -327,7 +327,7 @@ seen.saved = calls.at(-1).body.items;
 article.all().find((n) => n.className === "action action-submit").fire("click");
 article.all().find((n) => n.className === "confirm").children[1].fire("click");
 await settle();
-const done = panel.all().find((n) => n.className === "done card");
+const done = panel.all().find((n) => n.className.includes("done-requests"));
 seen.done = { players: done.all().filter((n) => n.tagName === "AUDIO").length,
   said: done.all().filter((n) => n.className === "variant-said").map((n) => n.textContent),
   chosen: done.all().filter((n) => n.className === "chosen").map((n) => n.textContent) };
@@ -358,8 +358,9 @@ SEND_ALL_STEPS = r"""
 const [listen, first, voice, second] = listing.open;
 const [, firstBlock, , secondBlock] = panel.all().filter((n) => n.tagName === "ARTICLE");
 const box = panel.all().find((n) => n.className === "send-all card pad");
-const [button, left, said] = box.children;
-const shown = () => ({ label: button.textContent, disabled: button.disabled,
+const [ready, left, said, button] = box.children;
+seen.button = button.textContent;
+const shown = () => ({ label: ready.textContent, disabled: button.disabled,
   hidden: button.hidden, left: left.hidden ? "" : left.textContent,
   said: said.hidden ? "" : said.textContent });
 const answer = async (block, value) => {
@@ -405,17 +406,19 @@ def test_send_all_sends_the_finished_requests_and_leaves_the_others(tmp_path, se
     english = 'Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });\n'
     driver = driver.replace("const tabs = await", english + "const tabs = await")
     seen = run_tab(tmp_path, listing, driver)
-    assert seen["before"] == {"label": "Send all the answers (0)", "disabled": True,
+    assert seen["button"] == "Send the finished answers"
+    assert seen["before"] == {"label": "No answer ready yet", "disabled": True,
                               "hidden": False, "left": "4 requests not finished stay here",
                               "said": ""}  # fmt: skip
-    assert seen["one"]["label"] == "Send all the answers (1)" and not seen["one"]["disabled"]
+    assert seen["one"]["label"] == "1 answer ready in 1 request" and not seen["one"]["disabled"]
+    assert seen["two"]["label"] == "2 answers ready in 2 requests"
     assert seen["two"]["left"] == "2 requests not finished stay here"
     first, second = seen["ids"]
     assert seen["posted"] == [[first, ["translate"]], [second, ["translate"]]]
     assert seen["kept"] == [False, True] and seen["error"]
     assert seen["foldedBefore"] is True and seen["opened"] is True
     assert seen["after"]["said"] == "1 sent, 1 failed"
-    assert seen["after"]["label"] == "Send all the answers (1)" and not seen["after"]["disabled"]
+    assert seen["after"]["label"] == "1 answer ready in 1 request" and not seen["after"]["disabled"]
     assert seen["last"]["said"] == "1 sent" and seen["last"]["disabled"] is True
     assert seen["last"]["left"] == "2 requests not finished stay here"
     assert seen["lastPosts"] == 3
@@ -425,8 +428,8 @@ def test_send_all_sends_the_finished_requests_and_leaves_the_others(tmp_path, se
 UNANSWERED_STEPS = r"""
 const [article] = panel.all().filter((n) => n.tagName === "ARTICLE");
 const box = panel.all().find((n) => n.className === "send-all card pad");
-const [button, left] = box.children;
-const shown = () => ({ label: button.textContent, disabled: button.disabled,
+const [ready, left, , button] = box.children;
+const shown = () => ({ label: ready.textContent, disabled: button.disabled,
   left: left.hidden ? "" : left.textContent });
 seen.before = shown();
 button.fire("click");
@@ -451,7 +454,7 @@ def test_send_all_leaves_a_request_nothing_was_entered_in(tmp_path, server, proj
     english = 'Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });\n'
     driver = driver.replace("const tabs = await", english + "const tabs = await")
     seen = run_tab(tmp_path, listing, driver)
-    assert seen["before"] == {"label": "Send all the answers (0)", "disabled": True,
+    assert seen["before"] == {"label": "No answer ready yet", "disabled": True,
                               "left": "1 request not finished stays here"}  # fmt: skip
     assert seen["posts"] == 0
-    assert seen["after"] == {"label": "Send all the answers (1)", "disabled": False, "left": ""}
+    assert seen["after"] == {"label": "1 answer ready in 1 request", "disabled": False, "left": ""}

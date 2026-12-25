@@ -112,13 +112,6 @@
   margin-top: 2px;
 }
 
-.splice-details > summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 12.5px;
-  width: fit-content;
-}
-
 .splice-details[open] > summary {
   margin-bottom: 6px;
 }

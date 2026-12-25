@@ -298,7 +298,6 @@ function updateGroup(block, group, groups, data) {
   head?.setAttribute("title", trackText(shown));
   item.folder.setCountText(stateWord(group, groups), group.recheck || !decided(group) ? "warn"
     : nameOf(group) && !group.same_as && group.split !== "yes" && group.use !== "no" ? "ok" : "none");
-  item.folder.root.classList.toggle("folder-done", decided(group) && !group.recheck);
 
   setText(item.facts, format.sentences([
     tn("media.group.clips", group.clips ?? 0, { duration: format.duration(group.seconds ?? 0),

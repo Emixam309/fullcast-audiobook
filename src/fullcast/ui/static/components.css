@@ -451,8 +451,7 @@ progress::-moz-progress-bar {
   box-shadow: none;
 }
 
-.track-folder > .folder-head,
-.done > summary {
+.track-folder > .folder-head {
   display: flex;
   align-items: center;
   gap: 8px 12px;
@@ -463,41 +462,62 @@ progress::-moz-progress-bar {
   border-radius: 9px;
 }
 
-.track-folder > .folder-head::-webkit-details-marker,
-.done > summary::-webkit-details-marker {
+.track-folder > .folder-head::-webkit-details-marker {
   display: none;
 }
 
-/* the sign that it unfolds, turned down once open */
-.track-folder > .folder-head::before,
-.done > summary::before {
-  content: "";
+/* the sign that it unfolds, turned down once open; the same, smaller, for a detail folded in a
+   view (.fold) */
+.fold > summary {
+  cursor: pointer;
+  list-style: none;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 0 2px;
+  vertical-align: 2px;
+}
+
+.track-folder > .folder-head::before {
   flex: none;
   width: 7px;
   height: 7px;
   margin: 0 3px 0 0;
+}
+
+.fold > summary::before,
+.track-folder > .folder-head::before {
+  content: "";
   border-right: 1.8px solid var(--muted);
   border-bottom: 1.8px solid var(--muted);
   rotate: -45deg;
 }
 
-.track-folder[open] > .folder-head::before,
-.done[open] > summary::before {
+.fold[open] > summary::before,
+.track-folder[open] > .folder-head::before {
   rotate: 45deg;
 }
 
-.track-folder > .folder-head:hover,
-.done > summary:hover {
+.track-folder > .folder-head:hover {
   background: var(--raised);
+  --muted: var(--muted-text); /* its small words, readable on that ground */
 }
 
-.track-folder > .folder-head:focus-visible,
-.done > summary:focus-visible {
+.track-folder > .folder-head:focus-visible {
   outline-offset: -3px;
 }
 
-.track-folder[open] > .folder-head,
-.done[open] > summary {
+.track-folder[open] > .folder-head {
   border-bottom: 1px solid var(--line);
   border-radius: 9px 9px 0 0;
 }
@@ -506,7 +526,6 @@ progress::-moz-progress-bar {
    leaves with the end of its folder: its name, its count and where to fold it in view; a
    folder in an open folder (a collection's) sticks just under its parent's head, which stays
    above it. The heads keep one height (--folder-head) for that. */
-.done > summary,
 .track-folder > .folder-head {
   min-height: var(--folder-head);
 }
@@ -778,10 +797,6 @@ kbd {
   color: var(--muted);
   font-size: 12.5px;
   margin: 18px 0;
-}
-
-.shortcuts summary {
-  cursor: pointer;
 }
 
 .shortcuts ul {

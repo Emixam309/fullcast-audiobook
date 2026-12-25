@@ -1,19 +1,32 @@
 /* The Requests view: a folder per request (components.css), what it asks, the row that sends. */
 
-/* the count follows the title */
-.request-block .folder-head > .track-name {
+/* the count follows the title, then what it is about */
+:is(.request-block, .done-requests) .folder-head > .track-name {
   flex: 0 1 auto;
 }
 
-.request-block .folder-head > .folder-count {
+:is(.request-block, .done-requests) .folder-head > .folder-count {
   margin-left: 0;
+}
+
+:is(.request-block, .done-requests) .folder-head > .folder-marks {
+  flex: 0 1000 auto; /* cut before the title is */
+  min-width: 0;
+}
+
+.request-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-text);
+  font-size: 12.5px;
+  font-weight: 400;
 }
 
 .request-block p,
 .request-answered p,
 .option-card,
-.variant-said,
-.done summary {
+.variant-said {
   overflow-wrap: anywhere;
 }
 
@@ -99,6 +112,7 @@ legend.item-question + * {
 
 .option-card:hover {
   background: var(--raised);
+  --muted: var(--muted-text); /* its small words, readable on that ground */
 }
 
 .option-card:has(input:checked) {
@@ -136,7 +150,8 @@ legend.item-question + * {
   margin: 0;
 }
 
-/* sending all: in view at the bottom while the requests scroll */
+/* sending all: in view at the bottom while the requests scroll; what the page brings into view
+   is not left under it */
 .send-all {
   position: sticky;
   bottom: calc(12px - var(--foot)); /* over the room left below */
@@ -145,39 +160,32 @@ legend.item-question + * {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin: 16px 0;
+  margin: 16px 0 0;
 }
 
 .send-all p {
   margin: 0;
 }
 
-.done > summary {
-  color: var(--muted);
+.send-all > .action {
+  margin-left: auto;
+}
+
+main:has(#panel-requests:not([hidden])) {
+  scroll-padding-bottom: 90px;
+}
+
+/* the requests answered or closed: a folder of folders, quieter than those that wait */
+.done-requests {
+  margin-top: 16px;
+}
+
+.done-requests .folder-head {
   font-weight: 400;
 }
 
-.done-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 16px;
-}
-
-.done-request {
-  border-top: 1px solid var(--line);
-  padding: 9px 0;
-}
-
-.done-request:first-child {
-  border-top: 0;
-}
-
-.done-request summary {
-  cursor: pointer;
-}
-
-.request-answered {
-  padding: 8px 0 4px 16px;
+.done-requests > .folder-head > .track-name {
+  color: var(--muted-text);
 }
 
 .options-said .chosen {

@@ -89,10 +89,7 @@ main:has(#panel-journal:not([hidden])) #panels,
 
 .run-head:hover {
   background: var(--raised);
-}
-
-.run-head:hover .when {
-  color: var(--muted-text);
+  --muted: var(--muted-text); /* its small words, readable on that ground */
 }
 
 .run-open {

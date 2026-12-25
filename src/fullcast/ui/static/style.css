@@ -347,6 +347,7 @@ h1 {
 
 .nav-link:hover {
   background: var(--raised);
+  --muted: var(--muted-text); /* its small words, readable on that ground */
 }
 
 .nav-link.far {
