@@ -13,14 +13,16 @@
 //   createPlayer({ url, marks: [8.2, 16.4] }); // a line across the slider at each of these
 //                                    // seconds (an SVG drawn by its attributes: the page takes
 //                                    // no inline style), placed once the sound's length is known
+//   createPlayer({ url, seconds: 14.2 }); // its length, said before anything of it is fetched
 //   panel.append(player.element);
 //   player.play(); player.pause(); player.toggle(); player.seek(seconds); player.seekBy(-5);
 //   player.playRegion(start, end);   // play from start, stop at end (seconds of the file),
 //                                    // to the millisecond (playback.createRegionStop)
 //   player.playFrom(seconds);        // the whole file from there (no region any more)
 //   player.setUrl(url);              // a new address (same address: nothing happens)
-//   player.load(url);                // another file: loaded anew even at the same address,
-//                                    // the region dropped (a chapter assembled again)
+//   player.load(url, seconds);       // another file (and its length, when it is known): loaded
+//                                    // anew even at the same address, the region dropped (a
+//                                    // chapter assembled again)
 //   player.destroy();                // stop it and let it go
 //
 //   const group = createVariantGroup([{ url, name: "A" }, { url, name: "B" }], { region });
@@ -158,7 +160,7 @@ const MEDIA_ERRORS = { 1: "player.error.aborted", 2: "player.error.network",
   3: "player.error.decode", 4: "player.error.unsupported" };
 
 export function createPlayer({ url = null, name = "", region = null, label = "",
-  timers = PAGE_TIMERS, marks = null } = {}) {
+  timers = PAGE_TIMERS, marks = null, seconds = NaN } = {}) {
   let span = normalRegion(region);
   const regionStop = createRegionStop(timers);
   let shownUrl = null;
@@ -214,7 +216,8 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
     },
     region: () => span,
     setUrl,
-    load(next) {
+    load(next, length = NaN) {
+      seconds = length;
       regionStop.cancel();
       span = null;
       shownUrl = undefined; // whatever the address: nothing of the old file is kept
@@ -231,7 +234,8 @@ export function createPlayer({ url = null, name = "", region = null, label = "",
   };
 
   function refresh() {
-    const { at, length } = clock(audio.currentTime || 0, span, audio.duration);
+    const { at, length } = clock(audio.currentTime || 0, span,
+      Number.isFinite(audio.duration) ? audio.duration : seconds);
     const text = t("player.time", { at: formatClock(at), length: formatClock(length) });
     if (time.textContent !== text) time.textContent = text;
     slider.setAttribute("aria-valuetext", text);

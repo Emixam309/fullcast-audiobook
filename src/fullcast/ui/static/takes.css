@@ -385,7 +385,7 @@
 
 @media (max-width: 1100px) {
   .takes-columns {
-    grid-template-columns: 188px minmax(0, 1fr);
+    grid-template-columns: 210px minmax(0, 1fr);
     gap: 14px;
   }
 }

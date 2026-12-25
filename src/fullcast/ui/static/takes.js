@@ -527,6 +527,7 @@ function listenItem(entry, players) {
     dotted([voiceName(entry.voice), ...(alone && checks.length ? checkFacts(checks[0], name)
       : [name])])), show);
   const player = createPlayer({ url: entry.audio, region: entry.region,
+    seconds: entry.end - entry.start,
     label: t("takes.listen.player", { chapter: entry.chapter, time }) });
   players.push(player);
   item.append(head, player.element);
@@ -872,11 +873,13 @@ function select(index) {
   }
 }
 
-// The take playing, from the chapter player's position: only the two cells concerned
-// change, and the strip follows unless the owner scrolls it by hand.
+// The take playing, from the chapter player's position (none before it was ever played): only
+// the two cells concerned change, and the strip follows unless the owner scrolls it by hand.
 function follow() {
   if (!page || !page.cells.length) return;
-  const index = indexAt(page.starts, page.player.audio.currentTime || 0);
+  const { audio } = page.player;
+  const index = audio.paused && !audio.currentTime ? -1
+    : indexAt(page.starts, audio.currentTime);
   if (index === page.playing) return;
   page.cells[page.playing]?.removeAttribute("aria-current");
   page.cells[page.playing]?.classList.remove("playing");
@@ -1062,7 +1065,6 @@ function updateChapter(data) {
   page.chapterTitle.hidden = false;
   setText(page.chapterState, assembled ? "" : t(`takes.state_long.${chapter.state}`));
   page.chapterHead.hidden = page.chapterCard.hidden = !assembled;
-  page.player.setUrl(assembled ? chapter.audio : null); // the same address: nothing happens
   setText(page.chapterFacts, assembled ? dotted([tn("count.takes", chapter.takes.length),
     format.duration(chapter.seconds)]) : "");
   const key = `${data.volume}/${chapter.chapter}/${chapter.version}`;
@@ -1072,7 +1074,7 @@ function updateChapter(data) {
     // stays chosen when it still exists
     const again = page.chapterKey?.startsWith(`${data.volume}/${chapter.chapter}/`) === true;
     page.chapterKey = key;
-    page.player.load(assembled ? chapter.audio : null);
+    page.player.load(assembled ? chapter.audio : null, chapter.seconds ?? NaN);
     setText(page.chapterNote, again ? t("takes.chapter.again") : "");
     buildStrip(assembled ? chapter : { takes: [] });
     if (again) chosen.take = sameTake(chapter.takes ?? [], chosen.was);
@@ -1246,8 +1248,8 @@ function render(panel, state) {
   } else if (scrollTo === "take" && page.cells[chosen.take]) {
     scrollTo = null;
     keepInView(page.cells[chosen.take]);
-    page.detail.title.scrollIntoView?.({ block: "nearest" });
-    page.cells[chosen.take].focus();
+    page.chapterHead.scrollIntoView?.({ block: "start" }); // the cells, and the take under them
+    page.cells[chosen.take].focus({ preventScroll: true });
   }
   nameChapter(data);
 }
