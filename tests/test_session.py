@@ -325,8 +325,10 @@ def test_slow_start_is_waited_for(harness):
 
 
 def test_too_slow_a_start_fails_and_leaves_nothing(harness):
-    timings = Timings(**{**FAST.__dict__, "start_timeout": 0.5})
-    with harness.session("slow-start=5", timings=timings) as session:
+    # The worker records its launch once its modules are loaded, about half a second on a slow
+    # machine: the timeout leaves it that time, and the start lasts well beyond the timeout.
+    timings = Timings(**{**FAST.__dict__, "start_timeout": 3})
+    with harness.session("slow-start=30", timings=timings) as session:
         with pytest.raises(WorkerStartError):
             list(session.synthesize(takes(1)))
     assert wait_dead(harness.launches()[0]["pid"])
