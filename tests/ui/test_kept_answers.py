@@ -81,6 +81,32 @@ def test_a_take_written_elsewhere_costs_no_new_judgement(open_page, tmp_path, mo
     assert to_listen(server) == 0
 
 
+def test_a_volume_to_listen_to_is_judged_once_and_follows_its_files(
+    open_page, tmp_path, monkeypatch
+):
+    project = takes_builder.work(tmp_path)
+    plan = takes_builder.assembled(project, segments=takes_builder.SEGMENTS[:2])
+    take = plan.takes[0]
+    store(project.root, take.key, text="nothing alike at all", verdict=MISHEARD)
+    server = open_page(project)
+
+    def check():
+        [entry] = get(server, "/api/volumes/vol01/to-listen")["entries"]
+        [found] = entry["checks"]
+        return found
+
+    before = check()
+    assert before["words"]["heard_text"] == "nothing alike at all"
+    with monkeypatch.context() as patch:
+        patch.setattr(takes_api, "take_check", lambda *a: 1 / 0)
+        assert check() == before
+    store(project.root, take.key, text="something else was heard", verdict=MISHEARD)
+    assert check()["words"]["heard_text"] == "something else was heard"
+    takes_builder.write_audit(project, "vol01", [
+        {"chapter": "01", "key": take.key, "reason": "suspect"}])  # fmt: skip
+    assert "suspicion" in check()
+
+
 def test_the_voices_follow_the_lexicon_and_the_references(open_page, tmp_path):
     project = voices_builder.work(tmp_path)
     server = open_page(project)

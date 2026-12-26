@@ -729,6 +729,14 @@ class Judge:
             _log.debug("rejudge: a record could not be judged again")
             return None
 
+    def bound_of(self, chapter: Chapter, take: Take) -> tuple[Any, ...] | None:
+        """What the voice of ``take`` is judged by now: the print of its references, its bound."""
+        rejudge = self.rejudge()
+        voice = self.planner.voice_of(chapter, take.key)
+        if not rejudge or not voice:
+            return None
+        return rejudge.bounds.centre(voice), rejudge.bounds.of(voice)
+
     def accepted(self, chapter: Chapter, take: Take, record: Record) -> bool:
         """Whether ``take``, refused in its ``record``, is accepted now; kept while neither
         its record, nor what it is expected to say, nor the lexicon, nor the bound of its
@@ -743,8 +751,7 @@ class Judge:
         rejudge = self.rejudge()
         if not rejudge or not readings:
             return False
-        voice = self.planner.voice_of(chapter, take.key) if drifted else ""
-        bound = (rejudge.bounds.centre(voice), rejudge.bounds.of(voice)) if voice else None
+        bound = self.bound_of(chapter, take) if drifted else None
         stamp = (_stat(transcript_path(cache.take_audio(self.project.root, take.key))), readings,
                  self.planner.is_tag(chapter, take.key), rejudge.plausible,
                  rejudge.lexicon, bound)  # fmt: skip
@@ -760,6 +767,32 @@ class Judge:
                 _accepted.clear()
             _accepted[key] = (stamp, found)
         return found
+
+
+_checks: dict[tuple[str, str, str, int], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+
+
+def check_of(project: Project, take: Take, readings: list[str], language: Any, judge: Judge,
+             chapter: Chapter, suspect: bool) -> dict[str, Any]:  # fmt: skip
+    """``take_check``, kept while nothing it looks at changes: the take's record (and its
+    audio, whose length a suspicion counts), what it is expected to say, the rules it is
+    judged by (``rules_files``, the settings) and the bound of its voice. Nobody changes what
+    is given back."""
+    audio = cache.take_audio(project.root, take.key)
+    stamp = (_stat(transcript_path(audio)), suspect and _stat(audio), take, readings,
+             judge.planner.is_tag(chapter, take.key), judge.planner.rules,
+             judge.bound_of(chapter, take))  # fmt: skip
+    key = (str(project.root), judge.volume, chapter.name, take.index)
+    with _memo_lock:
+        kept = _checks.get(key)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found = take_check(project, take, readings, language, judge, chapter, suspect)
+    with _memo_lock:
+        if len(_checks) > 100_000:
+            _checks.clear()
+        _checks[key] = (stamp, found)
+    return found
 
 
 def take_check(project: Project, take: Take, readings: list[str],
@@ -893,7 +926,7 @@ def _sound(request: Request, path: Path | None, volume: str) -> str | None:
     if path is None:
         return None
     try:
-        return request.app.media_url(path, volume=volume)
+        return request.app.listed_media_url(path, volume=volume)
     except ValueError:  # gone, or not a sound: nothing to play
         return None
 
@@ -1105,8 +1138,8 @@ def get_to_listen(request: Request) -> dict[str, Any]:
                 take = chapter.takes[i]  # noqa: B023 - used in this turn of the loop only
                 text = _words(take, segments)["text"]  # noqa: B023
                 mine = readings.get(take.key) or ([text] if text else [])  # noqa: B023
-                return take_check(project, take, mine, language, judge, chapter,  # noqa: B023
-                                  SUSPECT in listen.reasons.get(i, ()))  # noqa: B023  # fmt: skip
+                return check_of(project, take, mine, language, judge, chapter,  # noqa: B023
+                                SUSPECT in listen.reasons.get(i, ()))  # noqa: B023  # fmt: skip
 
             whole_sound = None
             for group in listen.groups:

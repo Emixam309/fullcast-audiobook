@@ -268,3 +268,15 @@ group, made in one go, compares fairly.
 
 With another program using the card at the same time, the Windows engine fell to about 0.3 s of
 audio per second (likely because the memory of both no longer fits): one more reason to leave the guard on.
+
+## 14. The local page
+
+Measured on a synthetic work: 26 volumes of 17 chapters, 14 of them read, 56,754 takes under
+`build/takes/`, a lexicon of 730 rules, 80 tracks. Times of whole requests, on the machine of
+section 1.
+
+**What a volume has to listen to** (`GET /api/volumes/<volume>/to-listen`) aligned the words
+expected and heard of each of its takes again at every request, and judged them again, though
+nothing had changed. What was found of a take is now kept while its record, what it is expected
+to say, the rules and the bound of its voice stay the same: 1.84 s before, 0.36 s after, for the
+same answer (806 takes, 2.1 MB, most of what is left being its writing as JSON).
