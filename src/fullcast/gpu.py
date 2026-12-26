@@ -23,6 +23,8 @@ project, in ``fullcast.machine.state_dir`` beside the machine's settings file.
 ``[gpu] lock_file`` and ``queue_dir`` in ``project.toml`` point elsewhere, for example at
 the files of another tool that must not run at the same time.
 
+While the lock is held, Windows is kept from going to sleep (``fullcast.awake``).
+
 The guard
 ---------
 Pausing while another program uses the GPU (a game) is ``fullcast.gpu_activity``: it reads
@@ -40,6 +42,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
+from fullcast.awake import KeepAwake
 from fullcast.machine import state_dir
 from fullcast.project import GpuSettings
 
@@ -105,6 +108,7 @@ class GpuLock:
         poll: float = 10.0,
         ticket_ttl: float = 60.0,
         touch_interval: float = 10.0,
+        awake: KeepAwake | None = None,
     ) -> None:
         self.lock_file = Path(lock_file)
         self.queue_dir = Path(queue_dir)
@@ -112,6 +116,7 @@ class GpuLock:
         self.ticket_ttl = ticket_ttl
         self.touch_interval = touch_interval
         self._handle: IO[Any] | None = None
+        self._awake = awake if awake is not None else KeepAwake()
 
     @classmethod
     def for_settings(cls, settings: GpuSettings, **options: float) -> GpuLock:
@@ -150,6 +155,7 @@ class GpuLock:
                 ticket.touch()  # recreated if it was removed while this process was frozen
                 if self._is_first(ticket) and _try_lock(handle):
                     self._handle, handle = handle, None
+                    self._awake.start()
                     return True
                 if not announced:
                     announced = True
@@ -167,6 +173,7 @@ class GpuLock:
 
     def release(self) -> None:
         """Let the next job in. Harmless when not held."""
+        self._awake.stop()
         handle, self._handle = self._handle, None
         if handle is not None:
             try:

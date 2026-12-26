@@ -1,8 +1,14 @@
+import os
 from pathlib import Path
 
 import pytest
 
+from fullcast.awake import TEST_VARIABLE
 from fullcast.project import Project, write_new_project
+
+# From the first import on, and in every process a test starts: a GPU lock taken by a test
+# never asks Windows to stay awake.
+os.environ[TEST_VARIABLE] = "1"
 
 
 @pytest.fixture

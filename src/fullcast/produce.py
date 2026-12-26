@@ -86,6 +86,7 @@ from typing import Any
 
 import fullcast
 from fullcast import spoilers
+from fullcast.awake import KeepAwake
 from fullcast.events import (
     EventLog,
     Status,
@@ -1475,6 +1476,11 @@ def _split(value: str | None) -> tuple[str, ...]:
 
 
 def _run(args: argparse.Namespace) -> int:
+    with KeepAwake():  # to the very end: the last steps of a night make no use of the GPU
+        return _command(args)
+
+
+def _command(args: argparse.Namespace) -> int:
     project = Project.load(args.project) if args.project else Project.find()
     options = Options(chapters=_split(args.chapters), voices=_split(args.voices),
                       retakes=tuple(args.retake or ()), until=args.until,

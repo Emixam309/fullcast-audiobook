@@ -130,6 +130,26 @@ was given to another program since (after a restart of the machine). Where the s
 process cannot be read (a system other than Windows and Linux, a refusal, or a status
 written by an older version), a live process number is taken as the writer, as before.
 
+## The computer stays awake
+
+On Windows, the computer does not go to sleep on its own:
+
+- **during the whole of a `fullcast produce`**, from its start to its end, started in a terminal
+  or from the page: the steps without the GPU (assembly, music, the m4b, the copy), a pause, a
+  game the guard waits for, and every volume of a queue;
+- **while any other command holds the GPU**: `fullcast generate`, voice trials, and the parts of
+  the preparation of episodes and of the cutting of clips that use the card.
+
+A command run alone that does not use the GPU is not covered (a music mix, the extraction of
+episodes), nor are the parts of a command that leave the card free: the computer may go to sleep
+during them.
+
+The screen may still turn off, and there is nothing to set. The request ends with the work,
+however it ends (an error, Ctrl+C). Closing the lid, the power button and "Sleep" in the menu
+still put the computer to sleep.
+
+On any other system, nothing is done: turn automatic sleep off before a night of work.
+
 ## Several volumes in a row
 
 `fullcast produce vol07 vol08 vol09` makes the volumes in the order given, each in a process of
