@@ -1,5 +1,5 @@
-"""The training set of a voice (docs/media.md, "Training set"): the clean clips of its lines,
-of one dub group, from the media items admitted for the destination only, with their text.
+"""The training set of a voice (skills/reference/media.md, "Training set"): the clean clips of its
+lines, of one dub group, from the media items admitted for the destination only, with their text.
 
 Written under ``voices/<voice>/lora/dataset/`` (``voices/<voice>/volNN/lora/dataset/`` for a
 volume): ``train.jsonl`` and ``val.jsonl``, one object per line (``audio``, a path from the

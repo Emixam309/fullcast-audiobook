@@ -15,7 +15,7 @@ store yourself, except the one line of `Fixing a line`, and you never write a me
 `merged.json`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (the vault does not need the engine). The vault itself is described in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md`.
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do its checks (the vault does not need the engine). The vault itself is described in `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md`.
 
 Launch every agent with the input it states plus the work folder, and tell it the full path of
 `fullcast` if it is not on the PATH (setup). Pass `--project <folder>` to each command.
@@ -160,7 +160,7 @@ first copied to `build/private/vault/edited/`.
 
 ## Local page
 
-With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`.
 Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
 background command, without `--timeout`: the harness tells you when it ends, the moment the
 owner submits. Go on with work that does not depend on the answer, or end your turn saying a
@@ -179,5 +179,5 @@ is under the owner's eyes. Of a later volume, what you show is numbers and paths
 messages, your questions, and what you repeat of an agent or a command. The agents then ask no
 question and write their details under `build/private/`, never repeated. `fullcast vault status`
 says one bit of the volumes past the boundary; never look for more. The agents' rules are in
-`${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2, and the vault's in
-`${CLAUDE_PLUGIN_ROOT}/docs/vault.md`.
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2, and the vault's in
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md`.

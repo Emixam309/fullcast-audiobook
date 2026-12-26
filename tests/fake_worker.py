@@ -467,7 +467,8 @@ def fake_align(item, scenario: dict):
 # what the worker says for an image built without the structure layer (the registry's line)
 STRUCTURE_LAYER_LINE = (
     "the structure model needs an optional part of the engine image that this image was built "
-    "without: rebuild the image with --build-arg STRUCTURE_MODEL=1 (docs/install.md, section 4)"
+    "without: rebuild the image with --build-arg STRUCTURE_MODEL=1 (docs/developing/engine.md, "
+    "section 4)"
 )
 
 

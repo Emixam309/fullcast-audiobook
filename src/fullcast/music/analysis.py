@@ -1,4 +1,4 @@
-"""The form of a track: ``music/analysis/<track>.json`` (docs/music.md, "Analysis").
+"""The form of a track: ``music/analysis/<track>.json`` (skills/reference/music.md, "Analysis").
 
 ``fullcast music analyze`` decodes the tracks that need it, asks the worker for their beats and
 downbeats (``music_beats``, the beats model, with the GPU) unless a sheet's ``grid`` gives
@@ -53,7 +53,7 @@ HARMONIX_LABELS = ("start", "end", "intro", "outro", "break", "bridge", "inst", 
 SEGMENT_TO_DOWNBEAT_S = 0.6
 STRUCTURE_BUILD = (
     "build the engine image with --build-arg STRUCTURE_MODEL=1, or run fullcast engine install "
-    "--structure-model for the Windows engine (docs/install.md, section 4)"
+    "--structure-model for the Windows engine (docs/developing/engine.md, section 4)"
 )
 TRANSITION_KINDS = ("section", "phrase")
 TRANSITION_NOVELTY = 0.3

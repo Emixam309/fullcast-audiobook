@@ -1,4 +1,5 @@
-"""Tracks that are the same recording, and relations proposed between tracks (docs/music.md).
+"""Tracks that are the same recording, and relations proposed between tracks
+(skills/reference/music.md).
 
 ``music add`` fingerprints the sound of each track it reads (``music_fingerprint``); the worker
 reports, for each, the known tracks that share at least ``SHARE_MIN`` of its fingerprint at a

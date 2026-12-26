@@ -1,4 +1,4 @@
-"""Sung or not: a proposal for each track, from its voice separated (docs/music.md).
+"""Sung or not: a proposal for each track, from its voice separated (skills/reference/music.md).
 
 The track's decoding is separated whole, in one item, by ``separate`` (on the GPU); its
 voice goes under ``build/music/vocals/tmp/``. The worker's ``music_vocals`` then measures,

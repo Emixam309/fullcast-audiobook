@@ -1,4 +1,4 @@
-"""``fullcast vault``: the vault of a work (docs/vault.md).
+"""``fullcast vault``: the vault of a work (skills/reference/vault.md).
 
 Every output is masked by volume (boundary rules R1 to R4): problem lines are a path, a line, a
 severity and a code, never a word of an extract; past ``read_up_to``, only numbers and paths,

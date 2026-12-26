@@ -1,5 +1,5 @@
-"""The candidate clips of a voice (docs/media.md, "Candidates"): the clips of the lines tied to
-the voice, with their numbers, flags and texts, for choosing a reference.
+"""The candidate clips of a voice (skills/reference/media.md, "Candidates"): the clips of the lines
+tied to the voice, with their numbers, flags and texts, for choosing a reference.
 
 The boundary is judged clip by clip: only the clips of media items admitted for the volume worked
 on (the common part without one) enter the listing and its counts. For a hidden volume the

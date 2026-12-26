@@ -12,9 +12,9 @@ you are given, passed to each command as `--project <folder>`).
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`: the rules (section 8: reviewing).
-- `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`, sections 4 to 7, and
-  `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`.
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`: the rules (section 8: reviewing).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md`, sections 4 to 7, and
+  `${CLAUDE_PLUGIN_ROOT}/skills/reference/checks.md`.
 - The project: `decisions.md` (settled: apply as written, never ask again), `listening.md`,
   `characters.json`, the volume's summaries. A missing `volume_summary.md` or chapter summary
   does not stop you: go on, note it in `volume_review.md`, and do not write one (that is the
@@ -149,7 +149,7 @@ file.
 Only when the caller says the page is in use and the volume is readable, gather the
 unresolved term questions into one `choice` request for the volume. Merge repetitions,
 give each item a stable id, facts and options, and record its related chapter and row ids
-in `volume_review.md`. Follow section 13 of `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`.
+in `volume_review.md`. Follow section 13 of `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md`.
 Check `fullcast request list --json` and the report for an existing request first. If none
 covers these questions, run `fullcast request new <file.json>` once and save the returned
 id in the report. Give that id to the caller, who reads and applies the answer. Leave

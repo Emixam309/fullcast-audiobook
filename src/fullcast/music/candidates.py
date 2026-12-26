@@ -1,8 +1,8 @@
 """``fullcast music candidates``: transitions the structure of tracks suggests, as proposals.
 
 For each track named, the worker (``music_candidates``, without the GPU) reads its decoding and
-its analysis and proposes loops, jumps, entries and stops (docs/music.md, "Candidates"). The
-host writes them to the register as ``proposed``, one ``add_proposed`` per origin; nothing near
+its analysis and proposes loops, jumps, entries and stops (skills/reference/music.md, "Candidates").
+The host writes them to the register as ``proposed``, one ``add_proposed`` per origin; nothing near
 an entry already there comes back, whatever that entry's state: a refusal is never proposed
 again, ``--again`` included.
 

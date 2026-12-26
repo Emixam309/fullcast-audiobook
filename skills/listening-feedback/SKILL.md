@@ -11,7 +11,7 @@ level either comes back (a rule treated as one line) or spreads where it does no
 line turned into a rule). The owner's words are the rule: write them, do not widen them.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command.
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do its check of the `fullcast` command.
 
 ## The four levels
 
@@ -21,7 +21,7 @@ is split.
 
 | Level | Sounds like | Where it goes |
 |---|---|---|
-| **One-off defect** | one line: a word cut, mumbled, a glitch, a wrong voice or tone in that line, a word said wrong there only | same text, new take: `fullcast produce <vol> --retake <CC>/<id>`. A wrong voice, emotion or text of that line: a row of `annotations/<vol>/<CC>_review.tsv` (format: `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`, section 6; status `accepted`), then `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` (it remakes that take). A word to say differently in that line only: `pronounce=<written>><spoken>` on its line of `<CC>_decisions.tsv`, then `fullcast annotate apply --force <vol> <CC>` (a deliberate rebuild from the decisions; it drops the review changes, which the next command puts back), `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` |
+| **One-off defect** | one line: a word cut, mumbled, a glitch, a wrong voice or tone in that line, a word said wrong there only | same text, new take: `fullcast produce <vol> --retake <CC>/<id>`. A wrong voice, emotion or text of that line: a row of `annotations/<vol>/<CC>_review.tsv` (format: `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md`, section 6; status `accepted`), then `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` (it remakes that take). A word to say differently in that line only: `pronounce=<written>><spoken>` on its line of `<CC>_decisions.tsv`, then `fullcast annotate apply --force <vol> <CC>` (a deliberate rebuild from the decisions; it drops the review changes, which the next command puts back), `fullcast annotate review <vol> <CC>` and `fullcast produce <vol>` |
 | **Rule of the work** | this book or series, whatever the line: how a name is said, who says "you" how to whom, how a character is played | a name's sound: `lexicon.tsv`; a settled choice the agents must apply: `decisions.md`; how the work is read: `listening.md`; a voice or reference: the `cast-voices` skill; an engine setting for this work only: `[engine]` in `project.toml` |
 | **Rule of the language** | every book in this language: an interjection, a punctuation, a way of writing a sound the voice cannot make | a proposed change of the repository's language module, `src/fullcast/languages/<code>.py`, written in `proposals.md` |
 | **Rule of the engine** | every voice and every language: long takes drift, ends cut, a setting too low | a proposed change of the repository's engine, `src/fullcast/engine/` (settings in `src/fullcast/engine/settings.py`), written in `proposals.md` |
@@ -44,7 +44,8 @@ to, make the change there, with a test, as that repository asks.
 
 ## Applying
 
-- **Find the line.** The extracts in `build/relisten/<vol>/<CC>/` and
+- **Find the line.** An instant of the finished book: `fullcast remarks at <vol> <time>` names
+  the take heard there. Otherwise the extracts in `build/relisten/<vol>/<CC>/` and
   `build/chapters/<vol>/<CC>.timeline.json` give segment ids; or read
   `annotations/<vol>/<CC>.json` in parts with the file-reading tool.
 - **A remark whose take was made again since** (`fullcast remarks list` says "the take was
@@ -106,12 +107,12 @@ When `project.toml` has an `[audiobookshelf]` table, first run `fullcast remarks
 which makes remarks of the bookmarks the owner left while listening (never ask for its token in
 chat: the message says where the owner sets it).
 Start with pending remarks, including refusals of voices. Match each id to its volume and
-voice or chapter and segment. Sort it at one of the four levels below. For a comparison use
+voice or chapter and segment. Sort it at one of the four levels above. For a comparison use
 `listen` with labelled variants and `blind` when the labels would bias the choice. Read the
 submitted key and defects by label before selecting a take. Use `choice` for a proposed rule.
 Run `fullcast remarks done <id>` only after handling that remark. Keep unresolved ids pending.
 
-With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`.
 Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
 background command, without `--timeout`: the harness tells you when it ends, the moment the
 owner submits. Go on with work that does not depend on the answer, or end your turn saying a
@@ -131,5 +132,5 @@ Without the page, keep the same stops and ask in chat.
 listens to anonymous files and what you show is numbers and paths only: segment ids, chapter
 numbers, file paths; details from `fullcast` are under `build/private/`, never repeated.
 Nothing about a later volume goes into `decisions.md`, `listening.md` or `proposals.md` beyond
-ids and counts. The agents' rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`,
+ids and counts. The agents' rules are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`,
 section 2.

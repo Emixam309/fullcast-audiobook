@@ -13,9 +13,9 @@ folder (the current folder or the one you are given, passed to each command as
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/vault.md`: the extract's format, its case table, "Writing an
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md`: the extract's format, its case table, "Writing an
   extract" (what to record and how), the commands.
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`: section 1 (the work's files, comparison
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`: section 1 (the work's files, comparison
   texts), section 2 (the spoiler boundary), section 8 (how a question for the owner is
   written), section 9 (the language's forms of address).
 - The project: `decisions.md` (settled: never ask it again), `characters.json` (the voices;
@@ -70,7 +70,7 @@ boundary and for the input `held` (below). The full rules are section 2 of the g
 
 ## Writing an extract
 
-Follow "Writing an extract" in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md`. What your extracts must
+Follow "Writing an extract" in `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md`. What your extracts must
 never miss, because the agents that annotate and review later rely on it:
 
 - **Every named entity** has its section, even when the chapter only mentions it in passing:

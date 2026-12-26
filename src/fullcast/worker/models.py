@@ -12,7 +12,7 @@ come. Running Whisper and ECAPA side by side was tried and measured on a real ch
 to the synthesis engine each call became much slower (transcription 1.54 s per try instead
 of 0.71-0.77, embedding 0.89 s instead of 0.13-0.16) and generation slower as a whole; two
 Whisper workers were slower still, and one transcript of 169 differed. See
-``docs/performance.md`` before trying either again.
+``docs/developing/performance.md`` before trying either again.
 
 Models come from the model cache (``/models``) at the revisions pinned by the image
 (``/opt/fullcast/pinned_models.py``). A snapshot already in the cache at the pinned revision is
@@ -177,12 +177,12 @@ def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
         if NATIVE:
             raise OptionalLayerMissing(
                 f"the {name} model needs an optional part of the engine that is not installed: "
-                f"run fullcast engine install {option} (docs/install.md, section 4)"
+                f"run fullcast engine install {option} (docs/developing/engine.md, section 4)"
             )
         raise OptionalLayerMissing(
             f"the {name} model needs an optional part of the engine image that this image was "
             f"built without: rebuild the image with --build-arg {layer.build_arg} "
-            "(docs/install.md, section 4)"
+            "(docs/developing/engine.md, section 4)"
         )
     try:
         # a pinned file or a pinned bundle: always through the registry, never by size
@@ -243,7 +243,7 @@ def _model_error(name: str, error: Exception) -> ModelError:
         return ModelError(
             f"the {name} model has a wrong entry in the registry of the engine image (an "
             "address that is not https, or an unsupported checksum): rebuild the image from "
-            "a corrected registry (docs/install.md, section 4)"
+            "a corrected registry (docs/developing/engine.md, section 4)"
         )
     # the type, and the HTTP status or error number: never a message, which may hold an address
     detail = type(error).__name__
@@ -257,7 +257,8 @@ def _model_error(name: str, error: Exception) -> ModelError:
     ):
         return ModelError(
             f"the {name} model in the model cache could not be read or written: check the "
-            "permissions and the free space of the model cache (docs/install.md, section 5)"
+            "permissions and the free space of the model cache (docs/developing/engine.md, "
+            "section 5)"
         )
     return ModelError(
         f"the {name} model is not in the model cache and could not be downloaded: connect to "

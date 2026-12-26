@@ -1,5 +1,5 @@
 """``fullcast cast train <voice>``: one LoRA training run of a voice on its training set
-(docs/casting.md, "Training a LoRA").
+(skills/reference/casting.md, "Training a LoRA").
 
 A run lives in ``run-NNN/`` next to the set's ``dataset/`` folder. ``run.json`` is the host's
 (``format``, the voice and volume, the set's digest, the base model's revision, the training

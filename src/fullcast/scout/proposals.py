@@ -1,6 +1,6 @@
-"""Proposals (docs/media.md, "Proposals"): for one voice, one dub group and one destination (the
-common part or a volume), which clips each reference is made of, whole or cut, in order, with
-the silence after each.
+"""Proposals (skills/reference/media.md, "Proposals"): for one voice, one dub group and one
+destination (the common part or a volume), which clips each reference is made of, whole or cut, in
+order, with the silence after each.
 
 A proposal lives in ``media/proposals/<voice>.json`` (common part), in
 ``media/proposals/<voice>.<vol>.json`` (a volume read), or, when it is hidden (a hidden volume,

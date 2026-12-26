@@ -424,7 +424,7 @@ class EncodeItem:
     loudness: float = -16.0
     peak: float = -1.5
     bitrate_k: int = 96
-    # The music's stereo book (docs/music.md); their defaults give the mono book above.
+    # The music's stereo book (skills/reference/music.md); their defaults give the mono book above.
     # ``rate`` 0: the first input's; ``gaps``: seconds at each boundary (empty: ``gap``
     # everywhere); ``input_channels``: each input's (empty: the book's); ``measure_inputs``:
     # the files whose loudness sets the gain, measured as the mono book would (empty: inputs).

@@ -9,11 +9,11 @@ The music of a volume is a plan per chapter, `music/plans/<vol>/<CC>.json`, writ
 `fullcast:music-planner` agent from the text and the owner's sheets; `fullcast` checks the
 plans, places the cues on the voice and mixes them. No command chooses a track, and you never
 write a plan yourself. The music must be prepared first (`prepare-music` skill: the tracks
-taken in, analysed and described). Details: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`;
-the agent's rules: `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`.
+taken in, analysed and described). Details: `${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`;
+the agent's rules: `${CLAUDE_PLUGIN_ROOT}/skills/reference/music-guide.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: the mixes need the engine.
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do all its checks: the mixes need the engine.
 
 Once per volume. The plans name segments of the text, not instants: they can be written while
 the voices of the volume are generated, once its annotations are reviewed (`produce-volume`
@@ -104,7 +104,7 @@ that does not carry it is refused by the check; the agent never moves it.
 
 When the owner wants the volume to open on a theme with an announcement, or to end on one with
 the credits: they say which tracks and which words (the tool never chooses a track), and you
-write that in `music/bookends.toml` (`${CLAUDE_PLUGIN_ROOT}/docs/music.md`, "Bookends").
+write that in `music/bookends.toml` (`${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`, "Bookends").
 Then `fullcast music bookends <vol>`, before step 4 and before the voices are generated: it
 writes each bookend as a chapter (text and annotation) and the volume's bookends plan; it
 stops, with the line to put there, when a bookend is missing from `[engine] unmerged_chapters`
@@ -132,7 +132,7 @@ says stale. `--force` writes over a bookend retouched by hand: only on the owner
 The transitions a plan needs are heard in the page, through the `transition` requests of the
 `prepare-music` skill. A question of this skill (a fade used as an end, a reserved track)
 can go through a `choice` request: follow the request procedure in
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after `fullcast request new <file.json>`, run
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`. Right after `fullcast request new <file.json>`, run
 `fullcast request wait <id>` as a background command, without `--timeout`: the harness tells
 you when it ends, the moment the owner submits. Go on with work that does not depend on the
 answer, or end your turn saying a request waits in the page; when told, read
@@ -157,4 +157,4 @@ is set, a track is shown by its id, whatever the volume, unless it is listed in
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
 and no track already laid in a volume read gives that permission.
 
-The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2.

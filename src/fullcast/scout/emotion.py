@@ -1,4 +1,4 @@
-"""The scores of the emotion model for the clips (docs/media.md, "Emotion scores").
+"""The scores of the emotion model for the clips (skills/reference/media.md, "Emotion scores").
 
 Each clip without scores is sent to the worker (``media_emotion``); its scores become the
 ``emo_<label>`` columns of its media item's ``clips.tsv``. They are a sorting key of

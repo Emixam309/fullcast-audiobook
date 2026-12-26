@@ -437,7 +437,7 @@ def test_an_image_that_cannot_train_says_to_rebuild(root, monkeypatch, case):
         media_train_lora(FakeContext(root), MediaTrainLoraParams(marks(10), settings()))
     assert error.value.code == "not_implemented"
     assert "rebuild" in error.value.message
-    assert "(docs/install.md, section 4)" in error.value.message
+    assert "(docs/developing/engine.md, section 4)" in error.value.message
     assert not (root / "run").exists()
 
 

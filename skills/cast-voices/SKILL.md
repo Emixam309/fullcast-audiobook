@@ -8,10 +8,10 @@ description: Use when a fullcast volume has voices or emotions without a referen
 The voice model hears a character, and the emotion of a line, only through a short reference
 recording. Casting gives each voice of a volume a reference for every emotion its lines use,
 lets the owner hear them, and records the owner's approval. `fullcast` cuts, transcribes,
-checks and plays; the owner listens and decides. Details: `${CLAUDE_PLUGIN_ROOT}/docs/casting.md`.
+checks and plays; the owner listens and decides. Details: `${CLAUDE_PLUGIN_ROOT}/skills/reference/casting.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `cast add` and `audition` need
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do all its checks: `cast add` and `audition` need
 the GPU and the engine.
 
 ## Steps
@@ -29,7 +29,7 @@ the GPU and the engine.
    its characters, that character as `narrator`; write them once the owner agrees. A book in
    the third person, or told by someone who is no character (the writer of a letter), has no
    `narrator` key, and nothing waits for one: what the key changes is in
-   `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 1. The voice `narrator` of
+   `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 1. The voice `narrator` of
    `cast.json` and the main voices need the owner's approval after listening; minor
    characters do not.
 3. **Recordings.** Follow the spoiler boundary below for unread volumes.
@@ -74,7 +74,7 @@ the GPU and the engine.
    warns of voices a listener may take for one another (it takes the card: one GPU job at a
    time). It is a hint to hear, never a reason to change a voice without the owner: tell them
    the pairs (past the boundary, hidden ones are only counted) and let them listen
-   (`${CLAUDE_PLUGIN_ROOT}/docs/casting.md`, section 5).
+   (`${CLAUDE_PLUGIN_ROOT}/skills/reference/casting.md`, section 5).
 6. `fullcast audition <vol>`: one folder per voice under `build/audition/<vol>/`, a reference
    file and an example line per key, and `listen.txt`. Tell the owner which files to hear;
    say which examples are marked under the quality threshold, and which read a line of
@@ -132,7 +132,7 @@ can still exist, so resolve the remark before production. Use `listen` for compa
 `choice` for explicit fallback decisions. Never request a named voice past the boundary.
 Use the anonymous audition procedure below for those volumes.
 
-With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`.
 Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
 background command, without `--timeout`: the harness tells you when it ends, the moment the
 owner submits. Go on with work that does not depend on the answer, or end your turn saying a
@@ -181,4 +181,4 @@ the volume's block when the volume changes the recordings of the voice, else the
 `fullcast cast approve voice-03 --audition <vol> --volume <vol>` records it in that block
 whatever the listing says; never use it for recordings the block does not change.
 
-The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2.

@@ -1,0 +1,25 @@
+site_description = "Turn a novel into an audiobook played by a full cast."
+# the two languages, seen from this site (overrides/partials/alternate.html)
+extra.alternate = [
+  { name = "English", link = "", lang = "en" },
+  { name = "Français", link = "fr/", lang = "fr" },
+]
+nav = [
+  { "Home" = "index.md" },
+  { "Guides" = [
+    { "Install" = "install.md" },
+    { "Your first book" = "first-book.md" },
+    { "Voices" = "voices.md" },
+    { "Music" = "music.md" },
+    { "Listening and fixing" = "listening.md" },
+  ] },
+  { "Settings" = "settings.md" },
+  { "Developing" = [
+    { "Overview" = "developing/index.md" },
+    { "The engine in detail" = "developing/engine.md" },
+    { "The local page" = "developing/local-page.md" },
+    { "Adding a language" = "developing/adding-a-language.md" },
+    { "Performance" = "developing/performance.md" },
+    { "Steps of the engine" = "developing/engine-steps.md" },
+  ] },
+]

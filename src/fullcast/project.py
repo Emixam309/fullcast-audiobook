@@ -486,6 +486,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
 _TEMPLATE = """\
 # fullcast project file. Paths are relative to this folder unless absolute.
 # Unknown keys are an error, so a typo cannot silently cost a night of GPU time.
+# Every key and its default: docs/settings.md.
 
 [project]
 title = {title}
@@ -549,7 +550,7 @@ language = {language}
 # lock_file = "gpu.lock"
 # queue_dir = "gpu.lock.queue"
 # Pausing while a game uses the GPU is the machine's GPU guard, for every project of this
-# user: fullcast guard on|off|status|watch (docs/produce.md).
+# user: fullcast guard on|off|status|watch.
 # Where the engine runs: "auto" is the Windows engine on Windows once installed (fullcast
 # engine install), else Docker; "native" or "docker" ask for one of them.
 # runtime = "auto"
@@ -559,7 +560,7 @@ language = {language}
 # model_cache = "../models"
 
 # Your Audiobookshelf server, whose bookmarks `fullcast remarks bookmarks` turns into remarks.
-# Its token is never written here: it is read from the environment (docs/formats.md, section 14).
+# Its token is never written here: it is read from the variable AUDIOBOOKSHELF_TOKEN.
 #   [audiobookshelf]
 #   url = "https://abs.example.org"
 """
@@ -589,7 +590,7 @@ Rules learned from listening, one per line. A rule for this work goes here; a ru
 holds for a whole language or for the engine should become a change to the repository.
 """
 
-# JSON has no comments: cast.json starts empty, and docs/casting.md explains it.
+# JSON has no comments: cast.json starts empty, and skills/reference/casting.md explains it.
 _CAST = """\
 {
   "voices": {},
@@ -598,7 +599,7 @@ _CAST = """\
 """
 
 _NUANCES = """\
-# Annotated nuance -> reference key to try before the family (docs/casting.md).
+# Annotated nuance -> reference key to try before the family (skills/reference/casting.md).
 # One line per nuance: the nuance, a tab, the key. For example:
 # quiet grief\tgrave
 """

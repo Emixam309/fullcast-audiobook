@@ -524,8 +524,8 @@ def place_lines(kind: str, lines: Sequence[tuple[int, int]], pauses: Sequence[in
                 offset: int = 0,
                 together: tuple[int, int] | None = None) -> LinePlacement:  # fmt: skip
     """Where each line of an opening (``_opening``) or an ending (``_ending``) starts in its
-    track, as the tool validated by ear placed them (docs/music.md). No line starts before
-    ``offset``, the track's sample where the mix starts. ``together``: the first and last
+    track, as the tool validated by ear placed them (skills/reference/music.md). No line starts
+    before ``offset``, the track's sample where the mix starts. ``together``: the first and last
     lines of an ending never parted by the singing (``held_takes``); ignored past the lines."""
     if kind not in BOOKEND_KINDS:
         raise ValueError(kind)

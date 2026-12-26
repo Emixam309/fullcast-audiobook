@@ -1,4 +1,4 @@
-"""Where the media files of a work live (docs/media.md). Nothing here creates a folder.
+"""Where the media files of a work live (skills/reference/media.md). Nothing here creates a folder.
 
 ``media/`` is the owner's; ``media-store/`` holds what was decided on hidden media items;
 ``build/media/`` holds numbers and sounds under opaque names; ``build/private/media/`` holds

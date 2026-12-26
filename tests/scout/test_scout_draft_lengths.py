@@ -1,6 +1,6 @@
 """``fullcast scout draft --target-seconds``: two drafts of one voice, of two lengths, under two
-keys of the same proposal, for the owner to compare by ear (docs/media.md, "How long should a
-reference be")."""
+keys of the same proposal, for the owner to compare by ear (skills/reference/media.md, "How long
+should a reference be")."""
 
 from __future__ import annotations
 

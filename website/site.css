@@ -1,0 +1,336 @@
+/* The documentation site. The colours are those of the local page (src/fullcast/ui/static):
+   one accent, and a tone per voice. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --fc-ground: #f4f5f8;
+  --fc-panel: #ffffff;
+  --fc-edge: #e0e3ea;
+  --fc-ink: #1a1d23;
+  --fc-quiet: #566074;
+  --fc-accent: #4353d6;
+  --fc-on-accent: #ffffff;
+  --fc-narrator: #667085;
+  --fc-ilse: #b9562a;
+  --fc-brann: #25796a;
+  --fc-guard: #93489f;
+  --md-primary-fg-color: var(--fc-accent);
+  --md-accent-fg-color: var(--fc-accent);
+  --md-typeset-a-color: var(--fc-accent);
+}
+
+[data-md-color-scheme="slate"] {
+  --fc-ground: #0d0f13;
+  --fc-panel: #15181f;
+  --fc-edge: #262b36;
+  --fc-ink: #e7e9ee;
+  --fc-quiet: #a5aec0;
+  --fc-accent: #96a3ff;
+  --fc-on-accent: #0d1020;
+  --fc-narrator: #96a0b2;
+  --fc-ilse: #e08a5b;
+  --fc-brann: #4fb7a6;
+  --fc-guard: #c07bd6;
+  --md-default-bg-color: var(--fc-ground);
+  --md-primary-fg-color: var(--fc-accent);
+  --md-accent-fg-color: var(--fc-accent);
+  --md-typeset-a-color: var(--fc-accent);
+}
+
+body {
+  --md-text-font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --md-code-font-family: "Cascadia Code", ui-monospace, "SF Mono", Consolas, monospace;
+}
+
+/* -- every page ------------------------------------------------------------------------ */
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--fc-ink);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.md-typeset h1 {
+  font-weight: 650;
+}
+
+.md-typeset blockquote {
+  border-inline-start: 3px solid var(--fc-accent);
+  color: var(--fc-ink);
+}
+
+.md-typeset table:not([class]) {
+  font-size: inherit;
+}
+
+.md-typeset table:not([class]) td code {
+  white-space: nowrap;
+}
+
+/* nothing is written under the links to the previous and next pages */
+.md-footer-meta {
+  display: none;
+}
+
+/* -- home -------------------------------------------------------------------------------- */
+
+.fc-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 3rem;
+  align-items: center;
+  margin-block: 1.5rem 4rem;
+}
+
+.md-typeset .fc-pitch h1 {
+  font-size: clamp(2.1rem, 1.4rem + 2.6vw, 3.3rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  margin: 0 0 1.1rem;
+}
+
+.md-typeset .fc-pitch p {
+  max-width: 30rem;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: var(--fc-quiet);
+}
+
+.md-typeset .fc-button {
+  display: inline-block;
+  margin: 0.4rem 0.4rem 0 0;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--fc-edge);
+  border-radius: 0.5rem;
+  background: var(--fc-panel);
+  color: var(--fc-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.md-typeset .fc-button:hover {
+  border-color: var(--fc-accent);
+  color: var(--fc-accent);
+}
+
+.md-typeset .fc-button--main,
+.md-typeset .fc-button--main:hover {
+  border-color: var(--fc-accent);
+  background: var(--fc-accent);
+  color: var(--fc-on-accent);
+}
+
+.md-typeset .fc-button--main:hover {
+  filter: brightness(1.08);
+}
+
+/* a page of the book: each line in the colour of its voice */
+.fc-page {
+  padding: 0.6rem;
+  border: 1px solid var(--fc-edge);
+  border-radius: 0.9rem;
+  background: var(--fc-panel);
+  box-shadow: 0 1.2rem 3rem -1.6rem rgb(16 24 40 / 0.35);
+}
+
+.fc-line {
+  --voice: var(--fc-narrator);
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  gap: 0.15rem 0.8rem;
+  align-items: baseline;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.5rem;
+}
+
+.fc-line--ilse {
+  --voice: var(--fc-ilse);
+}
+
+.fc-line--brann {
+  --voice: var(--fc-brann);
+}
+
+.fc-line--guard {
+  --voice: var(--fc-guard);
+}
+
+.md-typeset .fc-line p {
+  margin: 0;
+  font-family: Georgia, "Iowan Old Style", serif;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--fc-ink);
+}
+
+.fc-who,
+.fc-tone {
+  color: var(--voice);
+  font-size: 0.66rem;
+  font-weight: 650;
+}
+
+.fc-tone {
+  font-weight: 400;
+}
+
+/* the wave: bars cut by a mask, filled from left to right as the line is played */
+.fc-wave {
+  grid-column: 2 / -1;
+  height: 0.85rem;
+  background:
+    linear-gradient(var(--voice), var(--voice)) no-repeat 0 / var(--played, 100%) 100%,
+    color-mix(in srgb, var(--voice) 28%, transparent);
+  mask: url("wave.svg") left center / auto 100% repeat-x;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fc-line {
+    animation: fc-turn 15s infinite;
+  }
+
+  .fc-wave {
+    animation: fc-play 15s linear infinite;
+  }
+
+  .fc-line:nth-child(2),
+  .fc-line:nth-child(2) .fc-wave {
+    animation-delay: 3s;
+  }
+
+  .fc-line:nth-child(3),
+  .fc-line:nth-child(3) .fc-wave {
+    animation-delay: 6s;
+  }
+
+  .fc-line:nth-child(4),
+  .fc-line:nth-child(4) .fc-wave {
+    animation-delay: 9s;
+  }
+
+  .fc-line:nth-child(5),
+  .fc-line:nth-child(5) .fc-wave {
+    animation-delay: 12s;
+  }
+}
+
+@keyframes fc-turn {
+  0%,
+  20%,
+  100% {
+    background: transparent;
+  }
+
+  2%,
+  18% {
+    background: color-mix(in srgb, var(--voice) 10%, transparent);
+  }
+}
+
+@keyframes fc-play {
+  0% {
+    background-size: 0 100%, 100% 100%;
+  }
+
+  20%,
+  100% {
+    background-size: 100% 100%, 100% 100%;
+  }
+}
+
+.md-typeset .fc-steps h2,
+.md-typeset .fc-guides h2 {
+  margin: 0 0 1.2rem;
+  font-size: 1.35rem;
+  font-weight: 650;
+}
+
+.md-typeset .fc-steps ol {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.4rem;
+  margin: 0 0 4rem;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.md-typeset .fc-steps ol > li {
+  margin-inline: 0;
+  margin-block: 0;
+  padding-top: 0.8rem;
+  border-top: 2px solid var(--fc-accent);
+  color: var(--fc-quiet);
+  counter-increment: step;
+}
+
+.md-typeset .fc-steps li strong {
+  display: block;
+  color: var(--fc-ink);
+}
+
+.md-typeset .fc-steps li strong::before {
+  content: counter(step) " ";
+  color: var(--fc-accent);
+}
+
+.md-typeset .fc-guides ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 2.5rem;
+  margin: 0 0 3rem;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .fc-guides ul > li {
+  margin-inline: 0;
+  margin-block: 0;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--fc-edge);
+  color: var(--fc-quiet);
+}
+
+.md-typeset .fc-guides li a {
+  display: block;
+}
+
+.fc-needs {
+  color: var(--fc-quiet);
+}
+
+@media (max-width: 60rem) {
+  .fc-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+    margin-block: 0.5rem 3rem;
+  }
+
+  .md-typeset .fc-steps ol {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+@media (max-width: 40rem) {
+  .md-typeset .fc-guides ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fc-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .md-typeset .fc-line p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .fc-wave {
+    grid-column: 1 / -1;
+  }
+}

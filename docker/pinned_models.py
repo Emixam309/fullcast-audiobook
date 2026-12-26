@@ -483,7 +483,7 @@ def verify_model(name: str, folder: Path, cache_dir: Path = DEFAULT_CACHE) -> No
     except PinMismatch as error:
         raise PinMismatch(
             f"{error}: remove this model's folder from the model cache to have it "
-            "downloaded again (docs/install.md, section 5)"
+            "downloaded again (docs/developing/engine.md, section 5)"
         ) from None
 
 

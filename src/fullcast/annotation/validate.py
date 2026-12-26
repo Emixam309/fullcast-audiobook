@@ -168,7 +168,7 @@ def validate(
 def known_voices(characters: Path) -> set[str] | None:
     """Character names from ``characters.json``, or None when the file does not exist.
 
-    An annotation's voice is ``narrator`` or one of these names (docs/formats.md).
+    An annotation's voice is ``narrator`` or one of these names (skills/reference/formats.md).
     """
     from fullcast.casting.characters import parse_characters
     from fullcast.casting.errors import Reader

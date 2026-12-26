@@ -1,4 +1,4 @@
-"""The examples of docs/checks.md give the findings the page says."""
+"""The examples of skills/reference/checks.md give the findings the page says."""
 
 import json
 import re
@@ -12,7 +12,7 @@ from fullcast.casting.characters import parse_characters
 from fullcast.languages import get_language
 from fullcast.text.lexicon import Lexicon
 
-DOCS = Path(__file__).resolve().parents[2] / "docs"
+DOCS = Path(__file__).resolve().parents[2] / "skills" / "reference"
 FR = get_language("fr")
 
 

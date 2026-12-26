@@ -12,8 +12,8 @@ those measured against other references: distances to two centres do not compare
 ``MIN_TAKES`` takes, the fixed bound holds.
 
 ``K``, ``MIN_TAKES``, ``BOUND_MIN`` and ``BOUND_MAX`` were chosen on paper, then kept after a
-look at one real volume (docs/checks.md, "Sound and voice checks"); no listening has confirmed
-them. They are written here only.
+look at one real volume (skills/reference/checks.md, "Sound and voice checks"); no listening has
+confirmed them. They are written here only.
 
 ``voice_bounds`` is a pure function (no project, no file); ``quality.voice_history`` gives it
 the takes of a project. Standard library only.

@@ -61,7 +61,7 @@ Each `[[source]]` holds:
 | `folder` | the folder of its media items, absolute or relative to the work; it may be outside the work |
 | `pattern` | optional: which files of the folder are media items (`*.mkv`); never put a title in it |
 | `kind` | left out for videos; `audiobook`: only the audio files declared, one media item for each chapter (see "An audiobook as a source") |
-| `access` | `auto` (default), `mount` or `copy`: how the engine container reads the folder (see "A folder the container cannot read") |
+| `access` | `auto` (default), `mount` or `copy`: how the engine reads the folder (see "A folder the container cannot read") |
 | `dub` | the dub group (one cast, one recording); by default the name of the source. Several sources may share a group |
 | `language` | the language of the dubbed track; by default the language of the work |
 | `story` | `book` (default): the source tells the book; `other`: it tells nothing of this book |
@@ -99,8 +99,8 @@ example below gives five keys, `anger` with a new label):
 agreement = 0.85
 
 [emotion.keys]
-anger = "angry"
-fear = "fea"
+anger = "ang"
+rage = "ang"
 ```
 
 ## Declaring a source
@@ -123,7 +123,7 @@ only one; else the one number that changes from name to name (`e05`); else the o
 (`e01`, `e02`...). No media item is tied to a volume yet. The pattern is written in `media/media.toml`:
 never put a media item's title in it.
 
-The command first decides how the engine container reads the folder (next section). Through
+The command first decides how the engine reads the folder (next section). Through
 a mount, the tracks of every file are read once, without the GPU, the folder mounted once;
 through a copy, only those of the first file. Their
 numbers, codecs and language codes are kept in `build/media/sources/<source>/<code>/probe.json`.
@@ -417,9 +417,10 @@ repaired at the same size, which keeps its fingerprint. A separation made again 
 more in `state.json`, which changes the digest of everything made from it.
 
 **The two separators.** The key `separator` of `[prepare]` chooses it. `htdemucs`, the
-default, is in the engine image. `roformer`, the separator of the former chain, is an option:
-it is in the image only when the image was built with it, and chosen without it, the command
-stops with the line that says how to build it. Both work at 44,100 Hz in two channels, so
+default, is in every engine. `roformer`, the separator of the former chain, is an option:
+it is there only when it was asked for (`fullcast engine install --separator-roformer` on
+Windows, a build argument of the Docker image), and chosen without it, the command stops with the
+line that says how to add it. Both work at 44,100 Hz in two channels, so
 `voice.flac` and `rest.flac` are at 44,100 Hz whatever the source's rate, and both give their
 tracks at the level of the mix: the levels compare from one slice and one separator to the
 other. A slice where a track would go over full scale is clipped by `htdemucs` and brought
@@ -429,10 +430,11 @@ corrected. **Changing the separator makes the separation, the joining and the tr
 every media item again**, not the tracks nor the extraction: the slices of one separator carry its
 name and are never read for the other.
 
-**What the engine image cannot do.** When the engine image cannot run a step (built before the
-models it needs, or without the optional separator), the command stops with a line that says
-to rebuild the engine image ([install](install.md), section 4) and the engine's own line,
-which gives the build argument; when the image cannot provide a model (not in its cache, and
+**What the engine cannot do.** When the engine cannot run a step (made before the models it
+needs, or without the optional separator), the command stops with a line that says to rebuild the
+engine image ([engine](../../docs/developing/engine.md), section 4) and the engine's own line,
+which says what to add: with the Windows engine, that is the line to follow. When the engine
+cannot provide a model (not in its cache, and
 not downloadable), with the engine's line. These two lines hold nothing of the work: they are
 shown even when a hidden media item is in the batch. No media item is marked failed, and the steps
 done without the GPU stay done.
@@ -459,7 +461,7 @@ the media items' folders under `build/media/`: never the clips already cut, neve
 ## The reading boundary
 
 With `read_up_to` set in `project.toml`, the media work keeps the same boundary as the rest of
-fullcast; without it nothing is hidden. A media item tied to a volume follows that volume; an
+fullcast; without it nothing is hidden. A media item tied to a volume follows that volume; a
 media item tied to none is hidden.
 
 - **Readable**: tied to a volume you have read (up to `read_up_to` included), or from a source
@@ -781,13 +783,13 @@ or no score, the relative register (`intensity`) sorts, as before. No clip is hi
 aside for its scores, and the owner still hears the emotion: an emotion model is often sure of
 itself on a dubbed voice, and wrong.
 
-An engine image without the model says so in one line, which also says to rebuild the engine
-image to have one ([installing](install.md), section 4) and that the relative register stays
+An engine without the model says so in one line, which also says to rebuild the engine
+image to have one ([engine](../../docs/developing/engine.md), section 4) and that the relative register stays
 the sorting key; the command then ends with code 0 and writes nothing. A model file that is not
 the pinned one is an error, with the line of the model registry.
 
 This model runs a Python file that comes with its weights. Both are pinned, by revision and by
-checksum, by the model registry of the engine image, which checks them again each time the
+checksum, by the model registry of the engine, which checks them again each time the
 model is about to start; the tool loads the model from the registry's folders only, never from
 a path given by a request, a setting or a variable.
 
@@ -919,7 +921,7 @@ the proposal.
 
 Refusals (exit code 1, nothing written): `clip_unknown` (no such clip, and none found again by
 its window), `voice_without_row` (no line of the voice in `media/speakers.tsv`), `two_dubs`
-(parts of another dub group, or keys made on another one), `media_item_not_admitted` (a part of an
+(parts of another dub group, or keys made on another one), `media_item_not_admitted` (a part of a
 media item not admitted for the destination; the message gives the key and the rank only),
 `proposal_misplaced` (a hidden proposal in `media/`), `bad_part` (`from` / `to` outside the
 clip, a `gap` outside `[reference] gap_min`-`gap_max`, or a gap on the last part),
@@ -941,7 +943,7 @@ into a refusal is there (`last_part_no_sentence_end`), the line says to correct 
 and run `scout table` again first, then gives the command. `add-many` cuts each part, joins
 them and writes the reference, and judges the reading boundary again on every part, so a table edited
 by hand (a clip's path, or a copy of a clip put elsewhere) cannot bring in a media item the
-destination does not admit (`media_item_past_volume`, see docs/casting.md, "References cut from an
+destination does not admit (`media_item_past_volume`, see skills/reference/casting.md, "References cut from an
 media item"). For a hidden proposal the screen gives counts and paths only.
 
 ## Choosing clips
@@ -1129,7 +1131,8 @@ Other parts of fullcast (the music, the casting) read the media work through
 
 ## Provisional values
 
-These values were not measured on real material; each one can be set in `media/media.toml`,
+These values were not measured on real material, but for the five of `groups` set from one real
+media item (see above); each one can be set in `media/media.toml`,
 in the table and under the key its name gives.
 
 | Key | Default |

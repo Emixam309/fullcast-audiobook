@@ -12,10 +12,10 @@ to hear; the owner says what each track is and keeps or refuses each transition.
 chooses a track: the plans of a volume come later, with their own skill. An owner who only
 wants plain music under their book takes the light path (below): they say where the tracks are,
 and that is all. Details:
-`${CLAUDE_PLUGIN_ROOT}/docs/music.md`.
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `analyze`, `candidates`,
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do all its checks: `analyze`, `candidates`,
 `extract` and `ask` need the engine (`analyze` also the GPU).
 
 Once per work, then at each new batch of tracks.
@@ -50,7 +50,7 @@ boundary): never take it from the private file, and never edit `[titles]`.
    track (beats, sections, repeats). Loops and entries are proposed from segments of
    structure only when the engine has its optional structure layer; without it the
    candidates are much poorer: say so once in one sentence, and send the owner to
-   `${CLAUDE_PLUGIN_ROOT}/docs/install.md`, section 4. Never install or build it yourself.
+   `${CLAUDE_PLUGIN_ROOT}/docs/developing/engine.md`, section 4. Never install or build it yourself.
    Optional second passes, on the GPU and longer: `fullcast music analyze --all --vocals`, for
    the hint of which tracks are sung, and `fullcast music analyze --all --instruments` (a large
    model), for the instruments heard and the tracks that sound close. Without the GPU,
@@ -160,7 +160,7 @@ folder they did not name), and the question of light or full is not asked. Then 
 steps 6 and 7 for the tracks whose transitions the owner wants: they name them, no plan does.
 Steps 4 and 5 only if they want sheets. Titles show there. Tell them where the result is:
 `music/transitions.json`, whose points are samples of `build/music/decoded/<track>.flac`
-(`${CLAUDE_PLUGIN_ROOT}/docs/music.md`, "Music without a book"). A command that needs a book
+(`${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`, "Music without a book"). A command that needs a book
 refuses in one line: do not work around it.
 
 ## Transitions decided elsewhere
@@ -168,7 +168,7 @@ refuses in one line: do not work around it.
 When the owner already has loops or crossings decided with another tool or in an earlier
 project, bring them in from a table rather than asking again:
 `fullcast music import <table> --dry-run` first, then, on the owner's agreement with its counts,
-`fullcast music import <table>` (the table's columns: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`,
+`fullcast music import <table>` (the table's columns: `${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`,
 "Importing transitions decided elsewhere"). Each row carries the owner's own state, written as
 it is; never set one yourself. A kept row is not yet verified: with its sound heard,
 `fullcast music check --sounds` judges it by tolerance only, and a failed one is heard again;
@@ -193,9 +193,9 @@ without that sound, it stays to verify.
 
 The descriptions go through `listen` requests (step 4), what the hints ask through `choice`
 requests (step 5); the transitions through the `transition`
-requests that `fullcast music ask` makes, answered in the Requests tab (the
-Music tab once the page has it). With the page, follow the request procedure in
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after `fullcast request new <file.json>` for a
+requests that `fullcast music ask` makes, answered in the Tracks of
+the page. With the page, follow the request procedure in
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`. Right after `fullcast request new <file.json>` for a
 `listen` request, run `fullcast request wait <id>` as a background command, without
 `--timeout`: the harness tells you when it ends, the moment the owner submits. Go on with work
 that does not depend on the answer, or end your turn saying a request waits in the page; when
@@ -226,4 +226,4 @@ finds an id hard to follow, tell them they can list it in `[titles] shown` thems
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
 and no track already laid in a volume read gives that permission.
 
-The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2.

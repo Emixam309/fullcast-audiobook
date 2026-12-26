@@ -30,7 +30,7 @@ from fullcast.worker.protocol import (
 
 RATE = SEPARATOR_RATE
 SECRET = "zz-hidden-title"
-REBUILD = ("rebuild", "(docs/install.md, section 4)")
+REBUILD = ("rebuild", "(docs/developing/engine.md, section 4)")
 
 
 class Sink(io.BytesIO):

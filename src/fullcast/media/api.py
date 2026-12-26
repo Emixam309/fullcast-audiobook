@@ -1,6 +1,6 @@
-"""What the other parts of fullcast read of the media work (docs/media.md, "For other parts of
-fullcast"). They call this module only: never the folders of ``build/media/`` directly, never
-the video.
+"""What the other parts of fullcast read of the media work (skills/reference/media.md, "For other
+parts of fullcast"). They call this module only: never the folders of ``build/media/`` directly,
+never the video.
 
 - ``sources``, ``media_items``: the sources and their media items, with code, volume, dub group and
   the state of each step;

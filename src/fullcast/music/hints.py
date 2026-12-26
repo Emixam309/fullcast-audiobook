@@ -1,5 +1,5 @@
 """Hints on tracks: what can be measured without a new model, a lead to check by ear
-(docs/music.md).
+(skills/reference/music.md).
 
 ``build/music/hints/<track>.json`` holds, for the decoding it names: ``energy``, how strong the
 track is (loudness and attacks per second); ``sung``, whether it is probably sung (from the

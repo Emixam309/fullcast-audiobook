@@ -244,7 +244,7 @@ def test_an_address_that_is_not_https_is_a_registry_error(real_pins, tmp_path, m
     with pytest.raises(ModelError) as raised:
         models.model_dir("trial", tmp_path)
     message = str(raised.value)
-    assert "registry" in message and "(docs/install.md, section 4)" in message
+    assert "registry" in message and "(docs/developing/engine.md, section 4)" in message
     assert "\n" not in message and "network" not in message
     assert "example.invalid" not in message and "http://" not in message
 
@@ -308,7 +308,7 @@ def test_a_registry_fault_found_by_the_check_is_a_registry_error(tmp_path, monke
     with pytest.raises(ModelError) as raised:
         models.model_dir("emotion", tmp_path)
     message = str(raised.value)
-    assert REGISTRY_ERROR in message and "(docs/install.md, section 4)" in message
+    assert REGISTRY_ERROR in message and "(docs/developing/engine.md, section 4)" in message
     assert_one_line(message)
 
 
@@ -332,7 +332,7 @@ def test_a_cache_that_cannot_be_read_during_the_check_is_a_local_fault(
     with pytest.raises(ModelError) as raised:
         models.model_dir("emotion", tmp_path)
     message = str(raised.value)
-    assert LOCAL_FAULT in message and "(docs/install.md, section 5)" in message
+    assert LOCAL_FAULT in message and "(docs/developing/engine.md, section 5)" in message
     assert_one_line(message)
     assert said == [f"model cache: emotion: {type(error).__name__} (errno {error.errno})"]
 
@@ -386,7 +386,7 @@ def test_a_local_fault_on_a_pinned_file_is_not_blamed_on_the_network(tmp_path, m
     with pytest.raises(ModelError) as raised:
         models.model_dir("beats", tmp_path)
     message = str(raised.value)
-    assert LOCAL_FAULT in message and "(docs/install.md, section 5)" in message
+    assert LOCAL_FAULT in message and "(docs/developing/engine.md, section 5)" in message
     assert_one_line(message)
     assert said == [f"model cache: beats: {type(error).__name__} (errno {error.errno})"]
 
@@ -432,7 +432,7 @@ def test_the_network_blocker_cannot_be_swallowed(real_pins, tmp_path, monkeypatc
 
 # -- pinned bundles and optional layers ------------------------------------------------------
 
-LAYER_MESSAGE = "the separator_roformer model needs an optional part of the engine image that this image was built without: rebuild the image with --build-arg SEPARATOR_ROFORMER=1 (docs/install.md, section 4)"  # noqa: E501
+LAYER_MESSAGE = "the separator_roformer model needs an optional part of the engine image that this image was built without: rebuild the image with --build-arg SEPARATOR_ROFORMER=1 (docs/developing/engine.md, section 4)"  # noqa: E501
 
 
 def test_an_optional_layer_missing_is_a_model_error():

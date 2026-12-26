@@ -1,4 +1,5 @@
-"""Dubbed media: sources of media items prepared to find voice references in (docs/media.md).
+"""Dubbed media: sources of media items prepared to find voice references in
+(skills/reference/media.md).
 
 The other parts of fullcast read this work through ``fullcast.media.api``, re-exported here.
 """

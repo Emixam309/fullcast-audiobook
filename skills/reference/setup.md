@@ -2,7 +2,7 @@
 
 The plugin's skills and agents run the command `fullcast` by name. This page is the one place
 that says how a session makes sure it works. A skill sends you here with the **plugin folder**
-(the folder that holds this `docs/` folder); below it is written `<plugin folder>`. Do these
+(the folder that holds `skills/` and `docs/`); below it is written `<plugin folder>`. Do these
 checks once per session, before the first `fullcast` command. Write paths with forward
 slashes, in quotes when they hold spaces. To run a program by a quoted path, Bash (Git Bash on
 Windows) takes `"<path>/fullcast" --version`; PowerShell needs the call operator:
@@ -12,8 +12,9 @@ Installing a program, an engine or an image changes the owner's machine: ask the
 say what it does, and wait for a yes. Never do it silently, and never work around a refusal.
 
 What the machine needs (GPU, system, disk, git, uv), the models and what was never tried
-are on the [install page](install.md), for the owner: point them there when something is
-missing, and do not repeat it here.
+are on the [install page](../../docs/install.md) and, in detail, on the
+[engine page](../../docs/developing/engine.md), for the owner: point them there when something
+is missing, and do not repeat it here.
 
 ## 1. The `fullcast` command
 
@@ -80,7 +81,7 @@ models; ask the owner which folder. An owner who already has the engine image ca
 
    Models are downloaded on first use into a Docker volume (or `[gpu] model_cache`), not into
    the image: the first command that makes sound waits for them. On Linux, see the
-   [install page](install.md), section 5, before the first run.
+   [engine page](../../docs/developing/engine.md), section 5, before the first run.
 
 `fullcast` starts and stops its own engine processes and containers. Never stop a
 `fullcast-engine.exe` process yourself. Never run `docker exec` or `docker run` for
@@ -95,7 +96,7 @@ folder to every agent you launch.
 
 ## 4. Optional local page
 
-When the owner uses the [local page](ui.md), tell each reviewer that it is in use and
+When the owner uses the [local page](../../docs/developing/local-page.md), tell each reviewer that it is in use and
 give them the work folder. The owner can run `fullcast ui` from there in another terminal.
 Keep its address out of chat and reports. Without the page, ask in chat and use the same
 decision rules. Never change the machine guard on the owner's behalf.

@@ -349,7 +349,8 @@ def _run_show(args: argparse.Namespace) -> int:
     return 0
 
 
-# What the checks of cast add cannot see (measured on the real try of the tool: docs/casting.md)
+# What the checks of cast add cannot see (measured on the real try of the tool:
+# skills/reference/casting.md)
 LIMITS = (
     "not checked: a second voice speaking briefly or in both halves (the halves check only "
     "warns), music or noise under the voice, echo, a word cut where the sound is already "

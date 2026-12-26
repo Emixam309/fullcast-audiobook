@@ -1,6 +1,6 @@
-"""The tool's draft of a voice's ordinary tone (docs/media.md, "Drafts"): clean clips of a ``low``
-or ``mid`` register, from the media items admitted for the destination only, taken closest to the
-voice's centre first until the target length, then given back in story order; written in the
+"""The tool's draft of a voice's ordinary tone (skills/reference/media.md, "Drafts"): clean clips of
+a ``low`` or ``mid`` register, from the media items admitted for the destination only, taken closest
+to the voice's centre first until the target length, then given back in story order; written in the
 voice's proposal, which the agent then edits.
 
 A key already proposed is kept unless ``replace``: the proposal is the owner's and the agent's

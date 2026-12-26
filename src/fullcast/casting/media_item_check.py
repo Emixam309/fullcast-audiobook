@@ -1,5 +1,5 @@
-"""The reading boundary of a reference cut from a media item (docs/casting.md, "References cut
-from a media item").
+"""The reading boundary of a reference cut from a media item (skills/reference/casting.md,
+"References cut from a media item").
 
 A recording is the clip of a media item when it lies under ``build/media/sources/<source>/<code>/``,
 or when its content is the content of a known clip (a file is hashed only when its size is the
@@ -108,8 +108,8 @@ def check_admitted(
         where, params = "the recording (line {line} of the table)", {"line": line}
     raise PrepareError(
         where + " comes from a media item not admitted for the destination of the reference "
-        '(--volume, or the shared part without it): see docs/casting.md, "References cut from '
-        'a media item"',
+        "(--volume, or the shared part without it): see skills/reference/casting.md, "
+        '"References cut from a media item"',
         codes=[PAST_VOLUME],
         **params,
     )

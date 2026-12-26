@@ -29,3 +29,7 @@ jobs:
         run: uv run ruff format --check .
       - name: Tests
         run: uv run pytest
+      # last, and in an environment of its own: the tests run without the site's generator
+      - name: Site  # a broken link stops it; nothing is published
+        if: runner.os == 'Linux'
+        run: uv run --isolated --locked --group docs python tools/build_site.py --repository "${{ github.server_url }}/${{ github.repository }}"

@@ -224,7 +224,7 @@ def test_flags_one_segment_and_run_flags():
 
 
 def pronounce_flag(written, spoken):
-    """The flag as docs/formats.md says to write it."""
+    """The flag as skills/reference/formats.md says to write it."""
 
     def side(text, separator=None):
         plain = text == text.strip() and not text.startswith('"')
@@ -299,10 +299,11 @@ def test_partial_mode_skips_refused_lines_for_measurements():
 
 
 def test_the_example_of_docs_formats_is_valid():
-    """docs/formats.md sections 3 and 4.6: keep them in step with the tool."""
+    """skills/reference/formats.md sections 3 and 4.6: keep them in step with the tool."""
     from pathlib import Path
 
-    docs = (Path(__file__).parents[2] / "docs" / "formats.md").read_text(encoding="utf-8")
+    page = Path(__file__).parents[2] / "skills" / "reference" / "formats.md"
+    docs = page.read_text(encoding="utf-8")
     text = (
         "Chapter One: Frost\n\nThe orchard was white when Pell came back.\n\n"
         '"You\'re late," said Ilse. "The gate froze again."\n\n'

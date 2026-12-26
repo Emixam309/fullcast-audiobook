@@ -449,7 +449,7 @@ def test_a_pinned_model_folder_is_checked_file_by_file(pins, tmp_path, monkeypat
     monkeypatch.setattr(pins, "MODELS", {**pins.MODELS, "trial_model": entry})
     pins.verify_model("trial_model", folder, tmp_path)
     (folder / "b.ckpt").write_bytes(b"weightz")
-    with pytest.raises(pins.PinMismatch, match=r"docs/install\.md, section 5"):
+    with pytest.raises(pins.PinMismatch, match=r"docs/developing/engine\.md, section 5"):
         pins.verify_model("trial_model", folder, tmp_path)
 
 

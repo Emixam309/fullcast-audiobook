@@ -154,7 +154,7 @@ def test_the_table_of_the_casting_page_reads(tmp_path):
     import re
     from pathlib import Path
 
-    doc = Path(__file__).resolve().parents[2] / "docs" / "casting.md"
+    doc = Path(__file__).resolve().parents[2] / "skills" / "reference" / "casting.md"
     example = re.search(r"```text\n(voice\t.*?)```", doc.read_text(encoding="utf-8"), re.S)
     path = tmp_path / "refs.tsv"
     path.write_text(example.group(1), encoding="utf-8")

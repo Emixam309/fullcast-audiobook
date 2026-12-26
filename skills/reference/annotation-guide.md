@@ -1,7 +1,7 @@
 # Annotation guide
 
-How to decide who speaks each line of a book and how it is read. The four agents of the plugin
-(`summarizer`, `annotator`, `chapter-reviewer`, `volume-reviewer`) share this page; each agent
+How to decide who speaks each line of a book and how it is read. The four agents that annotate and review (`summarizer`, `annotator`, `chapter-reviewer`,
+`volume-reviewer`) share this page; each agent
 file holds only its own procedure. The file formats themselves are in [formats](formats.md)
 (sections 3 to 8): this page never repeats them, it says how to choose. Every example is
 invented.
@@ -50,7 +50,7 @@ cut by chapter, `source/<vol>/<lang>.txt` for a whole volume, is searched the sa
 
 **The vault.** A work may have a vault: one extract per chapter, merged volume by volume, that
 the agents read before a chapter through its context pack. Its format, its commands and how an
-extract is written are in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md` ([vault](vault.md)). Without
+extract is written are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md` ([vault](vault.md)). Without
 `vault-store/vault.toml` there is no vault, and every step works as it does without one.
 
 **Large files.** A chapter's `CC.json`, draft or text can be longer than one read returns: read
@@ -62,12 +62,14 @@ through `fullcast annotate review`. Nobody changes the chapter text in `text/` o
 annotated: a text fix is a review row, so that it is recorded.
 
 **`--force`.** A refusal of `fullcast` is never passed with `--force`: fix what it names.
-There is one use of it, in the review:
+The agents have one use of it, in the review:
 `fullcast annotate apply --force <vol> <CC>` rebuilds a chapter already reviewed after its
 decisions file was changed on purpose (a cut or a flag fixed by a review note the volume
 reviewer retained), knowing that it drops the review changes applied to `CC.json`; and
 `fullcast annotate review <vol> <CC>` is run right after it, which puts every `accepted` row
-back. The volume reviewer does it, or an annotator it asks to. Nothing else, by any agent or
+back. The volume reviewer does it, or an annotator it asks to. Two skills also use it, for the owner:
+`listening-feedback` runs the same two commands for a word said otherwise in one line, and
+`score-volume` writes a bookend again with `fullcast music bookends <vol> --force`. Nothing else, by any agent or
 skill, takes `--force`; a session that finds a chapter in that state resumes the review
 (`produce-volume`).
 
@@ -352,7 +354,7 @@ Never a bare segment id. An answer that holds for the rest of the work goes into
 chapter reviewer also writes the extract of its chapter, `vault-store/<vol>/<CC>.md`, checks it
 with `fullcast vault check <vol> <CC>`, and lists under `Vault` in `CC_review_notes.md` the
 gaps between the chapter and the context pack, each with its recommendation. What to record
-and how: `${CLAUDE_PLUGIN_ROOT}/docs/vault.md` ([vault](vault.md#writing-an-extract)). Only the
+and how: `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md` ([vault](vault.md#writing-an-extract)). Only the
 vault keeper merges.
 
 ## 9. Language rules

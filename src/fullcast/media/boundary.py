@@ -1,4 +1,4 @@
-"""The reading boundary of media media items (docs/media.md, "The reading boundary").
+"""The reading boundary of media items (skills/reference/media.md, "The reading boundary").
 
 Without ``read_up_to`` nothing is hidden. Otherwise a media item is **readable** when it is tied
 to a volume the owner has read, or belongs to a source of another story (``story = "other"``);

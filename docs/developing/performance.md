@@ -128,7 +128,7 @@ None of these changes a verdict:
   first; a try they refuse is transcribed only when its score decides something (it may be the
   line's best as the line ends, the fallback seeds depend on it, or it may still rank above
   another try that may be kept): the take kept, its score and its codes are those of before
-  ([checks](checks.md)).
+  ([checks](../../skills/reference/checks.md)).
 - **`[engine] batch_voice_windows`** (off): the windows of a take in one ECAPA forward; 0.007 s
   per try, distances moved by up to 3.5e-4 (3e-4 on the replay below), no refusal changed on
   the 169 inputs. Off by default because the numbers move; no chapter was run with it.
@@ -229,15 +229,15 @@ tracebacks of the errors it met (which may name files or quote a line's words: p
   of those, transcribed later);
 - `check models: ended at once: a call was still running when they were stopped`, or `...
   did not end by itself once told to; killed`, when stopping them needed a kill
-  ([produce](produce.md#lines-of-the-worker-log-that-look-wrong));
+  ([produce](../../skills/reference/produce.md#lines-of-the-worker-log-that-look-wrong));
 - `worker: N multiprocessing semaphores still held at exit: ...` when objects still hold
   multiprocessing semaphores as the worker ends, with the type and module of what holds them;
   the resource tracker then prints `There appear to be N leaked semaphore objects`. Harmless
-  ([produce](produce.md#lines-of-the-worker-log-that-look-wrong)).
+  ([produce](../../skills/reference/produce.md#lines-of-the-worker-log-that-look-wrong)).
 
 ## 13. The Windows engine, without Docker
 
-The engine of `fullcast engine install` ([install](install.md), section 4), on the machine of
+The engine of `fullcast engine install` ([install](engine.md), section 4), on the machine of
 section 1. The speech engine alone, 20 French sentences, 10 steps unless said otherwise, in
 seconds of audio made per second:
 

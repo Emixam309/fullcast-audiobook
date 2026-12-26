@@ -18,6 +18,8 @@ dev = [
     "pyyaml>=6",
     "numpy>=2.4.6",
 ]
+# the documentation site (tools/build_site.py)
+docs = ["zensical==0.1.8"]
 
 [build-system]
 requires = ["hatchling"]

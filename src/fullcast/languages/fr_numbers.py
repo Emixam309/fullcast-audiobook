@@ -5,8 +5,8 @@ in the traditional spelling; whatever is not recognised is left whole, as writte
 numbers, dates with slashes, fractions, ranges, negative numbers, ``15:30``, ``3.5``, ``007``,
 a number glued to letters (``R2``), a hidden name (``Monsieur XX``). These rules come
 from the grammar. Measured once on the engine, on ten common cases: it said the digits and signs
-exactly as the words (docs/checks.md), so the gain is in the checks, which count the letters
-really said.
+exactly as the words (skills/reference/checks.md), so the gain is in the checks, which count the
+letters really said.
 """
 
 from __future__ import annotations

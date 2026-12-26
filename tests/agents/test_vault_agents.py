@@ -13,7 +13,7 @@ from plugin_text import JAPANESE, PRIVATE_PATH, command_problem, commands_in, fl
 
 ROOT = Path(__file__).resolve().parents[2]
 KEEPER = ROOT / "agents" / "vault-keeper.md"
-DOC = ROOT / "docs" / "vault.md"
+DOC = ROOT / "skills" / "reference" / "vault.md"
 
 AFTER_REVIEW = '## After a review: input "vol03"'
 CATCH_UP = '## Catch-up: input "vol03 catch-up 01 02"'
@@ -172,7 +172,7 @@ def test_no_rule_proper_to_one_work():
 # --- the agents that read the vault before their chapter (task 15) ----------------------------
 
 AGENTS = ROOT / "agents"
-GUIDE = ROOT / "docs" / "annotation-guide.md"
+GUIDE = ROOT / "skills" / "reference" / "annotation-guide.md"
 READERS = ("summarizer", "annotator", "chapter-reviewer")
 
 
@@ -245,7 +245,7 @@ def test_summarizer_runs_no_other_fullcast_command():
 
 
 def test_guide_says_the_vault_is_read_through_its_commands():
-    has(flat(guide_section(1)).lower(), "vault-store/<vol>/<CC>.md", "docs/vault.md")
+    has(flat(guide_section(1)).lower(), "vault-store/<vol>/<CC>.md", "skills/reference/vault.md")
     has(
         flat(guide_section(2)).lower(),
         "never by opening `vault-store/`",

@@ -1,5 +1,5 @@
-"""``state.json`` of a media item: where each step of its preparation stands (docs/media.md,
-"Preparing media items").
+"""``state.json`` of a media item: where each step of its preparation stands
+(skills/reference/media.md, "Preparing media items").
 
 Each step keeps its state (``done``, ``failed``, ``suspect``, ``skipped``, or nothing yet), the
 digest of its inputs, the slices it has finished, a code when it failed, the seconds of audio

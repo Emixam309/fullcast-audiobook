@@ -1,4 +1,4 @@
-"""The heard units of a media item (docs/media.md, "Sources without speaker names").
+"""The heard units of a media item (skills/reference/media.md, "Sources without speaker names").
 
 When no subtitle line says who speaks, the unit is the sentence heard on ``voice.flac``: the
 words of ``words.json`` cut after a word that ends a sentence (the language's own rules) or

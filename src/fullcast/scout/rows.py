@@ -1,5 +1,5 @@
-"""The numbers of each line of the speakers table (docs/media.md, "Clips"): the centre of its
-voice, each clip's distance to it, its worst window and its register relative to the line.
+"""The numbers of each line of the speakers table (skills/reference/media.md, "Clips"): the centre
+of its voice, each clip's distance to it, its worst window and its register relative to the line.
 
 They are kept per line under ``build/media/dubs/<dub>/rows/<id>/`` (``row.tsv``,
 ``centre.json``) and made again, without the GPU, whenever the clips of the line change. The

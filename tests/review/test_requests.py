@@ -530,7 +530,7 @@ def test_the_stored_request_keeps_the_spec_it_was_made_from(store, project):
 
 # -- the documentation describes what the code accepts ----------------------------------------
 
-DOC = Path(__file__).resolve().parents[2] / "docs" / "formats.md"
+DOC = Path(__file__).resolve().parents[2] / "skills" / "reference" / "formats.md"
 
 
 def doc_section(number: str) -> str:

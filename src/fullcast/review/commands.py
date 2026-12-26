@@ -427,7 +427,7 @@ def register(subparsers: Any) -> None:
     )
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
     new = steps.add_parser("new", help="check a request file and make the request (prints its id)")
-    new.add_argument("file", help="the request, a UTF-8 JSON file (docs/formats.md)")
+    new.add_argument("file", help="the request, a UTF-8 JSON file (skills/reference/formats.md)")
     new.set_defaults(handler=_run_new)
     listing = steps.add_parser("list", help="every request, oldest first")
     which = listing.add_mutually_exclusive_group()

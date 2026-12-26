@@ -3,7 +3,7 @@
 The nuance never reaches the voice model; only the reference does. A nuance that does not
 name a reference of the voice exactly can still point to one here (``quiet grief`` ->
 ``grave``), for every voice that has that reference. One ``nuance<TAB>key`` per line; lines
-starting with ``#`` and blank lines are skipped (docs/casting.md).
+starting with ``#`` and blank lines are skipped (skills/reference/casting.md).
 """
 
 from __future__ import annotations

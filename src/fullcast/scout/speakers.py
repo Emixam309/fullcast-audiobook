@@ -1,5 +1,5 @@
 """The speakers table, ``media/speakers.tsv``: which subtitle speaker is which voice of the book
-(docs/media.md, "The speakers table").
+(skills/reference/media.md, "The speakers table").
 
 A **hidden** line keeps only ``PUBLIC_WHEN_HIDDEN`` in ``media/speakers.tsv``, its id in place
 of its speaker; its other columns wait in ``media-store/speakers/<dub>.tsv``. In memory a

@@ -1,4 +1,4 @@
-"""fullcast.media: the module the other parts of fullcast call (docs/media.md).
+"""fullcast.media: the module the other parts of fullcast call (skills/reference/media.md).
 
 Criteria of slice V1 (spec section 11) and the tests that cover them:
 

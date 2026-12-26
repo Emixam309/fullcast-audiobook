@@ -120,7 +120,7 @@ def test_an_image_without_the_beats_model_says_to_rebuild_it_and_goes_on_degrade
     use(monkeypatch, tmp_path, "music-seconds=10,no-beats")
     code, said = music(work, "analyze", "t0001", capsys=capsys)
     assert code == 0, said
-    assert "rebuild the image (docs/install.md, section 4)" in said
+    assert "rebuild the image (docs/developing/engine.md, section 4)" in said
     assert load_analysis(work, "t0001").analyzer.mode == "degraded"
 
 

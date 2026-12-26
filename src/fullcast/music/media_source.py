@@ -1,4 +1,4 @@
-"""The dubbed media items of the media work, as the music reads them (docs/music.md).
+"""The dubbed media items of the media work, as the music reads them (skills/reference/music.md).
 
 The only module of ``fullcast.music`` that imports ``fullcast.media``, and through its public
 functions only: it never builds a path under ``build/media/``. ``rest_track`` gives the track

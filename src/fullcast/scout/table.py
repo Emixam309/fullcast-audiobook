@@ -1,6 +1,6 @@
-"""From a proposal to the table of ``fullcast cast add-many`` (docs/media.md, "From a proposal
-to references"): one line per part, with ``part``, ``gap`` and the clip's text in a file of its
-own, under ``build/private/`` (the table carries names).
+"""From a proposal to the table of ``fullcast cast add-many`` (skills/reference/media.md, "From a
+proposal to references"): one line per part, with ``part``, ``gap`` and the clip's text in a file of
+its own, under ``build/private/`` (the table carries names).
 
 Every part is judged against the proposal's destination: a part of a media item not admitted
 for it is refused. A part whose clip was cut again under another id finds it again by its

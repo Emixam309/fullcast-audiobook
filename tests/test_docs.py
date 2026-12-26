@@ -1,10 +1,13 @@
-"""The user documentation: README.md and docs/*.md.
+"""The documentation: README.md, the guides (docs/), docs/developing/ and skills/reference/.
 
-Every ``fullcast`` command written in code names a real command, step and option of the
-parser; every relative link between the pages leads to an existing file; the pages the README
-promises exist; the language page names only real members of ``Language``.
+The README and the guides are for whoever makes a book: short, and kept short here.
+``docs/developing/`` is for whoever changes the tool; ``skills/reference/`` is what the plugin's
+skills and agents read. Every ``fullcast`` command written in code names a real command, step and
+option of the parser; every relative link leads to an existing file and heading; every page and
+numbered section cited by the code, the skills or the agents exists.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -18,7 +21,16 @@ from plugin_text import command_problem, commands_in, flat
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-PAGES = [ROOT / "README.md", *sorted(DOCS.glob("*.md"))]
+DEVELOPING = DOCS / "developing"
+REFERENCE = ROOT / "skills" / "reference"
+README = ROOT / "README.md"
+GUIDES = sorted(DOCS.glob("*.md"))
+FRENCH = DOCS / "fr"  # the README and the guides again, in French
+SHORT = [README, *GUIDES, *sorted(FRENCH.glob("*.md"))]
+PAGES = [*SHORT, *sorted(DEVELOPING.glob("*.md")), *sorted(REFERENCE.glob("*.md"))]
+README_WORDS = 500
+GUIDE_WORDS = 700
+FRENCH_SHARE = 1.2  # the same text takes more words in French
 # Markdown links: [text](target); the target up to a space, a closing bracket or an anchor.
 LINK = re.compile(r"\]\(([^)\s#]*)(#[^)\s]*)?\)")
 
@@ -41,7 +53,8 @@ def test_names_only_real_commands(path):
 
 
 WEB = re.compile(r"(https?|mailto):")
-# "[languages](docs/adding-a-language.md), section 2": a numbered section of the page linked.
+# "[languages](docs/developing/adding-a-language.md), section 2": a numbered section of the page
+# linked.
 SECTION_REF = re.compile(r"\]\(([^)\s#]+)\),? sections? (\d+)")
 
 
@@ -86,53 +99,205 @@ def test_slug_of_a_heading():
     )
 
 
-def test_the_readme_leads_to_every_page_of_the_documentation():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    for page in ("install", "setup", "casting", "formats", "checks", "produce"):
-        assert f"docs/{page}.md" in text, page
-    assert "docs/adding-a-language.md" in text
+# --- short pages ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", SHORT, ids=page_id)
+def test_the_pages_of_whoever_makes_a_book_stay_short(path):
+    """A page over its limit is not read: move the detail to docs/developing/ or to
+    skills/reference/, and link it."""
+    limit = README_WORDS if path.name == "README.md" else GUIDE_WORDS
+    if path.parent == FRENCH:
+        limit *= FRENCH_SHARE
+    assert len(path.read_text(encoding="utf-8").split()) <= limit
+
+
+def outline(path: Path) -> dict[str, object]:
+    """What a page and its translation share: the commands with their options, the levels of the
+    headings, the rows of the tables."""
+    text = path.read_text(encoding="utf-8")
+    return {
+        "commands": [
+            # the name given to "new" and "import" is one of the page's own language
+            [
+                words[0],
+                *(
+                    w
+                    for w in words[1:]
+                    if re.match(r"--?[a-z]", w)
+                    or (w == words[1] and words[0] not in ("new", "import"))
+                ),
+            ]  # fmt: skip
+            for words in commands_in(text)
+        ],
+        "headings": re.findall(r"^(#+) ", re.sub(r"```.*?```", "", text, flags=re.S), re.M),
+        "keys": re.findall(r"^\| (`[^`]+`) \|", text, re.M),
+        "blocks": text.count("```"),
+        "skills": re.findall(r"/fullcast:[a-z-]+", text),
+        "pictures": re.findall(r"images/[a-z]+\.webp", text),
+    }
+
+
+def test_the_french_pages_follow_the_english_ones():
+    """A page changed in one language and not in the other: change both."""
+    pairs = {README: FRENCH / "README.md"} | {p: FRENCH / p.name for p in GUIDES}
+    assert sorted(pairs.values()) == sorted(FRENCH.glob("*.md"))
+    for english, french in pairs.items():
+        assert outline(french) == outline(english), page_id(french)
+
+
+def test_the_french_settings_give_the_same_defaults():
+    french, english = settings_rows(FRENCH / "settings.md"), settings_rows(DOCS / "settings.md")
+    words = {"required": "obligatoire", "none": "aucun", "empty": "vide"}
+    words |= {"the engine's own": "celui du moteur", "one per user": "un par utilisateur"}
+    expected = {t: {k: words.get(v, v) for k, v in rows.items()} for t, rows in english.items()}
+    assert french == expected
+
+
+def links_of(path: Path) -> set[Path]:
+    text = path.read_text(encoding="utf-8")
+    return {(path.parent / t).resolve() for t, _ in LINK.findall(text) if t and not WEB.match(t)}
+
+
+SKILL = re.compile(r"/fullcast:([a-z-]+)")
+PICTURE = re.compile(r"!\[([^\]]+)\]\(([^)\s]+)\)")
+
+
+def test_the_pictures_are_there_in_both_languages_and_all_used():
+    """Taken by tools/showcase/make.py --pictures, on an invented work in each language."""
+    for folder, readme in ((DOCS, README), (FRENCH, FRENCH / "README.md")):
+        pages = {readme, *folder.glob("*.md")}
+        shown = {
+            (page.parent / target).resolve()
+            for page in pages
+            for _, target in PICTURE.findall(page.read_text(encoding="utf-8"))
+        }
+        assert shown == set((folder / "images").iterdir())
+    names = [{p.name for p in (f / "images").iterdir()} for f in (DOCS, FRENCH)]
+    assert names[0] == names[1]
+
+
+def test_the_skills_named_in_the_guides_exist_and_the_readme_names_them_all():
+    skills = {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
+    for page in [*SHORT, *(ROOT / "website").glob("*/index.md")]:
+        assert set(SKILL.findall(page.read_text(encoding="utf-8"))) <= skills, page_id(page)
+    for readme in (README, FRENCH / "README.md"):
+        assert set(SKILL.findall(readme.read_text(encoding="utf-8"))) == skills
+
+
+def test_the_readme_leads_to_every_guide():
+    assert not {*GUIDES, DEVELOPING / "index.md", FRENCH / "README.md"} - links_of(README)
+    french = {p for p in FRENCH.glob("*.md") if p.name != "README.md"}
+    assert not {*french, README} - links_of(FRENCH / "README.md")
+
+
+def test_the_developing_index_leads_to_every_other_page():
+    index = DEVELOPING / "index.md"
+    others = {*DEVELOPING.glob("*.md"), *REFERENCE.glob("*.md")} - {index}
+    assert not others - links_of(index)
 
 
 def test_the_readme_keeps_its_outline_and_states_the_rule_on_voices():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = README.read_text(encoding="utf-8")
     headings = re.findall(r"^## (.+)$", text, re.M)
-    for needed in ("Hardware", "Install", "Demo", "Limits", "Voices and rights", "Plugin"):
-        assert any(h.startswith(needed) for h in headings), needed
+    for needed in ("What you get", "What you need", "Install", "Start", "Voices and rights"):
+        assert needed in headings, needed
     assert "Status: early development" in text
     flat_text = flat(text)
     assert "rights to" in flat_text
     assert "permission of the speaker" in flat_text
 
 
-# The repository is SHA-1 today; it switches to SHA-256 object names before publication.
-# git 2.30 is needed only from then: no page may give SHA-256 as a present fact.
-@pytest.mark.parametrize("path", PAGES, ids=page_id)
-def test_sha256_is_announced_never_stated_as_done(path):
-    text = flat(path.read_text(encoding="utf-8"))
-    assert not re.search(r"(uses|has|is in) SHA-256", text)
-    # 2.30 is never required on its own: always with the switch that makes it needed
-    for sentence in re.findall(r"(?:[^.]|\.\d)*\b2\.30\b(?:[^.]|\.\d)*", text):
-        assert "will switch to SHA-256" in sentence, sentence
-
-
-def test_install_page_states_what_was_never_tried():
-    text = flat((DOCS / "install.md").read_text(encoding="utf-8"))
+def test_the_engine_page_states_what_was_never_tried():
+    text = flat((DEVELOPING / "engine.md").read_text(encoding="utf-8"))
     assert re.search(r"Linux[^.]*not (been )?tested", text)
-    assert re.search(r"will switch to SHA-256 object names before publication", text)
-    assert re.search(r"git 2\.30 or newer is needed from then", text)
-    assert re.search(r"from a SHA-256 clone", text)  # the row of what was never tried
+    assert "## 7. Never tried" in (DEVELOPING / "engine.md").read_text(encoding="utf-8")
     # the per-session checks of the plugin stay on the setup page, not copied here
     assert "setup.md" in text
 
 
 def test_setup_page_points_to_the_install_page():
-    assert "install.md" in (DOCS / "setup.md").read_text(encoding="utf-8")
+    assert DOCS / "install.md" in links_of(REFERENCE / "setup.md")
+
+
+# --- pages cited from elsewhere ------------------------------------------------------------
+
+CITED = re.compile(
+    r"((?:docs|skills/reference)/[\w./-]+?\.md)(?:#([\w-]+))?[`)]*(?:,?\s+section\s+(\d+))?"
+)
+CITING = [p for folder in ("src", "skills", "agents", "docker")
+          for p in sorted((ROOT / folder).rglob("*"))
+          if p.is_file() and (p.suffix in (".py", ".md", ".js", ".toml") or p.name == "Dockerfile")
+          and p.parent != REFERENCE]  # fmt: skip
+
+
+def test_every_page_and_section_cited_by_the_code_and_the_plugin_exists():
+    wrong, seen = [], 0
+    for path in CITING:
+        text = re.sub(r"\n\s*(?:#\s+)?", " ", path.read_text(encoding="utf-8"))
+        text = re.sub(r"\"\s+f?\"", "", text)  # a message written over two string literals
+        for cited, anchor, number in CITED.findall(text):
+            seen += 1
+            page = ROOT / cited
+            if not page.is_file():
+                wrong.append(f"{page_id(path)}: {cited}")
+            elif anchor and anchor not in anchors(page):
+                wrong.append(f"{page_id(path)}: {cited}#{anchor}")
+            elif number and not re.search(rf"^#+ {number}\.", page.read_text("utf-8"), re.M):
+                wrong.append(f"{page_id(path)}: {cited}, section {number}")
+    assert not wrong
+    assert seen > 100  # the pattern still finds them
+
+
+# --- the guides say what the code does -----------------------------------------------------
+
+
+def settings_rows(page: Path) -> dict[str, dict[str, str]]:
+    """The keys of the settings page with their defaults, by table."""
+    text = page.read_text(encoding="utf-8")
+    parts = re.split(r"^## `\[(\w+)\]`$", text, flags=re.M)
+    return {
+        table: dict(re.findall(r"^\| `(\w+)` \| (.+?) \|", body, re.M))
+        for table, body in zip(parts[1::2], parts[2::2], strict=True)
+    }
+
+
+def test_the_settings_page_names_every_key_of_a_project_and_its_default():
+    from dataclasses import fields
+
+    from fullcast.project import EngineSettings, GpuSettings
+
+    rows = settings_rows(DOCS / "settings.md")
+    engine = {f.name: f.default for f in fields(EngineSettings)}
+    assert set(rows["engine"]) == set(engine)
+    for key, default in engine.items():
+        written = json.loads(rows["engine"][key].strip("`"))
+        assert written == (list(default) if isinstance(default, tuple) else default), key
+    # the two older keys of [gpu] are named under the table, not in it
+    older = {"pause_for_games", "games"}
+    assert set(rows["gpu"]) == {f.name for f in fields(GpuSettings)} - older
+    page = (DOCS / "settings.md").read_text(encoding="utf-8")
+    assert all(f"`{key}`" in page for key in older)
+    keys = {"title", "author", "language", "read_up_to", "output_dir", "output_name"}
+    assert set(rows["project"]) == keys | {"music_only"}
+    assert set(rows["text"]) == {"numbers"} and set(rows["audiobookshelf"]) == {"url"}
+
+
+@pytest.mark.parametrize("folder", [DOCS, FRENCH], ids=page_id)
+def test_the_plan_of_the_music_guide_is_a_plan_the_tool_reads(folder):
+    from fullcast.music.plans import _parse
+
+    text = (folder / "music.md").read_text(encoding="utf-8")
+    (block,) = re.findall(r"```json\n(.*?)```", text, re.S)
+    problems: list[str] = []
+    assert _parse(json.loads(block), "vol01", "07", problems) is not None
+    assert not problems
 
 
 # --- the language page ---------------------------------------------------------------------
 
 
-LANGUAGE_PAGE = DOCS / "adding-a-language.md"
+LANGUAGE_PAGE = DEVELOPING / "adding-a-language.md"
 
 
 def test_language_page_names_only_real_members_of_language():
@@ -159,32 +324,10 @@ def test_language_page_counts_the_languages_of_the_registry():
 
 
 def readme_section(name: str) -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = README.read_text(encoding="utf-8")
     match = re.search(rf"^## {re.escape(name)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     assert match, f"no section {name}"
     return match.group(1)
-
-
-def test_the_demo_section_holds_no_link_and_no_promise():
-    section = readme_section("Demo")
-    assert section.strip()
-    assert not re.search(r"https?:|www\.|\]\(\w+:", section)  # no address of any kind
-    assert not re.search(r"to be written|not available yet|coming soon|todo", section, re.I)
-    # it says what a reader needs and where the walk-through is
-    assert "docs/setup.md" in section
-    assert "new-audiobook" in section
-    assert "EPUB" in section
-
-
-def test_the_demo_section_gives_the_path_through_the_skills_in_order():
-    """Keep the walkthrough in the README and the shared checks in setup.md."""
-    section = readme_section("Demo")
-    order = ["new-audiobook", "produce-volume", "cast-voices", "listening-feedback"]
-    places = [section.find(f"`{name}`") for name in order]
-    assert -1 not in places and places == sorted(places), places
-    assert "checks of [setup](docs/setup.md)" in flat(section)
-    # every skill checks the command; only those that make sound check the engine
-    assert re.search(r"for the skills that make sound, the engine", flat(section))
 
 
 # every page of the repository that a reader or a session reads
@@ -214,6 +357,14 @@ def test_no_page_promises_a_japanese_passage_or_module():
 # The options of other tools a page may quote in code (docker, uv); every other `--option`
 # written in code must be an option of some `fullcast` command.
 FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin", "--build-arg", "--rm", "--exclude"}
+FOREIGN_OPTIONS |= {"--group", "--with"}
+# The scripts of tools/ that docs/developing/ quotes.
+TOOLS = ("tools/build_site.py", "tools/showcase/make.py")
+
+
+def tool_options() -> set[str]:
+    written = "".join((ROOT / tool).read_text(encoding="utf-8") for tool in TOOLS)
+    return set(re.findall(r'add_argument\("(--[a-z][a-z0-9-]*)"', written))
 
 
 def parser_options(parser) -> set[str]:
@@ -225,9 +376,12 @@ def parser_options(parser) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("path", PAGES, ids=page_id)
+# engine-steps.md quotes the options of the benchmarks of docker/bench/
+@pytest.mark.parametrize("path", [p for p in PAGES if p.name != "engine-steps.md"], ids=page_id)
 def test_every_option_quoted_in_code_is_a_real_option(path):
     real = parser_options(build_parser()) | FOREIGN_OPTIONS
+    if path.parent.name == "developing":
+        real |= tool_options()
     text = path.read_text(encoding="utf-8")
     spans = re.findall(r"```.*?```|`[^`\n]+`", text, re.S)
     quoted = {o for span in spans for o in re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", span)}
@@ -249,9 +403,9 @@ def test_every_command_of_the_parser_is_documented_somewhere():
 
 
 def test_optional_local_page_is_discoverable():
-    assert "(docs/ui.md)" in (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "(ui.md)" in (DOCS / "setup.md").read_text(encoding="utf-8")
-    page = (DOCS / "ui.md").read_text(encoding="utf-8")
+    assert "fullcast ui" in (DOCS / "first-book.md").read_text(encoding="utf-8")
+    assert DEVELOPING / "local-page.md" in links_of(REFERENCE / "setup.md")
+    page = (DEVELOPING / "local-page.md").read_text(encoding="utf-8")
     for topic in ("fullcast guard watch", "fullcast request show", "## Limits"):
         assert topic in page
 
@@ -282,19 +436,5 @@ def test_every_code_of_cast_add_is_in_the_casting_page():
     source = inspect.getsource(prepare)
     codes = set(re.findall(r"Finding\(\s*\"([a-z_]+)\"", source))
     assert {"short", "two_voices", "end_not_silent", "too_short", "end_unmarked"} <= codes
-    text = (DOCS / "casting.md").read_text(encoding="utf-8")
+    text = (REFERENCE / "casting.md").read_text(encoding="utf-8")
     assert not {c for c in codes if f"`{c}`" not in text}
-
-
-def test_the_documentation_table_names_every_page_and_what_it_holds():
-    """UI lot E-M7: the README's table lists each page of docs/, the local page included,
-    and says that setup and formats hold the review requests too."""
-    section = readme_section("Documentation")
-    for page in sorted((ROOT / "docs").glob("*.md")):
-        assert f"(docs/{page.name})" in section, page.name
-    rows = {m.group(1): m.group(2) for m in re.finditer(r"\| \[[^\]]+\]\(docs/([^)]+)\) \| (.+) \|",
-                                                        section)}  # fmt: skip
-    assert "request" in rows["setup.md"] and "local page" in rows["setup.md"]
-    for held in ("requests", "remarks", "machine", "jobs"):
-        assert held in rows["formats.md"], held
-    assert "guard" in rows["produce.md"]

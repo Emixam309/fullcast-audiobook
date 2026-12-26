@@ -1,0 +1,63 @@
+title: Le mur du verger
+author: A. Personne
+
+== vol01 01 Le portail fermé
+N calm | Le portail fermé
+N calm | Le portail était fermé quand ils arrivèrent, et la lampe au-dessus s'était éteinte.
+Ilse anger | « Tu avais dit qu'il serait ouvert. »
++ calm | dit Ilse sans se retourner.
+Brann worry | « J'ai dit qu'il devrait l'être. »
++ calm | dit Brann.
+N tension | Derrière le mur, un chien se mit à aboyer.
+Garde anger | « Qui va là ? »
+Ilse calm | « Deux voyageurs, et ils ont très froid. »
+N calm | Le verrou glissa lentement, comme si quelqu'un y réfléchissait encore.
+Garde calm | « Entrez, alors. Essuyez vos bottes. »
+N calm | Personne ne dit plus rien jusqu'à la cuisine.
+
+== vol01 02 Le dernier poirier
+N calm | Le dernier poirier
+N calm | Au matin, le givre couvrait chaque branche du verger.
+Ilse joy | « Regarde ! Tout est blanc. »
+Brann calm | « Tout est perdu, tu veux dire. »
+N sadness | Il compta les arbres deux fois, et en trouva chaque fois un de moins.
+Ilse worry | « Depuis quand le sais-tu ? »
++ calm | demanda-t-elle.
+Brann sadness | « Depuis la récolte. »
+N calm | Ils marchèrent jusqu'au bout de l'allée, où le dernier poirier s'appuyait au mur.
+Brann calm | « Celui-ci vit encore. J'en mettrais mon chapeau à couper. »
+Ilse joy | « Alors garde ton chapeau, et va chercher l'échelle. »
+N calm | Il rit, pour la première fois depuis le portail.
+
+== vol01 03 Une lumière au moulin
+N calm | Une lumière au moulin
+N tension | Cette nuit-là, une lumière passa de fenêtre en fenêtre dans le vieux moulin.
+Ilse fear | « Personne n'y habite depuis des années. »
+Brann calm | « Quelqu'un a oublié de les prévenir. »
+N calm | Ils prirent le sentier du ruisseau, l'un derrière l'autre.
+Garde worry | « Moi, je n'entrerais pas là-dedans sans lanterne. »
+Brann surprise | « Vous nous avez suivis ? »
+Garde calm | « Vous avez laissé vos bottes dans ma cuisine. »
+N calm | Ilse était déjà devant la porte. Elle n'était pas verrouillée.
+
+== vol02 01 La fille du meunier
+N calm | La fille du meunier
+N calm | Dans l'escalier, la jeune fille leva plus haut sa lanterne.
+Maren anger | « Cette maison est la mienne. Vos noms, ou la porte. »
+Ilse calm | « Ilse. Et voici Brann, qui est désolé pour la serrure. »
+Maren calm | « Elle était déjà cassée. Asseyez-vous. »
+N calm | Il y avait trois chaises, et elle avait déjà choisi la sienne.
+Maren sadness | « Mon père est monté sur la colline au printemps. Il n'est jamais redescendu. »
+Brann worry | « Quelle colline ? »
+
+== vol02 02 Sur la colline
+N calm | Sur la colline
+N calm | Ils partirent avant l'aube, avec du pain pour deux jours.
+Maren joy | « Il disait toujours que la vue valait la montée ! »
+Brann calm | « Et la boue, il en parlait ? »
+N calm | À midi, le brouillard descendit, et le sentier disparut avec lui.
+Ilse tension | « Restez groupés. Personne ne lâche la corde. »
+
+== vol03 01 Ce que laissa le brouillard
+N calm | Ce que laissa le brouillard
+N calm | Quand il se leva, ils étaient quatre sur le flanc de la colline.

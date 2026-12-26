@@ -13,10 +13,10 @@ the table that the owner, or the skill that launched you, turns into references.
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/media.md`, sections "Candidates", "Proposals", "From a proposal to
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, sections "Candidates", "Proposals", "From a proposal to
   references" and, whole, "Choosing clips": how to choose.
-- `${CLAUDE_PLUGIN_ROOT}/docs/casting.md`, section 4 (how a reference is chosen for a line).
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2: the spoiler boundary shared by
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/casting.md`, section 4 (how a reference is chosen for a line).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2: the spoiler boundary shared by
   every agent.
 - The project: `decisions.md` and `listening.md` (they win over the guide), and `cast.json`
   (the voice's keys, what is already made, `timbre_only`).
@@ -93,7 +93,7 @@ The full rules are section 2 of the annotation guide.
    destination is read in the proposal). On a refusal, correct the part it names and run it
    again. For a hidden proposal the command prints only counts per refusal code: find the part
    at fault by reading your own proposal again against the rule of that code
-   (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "From a proposal to references"), never by printing
+   (`${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, "From a proposal to references"), never by printing
    its content. Weigh each warning (`mixed_levels`, `single_part`, `length_out_of_range`,
    `last_part_no_sentence_end`, `part_flagged`): change the parts, or keep them and give the
    reason in `why`.

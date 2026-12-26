@@ -23,7 +23,7 @@ from plugin_text import (
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENTS = ROOT / "agents"
-GUIDE = ROOT / "docs" / "annotation-guide.md"
+GUIDE = ROOT / "skills" / "reference" / "annotation-guide.md"
 
 EXPECTED = {
     "summarizer": "sonnet",
@@ -163,12 +163,12 @@ def test_a_perception_verb_is_marked_tag_and_names_no_speaker():
     # "tag" means two things: the mark (how a piece is read) and, for the attribution checks,
     # who speaks. A verb of perception after a quote gets the mark but names no speaker; no
     # document may say again that it "is not a tag".
-    files = [*agent_files(), GUIDE, ROOT / "docs" / "checks.md"]
+    files = [*agent_files(), GUIDE, ROOT / "skills" / "reference" / "checks.md"]
     for path in files:
         text = flat(path.read_text(encoding="utf-8"))
         assert not re.search(r"perception[^.]*\bis not a tag", text), path.name
     guide = flat(GUIDE.read_text(encoding="utf-8"))
-    checks = flat((ROOT / "docs" / "checks.md").read_text(encoding="utf-8"))
+    checks = flat((ROOT / "skills" / "reference" / "checks.md").read_text(encoding="utf-8"))
     assert re.search(r"perception[^.]*is marked `tag`", guide)
     assert re.search(r"perception[^.]*does not name the speaker", guide)
     assert re.search(r"perception[^.]*does not name the speaker", checks)
@@ -183,12 +183,12 @@ def test_large_files_are_read_in_parts(name):
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_points_to_the_guide(name):
     _, body = front_matter(AGENTS / f"{name}.md")
-    assert "${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md" in body
+    assert "${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md" in body
 
 
 def test_guide_and_formats_exist():
     assert GUIDE.is_file()
-    assert (ROOT / "docs" / "formats.md").is_file()
+    assert (ROOT / "skills" / "reference" / "formats.md").is_file()
 
 
 def test_documents_named_from_the_plugin_root_exist():

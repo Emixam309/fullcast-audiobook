@@ -261,7 +261,8 @@ def chapter_job(project: Project, volume: str, chapter: str) -> dict:
     }  # fmt: skip
     if unheard:  # the key only when there is one: every other job stays what it was
         job["unheard"] = sorted(unheard)
-    if early is not None:  # the ending's track starts under the last lines (docs/music.md)
+    # the ending's track starts under the last lines (skills/reference/music.md)
+    if early is not None:
         job["ending_start"] = {"track": str(early["track"]),
                                "before_end_s": float(early["before_end_s"])}  # fmt: skip
     return job

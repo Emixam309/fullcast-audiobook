@@ -1,0 +1,52 @@
+# What the English and the French site share; the menu and the words of each are in en/site.toml
+# and fr/site.toml. tools/build_site.py puts them together with docs/. No address is written here:
+# the script takes them as options.
+[project]
+site_name = "fullcast"
+extra_css = ["assets/site.css"]
+extra.generator = false # no "Made with Zensical" in the footer: its licence (MIT) does not ask for it
+
+[project.theme]
+custom_dir = "overrides"
+logo = "assets/icon.svg"
+favicon = "assets/icon.svg"
+font = false # the reader's system fonts: nothing is asked of another site
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Follow the system"
+
+[project.markdown_extensions]
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+toc.permalink_title = "Permanent link"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}

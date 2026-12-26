@@ -52,7 +52,8 @@ ENGINE_NAME = "music-structure"
 LAYER_VARIABLE = "FULLCAST_STRUCTURE_MODEL"
 LAYER_DEFAULT = "/opt/fullcast/structure-model"
 REBUILD = (
-    "the structure model is not in this engine image: rebuild the image (docs/install.md, "
+    "the structure model is not in this engine image: rebuild the image "
+    "(docs/developing/engine.md, "
     "section 4)"
 )
 DEMUCS_OVERLAP = 0.25  # the package's default

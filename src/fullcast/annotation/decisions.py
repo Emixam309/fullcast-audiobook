@@ -1,6 +1,6 @@
 """The compact decisions file an annotator writes (``CC_decisions.tsv``): parsing only.
 
-Tab-separated lines (format in ``docs/formats.md``)::
+Tab-separated lines (format in ``skills/reference/formats.md``)::
 
     draft   <digest>
     split   <id>    <words starting the new part>   [<words>...]

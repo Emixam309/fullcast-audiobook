@@ -21,7 +21,7 @@ from fullcast.worker.protocol import (
     from_dict,
 )
 
-REBUILD = ("rebuild", "(docs/install.md, section 4)")
+REBUILD = ("rebuild", "(docs/developing/engine.md, section 4)")
 
 
 class Sink(io.BytesIO):

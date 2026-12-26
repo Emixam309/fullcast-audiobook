@@ -152,7 +152,8 @@ def test_model_dir_refuses_the_structure_model_without_its_layer(tmp_path, monke
     monkeypatch.setattr(models, "_pins", lambda: pins)
     with pytest.raises(models.OptionalLayerMissing) as raised:
         models.model_dir("structure", tmp_path)
-    assert "--build-arg STRUCTURE_MODEL=1 (docs/install.md, section 4)" in str(raised.value)
+    said = str(raised.value)
+    assert "--build-arg STRUCTURE_MODEL=1 (docs/developing/engine.md, section 4)" in said
     assert list(tmp_path.iterdir()) == []
     entry = pins.MODELS["structure"]
     assert entry.repo_id == "taejunkim/allinone" and len(entry.digests) == 8

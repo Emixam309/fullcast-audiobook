@@ -1,4 +1,5 @@
-"""``docs/vault.md`` names every check code, and its case table names real codes only."""
+"""``skills/reference/vault.md`` names every check code, and its case table names real codes
+only."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from fullcast.vault.codes import CODES
 
-PAGE = Path(__file__).resolve().parents[2] / "docs" / "vault.md"
+PAGE = Path(__file__).resolve().parents[2] / "skills" / "reference" / "vault.md"
 
 # the codes of the reading view, documented with the view
 NOT_YET: set[str] = set()

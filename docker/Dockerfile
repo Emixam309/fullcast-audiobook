@@ -8,7 +8,7 @@
 #       python /opt/fullcast/smoke_test.py --help
 #
 # fullcast-engine:dev is the image fullcast uses by default ([gpu] image in project.toml).
-# Install and hardware: docs/install.md.
+# Install and hardware: docs/developing/engine.md.
 #
 # Models are not baked in: they are downloaded on first use into /models (mount a volume
 # there) at the revisions pinned in pinned_models.py.

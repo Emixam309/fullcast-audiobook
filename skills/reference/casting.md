@@ -239,17 +239,15 @@ was set from one real cast, where the pairs of different recordings were 644 ove
 0.7 and 10 over 0.8. The list is one of candidates to listen to, closest first: raise the limit
 if it names voices you tell apart, lower it to hear more. Under each pair, every reference of
 both sides has its similarity to the two centres; one `nearer` the other voice is the first to
-replace. These are warnings: the exit code does not change. The option needs the engine image
-and waits for the GPU; without it `cast check` never starts the worker. A pair with a voice
+replace. These are warnings: the exit code does not change. The option needs the engine and waits for the GPU; without it `cast check` never starts the worker. A pair with a voice
 that `cast show` would hide is only counted, its names written to `build/private/`.
 
 ## 6. Making references and hearing the voices
 
 ### `fullcast cast add <voice> <key> <audio> [--from S] [--to S] [--as-is] [--volume V] [--file F] [--text T | --text-file F]`
 
-Makes the reference `key` of `voice` from a recording (any format the engine image reads:
-WAV, FLAC, OGG, MP3) and writes it in `cast.json` (the shared part, or the block of `--volume`;
-a new voice is created). It needs the engine image (Whisper and the speaker embeddings run
+Makes the reference `key` of `voice` from a recording (any format the engine reads: WAV, FLAC, OGG, MP3) and writes it in `cast.json` (the shared part, or the block of `--volume`;
+a new voice is created). It needs the engine (Whisper and the speaker embeddings run
 in the worker) and waits for the GPU like any other job.
 
 1. The window `--from`-`--to` (seconds; the whole file by default) is read as one channel and
@@ -510,7 +508,7 @@ reference made of ordinary recordings never opens it, and when it cannot be read
 its error is shown and nothing is written.
 
 What this recognition does not cover, where the owner keeps the rule by hand: a clip encoded
-again (another format, another level) has other bytes and is no longer known. A copy of an
+again (another format, another level) has other bytes and is no longer known. A copy of a
 media item's voice track, mix or rest (`voice.flac`, `mix.flac`, `rest.flac`) is known by its path
 only while it stays under `build/media/sources/<source>/<code>/`; copied out of it, it is an
 ordinary recording. The media item's own video file, given to `cast add` with `--from` and `--to`,
@@ -657,7 +655,7 @@ settings: `rank`, `alpha`, `learning_rate`, `steps`, `batch`, `accumulation`, `s
 `warmup`. Otherwise it opens a new run and leaves the other one as it is; when an unfinished
 run exists, it says what differs (`dataset changed`, or the setting with its two values).
 Changing `keep`, `stop_seconds` or `workers` opens no new run: they are read again at each
-launch. An engine image rebuilt with another base model cannot resume a run: that run becomes
+launch. An engine made again with another base model cannot resume a run: that run becomes
 `stale`, nothing of it is removed, and the command says so and opens a new run in the same
 launch. A `stale` run is never resumed.
 
@@ -666,8 +664,7 @@ launch: a run often interrupted is not quite worth a run made in one go. That is
 command, and the comparison of the points kept, show the number of resumes: a run you mean to
 keep is best trained while the card is free.
 
-An engine image without the training code makes the command say so (rebuild the image) and
-stop with nothing written.
+An engine without the training code makes the command say so and stop with nothing written.
 
 The `[lora]` settings (see [media](media.md), "Provisional values") were not measured on this
 tool: the first real trainings confirm or replace them; the learning rate in particular has

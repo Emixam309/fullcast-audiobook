@@ -2,7 +2,8 @@
 
 The reader is pure: it reads the text it is given, never the disk nor the text of the work. It
 refuses the whole file at the first error, and names every problem with its line and code,
-never with a word of the extract (boundary rule R4). The grammar is in ``docs/vault.md``.
+never with a word of the extract (boundary rule R4). The grammar is in
+``skills/reference/vault.md``.
 """
 
 from __future__ import annotations

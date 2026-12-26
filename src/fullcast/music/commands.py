@@ -1,4 +1,4 @@
-"""``fullcast music``: the music of a work (docs/music.md).
+"""``fullcast music``: the music of a work (skills/reference/music.md).
 
 ``init`` makes ``music/`` with its settings (``music/music.toml``) and a ``.gitignore`` that
 leaves the lock out. It never rewrites a settings file that exists, and writes nothing in
@@ -842,8 +842,8 @@ def _run_show(args: argparse.Namespace) -> int:
 # -- the transitions register: propose, reopen, and the list of show ---------------------------
 
 # Defaults of a proposal by hand, from the owner's practice and in the curves he heard
-# (docs/music.md, "Fade shapes of a change"): loops and jumps 5 ms sqrt, an entry 30 ms ramp,
-# a stop cut on its silence, a crossing 1 s sqrt.
+# (skills/reference/music.md, "Fade shapes of a change"): loops and jumps 5 ms sqrt, an entry 30 ms
+# ramp, a stop cut on its silence, a crossing 1 s sqrt.
 PROPOSE_FADE_MS = {"loop": 5.0, "jump": 5.0, "entry": 30.0, "stop": 0.0, "cross": 1000.0}
 PROPOSE_SHAPE = {"loop": "sqrt", "jump": "sqrt", "entry": "ramp", "stop": "linear",
                  "cross": "sqrt"}  # fmt: skip
@@ -1057,7 +1057,7 @@ def register(subparsers: Any) -> None:
     pin.add_argument("--project", help="project folder (default: search upwards from here)")
     pin.set_defaults(handler=_run_pin)
     imported = steps.add_parser("import", help="transitions decided elsewhere, from a table")
-    imported.add_argument("table", help="the tab-separated table (docs/music.md)")
+    imported.add_argument("table", help="the tab-separated table (skills/reference/music.md)")
     imported.add_argument("--dry-run", action="store_true",
                           help="say what would be done; write and copy nothing")  # fmt: skip
     imported.add_argument("--project", help="project folder (default: search upwards from here)")

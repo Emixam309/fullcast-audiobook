@@ -1,0 +1,19 @@
+{#- What a messaging app shows beside a link to a page. It asks for whole addresses, so the
+    picture is named only when the site knows its own (tools/build_site.py --url). -#}
+{% extends "base.html" %}
+{% block extrahead %}
+  {% set title = page.meta.title if page and page.meta and page.meta.title else page.title %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:title" content="{{ (title or config.site_name) | striptags }}">
+  <meta property="og:description" content="{{ config.site_description | e }}">
+  {% if config.site_url %}
+    {% if page and page.canonical_url %}
+      <meta property="og:url" content="{{ page.canonical_url }}">
+    {% endif %}
+    <meta property="og:image" content="{{ config.site_url }}assets/preview.png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
+{% endblock %}

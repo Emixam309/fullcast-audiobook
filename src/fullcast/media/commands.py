@@ -5,8 +5,8 @@ stand, and free the room of their heavy tracks. A source is a folder of dubbed m
 audiobook (``--audiobook``): audio files, one media item for each chapter.
 
 A media item is shown by its source and its code; its file name only when it is readable
-(docs/media.md, "The reading boundary"). A message of the system or of the worker about an
-media item goes to its ``errors.log`` under ``build/private/`` (``fullcast.media.guard``).
+(skills/reference/media.md, "The reading boundary"). A message of the system or of the worker about
+an media item goes to its ``errors.log`` under ``build/private/`` (``fullcast.media.guard``).
 """
 
 from __future__ import annotations

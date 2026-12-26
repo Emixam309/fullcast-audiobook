@@ -23,7 +23,7 @@ from plugin_text import (
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
-SETUP = ROOT / "docs" / "setup.md"
+SETUP = ROOT / "skills" / "reference" / "setup.md"
 NAMES = [
     "new-audiobook",
     "cast-voices",
@@ -93,7 +93,9 @@ def test_reviewers_share_one_volume_request():
 
 def test_every_skill_exists_and_no_other():
     assert sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")) == sorted(NAMES)
-    assert sorted(p.name for p in SKILLS.iterdir()) == sorted(NAMES)
+    # skills/reference/ holds the pages the skills and the agents read: no skill of its own
+    assert sorted(p.name for p in SKILLS.iterdir()) == sorted([*NAMES, "reference"])
+    assert all(p.suffix == ".md" for p in (SKILLS / "reference").iterdir())
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -112,7 +114,7 @@ def test_front_matter(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_sends_the_session_to_the_one_setup_page(name):
     text = body(name)
-    assert "${CLAUDE_PLUGIN_ROOT}/docs/setup.md" in text
+    assert "${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md" in text
     # the page is read with the plugin folder in hand: the skill gives it, resolved
     assert re.search(r"plugin folder is `\$\{CLAUDE_PLUGIN_ROOT\}`", flat(text))
 
@@ -214,7 +216,7 @@ STOPS = {
         "timbre only for a main voice": r"timbre only.*main",
         "every reference of a main voice": r"`cast-voices` skill and its stops",
         "adopting a LoRA": r"`fullcast cast set-lora`.*only after",
-        "the name of each group": r"names each group.*Voices tab",
+        "the name of each group": r"names each group.*Media voices",
     },
     "keep-vault": {
         "the yes before a catch-up": r"catch-up.*yes",
@@ -270,7 +272,7 @@ def test_new_audiobook_asks_how_far_the_owner_read_and_covers_a_book_not_read():
     assert re.search(r"[Aa]sk[^.]*how far", text)
     assert 'read_up_to = "vol00"' in text
     assert re.search(r"every volume, including those to come", text)
-    formats = flat((ROOT / "docs" / "formats.md").read_text(encoding="utf-8"))
+    formats = flat((ROOT / "skills" / "reference" / "formats.md").read_text(encoding="utf-8"))
     assert 'read_up_to = "vol00"' in formats
 
 
@@ -328,7 +330,7 @@ def test_produce_volume_resumes_from_what_exists():
 
 
 def test_produce_doc_has_no_lock_to_remove_by_hand():
-    text = flat((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"))
+    text = flat((ROOT / "skills" / "reference" / "produce.md").read_text(encoding="utf-8"))
     assert "remove it by hand" not in text
     assert re.search(r"killed[^.]*cleared", text)
     assert re.search(r"another machine", text)
@@ -420,7 +422,7 @@ def test_listening_feedback_has_one_example_per_level():
 
 # --- what a new reader had to guess (task 19c) ------------------------------------------------
 
-GUIDE = ROOT / "docs" / "annotation-guide.md"
+GUIDE = ROOT / "skills" / "reference" / "annotation-guide.md"
 
 
 def guide_section(number: int) -> str:
@@ -442,7 +444,7 @@ def test_new_audiobook_says_why_characters_json_is_written_by_hand():
     (step,) = [s for s in steps if "characters.json" in s and "Create" in s]
     assert re.search(r"`fullcast new` does not write it, on purpose", step)
     assert re.search(r"`fullcast annotate validate` checks no voice name", step)
-    casting = flat((ROOT / "docs" / "casting.md").read_text(encoding="utf-8"))
+    casting = flat((ROOT / "skills" / "reference" / "casting.md").read_text(encoding="utf-8"))
     assert re.search(r"no `characters.json`, on purpose", casting)
 
 
@@ -483,7 +485,7 @@ def test_cast_voices_says_where_the_table_goes_and_when_as_is_comes_first():
     text = flat(body("cast-voices"))
     assert re.search(r"relative to the table's folder, or absolute", text)
     assert re.search(r"already cut[^.]*`as_is` yes[^.]*first choice", text)
-    casting = flat((ROOT / "docs" / "casting.md").read_text(encoding="utf-8"))
+    casting = flat((ROOT / "skills" / "reference" / "casting.md").read_text(encoding="utf-8"))
     assert re.search(r"relative to the table's folder, or absolute", casting)
     assert re.search(r"`as_is` is the first choice", casting)
 
@@ -532,15 +534,16 @@ def test_produce_volume_reports_the_speech_tags_spoken_alone_even_zero():
 
 
 def test_the_relisten_tag_kind_says_which_tags():
-    formats = flat((ROOT / "docs" / "formats.md").read_text(encoding="utf-8"))
+    formats = flat((ROOT / "skills" / "reference" / "formats.md").read_text(encoding="utf-8"))
     assert re.search(r"`tag`: a speech tag, any of them: cut from behind its line[^;]*or said "
                      r"alone", formats)  # fmt: skip
-    produce = flat((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"))
+    produce = flat((ROOT / "skills" / "reference" / "produce.md").read_text(encoding="utf-8"))
     assert re.search(r"`tag`, whether cut from behind its line or said alone", produce)
 
 
 def test_the_produce_page_says_what_each_count_counts():
-    produce = section((ROOT / "docs" / "produce.md").read_text(encoding="utf-8"), "The report")
+    page = ROOT / "skills" / "reference" / "produce.md"
+    produce = section(page.read_text(encoding="utf-8"), "The report")
     assert re.search(r"`generate`: the takes this run made", produce)
     assert re.search(r"audits again[^.]*writes that file again", produce)
     assert re.search(r"an extract of two kinds counts in both", produce)
@@ -557,7 +560,7 @@ def test_the_skills_that_make_requests_say_when_one_must_be_anonymous():
         text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
         assert re.search(r"Past `read_up_to`, or with no volume while it is set, a request\s+"
                          r"must be `anonymous`", text), name  # fmt: skip
-    setup = (ROOT / "docs" / "setup.md").read_text(encoding="utf-8")
+    setup = (ROOT / "skills" / "reference" / "setup.md").read_text(encoding="utf-8")
     assert "refuses it unless it is" in setup and "`anonymous`" in setup
 
 

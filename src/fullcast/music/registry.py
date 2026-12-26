@@ -1,8 +1,8 @@
 """``music/transitions.json``: every transition proposed, kept or refused, for the whole work.
 
-One entry per transition (docs/music.md, "The transitions register"): its kind, its tracks,
-its points in samples of the canonical decoding, its fade, the facts shown at listening, where
-it came from, its state, the sound heard and the proof that it still sounds as heard. Ids
+One entry per transition (skills/reference/music.md, "The transitions register"): its kind, its
+tracks, its points in samples of the canonical decoding, its fade, the facts shown at listening,
+where it came from, its state, the sound heard and the proof that it still sounds as heard. Ids
 (``x00041``) are given in order under the lock, never reused; no entry is ever removed.
 
 Rules every write keeps (``update_registry`` refuses a change that breaks one):

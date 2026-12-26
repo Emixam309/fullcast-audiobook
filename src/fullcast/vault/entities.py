@@ -1,11 +1,11 @@
 """Entities over time: names, renames, identities, handles and carried voices.
 
 A ``Registry`` is fed chapter extracts in the order of volumes and chapters. Each section of an
-extract designates an entity (``docs/vault.md``, "Entities over time"): the entity a ``rename``
-of the extract gives that name, else the entity whose name of the moment it is, else the entity
-that bore it (``former_name``), else a new one. Names are compared as ``extract.normal`` writes
-them: Unicode NFC, case kept. Every problem names a path, a line and a code, never a word of an
-extract (boundary rule R4).
+extract designates an entity (``skills/reference/vault.md``, "Entities over time"): the entity a
+``rename`` of the extract gives that name, else the entity whose name of the moment it is, else the
+entity that bore it (``former_name``), else a new one. Names are compared as ``extract.normal``
+writes them: Unicode NFC, case kept. Every problem names a path, a line and a code, never a word of
+an extract (boundary rule R4).
 """
 
 from __future__ import annotations

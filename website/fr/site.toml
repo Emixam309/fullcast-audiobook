@@ -1,0 +1,17 @@
+site_description = "Votre livre devient un livre audio joué par une troupe entière."
+# the two languages, seen from this site, which is in fr/ (overrides/partials/alternate.html)
+extra.alternate = [
+  { name = "English", link = "../", lang = "en" },
+  { name = "Français", link = "", lang = "fr" },
+]
+nav = [
+  { "Accueil" = "index.md" },
+  { "Guides" = [
+    { "Installer" = "install.md" },
+    { "Votre premier livre" = "first-book.md" },
+    { "Les voix" = "voices.md" },
+    { "La musique" = "music.md" },
+    { "Écouter et corriger" = "listening.md" },
+  ] },
+  { "Réglages" = "settings.md" },
+]

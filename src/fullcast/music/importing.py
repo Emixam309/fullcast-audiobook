@@ -1,7 +1,7 @@
 """``fullcast music import TABLE``: transitions heard and decided elsewhere, from a table.
 
-The table (docs/music.md, "Importing transitions decided elsewhere") is tab-separated UTF-8
-with a header row; one row is one transition with its own state: the import never decides a
+The table (skills/reference/music.md, "Importing transitions decided elsewhere") is tab-separated
+UTF-8 with a header row; one row is one transition with its own state: the import never decides a
 state, it writes the one the row carries. The whole table is checked first and nothing is
 written while one row is wrong; a row on a track not decoded yet is held (counted, not written)
 and a later run takes it in.
@@ -183,7 +183,7 @@ def _row(cells: dict[str, str], line: int, library: Library, folder: Path,
         after = _seconds(cells.get("heard_after_s", ""), "heard_after_s", wrong)
     if wrong:
         return None, True
-    if splice == "overlap":  # docs/music.md, Fade shapes of a change: "by overlap"
+    if splice == "overlap":  # skills/reference/music.md, Fade shapes of a change: "by overlap"
         if from_ is not None:
             from_ -= fade - fade // 2
         if to is not None:

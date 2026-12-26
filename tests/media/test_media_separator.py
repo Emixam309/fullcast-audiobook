@@ -29,7 +29,7 @@ from subtitle_builder import ass_text
 SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn")])
 REBUILD_LINE = (
     "this engine image was built without the optional separator roformer: rebuild it with "
-    "--build-arg SEPARATOR_ROFORMER=1 (docs/install.md, section 4)"
+    "--build-arg SEPARATOR_ROFORMER=1 (docs/developing/engine.md, section 4)"
 )
 REGISTRY_LINE = "the model htdemucs is not in the model cache and cannot be downloaded: retry"
 
@@ -226,7 +226,7 @@ def test_a_slice_cut_short_makes_the_separation_again(tmp_path, monkeypatch, cap
 @pytest.mark.parametrize(
     ("code", "line", "words"),
     [
-        ("not_implemented", REBUILD_LINE, ("rebuild", "(docs/install.md, section 4)")),
+        ("not_implemented", REBUILD_LINE, ("rebuild", "(docs/developing/engine.md, section 4)")),
         ("model_unavailable", REGISTRY_LINE, ("could not provide a model",)),
     ],
 )

@@ -1,0 +1,20 @@
+{#- The theme's language menu, but each language leads to the same page, not to its home. The
+    pages of developing/ are in English only: from them, French leads to its home. -#}
+{%- set current = page.url if page and page.url else "" -%}
+{%- set here = "" if current is startingwith("developing/") else current -%}
+<div class="md-header__option">
+  <div class="md-select">
+    <button class="md-header__button md-icon" aria-label="{{ lang.t('select.language') }}">
+      {% include ".icons/" ~ (config.theme.icon.alternate or "lucide/languages") ~ ".svg" %}
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        {% for alt in config.extra.alternate %}
+          <li class="md-select__item">
+            <a href="{{ (current if alt.lang == config.theme.language else alt.link ~ here) | url }}" hreflang="{{ alt.lang }}" class="md-select__link">{{ alt.name }}</a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>

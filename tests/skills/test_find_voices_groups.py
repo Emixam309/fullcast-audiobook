@@ -21,7 +21,7 @@ def test_groups_come_before_clips_and_the_owner_names_them():
     body = no_names()
     groups, clips = body.find("`fullcast scout groups"), body.find("`fullcast scout clips")
     assert -1 < groups < clips
-    assert re.search(r"The owner names each group.*Voices tab.*`build/media/dubs/<dub>/groups/"
+    assert re.search(r"The owner names each group.*Media voices.*`build/media/dubs/<dub>/groups/"
                      r"<group>/`", body)  # fmt: skip
     assert re.search(r"never joined", body)
     assert re.search(r"guess, never a finding", body)

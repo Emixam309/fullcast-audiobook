@@ -11,7 +11,7 @@ assembly, m4b), the owner decides at the stops below. You launch, check what cam
 tell the owner where things stand. Never write a summary, an annotation or a review yourself.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (the engine is needed from casting
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do its checks (the engine is needed from casting
 on). Then look at where the volume stands (next section) and start there: a volume is
 often half done.
 
@@ -21,7 +21,7 @@ Whatever happened before (a crash, a reboot, a session that ran out), find the s
 exists, never from memory, and never start again: never delete `build/`, the takes, the
 annotations or the review files, and never pass `--force` to get past a refusal. (The one use
 of `--force`, rebuilding a reviewed chapter inside the review, is the volume reviewer's:
-`${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 1. A chapter left half rebuilt
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 1. A chapter left half rebuilt
 resumes at step 3.)
 
 1. `fullcast status --project <folder> <vol>`: the command at work, if any, and the last step.
@@ -78,7 +78,7 @@ run in parallel: launch them all in one message.
 4. **Checks.** `fullcast check <vol>`. Errors stop the volume: fix them through the step they
    come from (an annotation error: the annotator or a review row; a voice: step 5). Warnings
    are the owner's to settle (fix, or accept in `checks_accepted.tsv`, see
-   `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`). Optional, when the owner has a word list of the
+   `${CLAUDE_PLUGIN_ROOT}/skills/reference/checks.md`). Optional, when the owner has a word list of the
    book's language: `fullcast lexicon census <vol> --from <code> --words <file>` lists the
    foreign words to respell; past `read_up_to`, never tell the owner the words of its private
    file.
@@ -89,7 +89,7 @@ run in parallel: launch them all in one message.
    `fullcast produce <vol>`, in the
    background: it runs for hours and holds the GPU. Follow it with
    `fullcast status --project <folder> <vol>`; on an error it prints the step and the command
-   to resume (see the previous section). See `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`.
+   to resume (see the previous section). See `${CLAUDE_PLUGIN_ROOT}/skills/reference/produce.md`.
 
    You still lead one volume at a time up to its checks and voices. When several volumes are
    ready (annotations reviewed, `fullcast check` and `fullcast cast check` clean, voices
@@ -99,7 +99,7 @@ run in parallel: launch them all in one message.
    not name. A volume that fails is named in the recap and the others go on; the same command
    resumes; a stop acts on every volume in flight; report each volume as in step 7.
 7. **Report.** From the report at the end of `produce`, not from the lines of its steps
-   (each counts something else: `${CLAUDE_PLUGIN_ROOT}/docs/produce.md`, "The report"): the
+   (each counts something else: `${CLAUDE_PLUGIN_ROOT}/skills/reference/produce.md`, "The report"): the
    m4b path (and the copy in `output_dir`), each step's time, the takes kept under the
    threshold with their segment ids by chapter and their extracts in
    `build/relisten/<vol>/`, the audit (its warnings, the takes still found wrong, and the
@@ -126,7 +126,7 @@ before creating one. Apply submitted options or free responses to the matching r
 as in step 3. Leave skipped questions open in the review. Use `listen` for extracts the
 owner wants to compare. Check Follow-up before launching a job from the command line.
 
-With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`.
 Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
 background command, without `--timeout`: the harness tells you when it ends, the moment the
 owner submits. Go on with work that does not depend on the answer, or end your turn saying a
@@ -147,5 +147,5 @@ the owner sees is numbers and paths only: your messages, your questions, the pro
 the agents, and the command output you show. The agents then ask no question; they decide with
 the guide and write the details under `build/private/`, and so do the `fullcast` commands:
 pass on counts and paths, never their contents. The agents' rules are in
-`${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2. Never read a volume after the one
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2. Never read a volume after the one
 being produced.

@@ -8,7 +8,7 @@ from plugin_text import commands_in, flat, front_matter
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = ROOT / "agents" / "voice-scout.md"
-GUIDE = ROOT / "docs" / "media.md"
+GUIDE = ROOT / "skills" / "reference" / "media.md"
 
 
 def section(name: str) -> str:
@@ -62,5 +62,5 @@ def test_the_final_message_holds_numbers_and_paths_only():
 
 def test_the_agent_reads_the_guide_to_choosing_clips():
     _, body = front_matter(AGENT)
-    assert "${CLAUDE_PLUGIN_ROOT}/docs/media.md" in body and '"Choosing clips"' in body
+    assert "${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md" in body and '"Choosing clips"' in body
     assert re.search(r"^## Choosing clips$", GUIDE.read_text(encoding="utf-8"), re.M)

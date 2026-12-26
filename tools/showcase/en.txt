@@ -1,0 +1,63 @@
+title: The Orchard Wall
+author: A. Nobody
+
+== vol01 01 The closed gate
+N calm | The closed gate
+N calm | The gate was closed when they arrived, and the lamp above it had gone out.
+Ilse anger | “You said it would be open.”
++ calm | said Ilse, without turning round.
+Brann worry | “I said it should be open.”
++ calm | said Brann.
+N tension | Behind the wall, a dog began to bark.
+Guard anger | “Who goes there?”
+Ilse calm | “Two travellers, and very cold ones.”
+N calm | The bolt slid back, slowly, as if someone were still thinking about it.
+Guard calm | “Come in, then. Wipe your boots.”
+N calm | Nobody spoke again until the kitchen.
+
+== vol01 02 The last pear tree
+N calm | The last pear tree
+N calm | In the morning, frost lay along every branch of the orchard.
+Ilse joy | “Look at that! It is all white.”
+Brann calm | “It is all lost, you mean.”
+N sadness | He counted the trees twice, and found one fewer each time.
+Ilse worry | “How long have you known?”
++ calm | she asked.
+Brann sadness | “Since the harvest.”
+N calm | They walked to the end of the row, where the last pear tree stood against the wall.
+Brann calm | “This one is still alive. I would bet my hat on it.”
+Ilse joy | “Then keep your hat, and fetch the ladder.”
+N calm | He laughed, for the first time since the gate.
+
+== vol01 03 A light in the mill
+N calm | A light in the mill
+N tension | That night, a light moved from window to window in the old mill.
+Ilse fear | “Nobody has lived there for years.”
+Brann calm | “Somebody forgot to tell them.”
+N calm | They took the path along the stream, one behind the other.
+Guard worry | “I would not go in there without a lantern.”
+Brann surprise | “You followed us?”
+Guard calm | “You left your boots in my kitchen.”
+N calm | Ilse was already at the door. It was not locked.
+
+== vol02 01 The miller's daughter
+N calm | The miller's daughter
+N calm | The girl on the stairs held the lantern higher.
+Maren anger | “This is my house. Say your names, or go.”
+Ilse calm | “Ilse. And this is Brann, who is sorry about the door.”
+Maren calm | “It was broken before. Sit down.”
+N calm | There were three chairs, and she had already chosen hers.
+Maren sadness | “My father went up the hill in the spring. He never came down.”
+Brann worry | “Which hill?”
+
+== vol02 02 Up the hill
+N calm | Up the hill
+N calm | They left before dawn, with bread for two days.
+Maren joy | “He always said the view was worth the climb!”
+Brann calm | “Did he say anything about the mud?”
+N calm | At noon the fog came down, and the path went with it.
+Ilse tension | “Stay close. Nobody lets go of the rope.”
+
+== vol03 01 What the fog left
+N calm | What the fog left
+N calm | When it cleared, there were four of them on the hillside.

@@ -6,7 +6,7 @@ from cast_builder import seg
 from fullcast.casting.cast import Cast
 from fullcast.casting.resolve import resolve
 
-DOC = Path(__file__).resolve().parents[2] / "docs" / "casting.md"
+DOC = Path(__file__).resolve().parents[2] / "skills" / "reference" / "casting.md"
 
 
 def test_examples_of_the_casting_page_load_and_resolve(project):

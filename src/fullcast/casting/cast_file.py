@@ -1,4 +1,4 @@
-"""Reading and checking ``cast.json`` (format in docs/casting.md)."""
+"""Reading and checking ``cast.json`` (format in skills/reference/casting.md)."""
 
 from __future__ import annotations
 

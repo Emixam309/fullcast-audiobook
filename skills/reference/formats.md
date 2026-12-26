@@ -60,7 +60,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `media/media.toml` | you | the sources (dubbed media items, audiobooks) to find voices in, and the media settings: see [media](media.md) |
 | `build/media/sources/<source>/<code>/probe.json` | `fullcast media add`, `fullcast media tracks` | the tracks of a media item's file: numbers, codecs and language codes; their titles and the language labels that are no code are in `build/private/media/sources/<source>/<code>/track_titles.json` and `track_languages.json`: see [media](media.md) |
 | `build/private/media/sources/<source>/files.json` | `fullcast media add` | which file is each media item of a source: see [media](media.md) |
-| `build/media/sources/<source>/access.json` | `fullcast media add` | how the engine container reads a source's folder: through a mount or through a copy, and why; no path, no file name: see [media](media.md) |
+| `build/media/sources/<source>/access.json` | `fullcast media add` | how the engine reads a source's folder: through a mount or through a copy, and why; no path, no file name: see [media](media.md) |
 | `build/private/media/sources/<source>/<code>/cues.json` | the media commands | the lines of each subtitle track of a media item, with their times and speakers: see [media](media.md) |
 | `build/media/sources/<source>/<code>/state.json` | `fullcast media prepare` | where each step of a media item's preparation stands: the digest of its inputs, its slices, its state, a code when it failed: see [media](media.md) |
 | `build/media/sources/<source>/<code>/mix.flac` | `fullcast media prepare` | the dubbed track as extracted; deleted once separated, unless `keep_mix`: see [media](media.md) |
@@ -474,19 +474,19 @@ A take's gain is measured once, when the worker stores the take, and kept in its
 the gain, `null` for a take left as it is). A take whose words differ from its text also has
 `forced`: per expected reading, `{"text", "words": [[token index, expected, heard,
 probability], ...]}`, Whisper's probability of each expected word at stake given the sound
-(docs/checks.md; added to older records by `fullcast audit <vol> --complete-records`). A take
+(skills/reference/checks.md; added to older records by `fullcast audit <vol> --complete-records`). A take
 whose voice was measured has `voice_distances`: `{"whole", "worst_window", "seconds",
 "centre"}`, the cosine distances of the whole take and of its worst 1.2 s to the centre of its
 voice's references, the seconds of audio measured, and a print of that centre (16 hex digits
 of the references' contents: it changes when a reference is added, removed or replaced, never
 for a name or an order). Distances with two prints do not compare. `bound`, when present, is
-the bound the whole take was judged by when it was made (docs/checks.md); distances added
+the bound the whole take was judged by when it was made (skills/reference/checks.md); distances added
 afterwards have none. The field is absent for a
 take under 0.25 s, a voice without a reference, and older records until `--complete-records`;
 a record without it is valid, and one whose field cannot be read counts as without it. The
 distances of every take are gathered in `build/cache/voice_distances.json` (take keys, sizes,
 times, numbers and prints only), a cache made again when it is missing. The page keeps what it reads and works out in
-`build/cache/page_index.sqlite` (docs/ui.md), a cache too, that no command reads. A take stored before gains were kept is measured at
+`build/cache/page_index.sqlite` ([the local page](../../docs/developing/local-page.md)), a cache too, that no command reads. A take stored before gains were kept is measured at
 its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
 several at once; the bytes are the same as one after the other.
 
@@ -590,7 +590,7 @@ no take of the line gave a clean cut (`reason`: `tag_alone`; with `chapter`, `se
 first: the sum of the old glitch scan's deviations, read from each take's record, never
 measured again. The voice's distance to the centre of its references, whole and on its worst
 1.2 s (`max(0, distance - 0.45) * 4`, `max(0, distance - 0.6) * 2`; for a voice with a drift
-bound of its own, docs/checks.md, and a take of 1.5 s or more, the first is `max(0, distance - bound) / spread * 0.25`, a
+bound of its own, skills/reference/checks.md, and a take of 1.5 s or more, the first is `max(0, distance - bound) / spread * 0.25`, a
 spread under 0.02 counting as 0.02 and the weight being provisional), the pace over the
 voice's median (`max(0, pace - 1.6)`), the share of hissing loud frames (`hiss * 3`), and for
 a take over 1.5 s its score as the rule stands now (`max(0, 0.85 - score)`). The record keeps
@@ -608,8 +608,7 @@ the local page shows each with its suspicion and parts beside its extract.
 `fullcast produce` puts every chapter of a volume into one m4b: mono AAC at 96 kbit/s, the
 whole book brought to -16 LUFS (integrated) with its peaks kept under -1.5 dB, two seconds of
 silence between chapters (before an ending with music: its `ending_gap_s`, 0 by default). A volume with music under a chapter makes a stereo book instead (unless produced with `--no-music`),
-its voice at the gain of the voice alone ([music.md](music.md#the-book)). It is encoded in the engine image, which has ffmpeg, without the
-GPU. A chapter is taken only if its audio and timeline match (section 9) and it holds the
+its voice at the gain of the voice alone ([music.md](music.md#the-book)). It is encoded by the engine, with ffmpeg, without the GPU. A chapter is taken only if its audio and timeline match (section 9) and it holds the
 takes of the current plan, in order; a volume with a chapter missing is never encoded.
 
 - **Chapters**: one per annotated chapter, at the place its timeline gives (in a stereo
@@ -959,7 +958,7 @@ marking a remark done never rewrites the remarks.
 
 Settings of the machine rather than of a project, shared by every project of the user: the
 GPU guard of [produce](produce.md), and the folder of the Windows engine
-([install](install.md), section 4). The file lives beside the per-user GPU lock:
+([install](../../docs/developing/engine.md), section 4). The file lives beside the per-user GPU lock:
 `%LOCALAPPDATA%\fullcast\machine.json` on Windows, `$XDG_STATE_HOME/fullcast/machine.json`
 (or `~/.local/state/fullcast/`) elsewhere; `fullcast guard status` prints its path. Every key
 is optional:
@@ -998,9 +997,9 @@ saved with a UTF-8 byte order mark is read as any other.
 
 ## 16. Commands started from the local page (`build/jobs/<job id>.log`)
 
-A command started from the [local page](ui.md) (`fullcast produce <vol>`, including a
-retake, or `fullcast audition <vol>`) runs on its
-own, detached from the page's server: closing the page or stopping `fullcast ui` does not stop
+A command started from the [local page](../../docs/developing/local-page.md) (`fullcast produce <vol>`, including a
+retake, `fullcast audition <vol>`, `fullcast music record` or `fullcast music render <vol> <CC>`)
+runs on its own, detached from the page's server: closing the page or stopping `fullcast ui` does not stop
 it. What it prints, errors included, goes to `build/jobs/<job id>.log`, a plain UTF-8 text
 file whose first line is the command run, such as:
 

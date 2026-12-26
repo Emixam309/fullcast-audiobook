@@ -1,4 +1,5 @@
-"""The uses of a track seen in a video source: ``music/usage/<track>.json`` (docs/music.md).
+"""The uses of a track seen in a video source: ``music/usage/<track>.json``
+(skills/reference/music.md).
 
 Written by the ``cue-describer`` agent from the context of a media item
 (``recognize.write_context``), never by a command: each use is tied to the volume of its

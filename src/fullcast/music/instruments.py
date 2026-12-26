@@ -1,5 +1,5 @@
 """Instruments heard and nearest tracks, by the AudioSet model: leads to check by ear
-(docs/music.md).
+(skills/reference/music.md).
 
 ``build/music/prints/<track>.json`` (written by the worker, ``music_instruments``, with the
 windows' prints in ``<track>.npy``) holds, for the decoding and the model revision it names:

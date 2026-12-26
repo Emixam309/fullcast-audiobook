@@ -40,7 +40,8 @@ BEATS_MODEL = "beats"
 BEATS_FILE = "final0.ckpt"
 ENGINE_NAME = "music-beats"
 REBUILD = (
-    "the beats model is not in this engine image: rebuild the image (docs/install.md, section 4)"
+    "the beats model is not in this engine image: rebuild the image (docs/developing/engine.md, "
+    "section 4)"
 )
 RATE = 48000  # the canonical decoding; the model resamples it itself
 DEVICE = "cuda"
@@ -59,7 +60,7 @@ def checkpoint(model_dir: Callable[[str], str] = models.model_dir) -> Path:
     if not path.is_file():
         raise ModelError(
             f"the {BEATS_MODEL} model folder of the model cache has no {BEATS_FILE}: rebuild "
-            "the image (docs/install.md, section 4)"
+            "the image (docs/developing/engine.md, section 4)"
         )
     return path
 

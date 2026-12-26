@@ -140,7 +140,7 @@ def test_the_owner_keeps_or_refuses_and_describes_no_defect():
 
 def test_sends_to_the_structure_layer_without_installing_it():
     text = flat(body())
-    assert "${CLAUDE_PLUGIN_ROOT}/docs/install.md" in text
+    assert "${CLAUDE_PLUGIN_ROOT}/docs/developing/engine.md" in text
     assert re.search(r"structure layer", text)
     assert re.search(r"[Nn]ever install", text)
 
@@ -196,7 +196,7 @@ def test_music_without_a_book_has_its_own_way_in():
 
 SCORE = ROOT / "skills" / "score-volume" / "SKILL.md"
 PLANNER = ROOT / "agents" / "music-planner.md"
-MUSIC_GUIDE = ROOT / "docs" / "music-guide.md"
+MUSIC_GUIDE = ROOT / "skills" / "reference" / "music-guide.md"
 
 
 def score_steps() -> str:
@@ -253,8 +253,8 @@ def test_the_agent_reads_its_inputs_and_reports_fades_and_reserved_tracks():
     meta, text = front_matter(PLANNER)
     text = flat(text)
     for read in ("build/private/music/<vol>/<CC>.md", "build/private/music/<vol>/tracks.md",
-                 "${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md", "`listening.md`", "`decisions.md`",
-                 "`music/pins.json`", "`music/plans/<vol>/`"):  # fmt: skip
+                 "${CLAUDE_PLUGIN_ROOT}/skills/reference/music-guide.md", "`listening.md`",
+                 "`decisions.md`", "`music/pins.json`", "`music/plans/<vol>/`"):  # fmt: skip
         assert read in text, read
     assert ("music", "check", "--volume") in {tuple(w[:3]) for w in commands_in(text)}
     assert re.search(r"every fade used as an end", text)

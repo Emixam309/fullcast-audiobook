@@ -13,7 +13,7 @@ in English exactly as written below (the other agents look for them), and keep f
 field names as they are. Read large files in parts, with the offset and limit of the
 file-reading tool.
 
-Read first: `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md` (sections 1 to 4: what the
+Read first: `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md` (sections 1 to 4: what the
 annotator must decide) and the project's `decisions.md` and `listening.md`.
 
 ## Spoiler boundary

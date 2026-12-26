@@ -1,5 +1,5 @@
-"""The census of the speakers of a dub (docs/media.md, "Speakers"): who speaks in the prepared
-media items, how many lines and seconds each, and the spellings that may be one speaker.
+"""The census of the speakers of a dub (skills/reference/media.md, "Speakers"): who speaks in the
+prepared media items, how many lines and seconds each, and the spellings that may be one speaker.
 
 Only the cues of the ``speakers`` role count. A cue that names nobody counts for nobody; a cue
 that names several speakers (``Ilse / Brann``) is a **shared** line: it counts in ``shared``

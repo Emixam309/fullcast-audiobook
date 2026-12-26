@@ -1,5 +1,5 @@
-"""The routes of the voices found in media (Voices tab, docs/ui.md): the groups of a dub that
-nobody named, to listen to and to name, merge, flag as mixed, discard or confirm.
+"""The routes of the voices found in media (Voices tab, docs/developing/local-page.md): the groups
+of a dub that nobody named, to listen to and to name, merge, flag as mixed, discard or confirm.
 
 - ``GET /api/media/voices``: by dub, its media items prepared, its lines matched to a voice or
   not, its alerts, what is hidden (counts only) and its groups (``voices_view``);

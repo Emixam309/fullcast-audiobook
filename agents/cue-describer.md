@@ -13,9 +13,9 @@ the same tracks on the same kind of scene in the book. The project is a `fullcas
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/music.md`, section "Uses seen in a video source": the format
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`, section "Uses seen in a video source": the format
   of what you write.
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2 (the spoiler boundary).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2 (the spoiler boundary).
 - `build/private/music/sources/<source>/<media_item>.md`: the context of the media item, written by
   `fullcast music recognize`. Its head line names the media item's volume. One section per use:
   the track id, its instants in the media item, `track_from` (where in the track it starts), who
@@ -80,4 +80,4 @@ count as a title: in your message, a track is its id only, whatever the volume.
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan,
 no use and no track already laid in a volume read gives that permission.
 
-The full rules are section 2 of `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`.
+The full rules are section 2 of `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`.

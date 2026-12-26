@@ -2,7 +2,7 @@
 
 ::
 
-    covers/<vol>.jpg (or .jpeg, .png)   the volume's cover, optional (docs/formats.md)
+    covers/<vol>.jpg (or .jpeg, .png)   the volume's cover, optional (skills/reference/formats.md)
     build/m4b/<vol>.m4b                 the book
     build/m4b/archive/                  every earlier book of the volume, never overwritten
     <output_dir>/<title> - <vol>.m4b    the copy in the library ([project] output_dir;
@@ -15,7 +15,7 @@ engine image), without the GPU. Here, on the host: the chapters are read with
 takes of the current plan, in order: a chapter assembled from other takes is refused, and so
 is a volume with a chapter missing. Chapter ``n`` starts after the chapters before it and
 ``GAP_SECONDS`` of silence after each (another value at a boundary the caller gives: none
-before an ending that went on from the last chapter, docs/music.md).
+before an ending that went on from the last chapter, skills/reference/music.md).
 
 Tags: ``title`` (``book_title`` of ``text/<vol>/chapters.toml``, else "<work> - <vol>"),
 ``album`` (the work), ``artist`` and ``album_artist`` (its author), ``genre``, ``track`` (the
@@ -54,7 +54,8 @@ GAP_SECONDS = 2.0  # silence between two chapters, as the tool replaced had
 LOUDNESS_LUFS = -16.0  # the book's integrated loudness: the level of commercial audiobooks
 PEAK_DB = -1.5  # its highest peak
 BITRATE_K = 96  # mono AAC
-STEREO_RATE = 48000  # a book with a chapter mix: stereo at the mixes' rate (docs/music.md)
+# a book with a chapter mix: stereo at the mixes' rate (skills/reference/music.md)
+STEREO_RATE = 48000
 GENRE = "Audiobook"
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
@@ -185,7 +186,7 @@ def book_order(names: Sequence[str], bookends: Mapping[str, str], mode: str) -> 
     """``names`` (a volume's chapters) in the book's order; ``bookends``: ``{chapter: kind}``
     of its opening, quote and ending. ``mix`` mode: opening, quote, the text, ending, whatever
     their numbers; ``voice`` mode: the text only (an announcement is never read without its
-    music, docs/music.md); without bookends: every chapter, in order."""
+    music, skills/reference/music.md); without bookends: every chapter, in order."""
     if not bookends:
         return list(names)
     text = [c for c in names if c not in bookends]

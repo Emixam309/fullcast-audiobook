@@ -12,8 +12,8 @@ folder (the current folder or the one you are given, passed to each command as
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`: the rules (section 8 is your checklist).
-- `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`, sections 4 to 7: decisions, the annotation, review
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`: the rules (section 8 is your checklist).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md`, sections 4 to 7: decisions, the annotation, review
   rows, validation.
 - The project: `decisions.md` (settled: never propose against it, never ask it again),
   `listening.md`, `characters.json`, `nuances.tsv`.
@@ -106,7 +106,7 @@ The full rules are section 2 of the guide.
    the rows only, not that each `before` still matches. If any row is `accepted`, do not run
    it (it would apply them, which is the volume reviewer's job): check the tabs yourself.
 6. **The chapter extract**, only when `vault-store/vault.toml` exists (no vault: skip this
-   step). Write `vault-store/<vol>/<CC>.md` as `${CLAUDE_PLUGIN_ROOT}/docs/vault.md` says ("The
+   step). Write `vault-store/<vol>/<CC>.md` as `${CLAUDE_PLUGIN_ROOT}/skills/reference/vault.md` says ("The
    chapter extract", "Writing an extract"), with the pack of the Vault paragraph in hand: do
    not discover again what the vault knows, and do not contradict it without the text. Header
    `mode: review`. Record:

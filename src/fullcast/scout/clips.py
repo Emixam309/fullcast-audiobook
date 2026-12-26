@@ -1,4 +1,4 @@
-"""The clips of the chosen speakers (docs/media.md, "Clips").
+"""The clips of the chosen speakers (skills/reference/media.md, "Clips").
 
 For each line of a speaker kept in the table, the window of the line on ``voice.flac``: the
 line widened by ``margin`` on each side, never running into a line of another speaker (shared
@@ -217,10 +217,10 @@ def write_texts(project: Project, ref: MediaItemRef, texts: dict[str, ClipText])
 
 
 def units_of(project: Project, config: MediaConfig, ref: MediaItemRef) -> list[Unit]:
-    """The units of the media item, by start (docs/media.md, "Sources without speaker names"): the
-    lines of the ``speakers`` role when there are some (a line on the picture names nobody);
-    else the sentences heard (``units.json``), every one that voice's in a source of one voice
-    (``speaker``)."""
+    """The units of the media item, by start (skills/reference/media.md, "Sources without speaker
+    names"): the lines of the ``speakers`` role when there are some (a line on the picture names
+    nobody); else the sentences heard (``units.json``), every one that voice's in a source of one
+    voice (``speaker``)."""
     from fullcast.scout import units as heard  # heard imports Unit from here
 
     source = config.source(ref.source)

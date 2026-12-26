@@ -39,7 +39,7 @@ INSTRUMENTS_MODEL = "instruments"
 ENGINE_NAME = "music-instruments"
 REBUILD = (
     "the instruments model is not in this engine image: rebuild the image "
-    "(docs/install.md, section 4)"
+    "(docs/developing/engine.md, section 4)"
 )
 MODEL_RATE = 16000  # the rate the model hears at
 WINDOW_S = 10

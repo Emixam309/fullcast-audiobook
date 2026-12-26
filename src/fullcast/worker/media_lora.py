@@ -78,7 +78,7 @@ LOG_NAME = "train.log"
 
 REBUILD = (
     "this engine image cannot train a LoRA with this version: rebuild the engine image "
-    "(docs/install.md, section 4)"
+    "(docs/developing/engine.md, section 4)"
 )
 BASE_CHANGED = (
     "this training run was started on another base model: its state cannot be resumed on "

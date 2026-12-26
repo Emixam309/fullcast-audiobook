@@ -70,11 +70,11 @@ ROFORMER_VARIABLE = "FULLCAST_SEPARATOR_ROFORMER"
 
 REBUILD = (
     "this engine image cannot run the separator this version uses: rebuild the engine image "
-    "(docs/install.md, section 4)"
+    "(docs/developing/engine.md, section 4)"
 )
 WRONG_MODEL = (
     "the separator model of this engine image is not the one this version expects: rebuild "
-    "the engine image (docs/install.md, section 4)"
+    "the engine image (docs/developing/engine.md, section 4)"
 )
 
 START_FAILED = "the separator did not start (its error is in the worker log)"

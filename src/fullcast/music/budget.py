@@ -1,6 +1,6 @@
 """The room the music takes on the disk, and what ``fullcast music clean`` may remove.
 
-Kinds (docs/music.md, "Room on the disk"):
+Kinds (skills/reference/music.md, "Room on the disk"):
 
 - ``mixes``: ``build/chapters/<vol>/<CC>.mix.flac``, ``.mix.json`` and a ``.mix.flac.part``;
 - ``decoded``: ``build/music/decoded/``;

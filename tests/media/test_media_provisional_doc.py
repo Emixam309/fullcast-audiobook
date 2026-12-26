@@ -1,4 +1,5 @@
-"""docs/media.md lists every provisional value of the code, and only those, with its default."""
+"""skills/reference/media.md lists every provisional value of the code, and only those, with its
+default."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from fullcast.media.config import provisional_values
 
-PAGE = Path(__file__).resolve().parents[2] / "docs" / "media.md"
+PAGE = Path(__file__).resolve().parents[2] / "skills" / "reference" / "media.md"
 ROW = re.compile(r"^\| `([a-z_]+\.[a-z_]+)` \| (.+?) \|$", re.M)
 
 

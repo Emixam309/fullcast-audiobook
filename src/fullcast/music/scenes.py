@@ -1,4 +1,5 @@
-"""Scenes of a video source linked to the text of the book: ``music/scenes.json`` (docs/music.md).
+"""Scenes of a video source linked to the text of the book: ``music/scenes.json``
+(skills/reference/music.md).
 
 Each use of a track in a media item (``recognize.usages``: strict, or tolerant and confirmed by
 ear) is compared with the text of the volume by what is **said in the language of the book**
@@ -232,7 +233,7 @@ def link(project: Project, volume: str, *, out: Callable[[str], None] | None = N
             uses.append((use, len(words), best))
     from fullcast.music.lock import music_lock
 
-    with music_lock(project):  # a shared file of music/ (docs/music.md, "The lock")
+    with music_lock(project):  # a shared file of music/ (skills/reference/music.md, "The lock")
         old = load_scenes(project)
         kept = [s for s in old if s.get("volume") != volume or set(s) - _TOOL_KEYS]
         taken = {_key(s) for s in kept}

@@ -2,8 +2,8 @@
 
 Each item is one clip (a file the worker reads in place); its result is ``EmotionScores``:
 ``LABELS`` and the four probabilities, in that order (the order of the model's indices). The
-scores only sort clips on the host side (docs/media.md, "Emotion scores"): they never filter
-nor decide.
+scores only sort clips on the host side (skills/reference/media.md, "Emotion scores"): they never
+filter nor decide.
 
 **One interface, one adapter.** An engine is an object with ``score(path) -> tuple[float, ...]``.
 ``EmotionModel`` runs the speechbrain classifier ``emotion`` (with its encoder
@@ -61,7 +61,7 @@ INTERFACE_CLASS = "CustomEncoderWav2vec2Classifier"
 
 REBUILD = (
     "this engine image cannot run the emotion model this version uses: rebuild the engine "
-    "image (docs/install.md, section 4)"
+    "image (docs/developing/engine.md, section 4)"
 )
 START_FAILED = "the emotion model did not start (its error is in the worker log)"
 STOPPED = "the emotion model's process has stopped"

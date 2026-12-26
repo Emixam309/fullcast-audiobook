@@ -11,7 +11,7 @@ owner decides what is theirs to decide. This skill ends when the text of a volum
 `produce-volume` takes it from there.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command (the engine is not
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do its check of the `fullcast` command (the engine is not
 needed yet).
 
 ## Steps
@@ -55,14 +55,14 @@ Explain them once; fill one only with the owner's own words.
 |---|---|
 | `decisions.md` | choices settled once (how a name is written, who says "you" how): the agents apply them and never ask again |
 | `listening.md` | rules drawn from listening to this work (the `listening-feedback` skill writes them) |
-| `lexicon.tsv` | respellings so the voice says a name right (see `${CLAUDE_PLUGIN_ROOT}/docs/checks.md`) |
+| `lexicon.tsv` | respellings so the voice says a name right (see `${CLAUDE_PLUGIN_ROOT}/skills/reference/checks.md`) |
 | `nuances.tsv`, `cast.json`, `characters.json` | the voices: see the `cast-voices` skill |
 | `source/<vol>/<CC>_<lang>.txt` | optional: the original or another translation of a chapter, for the reviewers |
 | `covers/<vol>.jpg` | optional: the volume's cover, put in its m4b |
-| `project.toml` | `read_up_to`; `output_dir` to copy each finished m4b to a library; engine and GPU settings |
+| `project.toml` | `read_up_to`; `output_dir` to copy each finished m4b to a library; `[text] numbers`; `[audiobookshelf]`; engine and GPU settings (each key: `${CLAUDE_PLUGIN_ROOT}/docs/settings.md`) |
 
-The formats are in `${CLAUDE_PLUGIN_ROOT}/docs/formats.md` and
-`${CLAUDE_PLUGIN_ROOT}/docs/casting.md`.
+The formats are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md` and
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/casting.md`.
 
 ## Where the user decides
 
@@ -79,7 +79,7 @@ uses the page, group doubtful sections of a readable volume in a `choice` reques
 section numbers as item ids and explicit keep or omit options. Apply only answered choices
 to `kept` in the chapter table. Past the boundary stick to the numbered import report.
 
-With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`.
+With the page, follow the request procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`.
 Right after `fullcast request new <file.json>`, run `fullcast request wait <id>` as a
 background command, without `--timeout`: the harness tells you when it ends, the moment the
 owner submits. Go on with work that does not depend on the answer, or end your turn saying a
@@ -98,7 +98,7 @@ your messages, your questions, and any command output you show. Do not list its 
 or read its text; show the import's table, which `fullcast import` then prints without the
 titles, and where the file is. `fullcast`
 hides the details itself and writes them under `build/private/`. The agents follow the same
-rules, written in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+rules, written in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2.
 
 ## Never
 

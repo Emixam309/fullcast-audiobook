@@ -12,8 +12,8 @@ You write one file, `annotations/<vol>/<CC>_decisions.tsv`; the tool builds ever
 
 Read first, whole:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`: how to decide (all of it).
-- `${CLAUDE_PLUGIN_ROOT}/docs/formats.md`, sections 3 (the draft), 4 (the decisions format,
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`: how to decide (all of it).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/formats.md`, sections 3 (the draft), 4 (the decisions format,
   with its operations in 4.4 and errors in 4.5) and 8 (annotating well).
 - The project: `decisions.md`, `listening.md` (they win over the guide), `characters.json` (the
   voice names), `nuances.tsv`, and `cast.json` if you need the narrator's named references.

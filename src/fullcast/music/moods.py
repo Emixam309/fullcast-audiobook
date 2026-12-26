@@ -1,5 +1,5 @@
 """The mood of tracks learned from the source's usages, and the control of a plan against the
-text: leads to hear, never a finding (docs/music.md).
+text: leads to hear, never a finding (skills/reference/music.md).
 
 Where ``music/scenes.json`` says in which scenes of a video source a track plays, the emotions
 the annotation gives the text of those scenes become the mood of the windows heard there; every

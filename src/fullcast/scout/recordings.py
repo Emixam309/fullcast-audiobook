@@ -1,6 +1,6 @@
-"""The recordings inside a source (docs/media.md, "Recordings"): inside one audiobook or series
-the room and the mastering change, and the clips of a reference or of a training set come from
-one recording, never mixed.
+"""The recordings inside a source (skills/reference/media.md, "Recordings"): inside one audiobook or
+series the room and the mastering change, and the clips of a reference or of a training set come
+from one recording, never mixed.
 
 ``fullcast scout recordings`` has the worker measure each prepared media item by parts
 (``spectrum.json``) and group the parts of the source (``recordings.json``). A clip's recording,

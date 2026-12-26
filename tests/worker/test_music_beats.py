@@ -50,7 +50,7 @@ def test_a_name_absent_from_the_image_registry_asks_to_rebuild_the_image():
         music_beats.checkpoint(model_dir)
     assert caught.value.code == "not_implemented"
     assert "rebuild the image" in caught.value.message
-    assert caught.value.message.endswith("(docs/install.md, section 4)")
+    assert caught.value.message.endswith("(docs/developing/engine.md, section 4)")
 
 
 @pytest.mark.parametrize("kind", [ModelError, OptionalLayerMissing])

@@ -1,5 +1,5 @@
 """``fullcast media prepare``: the media items of a source, step by step and slice by slice
-(docs/media.md, "Preparing media items").
+(skills/reference/media.md, "Preparing media items").
 
 A launch reads the source's folder again once (``files.refresh``: a new file is a new media item,
 saved in ``media/media.toml`` at once, without a volume; a file gone keeps its media item, marked

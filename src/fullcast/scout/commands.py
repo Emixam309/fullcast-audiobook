@@ -1,5 +1,5 @@
 """``fullcast scout speakers``: who speaks in the prepared media items of a dub, and the lines of
-``media/speakers.tsv`` that tie them to voices (docs/media.md, "Speakers").
+``media/speakers.tsv`` that tie them to voices (skills/reference/media.md, "Speakers").
 
 Everything said of a named speaker is computed on the readable media items only; a speaker seen
 only in hidden media items enters the table under its id and shows on screen only in an anonymous
@@ -343,7 +343,8 @@ def _run_groups(args: argparse.Namespace) -> int:
 
 NO_EMOTION_MODEL = (
     "no emotion model in this engine image: the relative register stays the sorting key of "
-    "scout candidates --key; to have one, rebuild the engine image (docs/install.md, section 4)"
+    "scout candidates --key; to have one, rebuild the engine image (docs/developing/engine.md, "
+    "section 4)"
 )
 
 

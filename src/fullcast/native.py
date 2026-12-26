@@ -197,7 +197,7 @@ class NativeLauncher:
 
 NOT_INSTALLED = (
     "the Windows engine is not installed on this machine: run fullcast engine install "
-    "(docs/install.md, section 4)"
+    "(docs/developing/engine.md, section 4)"
 )
 
 
@@ -283,7 +283,7 @@ def _uv(
         )  # fmt: skip
     except FileNotFoundError:
         raise EngineError(
-            "uv was not found: install it first (docs/install.md, section 1)"
+            "uv was not found: install it first (docs/developing/engine.md, section 1)"
         ) from None
     except subprocess.CalledProcessError as error:
         raise EngineError(
@@ -398,7 +398,8 @@ def install(
         if checked.returncode != 0:
             raise EngineError(
                 "the packages of the Windows engine do not load: the reason is above. The "
-                "Microsoft Visual C++ runtime (x64) may be missing (docs/install.md, section 4)"
+                "Microsoft Visual C++ runtime (x64) may be missing (docs/developing/engine.md, "
+                "section 4)"
             )
         state["recipe"] = wanted
         record()
@@ -441,7 +442,7 @@ def _audio_tools_line() -> str:
         return "ffmpeg: found"
     return (
         f"ffmpeg: {' and '.join(missing)} not found on the PATH; the Windows engine needs both "
-        "(docs/install.md, section 4)"
+        "(docs/developing/engine.md, section 4)"
     )
 
 
@@ -513,11 +514,11 @@ def register(subparsers: Any) -> None:
     )
     installing.add_argument(
         "--structure-model", action="store_true",
-        help="also the optional structure model of music (docs/install.md says its licence)",
+        help="also the optional structure model of music (its licence: docs/developing/engine.md)",
     )  # fmt: skip
     installing.add_argument(
         "--separator-roformer", action="store_true",
-        help="also the optional second separator (docs/install.md says its licence)",
+        help="also the optional second separator (docs/developing/engine.md says its licence)",
     )  # fmt: skip
     installing.set_defaults(handler=_run_install)
     status = commands.add_parser("status", help="what is installed, and which engine a work uses")

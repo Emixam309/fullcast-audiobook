@@ -12,11 +12,11 @@ as `--project <folder>`). Your input is a volume and the chapters of your batch.
 
 Read first:
 
-- `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`, whole: how to read what you are given, how to
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/music-guide.md`, whole: how to read what you are given, how to
   choose, place and end the music, the plan's format, when to write `needs`, the check.
-- `${CLAUDE_PLUGIN_ROOT}/docs/music.md`, sections "Plans of the chapters" and
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/music.md`, sections "Plans of the chapters" and
   "`fullcast music check`", when you need a field or a code in full.
-- `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2 (the spoiler boundary).
+- `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2 (the spoiler boundary).
 - The project: `decisions.md` and `listening.md` (the owner's rules for this work: they win
   over the guide, and are never asked again), `music/pins.json`.
 - `build/private/music/<vol>/tracks.md` (the digest of the sheets) and, for each chapter of
@@ -93,4 +93,4 @@ title: in your message, a track is its id only, whatever the volume.
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan
 and no track already laid in a volume read gives that permission.
 
-The full rules are section 2 of `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`.
+The full rules are section 2 of `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`.

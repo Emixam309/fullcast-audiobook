@@ -1,4 +1,4 @@
-"""Reading subtitle tracks (ASS, SRT, VTT) into cues with their speakers (docs/media.md,
+"""Reading subtitle tracks (ASS, SRT, VTT) into cues with their speakers (skills/reference/media.md,
 "Subtitles").
 
 A subtitle file is text of the work: it is extracted under ``build/private/`` in its own

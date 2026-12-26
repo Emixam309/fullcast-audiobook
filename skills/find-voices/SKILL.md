@@ -9,11 +9,11 @@ A dubbed series already gives most characters a voice. This skill goes from a fo
 media items (the episodes of a series, a film, a video) to reference recordings: `fullcast` reads the tracks, separates the voices from the
 music, transcribes, cuts every line of each speaker the subtitles name and measures it; the
 `voice-scout` agent chooses the clips of each reference; the owner listens and decides. The
-references then follow the `cast-voices` skill. Details: `${CLAUDE_PLUGIN_ROOT}/docs/media.md`
+references then follow the `cast-voices` skill. Details: `${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`
 (how to choose clips: its section "Choosing clips").
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: preparing media items and cutting
+`${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md` and do all its checks: preparing media items and cutting
 clips need the GPU and the engine.
 
 **The GPU, one job at a time.** `fullcast media prepare`, `fullcast scout clips` and
@@ -28,7 +28,7 @@ never stop the other program, and never change the guard on the owner's behalf.
 1. **Where the media come from, and the rights.** Before the first command, ask the owner
    where these videos come from and whether they have the rights to use the voices of these
    recordings: the voice of an actor taken from a commercial work is not theirs, and this tool
-   gives no right (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "Rights"). Write their answer in
+   gives no right (`${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, "Rights"). Write their answer in
    `decisions.md` (where from, under which rights). When `decisions.md` already holds it for
    these media, say it back in one line and do not ask again. Then
    `fullcast media add <name> <folder>`: it records the source and says whether the engine
@@ -38,14 +38,14 @@ never stop the other program, and never change the guard on the owner's behalf.
    audiobook the owner has (a narrator playing roles) is declared with
    `fullcast media add <name> <folder or files> --audiobook`: one media item a chapter, nothing
    separated, no subtitle track to confirm, and `scout groups` tells the roles apart
-   (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "An audiobook as a source").
+   (`${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, "An audiobook as a source").
 2. **Tracks and volumes.** `fullcast media tracks <source>` shows the tracks of each media item
    and the ones chosen. The owner confirms the dubbed track and the subtitle track that names
    the speakers (chosen by language and title, never by rank). A wrong or refused choice is
    corrected in `media/media.toml`: the choosers `[source.audio]` and `[[source.subtitles]]`
    (language, `title_includes`, `title_excludes`, `role`), or `audio_stream` /
    `subtitle_streams` on one media item, then `fullcast media tracks <source>` again
-   (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "Declaring a source"). Then the owner says which
+   (`${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, "Declaring a source"). Then the owner says which
    volume each media item covers: `fullcast media assign <source> <media_items> <vol>`. A media item
    that covers the end of one volume and the start of the next is tied to the last volume it
    covers.
@@ -97,7 +97,7 @@ never stop the other program, and never change the guard on the owner's behalf.
    When references by emotion are wanted, run `fullcast scout emotion <dub>` before the agents
    read `scout candidates` (it takes the card: alone, as in step 3). Its scores only sort the
    clips (`--key`), never filter or decide: the model is often wrong on a dubbed voice, and the
-   owner's ear decides the emotion (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "Emotion scores").
+   owner's ear decides the emotion (`${CLAUDE_PLUGIN_ROOT}/skills/reference/media.md`, "Emotion scores").
 7. **References.** `fullcast cast add-many <table>` makes the references from each table, one
    at a time (it takes the card), for the destination of its proposal, which the agent's final
    message gives. For a volume read (up to `read_up_to`), the proposal is for the common part
@@ -143,8 +143,8 @@ and 5 change, the rest stays.
   media item, then across media items, and adds a line `group-NNNN` per group to
   `media/speakers.tsv`. A group is the tool's guess, never a finding: say it so to the owner.
   It does not take the card. A group heard only in media items past `read_up_to` is a count.
-- **The owner names each group.** In the Voices tab of the page, or, without the page, by
-  listening to the clips of `build/media/dubs/<dub>/groups/<group>/` (one `.wav` per clip, played
+- **The owner names each group.** In the Media voices of the page, or, without
+  the page, by listening to the clips of `build/media/dubs/<dub>/groups/<group>/` (one `.wav` per clip, played
   one by one, never joined). Never name a group yourself from what you guess. Their gestures:
   name it (free text, or a voice of the book), join it to another group (same voice), flag two
   voices mixed, discard it. In chat, write each one with
@@ -187,7 +187,7 @@ options. Never put another voice or another emotion in its place on your own.
 - The owner decides which volume each media item covers, written with `fullcast media assign`.
 - The owner confirms the voice of each main speaker in `media/speakers.tsv` (main characters
   of `characters.json`).
-- The owner names each group nobody named (`fullcast scout groups`), in the Voices tab or by
+- The owner names each group nobody named (`fullcast scout groups`), in the Media voices of the page or by
   listening to its folder, joins, flags or discards it, and confirms a group to listen to again.
 - The owner decides timbre only for a main voice (for a minor voice, the skill confirms it).
 - Every reference of a main voice: the owner listens and approves, through the `cast-voices`
@@ -200,7 +200,7 @@ options. Never put another voice or another emotion in its place on your own.
 When the owner uses the page, listening and approval go through its Voices tab: the owner hears
 each reference and its example line there, approves or refuses with a remark, and the tab
 records the approval. Make the requests as the `cast-voices` skill says, following the request
-procedure in `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`. Right after
+procedure in `${CLAUDE_PLUGIN_ROOT}/skills/reference/setup.md`. Right after
 `fullcast request new <file.json>`, run `fullcast request wait <id>` as a background command,
 without `--timeout`: the harness tells you when it ends, the moment the owner submits. Go on
 with work that does not depend on the answer, or end your turn saying a request waits in the
@@ -229,4 +229,4 @@ This rule holds for the prompts of agents too, and for everything you write in t
 conversation: past the boundary, an agent's prompt carries a label (`new-03`), a volume and a
 path under `build/private/`, never a voice's name, a speaker's name or a line.
 
-The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2.
+The agents' own rules are in `${CLAUDE_PLUGIN_ROOT}/skills/reference/annotation-guide.md`, section 2.

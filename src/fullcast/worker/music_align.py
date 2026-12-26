@@ -18,7 +18,8 @@ than at its start (an entry). A port of the owner's scripts, settings kept as th
   ``QUALITY_MIN`` of likeness.
 
 A confirmation says the edit exists in the source; it does not say the splice sounds right
-outside the media item: the candidate is proposed and heard as any other (docs/music.md).
+outside the media item: the candidate is proposed and heard as any other
+(skills/reference/music.md).
 """
 
 from __future__ import annotations

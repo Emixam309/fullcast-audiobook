@@ -1,4 +1,5 @@
-"""The music of a source's media items, found by fingerprints (docs/music.md, "Recognize").
+"""The music of a source's media items, found by fingerprints (skills/reference/music.md,
+"Recognize").
 
 First the fingerprints of the catalogue's tracks that have none
 (``build/music/fingerprints/<id>.npy``, ``music_fingerprint``: it may read original files
@@ -461,7 +462,8 @@ def record_confirmations(project: Project, *, out: Callable[[str], Any]) -> dict
     return counts
 
 
-# -- the edits a source makes with a track (docs/music.md, "Edits of a source") ------------------
+# -- the edits a source makes with a track (skills/reference/music.md, "Edits of a source")
+# ------------------
 
 PLAY_GAP_S = 2.0  # two passages of one track this close, its offset going on, are one playing
 PLAY_SHIFT_S = 3.0  # how far the offset may drift within one playing (window resolution)

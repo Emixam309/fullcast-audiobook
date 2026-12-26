@@ -6,7 +6,7 @@ listen to takes and voices. It needs nothing more than the tool: the server is w
 Python's standard library, and the page is plain HTML, CSS and JavaScript that come with the
 tool. The page loads nothing from the internet.
 
-The plugin can use the page or ask in chat. See [setup](setup.md), section 4.
+The plugin can use the page or ask in chat. See [setup](../../skills/reference/setup.md), section 4.
 
 ## Starting it
 
@@ -46,7 +46,7 @@ A column on the left lists the views; the one you look at fills the rest.
 | Media voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
 | a volume | its Summary, Takes, Voices and Music tabs | `#/volume/<vol>`, then `/takes`, `/voices` or `/music` |
 
-A folder that holds [music only](music.md#music-without-a-book) has four views: Tracks, which
+A folder that holds [music only](../../skills/reference/music.md#music-without-a-book) has four views: Tracks, which
 opens first, Requests, Guard and Journal. A job at work on the music, with its buttons, is then at
 the top of the Journal.
 
@@ -125,13 +125,13 @@ made; the stretches that hold a pause or a wait for the GPU are left out.
 The head of the volume (and Home, for the volume at work) offers only what applies:
 
 - **At work:** Pause and Stop; **paused:** Resume and Stop. They write the work's control file,
-  read by the production between steps, chapters and takes (see [produce](produce.md)). The
+  read by the production between steps, chapters and takes (see [produce](../../skills/reference/produce.md)). The
   page shows what the production then reports, not the button pressed.
 - **Stopped before the end:** Continue the production. **With a book:** Run the production
   again, which redoes only the steps whose inputs changed since. **Nothing made:** Start the
   production. Each runs `fullcast produce <vol>`, the whole chain, on its own and without a
   window: closing the page or stopping `fullcast ui` does not stop it. Its output goes to
-  `build/jobs/` ([formats](formats.md), section 16). The foot of the Summary says from which
+  `build/jobs/` ([formats](../../skills/reference/formats.md), section 16). The foot of the Summary says from which
   step it would go on. When the book is made and the run could make takes again, or when the
   page does not know yet from which step it would go on, it asks you to confirm first.
 - **Copy to the library**, when the book is up to date and only its copy is left: it shows only
@@ -145,7 +145,7 @@ The head of the volume (and Home, for the volume at work) offers only what appli
 - **One volume of the work at a time.** The control file and the status are the work's, not a
   volume's: while a volume is at work, whatever started it, the page offers no start for
   another one, says which is at work and refuses such a start (and a retake or an audition of
-  another volume). A [queue of several volumes](produce.md#several-volumes-in-a-row) is started
+  another volume). A [queue of several volumes](../../skills/reference/produce.md#several-volumes-in-a-row) is started
   from the command line; while one runs, the page shows the volume that wrote the status last,
   and Pause or Stop there acts on every volume in flight.
 - **Work common to all volumes** (music analysis, voices, media), which the tool logs as
@@ -171,13 +171,13 @@ ask. A line under the chapter's title gives the instant in the chapter, and says
 said then (a silence, or music alone: the nearest one is shown), when the book is older than its
 chapters (the answer is that of the chapters as they are now), and that in an opening or an
 ending with music the take is a guess. `fullcast remarks at <vol> <time>` answers the same in a
-terminal ([formats](formats.md), section 14).
+terminal ([formats](../../skills/reference/formats.md), section 14).
 
 The chapter you open shows, on the right:
 
 - **Three filters**, each with its count: *To listen to*, *Under the threshold*, *With a
   remark*. The first holds the places of the chapter the tool says deserve an ear: the extracts
-  written at assembly (`build/relisten/`, [formats](formats.md) section 10: a speech tag cut
+  written at assembly (`build/relisten/`, [formats](../../skills/reference/formats.md) section 10: a speech tag cut
   from its line, a take kept under the threshold, a take changed since the last listening), the
   takes kept under the threshold, and the speech tags spoken alone (the audit's `to_listen`,
   section 11, and each take's own verdict). Each take appears once, with why, and plays in
@@ -249,7 +249,7 @@ lines in all.
 - **An open voice** shows its references by key, each with a player, its transcript (the words
   of the recording, read from the `.txt` next to it), how many lines of the volume read with
   it, whether an audition made it heard as it is now, and what `fullcast cast check` says of it
-  ([casting](casting.md), section 5: a reference never checked by `cast add`, changed since,
+  ([casting](../../skills/reference/casting.md), section 5: a reference never checked by `cast add`, changed since,
   its end, its length...); then what `cast check` says of the voice itself (an emotion with no
   reference and no fallback, an approval needed or written by hand...), the fallbacks written
   for it in `cast.json` with the lines they read, and its audition examples: for each key, the
@@ -292,7 +292,7 @@ lines in all.
   plays files of the work only), a LoRA folder without `lora_config.json`, or no reference at
   all.
 - **Refuse** needs a remark and is confirmed on the page: the remark is appended to
-  `review/remarks.jsonl` with the volume and the voice ([formats](formats.md), section 14), for
+  `review/remarks.jsonl` with the volume and the voice ([formats](../../skills/reference/formats.md), section 14), for
   the AI to read with `fullcast remarks list`. It approves nothing and withdraws nothing.
 - **A voice request** (see [Requests](#requests)) opens its voice here and says which open
   requests the decision answers. Approving or refusing a voice answers every open `voice`
@@ -311,14 +311,14 @@ lines in all.
   cannot be refused with a remark: the page says so. Examples appear in the tab as they are
   written, without a reload.
 
-A reference made of parts (`fullcast cast add-many`, [casting](casting.md), section 6) shows
+A reference made of parts (`fullcast cast add-many`, [casting](../../skills/reference/casting.md), section 6) shows
 what `cast check` says of it like any other, its parts' findings included: a part too short or
 with nothing heard, a part's text that does not match, a part with tight edges, a part that may
 be another voice, and timbre only asked for a voice that has references with a transcript.
 
 ### Music
 
-The volume's music (see [music](music.md)). A line of counts (chapters, those with music,
+The volume's music (see [music](../../skills/reference/music.md)). A line of counts (chapters, those with music,
 plans, mixed, the share of the volume under music), a filter (all, or with a warning or an
 error), then a folder per chapter, closed when the volume has more than four chapters, its head
 saying the state of the chapter's plan (no plan; written, with errors by `fullcast music
@@ -355,7 +355,7 @@ anonymous requests (see Requests below).
 
 ## Requests
 
-What the AI asks you to hear or decide (`fullcast request new`, see [formats](formats.md),
+What the AI asks you to hear or decide (`fullcast request new`, see [formats](../../skills/reference/formats.md),
 section 13). Beside the title, how many wait and how many are answered or closed. Those that
 wait come first, oldest first, a folder each: its title (a transition request: its track), how
 many of its items are answered ("to answer" or "ready to send" when it has only one), then its
@@ -374,7 +374,7 @@ shows them; a folder then stays as you leave it. Inside, what the AI asks in its
 - **Voice:** a button opens the voice in its volume's Voices tab, where you approve or refuse
   it (that answers the request).
 - **Transition** (music): one folder per track, its head always shown: the track's name (by the
-  titles rule of [music.md](music.md), then its id in small) and how many of its transitions
+  titles rule of [music.md](../../skills/reference/music.md), then its id in small) and how many of its transitions
   have an answer. Above them, when several tracks wait, how many tracks the
   open requests are about, and how many of their transitions have no answer yet. Each transition is one short block: a head line (its kind, its points, its
   length; its answer as a green or red mark), one player with a line across its slider at each
@@ -415,7 +415,7 @@ reload loses it. The answers to a request are the exception: their draft is save
 
 ## Guard
 
-The machine's GPU guard (see [produce](produce.md)): its switch, for every work of this user,
+The machine's GPU guard (see [produce](../../skills/reference/produce.md)): its switch, for every work of this user,
 and beside it where the GPU stands; the thresholds in force; what the guard sees now (which
 programs use the GPU and how much, our engine apart); the GPU lock and the jobs waiting for it;
 the history of the guard's pauses. While the switch was never set, two buttons, Turn on and
@@ -438,7 +438,7 @@ program over the thresholds in one reading is said as seen and not confirmed yet
 Compare `fullcast guard status` with `fullcast guard watch --seconds 120` during normal use
 and again while playing. Check which process crosses the threshold and whether the reading
 says busy. If a game goes unnoticed or another program triggers a pause, see the
-[guard rules](produce.md) and [machine settings](formats.md), section 15, for thresholds,
+[guard rules](../../skills/reference/produce.md) and [machine settings](../../skills/reference/formats.md), section 15, for thresholds,
 `always_busy` and `ignore`. The switch affects all your projects.
 
 ## Journal
@@ -456,7 +456,7 @@ line shown says that its counts are of the lines shown only.
 
 ## Tracks
 
-The work's music (see [music](music.md)). *To listen* comes first: the open requests of kind
+The work's music (see [music](../../skills/reference/music.md)). *To listen* comes first: the open requests of kind
 `transition`, one folder per track, each transition shown and answered as in the Requests view
 (`k` keeps, `r` refuses the one in focus; the draft and the answer go through the same
 requests, and a draft saved there is taken here, never written over); a button starts `fullcast
@@ -468,7 +468,7 @@ to hear, analyzed, with kept transitions, each with how many), then one line per
 transitions kept, refused and to hear again, how many cues of the plans use it, and a button that
 plays its canonical decoding; a track with transitions to hear has a button that opens its folder
 above. A track whose sheet you did not hear says "described by the AI, not by you". On the light
-path of [music](music.md#your-path-with-the-plugin), *To listen* and its two filters show only while
+path of [music](../../skills/reference/music.md#your-path-with-the-plugin), *To listen* and its two filters show only while
 there is something in them, and the counts of degraded analyses and of sheets are left out. A
 collection is a folder that directly holds track files under a `[[tracks]]` entry of
 `music/music.toml`; a track is in one only, even when the same recording has files in several. When
@@ -527,7 +527,7 @@ where it stops: that it changes later would tell something.
 
 ## Media voices
 
-The voices found in media ([media](media.md)), for a work with a `media/` folder.
+The voices found in media ([media](../../skills/reference/media.md)), for a work with a `media/` folder.
 
 They are not tied to a volume: by dub group, the media items prepared out of all, the lines of
 `media/speakers.tsv` matched to a voice or not, the alerts, and the groups nobody named

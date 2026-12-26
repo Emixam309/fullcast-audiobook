@@ -15,14 +15,14 @@ import pytest
 from plugin_text import flat
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALL = ROOT / "docs" / "install.md"
+INSTALL = ROOT / "docs" / "developing" / "engine.md"
 NOTICE = ROOT / "NOTICE"
 
 # Written word for word on the install page (compared with its whitespace flattened).
 INSTALL_PHRASES = [
     (
-        "plus the models (about 0.9 GB for the four added for separation, emotion scores and "
-        "beats; the three others were not measured)"
+        "plus the models (about 6.7 GB for the three of the speech engine, and 0.9 GB for the "
+        "four added for separation, emotion scores and beats)"
     ),
     (
         "One package, argbind, has no wheel: the build makes it from its pinned source with "
@@ -68,12 +68,6 @@ INSTALL_PHRASES = [
         "the first download of the three models of the speech engine and its checks into an "
         "empty cache"
     ),
-    (
-        "everything the image gained for separation, beats, emotion scores and LoRA training: "
-        "it is locked and pinned from the public records of the packages and models, but the "
-        "image has not been rebuilt with it, none of it has run, and none of its models has "
-        "been downloaded;"
-    ),
 ]
 
 # What the phoneme model added, word for word too.
@@ -88,11 +82,14 @@ INSTALL_PHRASES += [
         "their SHA-256 checksums like the others; its weights are a pickle file, loaded without "
         "running code from it."
     ),
-    "the phoneme model: it has never been run nor downloaded yet;",
 ]
 
 # Forms this work made false or incomplete: none is left on the install page.
 INSTALL_GONE = [
+    "no image has been built with it",
+    "the image has not been rebuilt",
+    "has never been run nor downloaded",
+    "will switch to SHA-256",
     "size not measured",
     "Each is downloaded from Hugging Face",
     "the first download of all three models",
@@ -247,10 +244,6 @@ LAYER_PHRASES = [
         "The three files of the optional separator are checked the same way, each against its "
         "SHA-256 checksum; files you already have can be copied into its folder in the model "
         "cache, and are checked before they are used."
-    ),
-    (
-        "the optional BS-Roformer layer: its packages are locked and its three files pinned, "
-        "but no image has been built with it;"
     ),
 ]
 

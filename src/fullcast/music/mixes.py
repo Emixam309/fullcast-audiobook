@@ -170,7 +170,7 @@ def gap_before(project: Project, volume: str, chapter: str) -> float:
 
 @dataclass(frozen=True)
 class MixInfo:
-    """``CC.mix.json`` (docs/music.md)."""
+    """``CC.mix.json`` (skills/reference/music.md)."""
 
     format: int
     volume: str

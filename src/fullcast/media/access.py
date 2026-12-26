@@ -1,5 +1,5 @@
 """How the engine container reads a source: through a mount of its folder, or through a copy
-of each media item in the work (docs/media.md, "A folder the container cannot read").
+of each media item in the work (skills/reference/media.md, "A folder the container cannot read").
 
 Docker does not mount a network drive: the worker then does not start, or starts on an empty
 folder. A UNC path or a network drive letter is copied without a trial; any other folder is

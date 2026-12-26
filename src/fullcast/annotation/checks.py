@@ -263,7 +263,7 @@ def _lexicon(project: Project, volume: str, annotations, report: Report) -> None
                 "warning",
                 where,
                 f"{where} took {seconds:.1f} s on this volume: start it with plain words or "
-                "\\b, and avoid a repetition inside a repetition (docs/checks.md)",
+                "\\b, and avoid a repetition inside a repetition (skills/reference/checks.md)",
             )
         )
 

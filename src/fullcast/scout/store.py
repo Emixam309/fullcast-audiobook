@@ -1,4 +1,4 @@
-"""The hidden store, ``media-store/`` (docs/media.md, "The hidden store").
+"""The hidden store, ``media-store/`` (skills/reference/media.md, "The hidden store").
 
 What was decided on hidden media items waits there, durable and out of the owner's sight, until the
 reading boundary moves past it. No file name in it comes from the work, and no command ever
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 README_NAME = "README.txt"
 README_TEXT = (
     "Do not open: fullcast keeps here what concerns media items past read_up_to "
-    '(docs/media.md, "The hidden store").\n'
+    '(skills/reference/media.md, "The hidden store").\n'
 )
 COUNTERS_NAME = "counters.json"
 SPEAKERS_DIR = "speakers"

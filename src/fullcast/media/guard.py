@@ -1,4 +1,4 @@
-"""How an error about a media item is told (docs/media.md, "Declaring a source").
+"""How an error about a media item is told (skills/reference/media.md, "Declaring a source").
 
 A message of the system or of the worker may cite the media item's file, whose name often carries
 its title. It never goes on the screen: it is appended to
@@ -27,11 +27,12 @@ if TYPE_CHECKING:
 
 ERRORS_LOG = "errors.log"
 NO_MEDIA_ITEM_VOLUME = "vol00"
-# the fixed message of each refusal of the engine image (docs/media.md, "Preparing media items")
+# the fixed message of each refusal of the engine image (skills/reference/media.md, "Preparing media
+# items")
 ENGINE_REFUSALS = {
     "not_implemented": (
         "this engine image cannot run this step: rebuild the engine image "
-        "(docs/install.md, section 4)"
+        "(docs/developing/engine.md, section 4)"
     ),
     "model_unavailable": "the engine image could not provide a model this step needs",
 }

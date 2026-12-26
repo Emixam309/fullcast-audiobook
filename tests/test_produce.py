@@ -1197,7 +1197,7 @@ def test_wave_sound_codes_documented():
 
     from fullcast.quality.verdict import REASONS
 
-    page = (Path(__file__).parents[1] / "docs/checks.md").read_text("utf8")
+    page = (Path(__file__).parents[1] / "skills/reference/checks.md").read_text("utf8")
     for code in (
         "cut_end goes_dull noise_onset pitch_high pitch_peak too_long "
         "voice_drift empty_audio silent_audio nonfinite_audio voice_drift_short "

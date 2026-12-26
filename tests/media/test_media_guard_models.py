@@ -32,7 +32,7 @@ def test_a_request_the_image_cannot_run_is_told_with_the_workers_line(tmp_path):
     assert error.code == "not_implemented" and error.volume == "vol00"
     assert str(error) == (
         "this engine image cannot run this step: rebuild the engine image "
-        "(docs/install.md, section 4)"
+        "(docs/developing/engine.md, section 4)"
     )
     assert line in error.render()
     exc = WorkerRequestError("x", code="model_unavailable", details="retry later")

@@ -117,7 +117,7 @@ each spelling sent exactly as given (neither `lexicon.tsv` nor the language's ta
 applied, nor `[text] numbers`; the language rules are), `respelling_takes` times (`[engine]` in `project.toml`, 2
 by default), in the narrator's calm voice (`--voice` a voice of `cast.json`, `--emotion`
 another reference). The takes go to `build/lexicon/try/<n>/`, those of one spelling also joined
-into one sound (0.8 s of silence between two), and the [local page](ui.md) gets one `choice`
+into one sound (0.8 s of silence between two), and the [local page](../../docs/developing/local-page.md) gets one `choice`
 request: one item with one sound and one option per spelling, named by the spelling (the word
 as written first, marked `(as written)`), plus `None is said right`. The owner ticks every
 spelling that says the word right in each of its takes: several takes are made because the voice
@@ -136,7 +136,7 @@ them) marks each take `expected: yes` or `no`: the symbols are searched in a row
 widened by 0.1 s on each side, one symbol never matching a part of another (`ʃ` is not heard in
 `tʃ`), length and stress marks ignored. The result is printed and written to
 `build/lexicon/try/<n>/phonemes.tsv`. It needs the engine image's phoneme model
-([install](install.md)); without it the try works as before, and one line says the measure was
+([install](../../docs/developing/engine.md)); without it the try works as before, and one line says the measure was
 left out and why. A measure is a hint, never the choice: the owner is not told of it before
 answering. The sentence needs no particular form to find the place, but one with no other
 sound like the one examined leaves no doubt.
@@ -274,7 +274,7 @@ without spaces a token is a character, so these two reasons never fire there.
 
 Each side is compared as written and as said (`Language.as_said`), and the best pair
 counts: in French, Whisper writes `M.` for a `Monsieur` said right, and the line `M. Dupré`
-is sent as `Monsieur Dupré` ([adding a language](adding-a-language.md)), and with
+is sent as `Monsieur Dupré` ([adding a language](../../docs/developing/adding-a-language.md)), and with
 `[text] numbers = "spoken"` a number of any length may be heard in digits or in words; the rest of the spelling of a name (an accent
 Whisper adds) is still a difference.
 

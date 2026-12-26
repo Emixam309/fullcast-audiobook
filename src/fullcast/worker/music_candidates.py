@@ -17,9 +17,9 @@ found by looking for a similar sound beat by beat, and none goes to another trac
 The common rules (``admissible``) then leave out what the owner refused by ear. Splices are
 written as they were heard: the old chain mixed the ``k`` samples before the departure with the
 first ``k`` of the arrival, which is ``from = d - (k - k // 2)``, ``to = v + k // 2`` in the
-geometry (docs/music.md, "Fade shapes of a change"); its "power" curve is ``sqrt`` and its linear
-one ``ramp``. ``to`` is taken up ``PRE_ROLL`` before the real attack (``v`` is moved with its
-departure ``d``, so the length played is kept).
+geometry (skills/reference/music.md, "Fade shapes of a change"); its "power" curve is ``sqrt`` and
+its linear one ``ramp``. ``to`` is taken up ``PRE_ROLL`` before the real attack (``v`` is moved with
+its departure ``d``, so the length played is kept).
 """
 
 from __future__ import annotations

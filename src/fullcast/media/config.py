@@ -3,7 +3,7 @@ media work.
 
 The settings dataclasses below are the only place where a threshold or a provisional value of
 the media work is written: each field is a key of the table of the same name in
-``media.toml``, and ``docs/media.md`` lists them all (``provisional_values``).
+``media.toml``, and ``skills/reference/media.md`` lists them all (``provisional_values``).
 
 Unknown keys are refused at every level, every problem is named at once, and the file is
 written atomically. No file name of a media item is ever kept here: a media item is known by its
@@ -238,7 +238,7 @@ class ReferenceSettings:
 
 @dataclass(frozen=True)
 class RecordingSettings:
-    """Which parts of a source share a recording (docs/media.md, "Recordings")."""
+    """Which parts of a source share a recording (skills/reference/media.md, "Recordings")."""
 
     parts: int = 4  # the equal parts of a media item, each measured alone
     min_part_seconds: float = 60.0  # fewer parts when one would last less

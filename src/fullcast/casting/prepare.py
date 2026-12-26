@@ -85,14 +85,14 @@ UNMARKED_SILENCE = 0.30
 # its end is more than ROOM_TONE_GAP_DB above the room tone AND above ROOM_TONE_END_DB, the
 # old tool's bar of a silent end (-45 dB): an end under it is silent whatever the room tone
 # (a denoised source with pauses at -90 dB ends cleanly at -50 or -60 dB). Measured on the
-# old palette in the validation of Task 13 (counts in docs/casting.md).
+# old palette in the validation of Task 13 (counts in skills/reference/casting.md).
 ROOM_TONE_GAP_DB = 25.0
 ROOM_TONE_END_DB = QUIET_END_DB
 ROOM_TONE_FRAMES = 10  # at least 0.2 s of pauses to measure the room tone
 DIGITAL_SILENCE_DB = -100.0
 # Cosine distance between the speaker embeddings of the two halves of a reference above
 # which they may be two voices. The bound of the take drift check (``quality.voice_drift``),
-# a warning only: see docs/casting.md for what it can and cannot see.
+# a warning only: see skills/reference/casting.md for what it can and cannot see.
 HALVES_MAX = 0.60
 _PROBE = "Probe"
 _ELISIONS = ("'", "’")

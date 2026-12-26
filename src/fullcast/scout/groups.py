@@ -1,5 +1,5 @@
-"""``fullcast scout groups``: the voices nobody is named for (docs/media.md, "Voices without
-names").
+"""``fullcast scout groups``: the voices nobody is named for (skills/reference/media.md, "Voices
+without names").
 
 Each unit of the media items whose units name nobody is cut once (``clips.make_unit_clips``);
 the worker groups their clips by likeness (``media_voices``, mode ``groups``); a unit too short

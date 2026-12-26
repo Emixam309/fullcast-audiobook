@@ -864,7 +864,7 @@ def _timed(state: _Chapter, cues: Sequence[Cue], passing: list[int], settings: S
         "overlap": "starts {} before the end of the previous chain",
         "past_outro": "music {} past outro_max_s after the last sentence: the rendering never "
         "ends it by itself; give the cue its end (a fade, a stop, or a jump to_ending in its "
-        "path, docs/music.md)",
+        "path, skills/reference/music.md)",
         "gap_short": "starts {} after the previous chain" + f" (min_gap_s {rules.min_gap_s:g} s)",
         "relaunch_soon": "the same track starts again {} after it ended"
         + f" (relaunch_pause_s {rules.relaunch_pause_s:g} s)",

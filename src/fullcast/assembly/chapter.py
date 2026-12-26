@@ -3,9 +3,11 @@
 ::
 
     build/chapters/<vol>/<chapter>.wav            the chapter: mono float32 at the takes' rate
-    build/chapters/<vol>/<chapter>.timeline.json  where each take is in it (docs/formats.md)
+    build/chapters/<vol>/<chapter>.timeline.json  where each take is in it
     build/relisten/<vol>/<chapter>/               short extracts to listen to (``relisten``)
     build/cache/take_gains.json                   the gain of each take stored without one
+
+The timeline's format is in skills/reference/formats.md.
 
 Each take, already trimmed (a speech tag already cut from its carrier), is brought to one
 loudness (``loudness.even_take``) with the gain kept in its record (measured by the worker

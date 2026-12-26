@@ -1,6 +1,6 @@
 """``fullcast cast compare-lora <voice> <vol>``: the same lines of a volume read without the
-voice's LoRA and with each point kept of a run, two seeds each (docs/casting.md, "Comparing
-with and without a LoRA").
+voice's LoRA and with each point kept of a run, two seeds each (skills/reference/casting.md,
+"Comparing with and without a LoRA").
 
 The takes are made for the comparison: one seed each, no fallback seed, in an opaque folder
 ``build/lora-compare/<hash>/`` and never in the book's take cache (``build/takes/``), where a

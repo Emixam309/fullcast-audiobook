@@ -19,7 +19,8 @@ from fullcast.worker.protocol import Embedding, PhonemesHeard
 
 ENGINE_NAME = "check-models"
 PHONEMES_REBUILD = (
-    "this engine image cannot hear phonemes: rebuild the engine image (docs/install.md, section 4)"
+    "this engine image cannot hear phonemes: rebuild the engine image "
+    "(docs/developing/engine.md, section 4)"
 )
 
 Reader = Callable[[Path], Any]

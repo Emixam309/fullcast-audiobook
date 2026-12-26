@@ -163,7 +163,7 @@ class Plan:
 
 def by_steps(takes: Iterator[Take] | list[Take]) -> dict[int, list[Take]]:
     """Distinct takes (one per key) grouped by step count, in first-use order: the engine
-    restarts between step counts (docs/design/engine-steps.md), so work is done per group."""
+    restarts between step counts (docs/developing/engine-steps.md), so work is done per group."""
     groups: dict[int, list[Take]] = {}
     seen: set[str] = set()
     for take in takes:
