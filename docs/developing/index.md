@@ -26,8 +26,10 @@ Built from these same pages, with [Zensical](https://zensical.org/), into `build
 uv run --group docs python tools/build_site.py --url https://docs.example.org
 ```
 
-`--url` is the address the site will be served at. The pictures of the local page come from an
-invented work, for each language (`en`, `fr`):
+`--url` is the address the site will be served at. On GitHub, `.github/workflows/site.yml` builds and
+publishes it, only when one of its files changes on `main`.
+
+The pictures of the local page come from an invented work, for each language (`en`, `fr`):
 
 ```
 uv run --with soundfile python tools/showcase/make.py en build/showcase/en --pictures docs/images

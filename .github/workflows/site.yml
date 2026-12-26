@@ -1,0 +1,49 @@
+name: Site
+
+# Publishes the documentation site with GitHub Pages, only when a file it is made of changes on
+# main. The repository's settings (Pages > Source) must say "GitHub Actions"; the address,
+# a domain of one's own or not, comes from there too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "!docs/fr/README.md"  # for the readers of the repository: not a page of the site
+      - "website/**"
+      - "src/fullcast/ui/static/icon.svg"
+      - "tools/build_site.py"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:  # by hand, when the address has changed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+
+jobs:
+  publish:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6  # reads SHA-256 repositories
+      - uses: astral-sh/setup-uv@v5
+      - id: pages
+        uses: actions/configure-pages@v6
+      - name: Build
+        env:
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          ADDRESS: https://${{ steps.pages.outputs.host }}${{ steps.pages.outputs.base_path }}
+        run: uv run --isolated --locked --group docs python tools/build_site.py --repository "$REPOSITORY" --url "$ADDRESS"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site/public
+      - id: published
+        uses: actions/deploy-pages@v5

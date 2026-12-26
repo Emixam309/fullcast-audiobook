@@ -3,9 +3,11 @@
 import importlib.util
 import shutil
 import tomllib
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://example.org/owner/name"
@@ -70,6 +72,21 @@ def test_each_site_leads_to_the_other_and_speaks_its_own_language(site):
     text = (site.OUT / "fr" / "zensical.toml").read_text(encoding="utf-8")
     for word, translated in site.FRENCH.items():
         assert f'"{word}"' in shared and f'"{word}"' not in text and f'"{translated}"' in text
+
+
+def test_the_site_is_published_only_when_a_file_it_is_made_of_changes(site):
+    path = ".github/workflows/site.yml"
+    data = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+    push = data[True]["push"]  # yaml reads the key "on" as true
+    assert push["branches"] == ["main"]
+    kept = [p for p in push["paths"] if not p.startswith("!")]
+    for made_of in ("docs/voices.md", "docs/fr/images/home.webp", "tools/build_site.py", path):
+        assert any(fnmatch(made_of, pattern) for pattern in kept), made_of
+    for asset in site.ASSETS:
+        assert any(fnmatch(asset, pattern) for pattern in kept), asset
+    for pattern in push["paths"]:
+        assert (ROOT / pattern.lstrip("!").removesuffix("/**")).exists(), pattern
+    assert not any(fnmatch("src/fullcast/cli.py", pattern) for pattern in kept)
 
 
 def test_a_link_out_of_the_guides_leads_to_the_host_of_the_code(site):
