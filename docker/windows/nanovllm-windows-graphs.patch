@@ -1,0 +1,12 @@
+--- a/nanovllm_voxcpm/engine/model_runner.py
++++ b/nanovllm_voxcpm/engine/model_runner.py
+@@ -237,7 +237,8 @@
+             import torch._dynamo as dynamo_mod
+ 
+             dynamo_mod.config.disable = True
+-            self.enforce_eager = True
++            # fullcast: CUDA graphs stay on. Forced off here by the published package, they
++            # were measured to work with this torch, five times faster (docs/performance.md).
+         self.world_size = config.tensor_parallel_size
+         self.rank = rank
+         self.event = event

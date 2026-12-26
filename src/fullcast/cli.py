@@ -60,6 +60,11 @@ from fullcast import gpu_activity  # noqa: E402
 
 COMMAND_MODULES += (gpu_activity,)
 
+# the engine that runs on Windows without Docker
+from fullcast import native  # noqa: E402
+
+COMMAND_MODULES += (native,)
+
 # the local page
 from fullcast.ui import command as ui  # noqa: E402
 

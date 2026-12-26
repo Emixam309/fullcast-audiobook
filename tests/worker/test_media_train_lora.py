@@ -7,8 +7,10 @@ import ast
 import json
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from lora_fakes import (
@@ -322,7 +324,8 @@ def test_the_official_trainer_launches_in_its_own_group(tmp_path):
 
     trainer = media_lora.OfficialTrainer(code, "/models/voxcpm2/abc123", popen=popen,
                                          kill=lambda *a: kills.append(a),
-                                         killpg=lambda *a: groups.append(a))  # fmt: skip
+                                         killpg=lambda *a: groups.append(a),
+                                         platform="linux")  # fmt: skip
     assert trainer.base_revision == "abc123"
     training = trainer.start(work, settings())
     args, kwargs = calls[0]
@@ -337,6 +340,68 @@ def test_the_official_trainer_launches_in_its_own_group(tmp_path):
     assert kills == [(4242, signal.SIGTERM)] and groups == [] and training.stop_asked
     training.kill()
     assert groups == [(4242, getattr(signal, "SIGKILL", 9))]
+
+
+def test_on_windows_the_trainer_is_stopped_by_closing_its_input(tmp_path):
+    code = tmp_path / "trainer"
+    (code / "conf" / "voxcpm_v2").mkdir(parents=True)
+    (code / media_lora.TRAINER_CONFIG).write_text("num_workers: 2\nlora:\n  r: 32\n")
+    work = tmp_path / "run" / "work"
+    work.mkdir(parents=True)
+    calls, closed, killed = [], [], []
+
+    class Process(FakeProcess):
+        stdin = SimpleNamespace(close=lambda: closed.append(True))
+
+        def kill(self):
+            killed.append(True)
+
+    def popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return Process()
+
+    trainer = media_lora.OfficialTrainer(code, "/models/abc123", popen=popen, platform="win32")
+    training = trainer.start(work, settings())
+    args, kwargs = calls[0]
+    assert Path(args[-4]).name == "train_child.py" and Path(args[-4]).is_file()
+    assert args[-3:] == [media_lora.TRAINER_SCRIPT, "--config_path", str(work / "config.yaml")]
+    assert "preexec_fn" not in kwargs
+    assert "num_workers: 0\n" in (work / "config.yaml").read_text(encoding="utf-8")
+    training.ask_to_stop()
+    training.ask_to_stop()
+    assert closed == [True] and training.stop_asked and killed == []
+    training.kill()
+    assert killed == [True]
+
+
+def test_closing_the_input_raises_the_signal_the_training_script_handles(tmp_path):
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import signal, sys, time\n"
+        "def save(signum, frame):\n"
+        "    open(sys.argv[1], 'w').write('saved')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, save)\n"
+        "print(__name__, flush=True)\n"
+        "while True:\n"
+        "    time.sleep(0.05)\n"
+    )
+    child = Path(media_lora.__file__).with_name("train_child.py")
+    saved = tmp_path / "saved.txt"
+    process = subprocess.Popen(
+        [sys.executable, "-P", str(child), str(script), str(saved)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        assert process.stdout.readline().strip() == "__main__"
+        assert process.poll() is None
+        process.stdin.close()
+        assert process.wait(20) == 0
+        assert saved.read_text() == "saved"
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()
 
 
 def test_the_child_dies_with_the_worker():

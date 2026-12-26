@@ -183,8 +183,8 @@ def test_the_demo_section_gives_the_path_through_the_skills_in_order():
     places = [section.find(f"`{name}`") for name in order]
     assert -1 not in places and places == sorted(places), places
     assert "checks of [setup](docs/setup.md)" in flat(section)
-    # every skill checks the command; only those that make sound check Docker and the image
-    assert re.search(r"for the skills that make sound, Docker", flat(section))
+    # every skill checks the command; only those that make sound check the engine
+    assert re.search(r"for the skills that make sound, the engine", flat(section))
 
 
 # every page of the repository that a reader or a session reads
@@ -213,7 +213,7 @@ def test_no_page_promises_a_japanese_passage_or_module():
 
 # The options of other tools a page may quote in code (docker, uv); every other `--option`
 # written in code must be an option of some `fullcast` command.
-FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin", "--build-arg"}
+FOREIGN_OPTIONS = {"--gpus", "--reinstall", "--bin", "--build-arg", "--rm", "--exclude"}
 
 
 def parser_options(parser) -> set[str]:

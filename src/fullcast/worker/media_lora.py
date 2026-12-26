@@ -5,8 +5,9 @@ One launch goes to the end. ``num_iters`` bounds the trainer's loop and also ent
 (``step / num_iters``), and a resume from ``latest/`` restores weights, optimizer, learning
 rate schedule and step but not the order of the data: cutting a run into short launches would
 change it. So the trainer is launched once with ``num_iters`` set to the run's steps, and only
-interrupted when it must be (pause, stop, a game taking the card), by SIGTERM: it saves the
-step in progress and exits. The next request starts it again from ``latest/``, same file.
+interrupted when it must be (pause, stop, a game taking the card), by SIGTERM (on Windows,
+``WindowsTraining``): it saves the step in progress and exits. The next request starts it again
+from ``latest/``, same file.
 
 A run's folders: ``<run>/work/`` is the trainer's ``save_path`` (``latest/``, ``step_NNNNNNN/``,
 ``train.log``) where this op also writes ``config.yaml``, ``train.jsonl`` and ``val.jsonl``;
@@ -39,7 +40,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
@@ -85,7 +86,7 @@ BASE_CHANGED = (
 )
 _PR_SET_PDEATHSIG = 1
 _SIGKILL = getattr(signal, "SIGKILL", 9)
-_KILLPG = getattr(os, "killpg", None)  # absent on Windows, where only the tests run
+_KILLPG = getattr(os, "killpg", None)  # absent on Windows
 
 
 # -- the kept state ---------------------------------------------------------------------------
@@ -355,6 +356,40 @@ class OfficialTraining:
                 pass
 
 
+class WindowsTraining:
+    """A launch of the official script on Windows, which has no SIGTERM to send: the script runs
+    under ``train_child.py``, which raises that signal in it once its input is closed. The
+    worker's death closes that input too: the state is saved then as well."""
+
+    def __init__(self, process: Any) -> None:
+        self._process = process
+        self._lock = threading.Lock()
+        self._asked = False
+
+    @property
+    def stop_asked(self) -> bool:
+        with self._lock:
+            return self._asked
+
+    def poll(self) -> int | None:
+        return self._process.poll()
+
+    def ask_to_stop(self) -> None:
+        with self._lock:
+            if self._asked:
+                return
+            self._asked = True
+            try:
+                self._process.stdin.close()
+            except OSError:
+                pass
+
+    def kill(self) -> None:
+        """The process alone: on Windows the data is loaded in it (``start``)."""
+        if self._process.poll() is None:
+            self._process.kill()
+
+
 def write_config(official: Path, base: str, work: Path, settings: TrainSettings) -> Path:
     """``work/config.yaml``: the official file with only the run's keys replaced."""
     import yaml
@@ -397,6 +432,7 @@ class OfficialTrainer:
         popen: Callable = subprocess.Popen,
         kill: Callable = os.kill,
         killpg: Callable | None = _KILLPG,
+        platform: str = sys.platform,
     ) -> None:
         self.code = code
         self.base = base
@@ -404,13 +440,28 @@ class OfficialTrainer:
         self._popen = popen
         self._kill = kill
         self._killpg = killpg
+        self._platform = platform
 
-    def start(self, work: Path, settings: TrainSettings) -> OfficialTraining:
+    def start(self, work: Path, settings: TrainSettings) -> Training:
+        if self._platform == "win32":
+            # A loader's process imports torch and the script again on Windows. The batches and
+            # their order are the same without: the training process draws them.
+            settings = replace(settings, workers=0)
         config = write_config(self.code / TRAINER_CONFIG, self.base, work, settings)
         env = dict(os.environ)
         env["HF_HUB_OFFLINE"] = "1"
         source = str(self.code / "src")
         env["PYTHONPATH"] = os.pathsep.join(p for p in (source, env.get("PYTHONPATH")) if p)
+        if self._platform == "win32":
+            child = str(Path(__file__).with_name("train_child.py"))
+            with (work.parent / CONSOLE_NAME).open("ab") as console:
+                process = self._popen(
+                    [sys.executable, "-P", "-X", "utf8", child, TRAINER_SCRIPT,
+                     "--config_path", str(config)],
+                    cwd=str(self.code), env=env, stdin=subprocess.PIPE, stdout=console,
+                    stderr=subprocess.STDOUT,
+                )  # fmt: skip
+            return WindowsTraining(process)
         with (work.parent / CONSOLE_NAME).open("ab") as console:
             process = self._popen(
                 [sys.executable, TRAINER_SCRIPT, "--config_path", str(config)],

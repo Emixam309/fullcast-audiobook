@@ -25,7 +25,7 @@ It takes [several volumes in a row](#several-volumes-in-a-row) too.
 | `m4b` | the chapters as one m4b with chapters, tags and cover ([formats](formats.md), section 12): mono, the voice alone (the `voice` mode) when no chapter has a music plan, or with `--no-music`; else stereo, each chapter with a plan by its mix (the `mix` mode, [music](music.md#the-book)). A chapter with a plan whose mix is not up to date refuses the book: run the music step again, or produce with `--no-music`; it never falls back on the voice. With bookends, the book's order is opening, quote, text, ending in the `mix` mode; the `voice` mode leaves the three bookends out ([music](music.md#the-book-with-its-bookends)) | none |
 | `copy` | the m4b copied to `[project] output_dir`, if set (`output_name` sets the path under it) | none |
 
-**The GPU.** The worker container starts with the first take to make. When the generation
+**The GPU.** The worker (a container, or a process with the Windows engine) starts with the first take to make. When the generation
 ends, its engines and the GPU lock are kept through the audit, which reads stored transcripts
 in seconds, so that a retake pass starts at once instead of starting its engine and the check
 models again (about a minute). Another GPU job waits those seconds longer. The GPU is released
@@ -216,8 +216,9 @@ they run. Without the names of the processes (Windows) or the control group of a
 the card (Linux), our own engine could not be told apart: the guard is blind then too.
 
 **How it reads the card.** On Windows, the performance counters of the GPU (no
-administrator rights), on the NVIDIA adapters only: our engine runs in the WSL2 virtual
-machine and shows as `vmwp.exe`, which is left out with everything else in WSL2. On Linux,
+administrator rights), on the NVIDIA adapters only: our engine shows as
+`fullcast-engine.exe`, or with Docker as `vmwp.exe` (the WSL2 virtual machine, left out with
+everything else in WSL2). On Linux,
 `nvidia-smi pmon`, with the processes of containers left out (any container, not only
 ours, as WSL2 is on Windows): **not tested on real hardware**. When the probe fails, the
 guard is blind and tries again (once a minute on Windows, at every reading on Linux); the

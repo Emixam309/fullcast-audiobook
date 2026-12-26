@@ -12,7 +12,7 @@ checks and plays; the owner listens and decides. Details: `${CLAUDE_PLUGIN_ROOT}
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
 `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `cast add` and `audition` need
-Docker, the GPU and the engine image.
+the GPU and the engine.
 
 ## Steps
 

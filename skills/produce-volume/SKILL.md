@@ -11,8 +11,8 @@ assembly, m4b), the owner decides at the stops below. You launch, check what cam
 tell the owner where things stand. Never write a summary, an annotation or a review yourself.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (Docker and the image are needed from
-casting on). Then look at where the volume stands (next section) and start there: a volume is
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (the engine is needed from casting
+on). Then look at where the volume stands (next section) and start there: a volume is
 often half done.
 
 ## Resuming after a cut

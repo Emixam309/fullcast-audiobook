@@ -14,7 +14,7 @@ chooses a track: the plans of a volume come later, with their own skill. Details
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
 `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: `analyze`, `candidates`,
-`extract` and `ask` need Docker and the engine image (`analyze` also the GPU).
+`extract` and `ask` need the engine (`analyze` also the GPU).
 
 Once per work, then at each new batch of tracks.
 
@@ -33,7 +33,7 @@ boundary): never take it from the private file, and never edit `[titles]`.
    (`t0012`). Pass its counts on to the owner (files found, read, new tracks).
 3. `fullcast music analyze --all` (or the tracks the owner keeps, by id): the form of each
    track (beats, sections, repeats). Loops and entries are proposed from segments of
-   structure only when the engine image has its optional structure layer; without it the
+   structure only when the engine has its optional structure layer; without it the
    candidates are much poorer: say so once in one sentence, and send the owner to
    `${CLAUDE_PLUGIN_ROOT}/docs/install.md`, section 4. Never install or build it yourself.
    Optional second passes, on the GPU and longer: `fullcast music analyze --all --vocals`, for

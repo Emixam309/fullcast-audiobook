@@ -196,7 +196,7 @@ def test_the_install_page_no_longer_says_it(form):
 
 def test_the_sections_the_messages_cite_keep_their_number_and_title():
     lines = INSTALL.read_text(encoding="utf-8").splitlines()
-    assert lines.count("## 4. The engine image") == 1
+    assert lines.count("## 4. The engine") == 1
     assert lines.count("## 5. The models") == 1
 
 

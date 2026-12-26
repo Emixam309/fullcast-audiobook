@@ -234,3 +234,20 @@ tracebacks of the errors it met (which may name files or quote a line's words: p
   multiprocessing semaphores as the worker ends, with the type and module of what holds them;
   the resource tracker then prints `There appear to be N leaked semaphore objects`. Harmless
   ([produce](produce.md#lines-of-the-worker-log-that-look-wrong)).
+
+## 13. The Windows engine, without Docker
+
+The engine of `fullcast engine install` ([install](install.md), section 4), on the machine of
+section 1. The speech engine alone, 20 French sentences, 10 steps unless said otherwise, in
+seconds of audio made per second:
+
+| | Compiled graphs (what `fullcast` installs) | nano-vllm-voxcpm as published for Windows |
+|---|---|---|
+| 1 sequence | 3.43 | 0.51 |
+| 6 sequences | 11.3-11.9 | 2.24-2.73 |
+| 6 sequences, 16 steps | 9.64 | |
+| 6 sequences, a LoRA | 9.3 | |
+| 6 sequences, a reference of 38 s | 8.34 | |
+
+The card's memory peaked at 12 to 13.5 GB. Whisper heard 97.6 to 99.2 % of the words, and the
+similarity to the reference was 0.79, with and without the graphs.

@@ -44,7 +44,8 @@ RUNTIME_ENV = {
     "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
 
-IMAGE_DIR = Path("/opt/fullcast")
+# In the engine image, or where the Windows engine says (``fullcast.worker.native``).
+IMAGE_DIR = Path(os.environ.get("FULLCAST_ENGINE_FILES") or "/opt/fullcast")
 # The engine reads this while sizing its KV cache: set for the reference encoder only.
 KV_BLOCKS_VARIABLE = "NANOVLLM_SERVERPOOL_NUM_KVCACHE_BLOCKS"
 
@@ -168,7 +169,8 @@ def check_identity() -> None:
         raise IdentityError(
             f"the engine image is not the one the cache keys name ({ENGINE_IDENTITY}): "
             + "; ".join(problems)
-            + ". Rebuild the image from this version's docker/ folder."
+            + ". Rebuild the image from this version's docker/ folder (the Windows engine: run "
+            "fullcast engine install)."
         )
 
 

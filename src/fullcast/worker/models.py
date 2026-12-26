@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import math
 import multiprocessing
+import os
 import ssl
 import sys
 import tempfile
@@ -41,8 +42,16 @@ from fullcast.quality.phonemes import Phoneme, decode
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
 from fullcast.worker.log import say
 
-MODELS_DIR = Path("/models")
-IMAGE_DIR = Path("/opt/fullcast")
+# In the engine image, or where the Windows engine says (``fullcast.worker.native``).
+MODELS_DIR = Path(os.environ.get("FULLCAST_MODELS_DIR") or "/models")
+IMAGE_DIR = Path(os.environ.get("FULLCAST_ENGINE_FILES") or "/opt/fullcast")
+NATIVE = "FULLCAST_NATIVE" in os.environ
+# model that needs an optional layer -> (the variable naming its folder, the option of
+# ``fullcast engine install`` that adds it)
+LAYERS = {
+    "separator_roformer": ("FULLCAST_SEPARATOR_ROFORMER", "--separator-roformer"),
+    "structure": ("FULLCAST_STRUCTURE_MODEL", "--structure-model"),
+}
 # Whisper as the old control used it: large-v3-turbo, float16 on the GPU, beam search of 5
 # (faster-whisper's default), the language given.
 WHISPER_DEVICE = "cuda"
@@ -163,7 +172,13 @@ def model_dir(name: str, cache: Path = MODELS_DIR) -> str:
     model = pins.MODELS[name]
     required = _REQUIRED[name]
     layer = getattr(pins, "LAYERS", {}).get(name)
-    if layer is not None and not Path(layer.path).is_dir():
+    variable, option = LAYERS.get(name, ("", ""))
+    if layer is not None and not Path(os.environ.get(variable) or layer.path).is_dir():
+        if NATIVE:
+            raise OptionalLayerMissing(
+                f"the {name} model needs an optional part of the engine that is not installed: "
+                f"run fullcast engine install {option} (docs/install.md, section 4)"
+            )
         raise OptionalLayerMissing(
             f"the {name} model needs an optional part of the engine image that this image was "
             f"built without: rebuild the image with --build-arg {layer.build_arg} "

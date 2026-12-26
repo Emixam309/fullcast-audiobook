@@ -1,4 +1,4 @@
-# Setup: the `fullcast` command, Docker and the engine image
+# Setup: the `fullcast` command and the engine
 
 The plugin's skills and agents run the command `fullcast` by name. This page is the one place
 that says how a session makes sure it works. A skill sends you here with the **plugin folder**
@@ -8,7 +8,7 @@ slashes, in quotes when they hold spaces. To run a program by a quoted path, Bas
 Windows) takes `"<path>/fullcast" --version`; PowerShell needs the call operator:
 `& "<path>/fullcast" --version`.
 
-Installing a program or building an image changes the owner's machine: ask the owner first,
+Installing a program, an engine or an image changes the owner's machine: ask the owner first,
 say what it does, and wait for a yes. Never do it silently, and never work around a refusal.
 
 What the machine needs (GPU, system, disk, git, uv), the models and what was never tried
@@ -37,7 +37,7 @@ uv tool install --reinstall "<plugin folder>"
 ```
 
 This installs the `fullcast` command for the owner's account, with light dependencies only
-(the voice engine runs in Docker, never on the host). `--reinstall` replaces an earlier copy.
+(the voice engine is installed apart: section 2). `--reinstall` replaces an earlier copy.
 While the plugin version ends in `.dev0`, a changed plugin keeps the same number: after the
 owner updates the plugin, install again even if the numbers match.
 
@@ -48,18 +48,28 @@ their PATH), then a new session finds `fullcast`. Until then, call it by its ful
 Bash `"<that folder>/fullcast" --version`, in PowerShell `& "<that folder>/fullcast" --version`)
 and give that full path to every agent you launch.
 
-## 2. Docker, the GPU and the engine image
+## 2. The GPU and the engine
 
 Only the commands that make sound need these: `fullcast cast add`, `fullcast audition`,
 `fullcast generate`, `fullcast produce` (its m4b step too). Text work,
-annotation and checks do not: if Docker is missing, say so and go on with the text.
+annotation and checks do not: if the engine is missing, say so and go on with the text.
+
+First, `nvidia-smi`: an NVIDIA GPU must be listed. `fullcast` waits on its own for other GPU
+jobs (one GPU job at a time on the machine): never run two `fullcast` commands that make sound
+at once.
+
+**On Windows**, unless the work's `project.toml` has `runtime = "docker"` under `[gpu]`:
+`fullcast engine status`. When it says the engine is installed and ffmpeg found, nothing else is
+needed, Docker included. Otherwise follow the line it prints, with the owner's yes: `fullcast
+engine install --folder <folder>` downloads about 4 GB and takes about 8 GB of disk, plus the
+models; ask the owner which folder. An owner who already has the engine image can go on with it:
+`fullcast` uses Docker, and says so, until the Windows engine is installed.
+
+**Elsewhere, or with Docker by choice:**
 
 1. `docker version`: the server part must answer. If not, ask the owner to start Docker
    (Docker Desktop on Windows). Do not start or configure it yourself.
-2. `nvidia-smi`: an NVIDIA GPU must be listed. `fullcast` waits on its own for other GPU jobs
-   (one GPU job at a time on the machine): never run two `fullcast` commands that make sound
-   at once.
-3. The engine image: its name is `image` under `[gpu]` in the work's `project.toml`, by
+2. The engine image: its name is `image` under `[gpu]` in the work's `project.toml`, by
    default `fullcast-engine:dev`. Check it with `docker image inspect fullcast-engine:dev`
    (or the name set there). If it is missing, explain to the owner that it is built once from
    the plugin, takes a long time and about 30 GB of disk, and needs their yes:
@@ -72,7 +82,8 @@ annotation and checks do not: if Docker is missing, say so and go on with the te
    the image: the first command that makes sound waits for them. On Linux, see the
    [install page](install.md), section 5, before the first run.
 
-`fullcast` starts and stops its own containers. Never run `docker exec` or `docker run` for
+`fullcast` starts and stops its own engine processes and containers. Never stop a
+`fullcast-engine.exe` process yourself. Never run `docker exec` or `docker run` for
 it, and never stop, remove or change a container it did not start.
 
 ## 3. Where the work lives

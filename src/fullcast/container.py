@@ -20,6 +20,11 @@ On Linux the worker runs as the calling user (``--user``) with ``HOME=/tmp``, so
 writes in the project are not owned by root. A new ``fullcast-models`` volume is owned by
 root, so there a ``model_cache`` folder is needed (not tested on real hardware).
 
+Without Docker
+--------------
+On Windows the worker can also run as a plain process, with an engine installed on the machine:
+``fullcast.native``, which also chooses between the two (``default_launcher``).
+
 The process
 -----------
 ``WorkerProcess`` starts the command in its own process group (Ctrl+C reaches the host
@@ -82,7 +87,8 @@ def _other_version_ready(line: bytes) -> dict | None:
 
 
 class Launcher(Protocol):
-    """How to start one worker."""
+    """How to start one worker. It may also carry ``start_failure``, what the session says when
+    the command itself cannot be started, and ``note``, a line said once by each session."""
 
     def argv(self, *, external: Sequence[Path], heartbeat_timeout: float) -> list[str]:
         """The command for a new worker; ``external`` lists outside paths to make visible."""
@@ -105,12 +111,14 @@ def _csv_field(field: str) -> str:
     return field
 
 
-def _worker_args(root: str, heartbeat_timeout: float) -> list[str]:
+def worker_args(root: str, heartbeat_timeout: float) -> list[str]:
     return ["--root", root, "--heartbeat-timeout", f"{heartbeat_timeout:g}"]
 
 
 class ContainerLauncher:
     """Runs the worker in the engine image with Docker."""
+
+    start_failure = "could not start the worker; is Docker installed and running?"
 
     def __init__(
         self,
@@ -129,6 +137,7 @@ class ContainerLauncher:
             user = (os.getuid(), os.getgid())
         self.user = user
         self.name: str | None = None
+        self.note: str | None = None
 
     def argv(self, *, external: Sequence[Path], heartbeat_timeout: float) -> list[str]:
         self.name = f"{CONTAINER_PREFIX}{os.getpid()}-{secrets.token_hex(4)}"
@@ -157,7 +166,7 @@ class ContainerLauncher:
         if self.user is not None:
             args += ["--user", f"{self.user[0]}:{self.user[1]}", "-e", "HOME=/tmp"]
         args += [gpu.image, "python", "-m", "fullcast.worker.main"]
-        return args + _worker_args(WORK_DIR, heartbeat_timeout)
+        return args + worker_args(WORK_DIR, heartbeat_timeout)
 
     def external_path(self, index: int, path: Path) -> str:
         return f"{EXTERNAL_DIR}/{index}/{path.name}"
@@ -174,7 +183,8 @@ class ContainerLauncher:
 
 
 class ProcessLauncher:
-    """Runs a worker loop as a plain process on this machine (tests, or a local GPU setup).
+    """Runs a worker loop as a plain process on this machine (tests; ``fullcast.native`` starts
+    the Windows engine).
 
     ``command`` starts a program that speaks the protocol, such as
     ``[sys.executable, "-m", "fullcast.worker.main"]``; ``--root`` and the heartbeat timeout
@@ -186,7 +196,7 @@ class ProcessLauncher:
         self.root = root
 
     def argv(self, *, external: Sequence[Path], heartbeat_timeout: float) -> list[str]:
-        return self.command + _worker_args(str(self.root), heartbeat_timeout)
+        return self.command + worker_args(str(self.root), heartbeat_timeout)
 
     def external_path(self, index: int, path: Path) -> str:
         return path.as_posix()

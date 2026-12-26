@@ -13,8 +13,7 @@ taken in, analysed and described by the owner). Details: `${CLAUDE_PLUGIN_ROOT}/
 the agent's rules: `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: the mixes need Docker and the
-engine image.
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: the mixes need the engine.
 
 Once per volume. The plans name segments of the text, not instants: they can be written while
 the voices of the volume are generated, once its annotations are reviewed (`produce-volume`

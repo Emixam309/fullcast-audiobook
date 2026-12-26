@@ -1,5 +1,8 @@
 """A worker session: one container and its engines serve a whole volume.
 
+On Windows the worker can run without Docker (``fullcast.native``): "container" below is then
+the worker's process and all those it started, and nothing needs mounting.
+
 ::
 
     with WorkerSession(project, "vol03") as session:
@@ -80,6 +83,7 @@ from fullcast.gpu_activity import (
     legacy_notice,
     unreadable_settings_line,
 )
+from fullcast.native import default_launcher
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError, Label, is_label
 from fullcast.worker import protocol as media_protocol
@@ -254,7 +258,7 @@ class WorkerSession:
         self.project = project
         self.volume = volume
         self.settings = project.volume_settings(volume)  # also checks the volume name
-        self.launcher = launcher if launcher is not None else ContainerLauncher(project)
+        self.launcher = launcher if launcher is not None else default_launcher(project)
         self.lock = lock if lock is not None else gpu.GpuLock.for_settings(project.gpu)
         self.timings = timings or Timings()
         self.events = EventLog(project)
@@ -310,6 +314,9 @@ class WorkerSession:
         if line is not None:  # guarded with the default rule meanwhile (``guard_active``)
             self.events.emit("guard_settings_unreadable", volume=self.volume)
             print(f"note: {line}", file=sys.stderr)
+        note = getattr(self.launcher, "note", None)
+        if note is not None:
+            print(f"note: {note}", file=sys.stderr)
         return self
 
     def __exit__(self, exc_type: type | None, exc: BaseException | None, tb: object) -> None:
@@ -774,7 +781,7 @@ class WorkerSession:
         except OSError as exc:
             self._worker = None
             raise WorkerStartError(
-                "could not start the worker; is Docker installed and running?",
+                getattr(self.launcher, "start_failure", ContainerLauncher.start_failure),
                 details=str(exc),
                 project=self.project,
             ) from None

@@ -52,7 +52,8 @@ HARMONIX_LABELS = ("start", "end", "intro", "outro", "break", "bridge", "inst", 
 # a segment bound this close to a downbeat is moved onto it (the owner's scripts: 0.6 s)
 SEGMENT_TO_DOWNBEAT_S = 0.6
 STRUCTURE_BUILD = (
-    "build the engine image with --build-arg STRUCTURE_MODEL=1 (docs/install.md, section 4)"
+    "build the engine image with --build-arg STRUCTURE_MODEL=1, or run fullcast engine install "
+    "--structure-model for the Windows engine (docs/install.md, section 4)"
 )
 TRANSITION_KINDS = ("section", "phrase")
 TRANSITION_NOVELTY = 0.3

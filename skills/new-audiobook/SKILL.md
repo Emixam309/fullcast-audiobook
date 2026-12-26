@@ -11,7 +11,7 @@ owner decides what is theirs to decide. This skill ends when the text of a volum
 `produce-volume` takes it from there.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command (Docker is not
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its check of the `fullcast` command (the engine is not
 needed yet).
 
 ## Steps

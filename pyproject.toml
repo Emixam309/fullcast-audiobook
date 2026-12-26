@@ -29,6 +29,16 @@ path = "src/fullcast/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/fullcast"]
 
+# what fullcast engine install reads (fullcast.native): in a clone, it is read in docker/
+[tool.hatch.build.targets.wheel.force-include]
+"docker/patches" = "fullcast/engine_files/patches"
+"docker/windows" = "fullcast/engine_files/windows"
+"docker/pinned_models.py" = "fullcast/engine_files/pinned_models.py"
+"docker/fetch_trainer.py" = "fullcast/engine_files/fetch_trainer.py"
+"docker/voxcpm-trainer.sha256" = "fullcast/engine_files/voxcpm-trainer.sha256"
+"docker/requirements-roformer.lock" = "fullcast/engine_files/requirements-roformer.lock"
+"docker/requirements-structure.lock" = "fullcast/engine_files/requirements-structure.lock"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

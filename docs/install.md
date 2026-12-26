@@ -1,9 +1,10 @@
 # Installing fullcast
 
 This page is for the person who installs `fullcast` on a machine, once: what the machine
-needs, the tool, the engine image, the models and the Claude Code plugin. The checks a
+needs, the tool, the engine (on Windows, or in a Docker image), the models and the Claude
+Code plugin. The checks a
 Claude Code session makes before its first command (is the tool there, at the right
-version? does Docker answer? is the image built?) are on the [setup page](setup.md), which
+version? is the engine there?) are on the [setup page](setup.md), which
 the plugin's skills read; this page does not repeat them.
 
 ## 1. What the machine needs
@@ -11,16 +12,16 @@ the plugin's skills read; this page does not repeat them.
 | Part | Needed | Tried |
 |---|---|---|
 | GPU | an NVIDIA GPU with a recent driver; the engine peaked at 15.6 GB of video memory on a 16 GB card, with the desktop holding about 1 GB | RTX 4080 16 GB only |
-| System | Windows 11 with Docker Desktop (WSL 2 back end, GPU support on); Linux with Docker and the NVIDIA Container Toolkit | Windows 11 only. **Linux has not been tested** on real hardware |
-| Docker | the server must answer `docker version`, and containers must see the GPU (`--gpus all`) | Docker Desktop on Windows |
-| Disk | about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (about 0.9 GB for the four added for separation, emotion scores and beats; the three others were not measured); plus 1.3 GB, only once `fullcast lexicon try` measures | |
+| System | Windows 11 alone, or with Docker Desktop (WSL 2 back end, GPU support on); Linux with Docker and the NVIDIA Container Toolkit | Windows 11 only. **Linux has not been tested** on real hardware |
+| Docker | not needed for the Windows engine; for the engine image, the server must answer `docker version`, and containers must see the GPU (`--gpus all`) | Docker Desktop on Windows |
+| Disk | for the Windows engine, about 8 GB; for Docker, about 30 GB for the engine image (29.6 GB measured, of which 26.5 GB is the base image), plus the build cache while building, plus the models (about 0.9 GB for the four added for separation, emotion scores and beats; the three others were not measured); plus 1.3 GB, only once `fullcast lexicon try` measures | |
 | git | any recent git today; the repository will switch to SHA-256 object names before publication, and git 2.30 or newer is needed from then (older git cannot read them) | nothing has been tried from a SHA-256 clone yet |
 | uv | the Python package manager from Astral; it brings its own Python (3.11 or newer) | |
-| ffmpeg | none on the host: the audio tools run in the engine image | |
+| ffmpeg | for the Windows engine, `ffmpeg` and `ffprobe` on the PATH (`winget install Gyan.FFmpeg`); none for Docker, whose image has its own | 8.0 on Windows, 4.4.2 in the image |
 
 The host tool is light: it never imports torch, the speech model or Whisper. Everything that
-touches the GPU runs in the engine image, in containers that `fullcast` starts and stops
-itself. Only the commands that make sound need Docker and the GPU (`fullcast cast add`,
+touches the GPU runs in the engine, a process or a container that `fullcast` starts and stops
+itself. Only the commands that make sound need the engine and the GPU (`fullcast cast add`,
 `fullcast audition`, `fullcast generate`, `fullcast produce`); text work, annotation and
 checks run without them.
 
@@ -51,7 +52,53 @@ uv run fullcast --version
 uv run pytest -q
 ```
 
-## 4. The engine image
+## 4. The engine
+
+The engine runs in one of two ways, and a take is the same work for both: a take made by one is
+never made again because of the other.
+
+- **On Windows, without Docker** (the default on a Windows machine, once installed).
+- **In a Docker image**: everywhere else, and on Windows for whoever prefers it.
+
+`runtime` under `[gpu]` in `project.toml` chooses: `"auto"` (the default) takes the Windows
+engine on Windows when it is installed, else Docker, with a note that says so; `"native"` asks
+for the Windows engine and never falls back to Docker; `"docker"` asks for Docker.
+
+### The Windows engine
+
+```
+fullcast engine install --folder D:/fullcast-engine
+fullcast engine status
+```
+
+Without `--folder`, the engine goes into `fullcast-engine` in your user folder. The command
+downloads about 4 GB (its own Python 3.11, torch for CUDA 12.8 from the PyTorch index, about a
+hundred packages from PyPI, the training code of the speech model), and needs `uv`. Nothing is
+compiled: no Visual Studio. Everything stays in that folder, which the
+machine's settings file names for all your projects ([formats](formats.md), section 15); to
+remove the engine, delete the folder. The same command run again finishes an installation cut
+short, updates an engine made by another version of `fullcast`, and does nothing else.
+
+What is installed is what the image holds: the same versions of torch, of the speech engine and
+of the check models' packages (`docker/windows/requirements.lock`, each package with its hash),
+the same two patches of nano-vllm-voxcpm, the same training code. Three things differ:
+
+- flash-attn has no Windows build. `docker/windows/flash_attn.py` stands in for it with
+  PyTorch's own attention.
+- nano-vllm-voxcpm turns its compiled graphs off on Windows, which makes it about five times
+  slower. `docker/windows/nanovllm-windows-graphs.patch` turns them on again; they work there
+  ([performance](performance.md), section 13).
+- ffmpeg is the one of your PATH, not the image's build.
+
+The optional parts described below for the image are options here, and stay once chosen:
+`fullcast engine install --separator-roformer` and `fullcast engine install --structure-model`.
+If the packages do not load at the end of the installation, the Microsoft Visual C++ runtime
+(x64) may be missing: it is a free installer of Microsoft's.
+
+The engine's processes are named `fullcast-engine.exe` in the task manager. They end with the
+command that started them, even when it is killed.
+
+### The Docker image
 
 The image holds the speech engine (VoxCPM2 served by nano-vllm-voxcpm), faster-whisper for
 the transcripts, SpeechBrain ECAPA for speaker similarity, and ffmpeg. It also holds Demucs
@@ -185,10 +232,20 @@ files of the phoneme model are pinned by the revision and checked against their 
 like the others; its weights are a pickle file, loaded without running code from it. An engine
 image knows this model only once rebuilt (section 4): the list of models is inside it.
 
-They go into the Docker volume `fullcast-models` by default. To keep them in a folder of
-yours instead, set `model_cache` under `[gpu]` in `project.toml` (a path relative to the
+With the Windows engine they go into the folder `models` of the engine. With Docker they go into
+the Docker volume `fullcast-models` by default. To keep them in a folder of yours instead, set `model_cache` under `[gpu]` in `project.toml` (a path relative to the
 project, or absolute). On Linux the worker runs as your user while a new Docker volume is
 owned by root: set `model_cache` to a folder of yours there.
+
+Going from Docker to the Windows engine, the models need not be downloaded again. This copies
+them out of the volume (with your own engine folder):
+
+```
+docker run --rm -v fullcast-models:/from:ro -v "D:/fullcast-engine/models:/to" fullcast-engine:dev sh -c "cd /from && tar -ch --exclude=./blobs --exclude='./*/blobs' --exclude=./triton . | tar -x -C /to"
+```
+
+Do not point both engines at one folder through `model_cache`: a cache filled by Linux holds
+links that Windows cannot read.
 
 The first command that makes sound therefore waits for the downloads; later ones wait
 for the engine to load (37.5 s measured on the card above). A model is used only once every
@@ -209,7 +266,7 @@ claude plugin marketplace add <path of the clone>
 claude plugin install fullcast@fullcast-audiobook
 ```
 
-Its skills install nothing behind your back: when the command or the image is missing, the
+Its skills install nothing behind your back: when the command or the engine is missing, the
 session explains what is needed and asks you first ([setup](setup.md)).
 
 ## 7. Never tried

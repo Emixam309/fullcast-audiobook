@@ -15,8 +15,7 @@ store yourself, except the one line of `Fixing a line`, and you never write a me
 `merged.json`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (the vault needs neither Docker nor the
-engine image). The vault itself is described in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md`.
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do its checks (the vault does not need the engine). The vault itself is described in `${CLAUDE_PLUGIN_ROOT}/docs/vault.md`.
 
 Launch every agent with the input it states plus the work folder, and tell it the full path of
 `fullcast` if it is not on the PATH (setup). Pass `--project <folder>` to each command.

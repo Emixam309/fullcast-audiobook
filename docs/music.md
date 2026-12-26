@@ -153,7 +153,7 @@ A sheet that cannot be read stops `add` before it writes anything. If `add` stop
 fingerprints were made but before their matches were applied, those fingerprints are removed:
 the next `add` makes and compares them again.
 
-**Passing copies.** The worker runs in a container, which reads a file outside the project
+**Passing copies.** The worker runs in a container (the Windows engine follows the same rule), which reads a file outside the project
 through a mount; it cannot mount a network drive. So a file of a `[[tracks]]` entry whose
 `copy` is `always`, or `auto` on a network share (a `\\server\share` path, or a drive of the
 network type on Windows), is first copied into `build/music/sources/`, named by its content,

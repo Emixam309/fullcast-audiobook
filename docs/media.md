@@ -219,6 +219,9 @@ the narrator's voices into groups, one for each role you can then name (see
 
 ## A folder the container cannot read
 
+The Windows engine needs no mount, but the rule below is the same for it: a network drive is
+read through a copy.
+
 Docker does not mount a network drive: the engine then does not start, or starts on an empty
 folder, and says neither. `fullcast media add` finds out how the container reads the folder,
 and keeps the answer in `build/media/sources/<source>/access.json` (the mode, the reason, the

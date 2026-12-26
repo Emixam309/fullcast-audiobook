@@ -20,7 +20,7 @@ From an EPUB to an m4b, one volume at a time:
    back on its own: a line with no reference for its emotion is reported, and a person
    decides.
 4. **Takes.** `fullcast generate` makes every line with the VoxCPM2 speech model, in a
-   Docker container on the GPU. Each take is checked on its sound and voice, and every take
+   process of its own on the GPU (on Windows, or in Docker). Each take is checked on its sound and voice, and every take
    kept is transcribed by Whisper and checked on its words (a try already refused on its sound
    may be left untranscribed); a refused take is made again with another seed. Takes are cached: a stopped run resumes without
    making again what exists.
@@ -36,26 +36,27 @@ the m4b, but its checks are not reliable without a module
 
 ## Hardware
 
-- An NVIDIA GPU. The whole chain was run on one Windows 11 machine with Docker Desktop (WSL 2)
-  and one RTX 4080 with 16 GB, where the engine peaked at 15.6 GB.
+- An NVIDIA GPU. The whole chain was run on one Windows 11 machine, with Docker Desktop (WSL 2)
+  and without, and one RTX 4080 with 16 GB, where the engine peaked at 15.6 GB.
 - **Never run on real hardware:** Linux, macOS, and any other card. The Linux paths are written
   and covered by tests without a GPU, but Linux **has not been tested**; macOS has not been
   run either, and has no NVIDIA GPU. A card with less memory will likely need fewer sequences
   at once.
-- About 30 GB of disk for the engine image, plus the models (downloaded on first use; the
+- About 8 GB of disk for the Windows engine or 30 GB for the Docker image, plus the models (downloaded on first use; the
   first download of all three into an empty cache was never tried in one go).
 
 Details, and everything that was never tried: [install](docs/install.md).
 
 ## Install
 
-You need git, Docker with GPU support, and `uv`. The repository will switch to SHA-256 object
+You need git and `uv`, plus ffmpeg on Windows, or Docker with GPU support elsewhere. The repository will switch to SHA-256 object
 names before publication, and from then git 2.30 or newer. Then, from a clone:
 
 ```
 uv tool install --reinstall .
 fullcast --version
-docker build -t fullcast-engine:dev docker
+fullcast engine install --folder D:/fullcast-engine    # on Windows
+docker build -t fullcast-engine:dev docker             # elsewhere, or to use Docker
 ```
 
 The image build takes a long time. The models (VoxCPM2, Whisper, ECAPA) are downloaded at
@@ -77,7 +78,7 @@ Claude Code session goes from the EPUB to the m4b through its skills, in this or
 5. `listening-feedback`: what you heard, turned into fixes.
 
 Before its first command each skill makes the checks of [setup](docs/setup.md) it needs (the
-`fullcast` command, and for the skills that make sound, Docker and the engine image).
+`fullcast` command, and for the skills that make sound, the engine).
 That page covers the checks and the optional review workflow. For production commands,
 see [produce](docs/produce.md) and the pages it links.
 
@@ -140,7 +141,7 @@ claude plugin install fullcast@fullcast-audiobook
 The `keep-vault` skill keeps a vault of the story (who is who, forms of address, timeline)
 that the agents read before each chapter: see [vault](docs/vault.md).
 
-The skills check the `fullcast` command, Docker and the engine image as
+The skills check the `fullcast` command and the engine as
 [setup](docs/setup.md) says, and ask before installing anything.
 
 The `find-voices` skill leads the way from a folder of dubbed episodes to proposed references,
@@ -156,7 +157,7 @@ the plans of its chapters, batch after batch, as the [music guide](docs/music-gu
 
 | Page | What it holds |
 |---|---|
-| [install](docs/install.md) | the machine, the tool, the engine image, the models, the plugin |
+| [install](docs/install.md) | the machine, the tool, the engine, the models, the plugin |
 | [setup](docs/setup.md) | the checks a Claude Code session makes before its first command, and how it asks you through the local page (requests, their answers, remarks) |
 | [formats](docs/formats.md) | the files you write or read: chapter texts, annotations, chapters, the audit, the book, the review requests and their answers, the remarks, the machine's settings (the GPU guard), the logs of the jobs started from the local page (not the files a run keeps for itself under `build/`: the event log, the status, the take records, the state of `produce`) |
 | [annotation guide](docs/annotation-guide.md) | how lines are attributed and given an emotion |

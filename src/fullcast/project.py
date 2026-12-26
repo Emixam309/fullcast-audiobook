@@ -67,6 +67,8 @@ class EngineSettings:
 
 DEFAULT_IMAGE = "fullcast-engine:dev"
 DEFAULT_MODEL_VOLUME = "fullcast-models"
+# ``[gpu] runtime``: where the engine runs (``fullcast.native.default_launcher``)
+RUNTIMES = ("auto", "native", "docker")
 
 
 @dataclass(frozen=True)
@@ -77,8 +79,11 @@ class GpuSettings:
     # switch was never set, pause_for_games turns it on; games count as busy while they run
     pause_for_games: bool = False
     games: tuple[str, ...] = ()
-    image: str = DEFAULT_IMAGE
-    # A host folder for the model cache; None: the named Docker volume DEFAULT_MODEL_VOLUME.
+    # auto: the Windows engine on Windows once it is installed, else Docker
+    runtime: str = "auto"
+    image: str = DEFAULT_IMAGE  # Docker only
+    # A host folder for the model cache; None: the models folder of the Windows engine, or with
+    # Docker the named volume DEFAULT_MODEL_VOLUME.
     model_cache: Path | None = None
 
 
@@ -406,9 +411,14 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
     gpu_table = reader.table(raw.get("gpu", {}), "[gpu]")
     reader.check_keys(
         gpu_table,
-        ("lock_file", "queue_dir", "pause_for_games", "games", "image", "model_cache"),
+        ("lock_file", "queue_dir", "pause_for_games", "games", "runtime", "image", "model_cache"),
         "[gpu]",
     )
+    runtime = gpu_table.get("runtime", RUNTIMES[0])
+    if runtime not in RUNTIMES:
+        raise reader.fail(
+            "[gpu] runtime", f"expected one of {', '.join(RUNTIMES)}, got {_short(runtime)}"
+        )
     pause = gpu_table.get("pause_for_games", False)
     if not isinstance(pause, bool):
         raise reader.fail("[gpu] pause_for_games", f"expected true or false, got {_short(pause)}")
@@ -420,6 +430,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         queue_dir=reader.path(root, gpu_table, "queue_dir", "[gpu]"),
         pause_for_games=pause,
         games=tuple(games),
+        runtime=runtime,
         image=reader.string(gpu_table, "image", "[gpu]") or DEFAULT_IMAGE,
         model_cache=reader.path(root, gpu_table, "model_cache", "[gpu]"),
     )
@@ -520,7 +531,11 @@ language = {language}
 # queue_dir = "gpu.lock.queue"
 # Pausing while a game uses the GPU is the machine's GPU guard, for every project of this
 # user: fullcast guard on|off|status|watch (docs/produce.md).
-# Engine image, and a host folder for downloaded models (default: a Docker volume).
+# Where the engine runs: "auto" is the Windows engine on Windows once installed (fullcast
+# engine install), else Docker; "native" or "docker" ask for one of them.
+# runtime = "auto"
+# Docker's engine image, and a folder for downloaded models (by default the Windows engine's
+# own, or a Docker volume; do not share one folder between the two).
 # image = "fullcast-engine:dev"
 # model_cache = "../models"
 

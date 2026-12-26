@@ -459,6 +459,17 @@ def test_a_model_of_a_missing_optional_layer_is_refused_in_one_line(tmp_path, mo
     assert list(tmp_path.iterdir()) == []
 
 
+def test_the_windows_engine_names_its_layers_folder_and_its_own_command(tmp_path, monkeypatch):
+    layered_registry(monkeypatch, tmp_path / "in-the-image", lambda key, cache: str(cache))
+    monkeypatch.setattr(models, "NATIVE", True)
+    monkeypatch.setenv("FULLCAST_SEPARATOR_ROFORMER", str(tmp_path / "layer"))
+    with pytest.raises(models.OptionalLayerMissing) as raised:
+        models.model_dir("separator_roformer", tmp_path)
+    assert "fullcast engine install --separator-roformer" in str(raised.value)
+    (tmp_path / "layer").mkdir()
+    assert models.model_dir("separator_roformer", tmp_path) == str(tmp_path)
+
+
 def test_a_model_of_a_built_optional_layer_goes_through_resolve(tmp_path, monkeypatch):
     (tmp_path / "layer").mkdir()
     folder = tmp_path / "files--separator_roformer" / "00"

@@ -14,8 +14,9 @@ kept apart (``Reading.own``) and never counted.
   type. Only NVIDIA adapters count: their luids come from DXGI (every adapter whose vendor
   id is NVIDIA's, so two NVIDIA cards both count). CUDA work shows as engine type ``3D``
   there; the other engine types (video decoding, copies...) are ignored. Process names come
-  from a Toolhelp snapshot, which names protected processes too. Our engine runs in the
-  WSL2 virtual machine and shows as ``vmwp.exe``: that is ``own``. Without the names, our
+  from a Toolhelp snapshot, which names protected processes too. Our engine shows as
+  ``vmwp.exe`` in Docker (the WSL2 virtual machine), and as ``fullcast-engine.exe`` without it
+  (``fullcast.native`` gives it that name): those are ``own``. Without the names, our
   engine could not be told apart: the probe then cannot see (``probe_failed``).
 - **Linux** (``LinuxProbe``, never run on real hardware): ``nvidia-smi pmon -c 1 -s um``
   gives per process (host pids) the SM use and the memory; a process in a container
@@ -57,10 +58,11 @@ from fullcast.spoilers import FullcastError
 
 GB = 1_000_000_000
 # Never counted: the compositor (up to 3.4 % and 1 GB on a plain desktop), the System
-# process and csrss on Windows, the display servers on Linux. vmwp.exe is our own engine
-# (the WSL2 virtual machine): the probe keeps it apart, it is listed here as well.
-LEFT_OUT = frozenset(
-    {"vmwp.exe", "dwm.exe", "csrss.exe", "system", "xorg", "xwayland", "gnome-shell",
+# process and csrss on Windows, the display servers on Linux. Our own engine (OWN) is kept
+# apart by the probe, and listed here as well.
+OWN = frozenset({"vmwp.exe", "fullcast-engine.exe"})  # the WSL2 virtual machine, fullcast.native
+LEFT_OUT = OWN | frozenset(
+    {"dwm.exe", "csrss.exe", "system", "xorg", "xwayland", "gnome-shell",
      "kwin_wayland", "kwin_x11"}
 )  # fmt: skip
 SYSTEM_PID = 4  # the System process on Windows: copies of our own model weights land there
@@ -162,7 +164,7 @@ def _instance(name: str) -> tuple[int, tuple[int, int], str | None] | None:
 class WindowsProbe:
     """Readings from the Windows GPU counters. ``reader`` (tests): gives ``CounterSample``s."""
 
-    OWN = frozenset({"vmwp.exe"})
+    OWN = OWN
 
     def __init__(self, reader: Any = None) -> None:
         self._reader = reader
@@ -295,7 +297,7 @@ class PdhReader:
         try:
             names = win.process_names()
         except Exception as error:  # noqa: BLE001
-            # without names our own engine (vmwp.exe) would count as another program
+            # without names our own engine would count as another program
             message = f"the names of the processes cannot be read: {error}"
             raise ProbeBlind("probe_failed", message, keep_open=True) from error
         return CounterSample(engine, memory, names, self._nvidia)

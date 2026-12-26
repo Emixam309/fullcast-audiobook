@@ -957,7 +957,8 @@ marking a remark done never rewrites the remarks.
 ## 15. The machine's settings (`machine.json`)
 
 Settings of the machine rather than of a project, shared by every project of the user: the
-GPU guard of [produce](produce.md). The file lives beside the per-user GPU lock:
+GPU guard of [produce](produce.md), and the folder of the Windows engine
+([install](install.md), section 4). The file lives beside the per-user GPU lock:
 `%LOCALAPPDATA%\fullcast\machine.json` on Windows, `$XDG_STATE_HOME/fullcast/machine.json`
 (or `~/.local/state/fullcast/`) elsewhere; `fullcast guard status` prints its path. Every key
 is optional:
@@ -965,7 +966,8 @@ is optional:
 ```json
 {"guard": {"enabled": true, "interval_seconds": 3, "busy_percent": 25, "busy_memory_gb": 1.5,
            "busy_memory_percent": 5, "busy_readings": 3, "clear_seconds": 120,
-           "ignore": ["obs64.exe"], "always_busy": ["somegame.exe"]}}
+           "ignore": ["obs64.exe"], "always_busy": ["somegame.exe"]},
+ "engine": {"folder": "D:/fullcast-engine"}}
 ```
 
 - `enabled`: the switch, set by `fullcast guard on` and `fullcast guard off`. Absent: never
@@ -980,6 +982,7 @@ is optional:
   while they run, whatever they use (a game the readings miss). Case does not matter, nor a
   final `.exe`: `somegame`, `SomeGame.exe` and `somegame.exe` name the same program. The
   names in a project's old `[gpu] games` are compared the same way.
+- `engine.folder`: where `fullcast engine install` put the engine that runs without Docker.
 
 Running work reads the file at each reading. It is written atomically and the keys a writer
 does not know are kept. A missing file, or a wrong value, counts as the default for what

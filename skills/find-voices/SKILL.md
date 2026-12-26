@@ -14,7 +14,7 @@ references then follow the `cast-voices` skill. Details: `${CLAUDE_PLUGIN_ROOT}/
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
 `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: preparing episodes and cutting
-clips need Docker, the GPU and the engine image.
+clips need the GPU and the engine.
 
 **The GPU, one job at a time.** `fullcast media prepare`, `fullcast scout clips` and
 `fullcast cast add-many` go through the worker and take the card through the GPU lock and the
