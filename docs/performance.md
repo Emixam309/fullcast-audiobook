@@ -251,3 +251,20 @@ seconds of audio made per second:
 
 The card's memory peaked at 12 to 13.5 GB. Whisper heard 97.6 to 99.2 % of the words, and the
 similarity to the reference was 0.79, with and without the graphs.
+
+**A whole chapter, both engines.** The same chapter (106 takes, 10 minutes of French, no LoRA),
+the same code, from empty takes, one engine after the other. The Docker run was paused three
+times by another program on the card and started its engine again each time: only its longest
+group, made in one go, compares fairly.
+
+| | Windows engine | Docker image |
+|---|---|---|
+| `generate` (s) | 293 | 469 of work (three pauses) |
+| Audio per second, engine started (s) | 2.55 | 1.72 |
+| The longest group (16 steps): seconds of audio made, refused tries included, per second | 3.73 (112 tries in 134 s) | 3.23 (108 tries in 149 s) |
+| Tries per take | 1.80 | 1.73 |
+| Takes kept under the threshold | 16 | 17 |
+| GPU memory peak (MiB of 16,376) | 15,862 | 15,885 |
+
+With another program using the card at the same time, the Windows engine fell to about 0.3 s of
+audio per second (likely because the memory of both no longer fits): one more reason to leave the guard on.

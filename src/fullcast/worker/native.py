@@ -61,7 +61,11 @@ def end_together() -> int | None:
 def main(argv: list[str]) -> None:
     engine = Path(_taken(argv, "--engine"))
     files, models = _taken(argv, "--files"), _taken(argv, "--models")
+    # torch brings the CUDA libraries; Whisper, which may be loaded without torch, looks for them
+    # on the PATH
+    cuda = engine / "python" / "Lib" / "site-packages" / "torch" / "lib"
     os.environ.update(
+        PATH=str(cuda) + os.pathsep + os.environ.get("PATH", ""),
         FULLCAST_ENGINE_FILES=files,
         FULLCAST_MODELS_DIR=models,
         FULLCAST_NATIVE="1",

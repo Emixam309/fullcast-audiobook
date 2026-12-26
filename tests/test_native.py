@@ -117,7 +117,8 @@ def answer(argv):
     from fullcast.worker import models
     said = dict(argv=argv, models=str(models.MODELS_DIR), files=str(models.IMAGE_DIR),
                 patches=str(nano.IMAGE_DIR), native=models.NATIVE,
-                trainer=os.environ["FULLCAST_LORA_TRAINER"])
+                trainer=os.environ["FULLCAST_LORA_TRAINER"],
+                cuda=os.environ["PATH"].split(os.pathsep)[0])
     print(json.dumps(said))
 main.main = answer
 native.main(sys.argv[1:])
@@ -136,6 +137,7 @@ def test_the_worker_finds_the_folders_it_is_given(tmp_path):
     assert said == {
         "argv": ["--root", "x"], "models": str(models), "files": str(files),
         "patches": str(files), "native": True, "trainer": str(engine / "voxcpm-train"),
+        "cuda": str(engine / "python" / "Lib" / "site-packages" / "torch" / "lib"),
     }  # fmt: skip
 
 

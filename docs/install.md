@@ -96,7 +96,7 @@ If the packages do not load at the end of the installation, the Microsoft Visual
 (x64) may be missing: it is a free installer of Microsoft's.
 
 The engine's processes are named `fullcast-engine.exe` in the task manager. They end with the
-command that started them, even when it is killed.
+command that started them, even when it is killed (within about 3 s, measured).
 
 ### The Docker image
 
@@ -288,4 +288,9 @@ Said plainly, so that nobody takes them for working:
   image has been built with it;
 - the optional structure-model layer: its packages are locked and its eight files pinned, but
   no image has been built with it;
-- the image built on another machine than the one it was made on.
+- the image built on another machine than the one it was made on;
+- the Windows engine on another machine than the one it was made on, and its installation in one
+  go from the network: its packages were installed from files already downloaded (the same lock),
+  and its optional parts and training code were copied from the image. Everything it runs was run
+  once: a whole chapter to its m4b, both separators, beats, structure, instruments, emotion,
+  phonemes, and a training of 12 steps stopped and resumed. A long training was not.
