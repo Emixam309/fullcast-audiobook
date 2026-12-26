@@ -470,6 +470,21 @@ def pdh(win, clock=None):
     return gpu_activity.PdhReader(clock=clock or Clock(), win=win, sleep=lambda s: None)
 
 
+def test_a_collection_that_cannot_be_compared_is_made_again_at_once():
+    """Our engine's processes coming onto the card gave one; the guard was blind for a minute."""
+    win = FakeWin()
+    invalid = [win.PdhError("PdhGetFormattedCounterArray", 0xC0000BBA)]
+    read = win.read_array
+    win.read_array = lambda counter: read(counter) if not invalid else _raise(invalid.pop())
+    reading = WindowsProbe(pdh(win)).read()
+    assert reading.blind is None and [p.name for p in reading.processes] == ["Game.exe"]
+    assert win.opened == 1 and win.closed == 0
+
+
+def _raise(error):
+    raise error
+
+
 def test_a_failing_first_collection_is_a_blind_reading_not_an_error():
     win = FakeWin(collect_errors=1)
     reading = WindowsProbe(pdh(win)).read()

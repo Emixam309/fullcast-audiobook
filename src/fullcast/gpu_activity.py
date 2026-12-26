@@ -244,6 +244,9 @@ class PdhReader:
         r"\GPU Process Memory(*)\Dedicated Usage",
     )
     NO_OBJECT = 0xC0000BB8  # PDH_CSTATUS_NO_OBJECT: the counter set does not exist
+    # PDH_CSTATUS_INVALID_DATA: this collection cannot be compared with the one before, seen each
+    # time our engine starts without Docker (its processes come onto the card)
+    INVALID_DATA = 0xC0000BBA
 
     def __init__(
         self,
@@ -288,8 +291,13 @@ class PdhReader:
                 raise blind from error
             self._failure = None
         try:
-            win.collect(self._query)
-            engine, memory = (win.read_array(c) for c in self._counters)
+            try:
+                engine, memory = self._collected(win)
+            except win.PdhError as error:
+                if error.status != self.INVALID_DATA:
+                    raise
+                self._sleep(1.0)
+                engine, memory = self._collected(win)
         except Exception as error:  # noqa: BLE001
             blind = ProbeBlind("probe_failed", f"reading the GPU counters failed: {error}")
             self.lost(blind)
@@ -301,6 +309,10 @@ class PdhReader:
             message = f"the names of the processes cannot be read: {error}"
             raise ProbeBlind("probe_failed", message, keep_open=True) from error
         return CounterSample(engine, memory, names, self._nvidia)
+
+    def _collected(self, win: Any) -> list[dict[str, float]]:
+        win.collect(self._query)
+        return [win.read_array(counter) for counter in self._counters]
 
     def lost(self, blind: ProbeBlind) -> None:
         """Close the query; it is opened again (luids asked anew) after ``RETRY_SECONDS``,
