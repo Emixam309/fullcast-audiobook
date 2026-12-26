@@ -71,4 +71,4 @@ publiez.
 
 ## Licence
 
-Apache License 2.0. Voir `LICENSE` et `NOTICE`.
+AGPL-3.0-or-later (GNU Affero General Public License). Voir `LICENSE` et `NOTICE`.

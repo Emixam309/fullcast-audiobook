@@ -3,7 +3,7 @@ name = "fullcast-audiobook"
 dynamic = ["version"]
 description = "Turn a novel into a full-cast audiobook, one voice per character."
 readme = "README.md"
-license = "Apache-2.0"
+license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = []

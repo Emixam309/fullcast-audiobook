@@ -70,4 +70,4 @@ publish it.
 
 ## License
 
-Apache License 2.0. See `LICENSE` and `NOTICE`.
+AGPL-3.0-or-later (GNU Affero General Public License). See `LICENSE` and `NOTICE`.
