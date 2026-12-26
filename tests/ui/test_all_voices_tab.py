@@ -27,17 +27,24 @@ def voice(ident: str, name: str, **values) -> dict:
     return {**base, **values}
 
 
+def reads(character: str, *spans: tuple[int | None, int | None]) -> dict:
+    return {"character": character, "spans": [{"from": a, "to": b} for a, b in spans]}
+
+
 APPROVED = {"date": "2030-01-02", "recorded": True, "part": "shared"}
 VIEW = {
     "cast": "ok", "message": None, "bounded": True, "hidden": 3,
+    "hidden_characters": 1,
     "characters": [
         {"name": "narrator", "narrator": True, "narrates": False, "main": True,
-         "voices": [{"id": N, "spans": [{"from": None, "to": None}]}]},
-        {"name": "Ilse", "narrator": False, "narrates": True, "main": True, "voices": [
-            {"id": A, "spans": [{"from": 1, "to": 6}]},
-            {"id": B, "spans": [{"from": 7, "to": None}]}]},
+         "members": ["narrator"],
+         "voices": [{"id": N, "reads": [reads("narrator", (None, None))]}]},
+        {"name": "Ilse", "narrator": False, "narrates": True, "main": True,
+         "members": ["Ilse", "Ilse (heir)"], "voices": [
+            {"id": A, "reads": [reads("Ilse", (1, 6)), reads("Ilse (heir)", (None, None))]},
+            {"id": B, "reads": [reads("Ilse", (7, None))]}]},
         {"name": "Brann", "narrator": False, "narrates": False, "main": False,
-         "voices": [{"id": C, "spans": [{"from": None, "to": 3}, {"from": 5, "to": 5}]}]},
+         "members": ["Brann"], "voices": [{"id": C, "reads": [reads("Brann", (None, 3), (5, 5))]}]},
     ],
     "others": [D],
     "voices": {
@@ -80,6 +87,7 @@ const head = (folder) => [byClass(folder, "track-name")[0].textContent,
 const open = (folder) => { folder.open = true; folder.fire("toggle"); };
 seen.meta = view.meta(state);
 seen.hidden = byClass(root, "cast-hidden")[0].textContent;
+seen.hiddenCharacters = byClass(root, "cast-hidden")[1].textContent;
 seen.heads = people().map(head);
 seen.audiosClosed = nodes(root, "AUDIO").length;
 const ilse = people()[1];
@@ -88,6 +96,8 @@ seen.voices = byClass(ilse, "cast-voice").map(head);
 seen.audiosOpen = nodes(root, "AUDIO").length;
 const [child, adult] = byClass(ilse, "cast-voice");
 seen.states = [child, adult].map((v) => byClass(v, "cast-voice-state")[0].textContent);
+seen.reads = [...byClass(ilse, "cast-voice-reads"), ...byClass(people()[2], "cast-voice-reads")]
+  .map((n) => [n.hidden, n.textContent]);
 seen.links = nodes(child, "A").map((a) => [a.textContent, a.getAttribute("href")]);
 seen.notes = nodes(byClass(adult, "cast-voice-notes")[0], "LI").map((n) => n.textContent);
 seen.keys = nodes(adult, "H4").map((n) => n.textContent);
@@ -114,6 +124,7 @@ const shown = () => people().filter((n) => !n.hidden).map((n) => [head(n)[0],
 const look = (text) => { input.value = text; input.fire("input"); return shown(); };
 seen.byCharacter = look("ILS\u00c9");
 seen.byVoice = look("child");
+seen.byMember = look("(heir");
 seen.none = [look("zz"), all(root).filter((n) => n.getAttribute?.("role") === "status"
   && !n.hidden).map((n) => n.textContent)];
 look("");
@@ -137,7 +148,7 @@ def test_the_view_groups_plays_and_searches(tmp_path):
         ["Voices no character uses", "1 voice, 1 reference", ["0 / 1 approved"]],
     ]
     assert seen["voices"] == [
-        ["Ilse (child)", "volumes 1 to 6", ["approved"]],
+        ["Ilse (child)", "Ilse, Ilse (heir)", ["approved"]],
         ["Ilse", "from volume 7", ["changed since its approval"]],
     ]
     assert (seen["audiosClosed"], seen["audiosOpen"]) == (0, 3)
@@ -155,6 +166,13 @@ def test_the_view_groups_plays_and_searches(tmp_path):
     assert seen["kept"] and seen["rebuilt"]
     assert seen["after"][2] == ["tells the book", "2 / 2 approved"]
     assert seen["byCharacter"] == [["Ilse", ["Ilse (child)", "Ilse"]]]
+    assert seen["byMember"] == [["Ilse", ["Ilse (child)"]]]
+    assert seen["reads"] == [
+        [False, "Reads Ilse in volumes 1 to 6, and Ilse (heir)."],
+        [False, "Reads Ilse from volume 7."],
+        [True, ""],
+    ]
+    assert seen["hiddenCharacters"].startswith("1 more character, whom no volume you have read")
     assert seen["byVoice"] == [["Ilse", ["Ilse (child)"]]]
     assert seen["none"] == [[], ["No character and no voice has that name."]]
     assert seen["unreadable"] == "cast.json: not valid JSON"

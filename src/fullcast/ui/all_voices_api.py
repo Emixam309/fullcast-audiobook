@@ -2,8 +2,9 @@
 
 - ``GET /api/voices``: the characters (``characters.json``), the narration first, then the main
   characters, then the others by name, each with its voices in the order of the volumes they
-  read; the voices of ``cast.json`` that no character reads (``others``); each voice once
-  (``voices``, by id), with its references, its state and where it can be approved.
+  read, the variants of a name ("Ilse", "Ilse (child)") as one (``_together``); the voices of
+  ``cast.json`` that no character reads (``others``); each voice once (``voices``, by id), with
+  its references, its state and where it can be approved.
 
 It writes nothing and approves nothing: what a voice plays and where its approval stands are
 found by the Voices tab's own function (``voices_api.played_of``), for the last volume read
@@ -15,12 +16,14 @@ annotations of a volume read name them, a voice only when it reads one of those 
 such a volume or lends its recordings to one that does (the rule of ``fullcast cast show``). Any
 other voice of ``cast.json``, of a later volume or of none, is only counted (``hidden``), never
 under a character. A span that reaches the boundary or goes past it has no end: that a voice
-changes later is not said.
+changes later is not said. A character no volume read names is only counted too
+(``hidden_characters``): the variants of a name are put together among those shown.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +41,8 @@ from fullcast.ui.routing import Request, route
 
 # the states of a voice: those of the Voices tab, and a character's voice cast.json lacks
 MISSING = "missing"
+# a name with one qualifier after it: "Ilse (child)"
+_VARIANT = re.compile(r"(\S.*?)\s*\([^()]+\)")
 
 
 @dataclass
@@ -61,9 +66,12 @@ class WorkVoice:
 @dataclass
 class WorkVoices:
     voices: dict[str, WorkVoice] = field(default_factory=dict)
-    characters: list[dict[str, Any]] = field(default_factory=list)  # voices by name
+    # ``{"name", "narrator", "narrates", "main", "members", "voices"}``: ``voices`` gives, by
+    # voice name, whom it reads: ``[{"character", "spans"}, ...]``
+    characters: list[dict[str, Any]] = field(default_factory=list)
     others: list[str] = field(default_factory=list)
     hidden: int = 0
+    hidden_characters: int = 0
     error: str | None = None  # the casting files cannot be read: lot 1's message
     stamps: dict[Path, tuple[int, ...] | None] = field(default_factory=dict)
 
@@ -98,6 +106,35 @@ def _with_block(project: Project, named: dict[str, dict[str, bool]],
         elif project.read_up_to is None:
             found.append(name)
     return found
+
+
+def _together(
+    shown: list[Character], narrator: str | None, finder: _Finder
+) -> list[dict[str, Any]]:
+    """The characters ``shown``, those whose names differ by one qualifier in brackets at the
+    end put together under the name they share; a qualified name alone of its kind is kept
+    whole. Made of the characters shown and nothing else: a hidden variant changes nothing."""
+    families: dict[str, list[Character]] = {}
+    for character in shown:
+        variant = _VARIANT.fullmatch(character.name)
+        families.setdefault(variant[1] if variant else character.name, []).append(character)
+    out = []
+    for base, members in families.items():
+        members.sort(key=lambda c: (c.name != base, _sorted_by(c.name)))
+        voices: dict[str, list[dict[str, Any]]] = {}
+        for character in members:
+            for voice, spans in finder.spans_of(character):
+                voices.setdefault(voice, []).append({"character": character.name, "spans": spans})
+        out.append({
+            "name": base if len(members) > 1 else members[0].name,
+            "narrator": False,
+            "narrates": any(c.name == narrator for c in members),
+            "main": any(c.main for c in members),
+            "members": [c.name for c in members],
+            "voices": voices,
+        })  # fmt: skip
+    out.sort(key=lambda one: (not one["narrates"], not one["main"], _sorted_by(one["name"])))
+    return out
 
 
 class _Finder:
@@ -215,24 +252,24 @@ def gather(project: Project, named: dict[str, dict[str, bool]]) -> WorkVoices:
         characters = finder.shared.characters
         shown = [c for c in characters.characters.values()
                  if not finder.bounded or c.name in finder.readers]  # fmt: skip
-        shown.sort(key=lambda c: (c.name != characters.narrator, not c.main, _sorted_by(c.name)))
         out = WorkVoices()
-        every = [{"from": None, "to": None}]
+        every = [{"character": NARRATOR, "spans": [{"from": None, "to": None}]}]
         out.characters.append({"name": NARRATOR, "narrator": True, "narrates": False,
-                               "main": True, "voices": [(NARRATOR, every)]})  # fmt: skip
-        out.characters += [
-            {"name": c.name, "narrator": False, "narrates": c.name == characters.narrator,
-             "main": c.main, "voices": finder.spans_of(c)}
-            for c in shown
-        ]  # fmt: skip
+                               "main": True, "members": [NARRATOR],
+                               "voices": {NARRATOR: every}})  # fmt: skip
+        out.characters += _together(shown, characters.narrator, finder)
+        if finder.bounded:
+            # one a volume read names with no voice there is not hidden: its Voices tab says so
+            met = set().union(*named.values())
+            out.hidden_characters = len(set(characters.characters) - met)
         known = set().union(*written.values())
-        read = {voice for c in out.characters for voice, _ in c["voices"]}
+        read = {voice for c in out.characters for voice in c["voices"]}
         out.others = sorted((v for v in known - read if finder.may_name(v)), key=_sorted_by)
         out.hidden = len(known - read - set(out.others))
         hashes = approval._hashes(project)
         heard = approval._read_auditions(project)["voices"]
         paths: list[Path] = []
-        for name in dict.fromkeys([v for c in out.characters for v, _ in c["voices"]]
+        for name in dict.fromkeys([v for c in out.characters for v in c["voices"]]
                                   + out.others):  # fmt: skip
             out.voices[name] = finder.voice(name, hashes, heard, out, paths)
         hashes.save()
@@ -294,7 +331,12 @@ def get_all_voices(request: Request) -> dict[str, Any]:
         "message": found.error,
         "bounded": project.read_up_to is not None,
         "characters": [
-            {**c, "voices": [{"id": ident(name), "spans": spans} for name, spans in c["voices"]]}
+            {
+                **c,
+                "voices": [
+                    {"id": ident(name), "reads": reads} for name, reads in c["voices"].items()
+                ],
+            }
             for c in found.characters
         ],
         "others": [ident(name) for name in found.others],
@@ -303,4 +345,5 @@ def get_all_voices(request: Request) -> dict[str, Any]:
             for name, voice in found.voices.items()
         },
         "hidden": found.hidden,
+        "hidden_characters": found.hidden_characters,
     }

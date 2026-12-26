@@ -79,14 +79,79 @@ def folders(body: dict) -> list[tuple[str, list[str]]]:
             for c in body["characters"]]  # fmt: skip
 
 
+def reading(name: str, start: int | None, end: int | None) -> list[dict]:
+    return [{"character": name, "spans": [{"from": start, "to": end}]}]
+
+
+def add_characters(project, *entries: dict) -> None:
+    path = project.root / "characters.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["characters"] += entries
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def says(project, *names: str) -> None:
+    """A chapter of vol02 where each of ``names`` has a line."""
+    lines = [quote(f"{n:04d}", n, '"Zq yes," ', voice=name) for n, name in enumerate(names, 1)]
+    write_chapter(project, *lines, volume="vol02", chapter="02")
+
+
+def test_the_variants_of_a_name_share_a_folder_and_a_voice_comes_once(server, project):
+    add_characters(
+        project,
+        {"name": "Ilse (child)", "main": True, "voices": "Ilse (child)"},
+        {"name": "Guard (north gate)", "voices": "Gate guard"},
+        {"name": "Aldo (young)", "voices": "Gate guard"},
+        {"name": "Aldo (blind)", "voices": "Brann"},
+    )
+    says(project, "Ilse (child)", "Guard (north gate)", "Aldo (young)", "Aldo (blind)")
+    body = get(server)
+    assert folders(body)[1:] == [
+        ("Ilse", ["Ilse (child)", "Ilse"]),
+        ("Aldo", ["Brann", "Gate guard"]),  # no character is named Aldo alone
+        ("Brann", ["Brann"]),
+        ("Guard (north gate)", ["Gate guard"]),
+    ]
+    ilse = body["characters"][1]
+    assert ilse["members"] == ["Ilse", "Ilse (child)"] and ilse["narrates"] and ilse["main"]
+    assert ilse["voices"][0]["reads"] == [*reading("Ilse", None, 1),
+                                          *reading("Ilse (child)", None, None)]  # fmt: skip
+
+
+def test_a_variant_not_met_makes_no_folder_and_is_named_nowhere(server, project):
+    add_characters(project, {"name": "Brann (hollow)", "main": True, "voices": "Quill"})
+    write_chapter(project, quote("0001", 1, '"Zq no," ', voice="Brann (hollow)"),
+                  volume="vol03", chapter="02")  # fmt: skip
+    answer = call(server, ROUTE)
+    assert "hollow" not in answer.body.decode("utf-8")
+    body = answer.json()
+    brann = body["characters"][2]
+    assert (brann["name"], brann["members"], brann["main"]) == ("Brann", ["Brann"], False)
+    assert [body["voices"][v["id"]]["name"] for v in brann["voices"]] == ["Brann"]
+    assert body["hidden_characters"] == 2 and body["hidden"] == 3
+    # the bare name not met, its variant alone: the variant keeps its whole name
+    add_characters(project, {"name": "Tove", "voices": "Quill"},
+                   {"name": "Tove (masked)", "voices": "Brann"})  # fmt: skip
+    says(project, "Tove (masked)")
+    body = get(server)
+    assert [c["name"] for c in body["characters"]][2:] == ["Brann", "Tove (masked)"]
+    assert body["hidden_characters"] == 3
+
+
+def test_a_character_met_with_no_voice_is_not_counted_as_hidden(server, project):
+    add_characters(project, {"name": "Piet", "voices": [{"voice": "Quill", "from": "vol05"}]})
+    says(project, "Piet")
+    assert get(server)["hidden_characters"] == 1  # Orsolya alone
+
+
 def test_the_voices_of_a_character_are_together_in_the_order_of_the_volumes(server):
     body = get(server)
     assert folders(body) == [("narrator", ["narrator"]), ("Ilse", ["Ilse (child)", "Ilse"]),
                              ("Brann", ["Brann"])]  # fmt: skip
     narrator, ilse, brann = body["characters"]
     assert narrator["narrator"] and ilse["narrates"] and not brann["narrates"]
-    assert ilse["voices"][0]["spans"] == [{"from": None, "to": 1}]
-    assert brann["voices"][0]["spans"] == [{"from": None, "to": None}]
+    assert ilse["voices"][0]["reads"] == reading("Ilse", None, 1)
+    assert brann["voices"][0]["reads"] == reading("Brann", None, None)
 
 
 def test_nothing_of_a_later_volume_leaves_but_a_count(server):
@@ -97,8 +162,9 @@ def test_nothing_of_a_later_volume_leaves_but_a_count(server):
     assert "heir" not in text  # an alias may tell who someone is
     body = answer.json()
     assert body["hidden"] == 3 and body["bounded"] is True
+    assert body["hidden_characters"] == 1
     # Ilse's voice of vol02, the last volume read: that another follows is not told
-    assert body["characters"][1]["voices"][1]["spans"] == [{"from": 2, "to": None}]
+    assert body["characters"][1]["voices"][1]["reads"] == reading("Ilse", 2, None)
     # nor is it known by its id
     assert voices_api.voice_id("Orsolya") not in text
 
@@ -141,9 +207,10 @@ def test_without_a_boundary_every_voice_is_there(server, project):
     body = get(server)
     assert folders(body)[1:] == [("Ilse", ["Ilse (child)", "Ilse", "Ilse (old)"]),
                                  ("Orsolya", ["Orsolya"]), ("Brann", ["Brann"])]  # fmt: skip
-    assert body["characters"][1]["voices"][1]["spans"] == [{"from": 2, "to": 2}]
+    assert body["characters"][1]["voices"][1]["reads"] == reading("Ilse", 2, 2)
     assert [body["voices"][v]["name"] for v in body["others"]] == ["Gate guard", "Quill"]
     assert body["hidden"] == 0 and body["bounded"] is False
+    assert body["hidden_characters"] == 0
     unused = named(body)["Quill"]
     assert unused["volume"] is None and call(server, unused["refs"][0]["audio"]).status == 200
 

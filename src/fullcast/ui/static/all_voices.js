@@ -2,7 +2,8 @@
 // (ui/all_voices_api.py).
 //
 // A folder per character (transition.js createFolder), the narrator first, then the main
-// characters, then the others by name; in its head, how many voices and references they have,
+// characters, then the others by name; the variants of a name ("Ilse", "Ilse (child)") share one
+// (the server puts them together), where each voice says whom it reads and when. In its head, how many voices and references they have,
 // how many are approved and how many the owner has to listen to. In it, a folder per voice, in
 // the order of the volumes it reads, those volumes in its head with its state; a few open with
 // their character. Open, a voice says where its approval stands, whom it borrows from, its
@@ -53,10 +54,31 @@ function spanText({ from, to }, bounded) {
   return from === to ? t("cast.span.single", { from }) : t("cast.span.between", { from, to });
 }
 
-function whereText({ voice, spans }, bounded) {
-  if (spans) return format.list(spans.map((span) => spanText(span, bounded)));
+function whereText({ voice, reads }, bounded) {
+  if (reads?.length > 1) return format.list(reads.map((one) => one.character));
+  if (reads) return format.list(reads[0].spans.map((span) => spanText(span, bounded)));
   return voice.lent.length ? t("cast.lent", { names: format.list(voice.lent) })
     : t("cast.read_by_none");
+}
+
+// The same inside a sentence: "in volumes 1 to 6"; nothing for every volume.
+function whenText({ from, to }) {
+  if (from === null && to === null) return "";
+  if (to === null) return t("cast.span.from", { from });
+  if (from === null) return t("cast.span.to", { to });
+  return from === to ? t("cast.when.single", { from }) : t("cast.when.between", { from, to });
+}
+
+// Whom a voice reads, in a folder of several characters: "Reads Ilse in volumes 1 to 3, and
+// Ilse (child)."
+function readsText({ reads }) {
+  const said = reads.map(({ character, spans }) => {
+    const when = format.list(spans.map(whenText).filter((text) => text));
+    return when ? t("cast.reads.when", { name: character, when }) : character;
+  });
+  const last = said.pop();
+  return t("cast.reads", { names: said.length
+    ? t("cast.reads.and", { names: format.list(said), last }) : last });
 }
 
 const approved = (voice) => voice.state === "approved";
@@ -96,11 +118,12 @@ function buildVoice(folder, id) {
     soundsKey: null, linksKey: null, notesKey: null, built: false, words: [] };
   item.folder.root.classList.add("cast-voice");
   item.folder.marks.append(item.pill);
+  item.reads = element("p", "cast-voice-reads");
   item.state = element("p", "cast-voice-state");
   item.notes = element("ul", "hint cast-voice-notes");
   item.links = element("p", "cast-voice-links");
   item.refs = element("div", "cast-refs");
-  item.folder.body.append(item.state, item.links, item.notes, item.refs);
+  item.folder.body.append(item.reads, item.state, item.links, item.notes, item.refs);
   item.folder.root.addEventListener("toggle", () => {
     if (item.folder.root.open) buildSounds(item);
   });
@@ -119,10 +142,13 @@ function volumeLink(volume, id, text) {
   return link;
 }
 
-function updateVoice(folder, entry, bounded) {
+function updateVoice(folder, entry, bounded, several) {
   const { voice } = entry;
   const item = folder.voices.get(voice.id) ?? buildVoice(folder, voice.id);
   item.voice = voice;
+  // what it is looked for by, besides the name of its folder
+  item.names = [titleOf(voice), ...(several ? entry.reads.map((one) => one.character) : [])];
+  setText(item.reads, several ? readsText(entry) : "");
   item.folder.setTitle(titleOf(voice));
   item.folder.setCountText(whereText(entry, bounded));
   setPill(item.pill, ...pillOf(voice));
@@ -227,7 +253,8 @@ function updateFolder(group, bounded) {
   setPill(folder.approved, done === voices.length ? "ok" : "none",
     tn("cast.approved", voices.length, { approved: format.number(done) }));
   setPill(folder.listen, "warn", waiting ? tn("count.to_listen", waiting) : "");
-  const items = group.entries.map((entry) => updateVoice(folder, entry, bounded));
+  const items = group.entries.map((entry) => updateVoice(folder, entry, bounded,
+    group.several));
   for (const [id, item] of folder.voices) {
     if (items.includes(item)) continue;
     dropSounds(item);
@@ -241,18 +268,19 @@ function updateFolder(group, bounded) {
   return folder;
 }
 
-// The folders of the view, from the server's answer: { key, title, narrates, entries }.
+// The folders of the view, from the server's answer: { key, title, narrates, several, entries }.
 function groupsOf(data) {
   const voiceOf = (id) => data.voices[id];
   const groups = data.characters.map((one) => ({
     key: one.narrator ? "narrator" : `character/${one.name}`,
     title: one.narrator ? t("voices.narrator") : one.name,
     narrates: one.narrates,
-    entries: one.voices.map(({ id, spans }) => ({ voice: voiceOf(id), spans })),
+    several: one.members.length > 1,
+    entries: one.voices.map(({ id, reads }) => ({ voice: voiceOf(id), reads })),
   }));
   if (data.others.length) {
-    groups.push({ key: OTHERS, title: t("cast.others"), narrates: false,
-      entries: data.others.map((id) => ({ voice: voiceOf(id), spans: null })) });
+    groups.push({ key: OTHERS, title: t("cast.others"), narrates: false, several: false,
+      entries: data.others.map((id) => ({ voice: voiceOf(id), reads: null })) });
   }
   return groups;
 }
@@ -267,6 +295,7 @@ function mount() {
   view.problem = element("p", "action-error");
   view.message = element("pre", "voices-cast-message");
   view.hidden = element("p", "hint cast-hidden");
+  view.hiddenCharacters = element("p", "hint cast-hidden");
   view.toolbar = element("div", "toolbar");
   const box = element("label", "search cast-search");
   view.input = element("input");
@@ -282,20 +311,21 @@ function mount() {
   view.noMatch.setAttribute("role", "status");
   view.loading = element("p", "empty", t("follow.loading"));
   view.list = element("div", "cast-characters");
-  root.append(view.hint, view.hidden, view.problem, view.message, view.toolbar, view.loading,
-    view.noMatch, view.list, shortcutHelp());
+  root.append(view.hint, view.hidden, view.hiddenCharacters, view.problem, view.message,
+    view.toolbar, view.loading, view.noMatch, view.list, shortcutHelp());
   view.root = root;
   return root;
 }
 
-// The folders whose name is looked for, whole; else those of which a voice is, that voice alone.
+// The folders whose name is looked for, whole; else those of which a voice, or one of the
+// characters it reads, is: those voices alone.
 function filter() {
   let shown = 0;
   for (const { folder, group, voices } of view.folders.values()) {
     const whole = plain(group.title).includes(view.search);
     let some = false;
     for (const item of voices.values()) {
-      const found = whole || plain(titleOf(item.voice)).includes(view.search);
+      const found = whole || item.names.some((name) => plain(name).includes(view.search));
       item.folder.root.hidden = !found;
       some ||= found;
     }
@@ -315,6 +345,8 @@ function render(panel, state) {
   setText(view.message, unreadable ? data.message : "");
   view.hint.hidden = view.toolbar.hidden = view.list.hidden = !data || unreadable;
   setText(view.hidden, data?.hidden ? tn("cast.hidden", data.hidden) : "");
+  setText(view.hiddenCharacters, data?.hidden_characters
+    ? tn("cast.hidden_characters", data.hidden_characters) : "");
   view.noMatch.hidden = true;
   if (!data || unreadable) return;
   const folders = groupsOf(data).map((group) => updateFolder(group, data.bounded));
