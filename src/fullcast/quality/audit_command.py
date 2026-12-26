@@ -1,8 +1,9 @@
 """``fullcast audit <vol> [--retake]``: words said wrong across a volume (``quality.audit``).
 
 The screen shows counts only. The details (each line to retake with its words, the warnings,
-counts per word and per voice, the place of each in the assembled chapter when there is one)
-go to ``build/audit/<vol>.json``, or to ``build/private/`` past ``read_up_to``.
+counts per word and per voice, each voice's usual distance and drift bound, the place of each
+in the assembled chapter when there is one) go to ``build/audit/<vol>.json``, or to
+``build/private/`` past ``read_up_to``.
 ``--retake`` asks a retake of every line found (``retakes/<vol>.json``). The volume's most
 suspect takes by sound join ``to_listen`` (reason ``suspect``), and the extracts to relisten
 of each chapter assembled are written again with them (``listened.json`` untouched).
@@ -129,6 +130,7 @@ def details(project: Project, report: AuditReport) -> dict[str, Any]:
         "by_word": dict(report.by_word().most_common()),
         "by_kind": dict(report.by_kind().most_common()),
         "by_voice": dict(report.by_voice().most_common()),
+        "voices": [dataclasses.asdict(v) for v in report.voices],
     }
 
 
@@ -212,6 +214,13 @@ def _run(args: argparse.Namespace) -> int:
     print(
         f"{len(report.suspects)} take(s) the most suspect by sound to listen to (at most "
         f"[engine] suspects; listed in the details under to_listen, reason {SUSPECT})"
+    )
+    own = sum(v.own for v in report.voices)
+    print(
+        f"{len(report.voices)} voice(s) measured against their references: {own} with a drift "
+        f"bound of their own, {len(report.voices) - own} under the fixed one; "
+        f"{sum(v.beyond for v in report.voices)} kept take(s) of "
+        f"{sum(v.measured for v in report.voices)} beyond (listed by voice in the details)"
     )
     payload = details(project, report)
     where = spoilers.public_path(project, write_details(project, args.volume, payload))

@@ -59,3 +59,16 @@ def test_the_same_content_under_another_name_is_not_measured_again(tmp_path):
     judge.profile(info(a, [a]))
     judge.profile(info(b, [b]))
     assert calls["pitch"] == 1 and models.embedded == 1
+
+
+def test_a_voices_own_bound_holds_only_against_the_centre_it_was_computed_for(tmp_path):
+    from fullcast.quality.voice_bounds import DRIFT_MAX
+
+    judge, _, _ = judge_with_counts()
+    ref = tmp_path / "calm.wav"
+    ref.write_bytes(b"\x01\x02")
+    centre = judge.profile(info(ref, [ref])).centre_print
+    asked = {**info(ref, [ref]), "drift_max": 0.37}
+    assert judge.profile({**asked, "drift_centre": centre}).drift_max == 0.37
+    assert judge.profile({**asked, "drift_centre": "of other references"}).drift_max == DRIFT_MAX
+    assert judge.profile(info(ref, [ref])).drift_max == DRIFT_MAX

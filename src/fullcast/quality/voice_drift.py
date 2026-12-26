@@ -12,6 +12,10 @@ control accepted. The bounds below were CHOSEN on those 300 takes of one volume 
 Task 12), not inherited: a take is refused when the whole of it is beyond distance 0.60 and it
 lasts at least 1.5 s; the worst stretch, and shorter takes, are noted only. Check them on more
 volumes before trusting them further.
+
+The whole take is judged by the bound of its own voice once enough takes of it were measured
+(``quality.voice_bounds``, where both bounds are written); 0.60 holds until then. The worst
+stretch keeps its fixed bound.
 """
 
 from __future__ import annotations
@@ -22,10 +26,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from fullcast.quality.signal import Sound
+from fullcast.quality.voice_bounds import DRIFT_MAX, JUDGED_SECONDS
 
-DRIFT_MAX = 0.60  # chosen on 300 takes of one volume (see above)
 WINDOW_DRIFT_MAX = 0.60  # noted only
-JUDGED_SECONDS = 1.5  # chosen likewise; shorter takes are noted only
 WINDOW = 1.2  # seconds
 WINDOW_HOP = 0.6
 MIN_SECONDS = 0.25  # shorter: too little voice to judge
@@ -61,13 +64,15 @@ def measure_drift(sound: Sound, voice_centre: np.ndarray, embed: Embed) -> Drift
     return Drift(distances[0], max(distances), sound.seconds)
 
 
-def drift_problems(drift: Drift | None) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
-    """(refusals, notes) as (code, distance)."""
+def drift_problems(
+    drift: Drift | None, bound: float = DRIFT_MAX
+) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+    """(refusals, notes) as (code, distance); ``bound``: of the whole take, for its voice."""
     refusals: list[tuple[str, float]] = []
     notes: list[tuple[str, float]] = []
     if drift is None:
         return refusals, notes
-    if drift.distance > DRIFT_MAX:
+    if drift.distance > bound:
         if drift.seconds >= JUDGED_SECONDS:
             refusals.append(("voice_drift", drift.distance))
         else:

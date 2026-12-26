@@ -307,7 +307,7 @@ and scores 0.6, the best stays below threshold without opening fallback seeds.
 | `pitch_high` | 0.6 | Median pitch too high for the reference |
 | `pitch_peak` | 0.6 | Extreme high pitch relative to the reference |
 | `too_long` | -0.5 | Much too long for the words |
-| `voice_drift` | 0.6 | At least 1.5 s of audio far from the reference voice |
+| `voice_drift` | 0.6 | At least 1.5 s of audio farther from the reference voice than the voice's bound (below) |
 | `empty_audio` | -1.0 | Less than one 20 ms frame |
 | `silent_audio` | -1.0 | Nothing above -80 dB full scale |
 | `nonfinite_audio` | -1.0 | Infinite or NaN samples |
@@ -319,13 +319,54 @@ and scores 0.6, the best stays below threshold without opening fallback seeds.
 **The voice's distances are kept, passed or not.** Every take whose voice is compared with the
 centre of its references keeps both distances in its record (field `voice_distances`,
 [formats](formats.md), section 9), with a print of the references they were measured against:
-distances to two sets of references are never mixed. They change no verdict. `fullcast audit
-<vol> --complete-records` measures the takes whose record has none, from the kept audio,
+distances to two sets of references are never mixed. Measuring them changes no verdict.
+`fullcast audit <vol> --complete-records` measures the takes whose record has none, from the kept audio,
 against the references the voice has now (GPU; no take is made again, no key changes; each
 record is written as its result comes, so a run stopped halfway goes on from there). A record
 that has distances is left alone, even when the references changed since. The screen gives the
 number of records completed, to measure, failed and left out (too short, or no reference
-present).
+present). Completing the records of a volume makes its next `fullcast produce` go through the
+audit and the assembly again, since both read the records; no take is made again.
+
+**Each voice has its own bound.** The distance beyond which a take is refused with
+`voice_drift` comes from the voice's own kept takes, of every volume of the project, measured
+against the references it has now and lasting 1.5 s or more:
+
+- `usual`: the median of their distances;
+- `spread`: the median of their deviations from `usual`, times 1.4826;
+- the bound: `usual + 4 * spread`, brought back into 0.35 to 0.75.
+
+Under 40 such takes, the fixed bound 0.60 holds, as it did for every voice before. A voice whose
+references change starts again from the fixed bound, until enough takes are measured against the
+new ones. The worst 1.2 s stretch (`voice_drift_window`) keeps its fixed bound and is only noted;
+so is a take under 1.5 s beyond the bound of its voice (`voice_drift_short`).
+
+**These numbers were kept after a look at one real volume, not after listening**: 4 spreads, 40
+takes, 0.35 and 0.75 (all in `quality/voice_bounds.py`). On that volume (3,099 takes of at least
+1.5 s, 33 voices, whose usual distances went from 0.16 to 0.45), 7 voices had a bound of their
+own, from 0.35 to 0.66, and 38 takes lay beyond the bound of their voice: 13 of them among the
+narrator's 2,196 takes (bound 0.43), none of which the fixed 0.60 saw, while the fixed bound
+alone found 22 takes in the whole volume. Nobody has listened to these takes yet: whether they
+are drifts is not known. The weight of the voice in the suspicion below was chosen on paper.
+
+The first command that needs the bounds reads the record of every take once, about a minute for
+60,000 takes, and says so before it starts, with the number of records (a `note:` line on
+stderr, from 2,000 records to read). Later runs read only the new or changed ones.
+
+What a voice's bound does:
+
+- A new take is judged by it, and its record keeps the bound applied (`voice_distances`, field
+  `bound`). It is in no take key: nothing is made again because a bound moved.
+- A take already kept is never refused by it, nor made again for it. One kept with `voice_drift`
+  whose distance does not cross the bound its voice has now is no longer counted below the
+  threshold (audit, extracts to relisten, `produce`, auditions, local page), unless something
+  else refuses it.
+- The [suspicion](formats.md) of a take (section 11) counts how far it lies beyond its voice's
+  bound, in spreads of that voice. A take under 1.5 s is ranked with the fixed bound, whatever
+  the bound of its voice.
+
+`fullcast audit <vol>` says in one line how many voices have a bound of their own and how many
+kept takes lie beyond; its details give it by voice.
 
 ## After generation: speech tags
 

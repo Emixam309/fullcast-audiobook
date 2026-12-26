@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fullcast.engine.keys import FileHashes
+from fullcast.quality.voice_bounds import DRIFT_MAX
 from fullcast.quality.voice_centre import centre_print
 from fullcast.worker.log import say
 
@@ -109,7 +110,8 @@ class TakeJudge:
         return usage() if usage is not None else None
 
     def profile(self, info: dict, models: Any = None) -> Any:
-        """The take's voice profile; pitch and centre kept by content hash."""
+        """The take's voice profile; pitch and centre kept by content hash. The voice's own
+        drift bound holds only against the centre it was computed for."""
         from fullcast.quality.take_check import VoiceProfile
 
         read, pitch_of, _ = self._functions()
@@ -120,8 +122,11 @@ class TakeJudge:
                 self._pitches[sha] = pitch_of(read(reference), self.tracker())
             centre, found = self._centre(info["references"], models)
             pitch = self._pitches[sha]
+        bound = info.get("drift_max")
+        if bound is None or info.get("drift_centre") != found:
+            bound = DRIFT_MAX  # none, or computed for other references than these
         return VoiceProfile(pitch=pitch, centre=centre, peaks=bool(info["peaks"]),
-                            pace=info["pace"], centre_print=found)  # fmt: skip
+                            pace=info["pace"], centre_print=found, drift_max=bound)  # fmt: skip
 
     def centre(self, references: Sequence[str], models: Any = None) -> tuple[Any, str]:
         """The centre of a voice's ``references`` (None without any), kept by content hash,

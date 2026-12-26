@@ -77,6 +77,9 @@ class Line:
     reference: Path
     lora: str | None
     references: tuple[str, ...]
+    # the voice's own drift bound and the print of the centre it holds for (``protocol.Voice``)
+    drift_max: float | None = None
+    drift_centre: str = ""
     tries: list[Verdict] = field(default_factory=list)
     phase: list[Verdict] = field(default_factory=list)  # tries since the tag went alone
     best: JudgeResult | None = None  # the best try once known; dropped once stored
@@ -110,6 +113,8 @@ class Line:
             "voice": t.voice,
             "reference": str(self.reference),
             "references": list(self.references),
+            "drift_max": self.drift_max,
+            "drift_centre": self.drift_centre,
             "peaks": t.voice_peaks,
             "pace": pace,
             # a try refused on its sound may come back untranscribed (``Unheard``)

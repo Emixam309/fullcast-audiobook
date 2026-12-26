@@ -330,8 +330,10 @@ def test_the_judge_gets_the_voice_references_and_the_narrator_has_no_peak_check(
     backend = FakeBackend()
     take = line(run, "k1", "Line.", voice="narrator")
     take = take.__class__(**{**take.__dict__, "voice_peaks": False})
-    run.request(backend, [take], voices=[Voice("narrator", ("voices/a.wav", "voices/b.wav"))])
+    voice = Voice("narrator", ("voices/a.wav", "voices/b.wav"), 0.37, "abc")
+    run.request(backend, [take], voices=[voice])
     _, _, info = backend.judged[0]
+    assert (info["drift_max"], info["drift_centre"]) == (0.37, "abc")
     assert info["peaks"] is False
     assert info["references"] == [str(run.root / "voices/a.wav"), str(run.root / "voices/b.wav")]
 

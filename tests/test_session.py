@@ -216,10 +216,12 @@ def test_voices_and_the_volume_loras_reach_the_worker_as_worker_paths(harness, p
     (project.root / "loras" / "a").mkdir(parents=True)
     with harness.session() as session:
         list(session.synthesize(takes(1), language="fr", voices={"Ilse": ["voices/ref.wav"]},
-                                loras=[project.root / "loras" / "a"]))  # fmt: skip
+                                loras=[project.root / "loras" / "a"],
+                                bounds={"Ilse": (0.37, "abc")}))  # fmt: skip
     (request,) = harness.requests()
     assert request["params"]["language"] == "fr"
-    assert request["params"]["voices"] == [{"name": "Ilse", "references": ["voices/ref.wav"]}]
+    assert request["params"]["voices"] == [{"name": "Ilse", "references": ["voices/ref.wav"],
+                                            "drift_max": 0.37, "drift_centre": "abc"}]  # fmt: skip
     assert request["params"]["engine"]["loras"] == ["loras/a"]
 
 

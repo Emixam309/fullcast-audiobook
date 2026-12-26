@@ -38,6 +38,7 @@ from fullcast.project import Project
 from fullcast.quality.report import not_transcribed, record_take
 from fullcast.quality.verdict import SafetyStop
 from fullcast.quality.voice_centre import reference_files
+from fullcast.quality.voice_history import VolumeBounds
 from fullcast.spoilers import FullcastError
 from fullcast.worker import protocol
 
@@ -239,6 +240,7 @@ def make_takes(
     settings = PlanSettings.for_volume(project, volume)
     language = get_language(project.language)
     files = _volume_files(project, volume, plan_takes)
+    bounds = VolumeBounds(project, volume).limits(t.voice for t in todo)
     events = EventLog(project)
     safety = SafetyStop()
     events.emit("generate_start", volume=volume, takes=len(todo))
@@ -264,6 +266,7 @@ def make_takes(
             results = worker.synthesize(
                 [worker_take(t, settings) for t in todo], language=language.code,
                 voices=files.voices, loras=files.loras, references=files.references,
+                bounds=bounds,
             )  # fmt: skip
             for result in results:
                 take = sources[result.item]

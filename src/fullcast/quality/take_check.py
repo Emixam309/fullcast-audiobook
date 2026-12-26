@@ -19,6 +19,7 @@ from fullcast.quality.signal import Pitch, PitchTracker, Sound
 from fullcast.quality.text_check import text_verdict
 from fullcast.quality.transcript import Transcript
 from fullcast.quality.verdict import Scorer, Verdict
+from fullcast.quality.voice_bounds import DRIFT_MAX
 
 # French speaks about 22 characters per second (languages.base); a runaway take is about three
 # times slower: 0.2 s per letter. Other scripts scale with their rate.
@@ -59,6 +60,8 @@ class VoiceProfile:
     narrator). ``pace``: median seconds per letter of the voice's takes so far (None: no
     pace note). ``centre_print``: which references ``centre`` is made of
     (``quality.voice_centre``; "": not known, the distances are then judged but not kept).
+    ``drift_max``: beyond which distance to ``centre`` a take is refused (the voice's own
+    bound, ``quality.voice_bounds``, or the fixed one).
     """
 
     pitch: Pitch | None = None
@@ -66,6 +69,7 @@ class VoiceProfile:
     peaks: bool = True
     pace: float | None = None
     centre_print: str = ""
+    drift_max: float = DRIFT_MAX
 
 
 def seconds_per_letter(language: Language) -> float:

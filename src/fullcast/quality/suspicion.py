@@ -12,10 +12,16 @@ it. The old scan ranked a volume's takes by a sum of deviations, to listen to th
 Nothing is measured again here: the values come from the take's record (``quality.verdict``),
 the score from its verdict as the rule stands now (``quality.forced``). The record stores a
 cosine distance (similarity = 1 - distance), and stores the sound values only as notes, when
-they cross a bound: a distance over 0.60 (the voice terms count from 0.45 and 0.60; the
-distances a record now keeps apart, ``TakeRecord.voice_distances``, are not read here), a pace
+they cross a bound: a distance over 0.60 (the voice terms count from 0.45 and 0.60), a pace
 over 1.6 (its term is whole), a hiss share over 0.3 (under it, its term is lost). A take whose
-record holds none of them scores on its text alone. Standard library only.
+record holds none of them scores on its text alone.
+
+A voice with a drift bound of its own (``quality.voice_bounds``) has another first term, read
+from the distance the record keeps of every take (``TakeRecord.voice_distances``), noted or
+not: how far it lies over that bound, in spreads of the voice, ``max(0, distance - bound) /
+spread * 0.25``. A take under ``JUDGED_SECONDS`` keeps the old term, past the fixed bound:
+the voice's own comes from longer takes only, and interjections would fill the list. The other
+terms do not change. Standard library only.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fullcast.quality.verdict import Verdict
+from fullcast.quality.voice_bounds import DRIFT_MAX, JUDGED_SECONDS, VoiceBound
 
 # the old scan's bounds and weights, as they were
 VOICE_SIMILAR = 0.55
@@ -33,6 +40,12 @@ WINDOW_WEIGHT = 2.0
 PACE_SLOW = 1.6
 HISS_WEIGHT = 3.0
 SCORE_GOOD = 0.85
+# PROVISIONAL, never checked on a real volume: the weight of one spread over the voice's own
+# bound (four of them count 1, as a distance of 0.70 does in the old scan's term)...
+SPREAD_WEIGHT = 0.25
+# ... and the least spread it is counted in: a voice whose takes hardly differ would otherwise
+# outweigh every other sound.
+SPREAD_MIN = 0.02
 TOO_SHORT = 0.25  # seconds: no voice measure (``voice_drift.MIN_SECONDS``, numpy-free here)
 SCORE_MIN_SECONDS = 1.5  # shorter takes (interjections): Whisper scores them poorly anyway
 # Default of ``[engine] suspects``: the most suspect takes of a volume listed to listen to.
@@ -50,17 +63,29 @@ class Suspicion:
     parts: tuple[tuple[str, float], ...] = ()
 
 
-def suspicion(verdict: Verdict, seconds: float) -> Suspicion | None:
+def suspicion(
+    verdict: Verdict, seconds: float, voice: tuple[float, VoiceBound] | None = None
+) -> Suspicion | None:
     """The suspicion of a take kept with ``verdict`` and lasting ``seconds``; None for a take
-    too short to judge (under 0.25 s, as the old scan skipped them)."""
+    too short to judge (under 0.25 s, as the old scan skipped them). ``voice``: the take's
+    distance and the bound of its voice, when that is the voice's own (None: the old scan's
+    term, as for any take under ``JUDGED_SECONDS``)."""
     if seconds < TOO_SHORT:
         return None
     values = {r.code: r.value for r in verdict.reasons}
     drift = values.get("voice_drift", values.get("voice_drift_short"))
+    if voice is not None and seconds < JUDGED_SECONDS:
+        # as noted under the fixed bound, whichever bound noted it when it was made
+        drift = voice[0] if voice[0] > DRIFT_MAX else None
+        voice = None
+    if voice is not None:
+        distance, bound = voice
+        spreads = max(0.0, distance - bound.bound) / max(bound.spread or 0.0, SPREAD_MIN)
+        drifted = spreads * SPREAD_WEIGHT
+    else:
+        drifted = 0.0 if drift is None else max(0.0, VOICE_SIMILAR - (1 - drift)) * VOICE_WEIGHT
     terms = {
-        "voice_drift": 0.0
-        if drift is None
-        else max(0.0, VOICE_SIMILAR - (1 - drift)) * VOICE_WEIGHT,
+        "voice_drift": drifted,
         "voice_drift_window": (
             max(0.0, WINDOW_SIMILAR - (1 - values["voice_drift_window"])) * WINDOW_WEIGHT
             if "voice_drift_window" in values

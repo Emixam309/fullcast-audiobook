@@ -8,6 +8,7 @@ transcript, in the same file (``write_take_record``).
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -157,21 +158,38 @@ class VoiceDistances:
     """How far a take's voice is from the centre of its voice's references
     (``quality.voice_drift``): cosine distances of the ``whole`` take and of its
     ``worst_window``, the ``seconds`` of audio measured, and the print of the ``centre``
-    (``quality.voice_centre``): distances of two prints do not compare."""
+    (``quality.voice_centre``): distances of two prints do not compare. ``bound``: the bound
+    the whole take was judged by when it was made (``quality.voice_bounds``); None when none
+    judged it (measured after the fact) and in records written before bounds were kept."""
 
     whole: float
     worst_window: float
     seconds: float
     centre: str
+    bound: float | None = None
 
     def to_dict(self) -> dict:
-        return {"whole": self.whole, "worst_window": self.worst_window,
+        data = {"whole": self.whole, "worst_window": self.worst_window,
                 "seconds": self.seconds, "centre": self.centre}  # fmt: skip
+        return data if self.bound is None else {**data, "bound": self.bound}
 
     @classmethod
     def from_dict(cls, data: dict) -> VoiceDistances:
-        return cls(float(data["whole"]), float(data["worst_window"]), float(data["seconds"]),
-                   str(data["centre"]))  # fmt: skip
+        bound = data.get("bound")
+        found = cls(float(data["whole"]), float(data["worst_window"]), float(data["seconds"]),
+                    str(data["centre"]), None if bound is None else float(bound))  # fmt: skip
+        if not all(map(math.isfinite, (found.whole, found.worst_window, found.seconds))):
+            raise ValueError("a distance is not a finite number")
+        return found
+
+
+def voice_distances_of(data: object) -> VoiceDistances | None:
+    """The voice distances of a record's JSON; None when absent or malformed (the rest of the
+    record is then read all the same)."""
+    try:
+        return VoiceDistances.from_dict(data[VOICE_FIELD])  # type: ignore[index]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -231,10 +249,9 @@ def read_take_record(take: Path) -> TakeRecord | None:
         data = json.loads(transcript_path(take).read_text(encoding="utf-8"))
         verdict = Verdict.from_dict(data["verdict"]) if "verdict" in data else None
         gain = data.get("gain")
-        voice = data.get(VOICE_FIELD)
         return TakeRecord(transcript_from_dict(data), verdict, int(data.get("attempts", 0)),
                           gain if isinstance(gain, dict) else None,
-                          None if voice is None else VoiceDistances.from_dict(voice))  # fmt: skip
+                          voice_distances_of(data))  # fmt: skip
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

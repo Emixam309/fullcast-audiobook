@@ -107,6 +107,7 @@ def _inputs(ctx: Any, params: SynthesizeParams) -> list[Line]:
     already) or fail with their own error."""
     hashes = FileHashes(None)
     voices = {v.name: tuple(str(ctx.resolve(r)) for r in v.references) for v in params.voices}
+    bounds = {v.name: (v.drift_max, v.drift_centre) for v in params.voices}
     lines = []
     for take in params.takes:
         if _answer_if_made(ctx, take):
@@ -132,7 +133,8 @@ def _inputs(ctx: Any, params: SynthesizeParams) -> list[Line]:
             ctx.item_error(take.id, "failed", f"cannot read {reference}: {exc}")
             continue
         references = voices.get(take.voice, ())
-        lines.append(Line(take, reference, str(lora) if lora else None, references))
+        lines.append(Line(take, reference, str(lora) if lora else None, references,
+                          *bounds.get(take.voice, ())))  # fmt: skip
     return lines
 
 

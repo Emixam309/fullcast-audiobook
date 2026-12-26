@@ -212,13 +212,16 @@ def measure_voice(
     return voice_drift.measure_drift(kept, centre, embed)
 
 
-def voice_distances(drift: voice_drift.Drift | None, centre_print: str) -> VoiceDistances | None:
-    """What a take's record keeps of ``drift``, rounded as a verdict's values are; None when
-    not measured, or against a centre that is not known."""
+def voice_distances(
+    drift: voice_drift.Drift | None, centre_print: str, bound: float | None = None
+) -> VoiceDistances | None:
+    """What a take's record keeps of ``drift``, rounded as a verdict's values are, with the
+    ``bound`` that judged it (None: none did); None when not measured, or against a centre
+    that is not known."""
     if drift is None or not centre_print:
         return None
     return VoiceDistances(round(float(drift.distance), 4), round(float(drift.worst_window), 4),
-                          round(float(drift.seconds), 4), centre_print)  # fmt: skip
+                          round(float(drift.seconds), 4), centre_print, bound)  # fmt: skip
 
 
 def _voice_and_notes(
@@ -237,8 +240,8 @@ def _voice_and_notes(
     distances = None
     if voice is not None and voice.centre is not None:
         drift = measure_voice(kept, voice.centre, models, batch_windows)
-        refusals, notes = voice_drift.drift_problems(drift)
-        distances = voice_distances(drift, voice.centre_print)
+        refusals, notes = voice_drift.drift_problems(drift, voice.drift_max)
+        distances = voice_distances(drift, voice.centre_print, voice.drift_max)
     count = letters(said, language)
     if voice is not None and voice.pace and count and kept.seconds:
         pace = kept.seconds / count / voice.pace

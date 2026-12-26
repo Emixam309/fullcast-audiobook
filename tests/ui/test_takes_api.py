@@ -911,3 +911,29 @@ def test_past_the_boundary_the_suspect_takes_are_counted_only(server, project, c
     answer = call(server, "/api/volumes/vol03/to-listen")
     no_secret(answer)
     assert answer.json()["chapters"][0]["reasons"]["suspect"] == 1
+
+
+def test_a_drift_forgiven_by_the_bound_of_its_voice_leaves_the_list(server, project):
+    from fullcast.quality.verdict import Reason, Verdict
+    from voice_history_builder import around, earlier_takes, measured
+
+    drifted = Verdict(0.6, (Reason("voice_drift", 0.62),))
+    plan = assembled(project, verdicts={"0002": drifted})
+    take = plan.takes[1]
+
+    def shown():
+        """Whether the page says the take accepted, and lists it to listen to."""
+        listed = get(server, "/api/volumes/vol01/chapters/01")["takes"][1]
+        entries = get(server, "/api/volumes/vol01/to-listen")["entries"]
+        checks = [c for e in entries for c in e["checks"] if c["index"] == 1]
+        return listed["verdict"]["accepted"], all(c["accepted"] for c in checks)
+
+    assert shown() == (False, False)
+    measured(project, take.key, take.voice, 0.62)
+    earlier_takes(project, take.voice, around(0.55, 0.04))
+    # known once the server has looked at the records, aside
+    from fullcast.quality import voice_history
+
+    voice_history._looked.clear()
+    assert wait_for(lambda: shown() == (True, True))
+    assert not (project.root / voice_history.INDEX_FILE).exists()

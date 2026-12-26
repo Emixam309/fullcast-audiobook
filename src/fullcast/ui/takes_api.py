@@ -72,6 +72,7 @@ from fullcast.casting.nuances import NUANCES_FILE
 from fullcast.engine import cache, wav
 from fullcast.engine.retakes import Retakes
 from fullcast.project import Project
+from fullcast.quality import voice_history
 from fullcast.quality.audit import LISTEN_NOTES, SUSPECT
 from fullcast.quality.audit_command import AUDIT_DIR
 from fullcast.quality.transcript import transcript_path
@@ -477,7 +478,7 @@ def _listen_stamp(project: Project, volume: str, chapter: Chapter,
                   rules: tuple[Any, ...]) -> tuple[Any, ...]:  # fmt: skip
     """What ``find_listen`` reads, by size and time (``listen_of``); ``rules``: those of the
     judge it asks."""
-    return (chapter.stamp, audit, rules,
+    return (chapter.stamp, audit, rules, voice_history.token(project.root),
             _stat(project.root / RELISTEN_DIR / volume / chapter.name / INDEX_FILE),
             _stat(project.annotations_dir / volume / f"{chapter.name}.json"),
             _stat(cache.take_audio(project.root, "x").parent))  # fmt: skip
@@ -504,11 +505,12 @@ def listen_of(project: Project, volume: str, chapter: Chapter,
               judge: Judge | None = None) -> Listen:  # fmt: skip
     """``find_listen``, kept while none of the files it reads changes: the chapter's two
     files, its relisten index, its annotation, the audit (``audit``), the settings, lexicon
-    and cast it is planned with, and the folder of the take records (a record is written by a
-    rename into it, which changes the folder's time): a poll of the chapter list then costs a
-    few ``stat`` per chapter, not one per take. Two answers never look for the same chapter
-    at once: the second waits for the first. ``judge``: the volume's, for several chapters;
-    what it finds is kept under its own rules, so never served once they changed."""
+    and cast it is planned with, the bounds of the voices, and the folder of the take records
+    (a record is written by a rename into it, which changes the folder's time): a poll of the
+    chapter list then costs a few ``stat`` per chapter, not one per take. Two answers never
+    look for the same chapter at once: the second waits for the first. ``judge``: the volume's,
+    for several chapters; what it finds is kept under its own rules, so never served once they
+    changed."""
     if not chapter.assembled:
         return Listen([], {})
     judge = judge or Judge(project, volume)
@@ -616,6 +618,7 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
 
 _readings_memo: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, list[str]]]] = {}
 _tags_memo: dict[tuple[str, str, str], set[str]] = {}
+_voices_memo: dict[tuple[str, str, str], dict[str, str]] = {}
 
 
 class Planner:
@@ -646,20 +649,30 @@ class Planner:
             if self._context is None:
                 self._context = PlanContext.load(self.project, self.volume)
             plan = build_plan(self.project, self.volume, chapter.name, context=self._context)
-            tags = set()
+            tags, voices = set(), {}
             for take in plan:
                 found.setdefault(take.key, _readings(take, self._context.language))
+                voices[take.key] = take.voice
                 if take.carrier:
                     tags.add(take.key)
         except Exception:  # noqa: BLE001 - an annotation that cannot be planned: book text only
-            found, tags = {}, set()
+            found, tags, voices = {}, set(), {}
         with _memo_lock:
             if len(_readings_memo) > 2048:
                 _readings_memo.clear()
                 _tags_memo.clear()
+                _voices_memo.clear()
             _readings_memo[key] = (stamp, found)
             _tags_memo[key] = tags
+            _voices_memo[key] = voices
         return found
+
+    def voice_of(self, chapter: Chapter, key: str) -> str:
+        """The voice of take ``key`` of ``chapter``, as planned now ("": not planned)."""
+        self.readings(chapter)
+        with _memo_lock:
+            found = _voices_memo.get((str(self.project.root), self.volume, chapter.name), {})
+            return found.get(key, "")
 
     def is_tag(self, chapter: Chapter, key: str) -> bool:
         """Whether take ``key`` of ``chapter`` is a speech tag behind its carrier, as planned
@@ -704,25 +717,31 @@ class Judge:
             stored = read_take_record(cache.take_audio(self.project.root, take.key))
             if stored is None:
                 return None
-            return rejudge.verdict(stored, readings, self.planner.is_tag(chapter, take.key))
+            return rejudge.verdict(stored, readings, self.planner.is_tag(chapter, take.key),
+                                   self.planner.voice_of(chapter, take.key))  # fmt: skip
         except Exception:  # noqa: BLE001 - a record of another shape: judged as stored
             _log.debug("rejudge: a record could not be judged again")
             return None
 
     def accepted(self, chapter: Chapter, take: Take, record: Record) -> bool:
         """Whether ``take``, refused in its ``record``, is accepted now; kept while neither
-        its record, nor what it is expected to say, nor the lexicon changes."""
+        its record, nor what it is expected to say, nor the lexicon, nor the bound of its
+        voice changes."""
         from fullcast.quality.forced import CUT_AWAY, TEXT_CODES
 
-        if not any(c in TEXT_CODES or c in CUT_AWAY for c in record.codes):
-            return False  # the rule judges words again, and nothing else: no plan needed
+        # a drift is forgiven only by a voice's own bound
+        drifted = "voice_drift" in record.codes and voice_history.token(self.project.root) != 0
+        if not drifted and not any(c in TEXT_CODES or c in CUT_AWAY for c in record.codes):
+            return False  # nothing the rule judges again: no plan needed
         readings = self.planner.readings(chapter).get(take.key, [])
         rejudge = self.rejudge()
         if not rejudge or not readings:
             return False
+        voice = self.planner.voice_of(chapter, take.key) if drifted else ""
+        bound = (rejudge.bounds.centre(voice), rejudge.bounds.of(voice)) if voice else None
         stamp = (_stat(transcript_path(cache.take_audio(self.project.root, take.key))), readings,
                  self.planner.is_tag(chapter, take.key), rejudge.plausible,
-                 rejudge.lexicon)  # fmt: skip
+                 rejudge.lexicon, bound)  # fmt: skip
         key = (str(self.project.root), self.volume, chapter.name, take.key)
         with _memo_lock:
             kept = _accepted.get(key)
@@ -783,9 +802,14 @@ def take_check(project: Project, take: Take, readings: list[str],
     if suspect and stored is not None and stored.verdict is not None:
         from fullcast.quality.suspicion import suspicion
 
+        rejudge = judge.rejudge() if judge is not None and chapter is not None else None
         try:
             rate, count = wav.info(cache.take_audio(project.root, take.key))
-            found = suspicion(now or stored.verdict, count / rate)
+            if rejudge:
+                found = rejudge.suspicion(stored, now or stored.verdict, count / rate,
+                                          judge.planner.voice_of(chapter, take.key))  # fmt: skip
+            else:
+                found = suspicion(now or stored.verdict, count / rate)
         except (OSError, ValueError):
             found = None
     return {

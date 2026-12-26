@@ -21,7 +21,11 @@ homophones, the lexicon's spellings). A word not heard at all (a delete) is neve
 The probabilities are measured in the worker only for takes whose words differ from their
 text, and stored in the take's record (``Transcript.forced``): the host needs no model.
 ``current_verdict`` judges a stored take as the rule stands now: what every reader that says
-"below the threshold" uses. Standard library only.
+"below the threshold" uses.
+
+It forgives a second thing: a take refused for its voice (``voice_drift``) whose distance does
+not cross the bound its voice has of its own now (``quality.voice_bounds``), when that distance
+was measured against the references the voice has now. Standard library only.
 """
 
 from __future__ import annotations
@@ -31,8 +35,10 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
+from fullcast.quality.suspicion import Suspicion, suspicion
 from fullcast.quality.transcript import ForcedReading, ForcedWord, TakeRecord, Transcript
-from fullcast.quality.verdict import REASONS, Scorer, Verdict
+from fullcast.quality.verdict import REASONS, THRESHOLD, Scorer, Verdict
+from fullcast.quality.voice_bounds import VoiceBound
 
 # Default of ``[engine] plausible_word``: the lowest forced probability of an expected word
 # written otherwise for which the take is not refused for it.
@@ -162,6 +168,7 @@ def current_verdict(
     tag: bool = False,
     plausible: float = PLAUSIBLE_WORD,
     variants: list[set[str]] | None = None,
+    bound: VoiceBound | None = None,
 ) -> Verdict | None:
     """The verdict of a stored take as the rule stands now: its words judged again from the
     stored transcript, the stored forced probabilities (none in an older record: rule (b)
@@ -169,9 +176,14 @@ def current_verdict(
     ``readings`` (``audit._readings``; for a speech tag behind its carrier, the tag, judged
     without its start); every other reason kept as stored, with its value.
 
+    ``bound``: the voice's own, when it may judge this record's distances
+    (``voice_history.VolumeBounds.judging``): a ``voice_drift`` that does not cross it is
+    left out.
+
     The rule only forgives: a take refused under it stays as stored, so a take accepted when
     it was made is never refused now; and only a take refused for its words (or, for a cut
-    tag, for ``CUT_AWAY``) is judged again. None when the record holds no verdict."""
+    tag, for ``CUT_AWAY``) or for a drift now forgiven is judged again. None when the record
+    holds no verdict."""
     from fullcast.quality.text_check import text_verdict
 
     stored = record.verdict
@@ -179,14 +191,22 @@ def current_verdict(
     if stored is None or stored.accepted or not stored.judged or not readings:
         return stored
     cut = tag and "tag_alone" not in stored.codes
-    if not any(r.code in TEXT_CODES or (cut and r.code in CUT_AWAY) for r in stored.refusals):
+    distances = record.voice_distances
+    near = bound is not None and distances is not None and distances.whole <= bound.bound
+    forgiven = {"voice_drift"} if near else frozenset()
+    if cut:
+        forgiven = CUT_AWAY | forgiven
+    if not any(r.code in TEXT_CODES or r.code in forgiven for r in stored.refusals):
         return stored  # refused for nothing the rule judges again
     words = text_verdict(readings, record.transcript, language, judge_start=not tag,
                          plausible=plausible, variants=variants or [])  # fmt: skip
+    if near and not words.accepted and not TEXT_CODES.intersection(stored.codes):
+        # its words passed when it was made (a tag's, with its line): never refused for them now
+        words = Verdict(THRESHOLD)
     scorer = Scorer(words.score)
     scorer.reasons = [r for r in words.reasons if r.code in TEXT_CODES]
     for reason in stored.reasons:
-        if reason.code in TEXT_CODES or (cut and reason.code in CUT_AWAY):
+        if reason.code in TEXT_CODES or reason.code in forgiven:
             continue
         if REASONS[reason.code].cap is not None:
             scorer.cap(reason.code, reason.value)
@@ -198,20 +218,25 @@ def current_verdict(
 
 class Rejudge:
     """What ``current_verdict`` needs of a project for one volume: its language, the
-    lexicon (rule (b)) and the volume's ``plausible_word``."""
+    lexicon (rule (b)), the volume's ``plausible_word`` and the ``bounds`` of its voices
+    (``voice_history.VolumeBounds``, read only when a take asks for one)."""
 
-    def __init__(self, language: Any, lexicon: Any = None, plausible: float = PLAUSIBLE_WORD):
+    def __init__(self, language: Any, lexicon: Any = None, plausible: float = PLAUSIBLE_WORD,
+                 bounds: Any = None):  # fmt: skip
         self.language = language
         self.lexicon = lexicon
         self.plausible = plausible
+        self.bounds = bounds
 
     @classmethod
     def for_project(cls, project: Any, volume: str) -> Rejudge:
         from fullcast.languages import get_language
+        from fullcast.quality.voice_history import VolumeBounds
         from fullcast.text.lexicon import Lexicon
 
         settings = project.volume_settings(volume)
-        return cls(get_language(project.language), Lexicon.load(project), settings.plausible_word)
+        return cls(get_language(project.language), Lexicon.load(project), settings.plausible_word,
+                   VolumeBounds(project, volume))  # fmt: skip
 
     def variants(self, readings: Sequence[str]) -> list[set[str]]:
         from fullcast.quality.audit import _variants
@@ -220,13 +245,33 @@ class Rejudge:
             return []
         return _variants([r for r in readings if r], self.lexicon, self.language)
 
-    def verdict(self, record: TakeRecord, readings: Sequence[str], tag: bool) -> Verdict | None:
+    def bound(self, record: TakeRecord, voice: str) -> VoiceBound | None:
+        """The own bound of ``voice`` when it may judge ``record`` (else None)."""
+        if self.bounds is None or not voice:
+            return None
+        return self.bounds.judging(voice, record.voice_distances)
+
+    def verdict(
+        self, record: TakeRecord, readings: Sequence[str], tag: bool, voice: str = ""
+    ) -> Verdict | None:
+        refused = record.verdict is not None and "voice_drift" in record.verdict.codes
         return current_verdict(record, readings, self.language, tag=tag,
                                plausible=self.plausible,
-                               variants=self.variants(readings))  # fmt: skip
+                               variants=self.variants(readings),
+                               bound=self.bound(record, voice) if refused else None)  # fmt: skip
+
+    def suspicion(
+        self, record: TakeRecord, verdict: Verdict, seconds: float, voice: str
+    ) -> Suspicion | None:
+        """How suspect a take of ``voice`` sounds (``quality.suspicion``), ``verdict`` being
+        its current one."""
+        bound = self.bound(record, voice)
+        measured = None if bound is None else (record.voice_distances.whole, bound)
+        return suspicion(verdict, seconds, measured)
 
     def of_take(self, record: TakeRecord, take: Any) -> Verdict | None:
         """``verdict`` for a planned take (``engine.take.Take``)."""
         from fullcast.quality.audit import _readings
 
-        return self.verdict(record, _readings(take, self.language), bool(take.carrier))
+        return self.verdict(record, _readings(take, self.language), bool(take.carrier),
+                            take.voice)  # fmt: skip

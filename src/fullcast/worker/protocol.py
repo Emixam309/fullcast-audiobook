@@ -261,10 +261,15 @@ class Take:
 
 @dataclass(frozen=True)
 class Voice:
-    """A voice's reference files, for the drift check (the centre of their embeddings)."""
+    """A voice's reference files, for the drift check (the centre of their embeddings).
+
+    ``drift_max``: the voice's own bound (``quality.voice_bounds``; None: the fixed one), which
+    holds only against the centre it was computed for, whose print is ``drift_centre``."""
 
     name: str
     references: tuple[str, ...]
+    drift_max: float | None = None
+    drift_centre: str = ""
 
 
 @dataclass(frozen=True)

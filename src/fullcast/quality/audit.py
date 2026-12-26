@@ -152,6 +152,23 @@ class Suspect:
 
 
 @dataclass(frozen=True)
+class VoiceReport:
+    """What the bound of one voice says of the volume (``quality.voice_bounds``): its takes
+    ``measured`` against the references the voice has now (of 1.5 s or more), and those
+    ``beyond`` the bound; the bound itself, from the ``history`` takes of the whole project.
+    A take beyond it is counted here, never refused for it."""
+
+    voice: str
+    measured: int
+    beyond: int
+    history: int
+    usual: float | None
+    spread: float | None
+    bound: float
+    own: bool
+
+
+@dataclass(frozen=True)
 class AuditReport:
     """Lines to retake and warnings of one volume, with what could not be audited, and the
     takes to listen to (``to_listen``)."""
@@ -165,6 +182,7 @@ class AuditReport:
     to_listen: tuple[ToListen, ...] = ()
     chapter_keys: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     suspects: tuple[Suspect, ...] = ()
+    voices: tuple[VoiceReport, ...] = ()
 
     def findings(self) -> list[Finding]:
         """Every finding once: those of the lines to retake, then the warnings."""
@@ -370,7 +388,9 @@ def audit_volume(
     from fullcast.engine.commands import plan_volume
     from fullcast.languages import get_language
     from fullcast.quality.forced import Rejudge
-    from fullcast.quality.suspicion import most_suspect, suspicion
+    from fullcast.quality.suspicion import most_suspect
+    from fullcast.quality.voice_bounds import JUDGED_SECONDS
+    from fullcast.quality.voice_history import VolumeBounds
 
     language = get_language(project.language)
     lexicon = Lexicon.load(project)
@@ -388,7 +408,9 @@ def audit_volume(
                 places[take.key].append(where)
     audited = not_made = without_words = 0
     settings = project.volume_settings(volume)
-    rejudge = Rejudge(language, lexicon, settings.plausible_word)
+    bounds = VolumeBounds(project, volume, root)
+    rejudge = Rejudge(language, lexicon, settings.plausible_word, bounds)
+    distances: dict[str, list[float]] = {}  # per voice, against its current references
     scored: list[tuple[Suspect, Any]] = []
     for plan in plans:
         for take in plan:
@@ -407,7 +429,12 @@ def audit_volume(
                 rate, count = wav.info(cache.take_audio(root, take.key))
             except (OSError, ValueError):
                 rate, count = 1, 0
-            found = suspicion(rejudge.of_take(record, take) or record.verdict, count / rate)
+            far = record.voice_distances
+            if (far is not None and far.seconds >= JUDGED_SECONDS
+                    and far.centre == bounds.centre(take.voice)):  # fmt: skip
+                distances.setdefault(take.voice, []).append(far.whole)
+            now = rejudge.of_take(record, take) or record.verdict
+            found = rejudge.suspicion(record, now, count / rate, take.voice)
             if found is not None:
                 scored.append((Suspect(plan.chapter, take.segment_ids, take.key, take.voice,
                                        found.value, found.parts, tuple(places[take.key])),
@@ -433,4 +460,17 @@ def audit_volume(
     return AuditReport(volume, tuple(retakes), tuple(warnings), audited, not_made,
                        without_words, tuple(listen),
                        {p.chapter:[t.key for t in p] for p in plans},
-                       tuple(s for s, _ in most_suspect(scored, settings.suspects)))  # fmt: skip
+                       tuple(s for s, _ in most_suspect(scored, settings.suspects)),
+                       _voice_reports(bounds, distances))  # fmt: skip
+
+
+def _voice_reports(bounds: Any, distances: dict[str, list[float]]) -> tuple[VoiceReport, ...]:
+    out = []
+    for voice in sorted(distances):
+        bound = bounds.of(voice)
+        if bound is None:  # its takes went away since they were read
+            continue
+        beyond = sum(d > bound.bound for d in distances[voice])
+        out.append(VoiceReport(voice, len(distances[voice]), beyond, bound.takes, bound.usual,
+                               bound.spread, bound.bound, bound.own))  # fmt: skip
+    return tuple(out)

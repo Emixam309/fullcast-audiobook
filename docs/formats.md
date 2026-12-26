@@ -479,9 +479,13 @@ whose voice was measured has `voice_distances`: `{"whole", "worst_window", "seco
 "centre"}`, the cosine distances of the whole take and of its worst 1.2 s to the centre of its
 voice's references, the seconds of audio measured, and a print of that centre (16 hex digits
 of the references' contents: it changes when a reference is added, removed or replaced, never
-for a name or an order). Distances with two prints do not compare. The field is absent for a
+for a name or an order). Distances with two prints do not compare. `bound`, when present, is
+the bound the whole take was judged by when it was made (docs/checks.md); distances added
+afterwards have none. The field is absent for a
 take under 0.25 s, a voice without a reference, and older records until `--complete-records`;
-a record without it is valid. A take stored before gains were kept is measured at
+a record without it is valid, and one whose field cannot be read counts as without it. The
+distances of every take are gathered in `build/cache/voice_distances.json` (take keys, sizes,
+times, numbers and prints only), a cache made again when it is missing. A take stored before gains were kept is measured at
 its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
 several at once; the bytes are the same as one after the other.
 
@@ -566,7 +570,11 @@ leaves. A finding has a `kind` (`replaced`, `swallowed`,
 whose findings weigh 2 or more is a line to retake. Each finding is listed once; a take heard
 at several places (the same line in two chapters) is audited once and lists them all in
 `places`, and its retake serves all of them. `by_word`, `by_kind` and `by_voice` count the
-findings that weigh. `chapters_without_places` lists the chapters whose audio and timeline do
+findings that weigh. `voices` lists the voices whose takes were measured against the references
+they have now: `voice`, `measured` (takes of the volume of 1.5 s or more) and `beyond` (those
+past the bound), then the bound: `history` (takes of the whole project it comes from), `usual`,
+`spread`, `bound`, and `own` (false: the fixed bound). The screen gives their totals in one line.
+`chapters_without_places` lists the chapters whose audio and timeline do
 not match (an interrupted assembly), or whose timeline holds other takes than the plan (a
 retake since the assembly): their findings have no `in_chapter`, and the screen says to
 assemble them again. Not findings:
@@ -580,7 +588,9 @@ no take of the line gave a clean cut (`reason`: `tag_alone`; with `chapter`, `se
 `to_listen` also lists the volume's most suspect takes by sound (`reason`: `suspect`), highest
 first: the sum of the old glitch scan's deviations, read from each take's record, never
 measured again. The voice's distance to the centre of its references, whole and on its worst
-1.2 s (`max(0, distance - 0.45) * 4`, `max(0, distance - 0.6) * 2`), the pace over the
+1.2 s (`max(0, distance - 0.45) * 4`, `max(0, distance - 0.6) * 2`; for a voice with a drift
+bound of its own, docs/checks.md, and a take of 1.5 s or more, the first is `max(0, distance - bound) / spread * 0.25`, a
+spread under 0.02 counting as 0.02 and the weight being provisional), the pace over the
 voice's median (`max(0, pace - 1.6)`), the share of hissing loud frames (`hiss * 3`), and for
 a take over 1.5 s its score as the rule stands now (`max(0, 0.85 - score)`). The record keeps
 the sound values only as notes, past their bounds (distance 0.6, pace 1.6, hiss 0.3): under

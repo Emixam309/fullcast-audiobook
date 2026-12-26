@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast.assembly.chapter import GAINS_FILE, ChapterAudio, GainCache, assemble_chapter
+from fullcast.quality.voice_history import history
 
 # At most this many chapters at once: each holds one take in memory and one core.
 WORKERS_MAX = 6
@@ -33,11 +34,16 @@ def workers_for(chapters: int, cpus: int | None = None) -> int:
     return max(1, min(chapters, cpus - 1, WORKERS_MAX))
 
 
-def _assemble_one(plan: Any, root: str, relisten: bool) -> tuple[ChapterAudio | None, dict]:
-    """In a child process: the chapter (None if it failed) and the gains it measured."""
+def _assemble_one(
+    plan: Any, root: str, relisten: bool, project: Any = None
+) -> tuple[ChapterAudio | None, dict]:
+    """In a child process: the chapter (None if it failed) and the gains it measured.
+    ``project``: given when extracts are written, whose takes under the threshold are those
+    of the rule as it stands now (``quality.forced``)."""
     gains = GainCache(Path(root) / GAINS_FILE)
     try:
-        audio = assemble_chapter(plan, Path(root), relisten=relisten, gains=gains)
+        audio = assemble_chapter(plan, Path(root), project=project, relisten=relisten,
+                                 gains=gains)  # fmt: skip
     except BaseException:  # noqa: BLE001 - assembled again by the parent, which says why
         return None, gains.new
     return audio, gains.new
@@ -80,6 +86,9 @@ def assemble_chapters(
 def _in_processes(plans: list[Any], root: Path, project: Any, relisten: bool, count: int,
                   before: Callable[[], None] | None, gains: GainCache,
                   ) -> Iterator[ChapterAudio]:  # fmt: skip
+    judged_by = project if relisten else None
+    if judged_by is not None:
+        history(root)  # brought up to date once here, not by each child
     pool = ProcessPoolExecutor(count, mp_context=multiprocessing.get_context("spawn"))
     todo = deque(plans)
     running: deque = deque()
@@ -89,7 +98,8 @@ def _in_processes(plans: list[Any], root: Path, project: Any, relisten: bool, co
                 if before is not None:
                     before()
                 plan = todo.popleft()
-                running.append((plan, pool.submit(_assemble_one, plan, str(root), relisten)))
+                running.append((plan, pool.submit(_assemble_one, plan, str(root), relisten,
+                                                  judged_by)))  # fmt: skip
             plan, future = running.popleft()
             audio, measured = future.result()
             gains.merge(measured)

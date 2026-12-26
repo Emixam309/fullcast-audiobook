@@ -346,6 +346,7 @@ class WorkerSession:
         voices: Mapping[str, Sequence[PathLike]] | None = None,
         loras: Iterable[PathLike] = (),
         references: Iterable[tuple[PathLike, str]] = (),
+        bounds: Mapping[str, tuple[float, str]] | None = None,
     ) -> Iterator[ItemResult]:
         """Synthesize ``takes`` (one line each, all its seeds), grouped by step count. Yields
         one result per take, in completion order.
@@ -362,8 +363,10 @@ class WorkerSession:
         every LoRA folder of the volume, so that the engine has a slot for each from its
         start; ``references`` gives (file, planned hash) of every reference the volume's
         planned takes use, encoded with the first request (another is encoded when a
-        request first needs it, stopping the synthesis engine for it). Path fields may be
-        host paths (absolute or project-relative); outputs must be inside the project.
+        request first needs it, stopping the synthesis engine for it). ``bounds``: for a
+        voice judged by a drift bound of its own, that bound and the print of the references
+        it was computed for (``VolumeBounds.limits``). Path fields may be host paths
+        (absolute or project-relative); outputs must be inside the project.
         """
         groups: dict[int, list[Take]] = {}
         sources: dict[str, Any] = {}
@@ -379,7 +382,7 @@ class WorkerSession:
                 continue
             groups.setdefault(take.steps, []).append(converted)
         yield from missing
-        shared = self._voices_for_worker(voices or {})
+        shared = self._voices_for_worker(voices or {}, bounds or {})
         folders = []
         for folder in loras:
             try:
@@ -1055,9 +1058,14 @@ class WorkerSession:
             lora=None if take.lora is None else self._path_for_worker(take.lora),
         )
 
-    def _voices_for_worker(self, voices: Mapping[str, Sequence[PathLike]]) -> tuple[Voice, ...]:
+    def _voices_for_worker(
+        self,
+        voices: Mapping[str, Sequence[PathLike]],
+        bounds: Mapping[str, tuple[float, str]] | None = None,
+    ) -> tuple[Voice, ...]:
         """Each voice's references that exist, as worker paths (a missing one is left out of
-        the drift centre; the lines using it fail on their own)."""
+        the drift centre; the lines using it fail on their own), with its drift bound when
+        ``bounds`` has one."""
         out = []
         for name, files in voices.items():
             found = []
@@ -1066,7 +1074,7 @@ class WorkerSession:
                     found.append(self._path_for_worker(value))
                 except _MissingFile:
                     continue
-            out.append(Voice(name, tuple(found)))
+            out.append(Voice(name, tuple(found), *(bounds or {}).get(name, ())))
         return tuple(out)
 
     # -- status and signals ----------------------------------------------------------------
