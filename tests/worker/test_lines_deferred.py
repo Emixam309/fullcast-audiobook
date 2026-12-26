@@ -58,7 +58,7 @@ def full(kind: Kind) -> Verdict:
 
 
 def result(n: int, kind: Kind) -> tuple:
-    return (f"samples {n}", 24000, f"transcript {n}", full(kind))
+    return (f"samples {n}", 24000, f"transcript {n}", full(kind), f"distances {n}")
 
 
 def unheard(n: int, kind: Kind, finished: list) -> Unheard:
@@ -95,7 +95,7 @@ def before(take: Take, script: list[Kind]):
     for n, kind in enumerate(script):
         r = result(n, kind)
         if alone:
-            r = (*r[:3], r[3].noted("tag_alone"))
+            r = (*r[:3], r[3].noted("tag_alone"), r[4])
         verdict = r[3]
         tries.append(verdict)
         phase.append(verdict)

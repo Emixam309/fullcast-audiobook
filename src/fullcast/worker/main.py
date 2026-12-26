@@ -208,6 +208,7 @@ def default_handlers() -> dict[str, Handler]:
         "probe": probe,
         "force_words": force_words,
         "phonemes": phonemes,
+        "voice_distances": voice_distances,
         **MUSIC_HANDLERS,
         **MEDIA_HANDLERS,
     }
@@ -926,6 +927,12 @@ def phonemes(ctx: RequestContext, params: Any) -> None:
     from fullcast.worker import checks
 
     checks.phonemes(ctx, params)
+
+
+def voice_distances(ctx: RequestContext, params: Any) -> None:
+    from fullcast.worker import checks
+
+    checks.voice_distances(ctx, params)
 
 
 if __name__ == "__main__":

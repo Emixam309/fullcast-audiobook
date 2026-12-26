@@ -1643,6 +1643,30 @@ class WorkerSession:
             params = media_protocol.PhonemeParams(tuple(converted))
             yield from self._run("phonemes", params, sources)
 
+    def voice_distances(
+        self,
+        items: Iterable[media_protocol.DistanceItem],
+        voices: Mapping[str, Sequence[PathLike]],
+    ) -> Iterator[ItemResult]:
+        """The distances of each kept take to the centre of its voice's references (results
+        carry ``VoiceMeasured``; ``quality.voice_drift``), on the GPU. ``voices``: as for
+        ``synthesize``."""
+        converted, sources = [], {}
+        for item in items:
+            sources[item.id] = item
+            try:
+                audio = self._path_for_worker(item.audio)
+            except _MissingFile as exc:
+                yield _missing(item.id, item, exc)
+                continue
+            converted.append(dataclasses.replace(item, audio=audio))
+        if converted:
+            params = media_protocol.DistanceParams(
+                tuple(converted), self._voices_for_worker(voices),
+                self.settings.batch_voice_windows,
+            )  # fmt: skip
+            yield from self._run("voice_distances", params, sources)
+
 
 _NOTICE_SHOWN: set[Path] = set()
 

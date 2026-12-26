@@ -156,6 +156,7 @@ def test_every_op_has_items_and_keys():
         "media_emotion",
         "force_words",
         "phonemes",
+        "voice_distances",
     } | MUSIC_OPS  # fmt: skip
 
 

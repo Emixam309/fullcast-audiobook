@@ -9,7 +9,7 @@ import pytest
 from fake_synthesis import FakeBackend
 from test_synthesis import Run, line, results, synthesis_audio
 
-from fullcast.quality.transcript import read_take_record
+from fullcast.quality.transcript import VoiceDistances, read_take_record
 from fullcast.quality.verdict import REASONS, Scorer
 from fullcast.worker.lines import Unheard
 
@@ -36,7 +36,7 @@ class SoundBackend(FakeBackend):
         plain = super().judge(worker)
 
         def run(samples, rate, info):
-            kept, kept_rate, transcript, _ = plain(samples, rate, info)
+            kept, kept_rate, transcript, _, distances = plain(samples, rate, info)
             seed = round(float(samples[0]) * 10000)
             words, caps = self.script.get((info["text"], seed), ACCEPTED)
             scorer = Scorer(words)
@@ -44,7 +44,7 @@ class SoundBackend(FakeBackend):
                 scorer.note("text_mismatch", words)
             for code, value in caps:
                 scorer.cap(code, value)
-            full = (kept, kept_rate, transcript, scorer.verdict())
+            full = (kept, kept_rate, transcript, scorer.verdict(), distances)
             if not (caps and self.defer and info["defer"] and not info["carrier"]):
                 return full
             high = min(REASONS[code].cap for code, _ in caps)
@@ -91,6 +91,18 @@ def test_a_try_refused_on_its_sound_kept_as_the_best_is_transcribed_and_stored_w
     assert out["verdict"]["score"] == 0.5 and codes(out["verdict"]) == ["cut_end"]
     record = read_take_record(run.root / "build" / "takes" / "k1.wav")
     assert record.transcript.text == "Line." and record.verdict.codes == ("cut_end",)
+
+
+def test_the_voice_distances_reach_the_record_at_once_and_transcribed_later(run):
+    script = {("Late.", seed): DULL for seed in (7, 3, 11, 23, 57)}
+    backend = SoundBackend({**script, ("Late.", 42): CUT_END})
+    backend.distances = VoiceDistances(0.3, 0.7, 0.5, "abc")
+    tag = line(run, "k3", "Late, said she.", carrier="Late,", tag_text="said she.")
+    run.request(backend, [line(run, "k1", "Late."), line(run, "k2", "Now."), tag])
+    assert ("Late.", 42) in backend.later
+    for key in ("k1", "k2", "k3"):
+        record = read_take_record(run.root / "build" / "takes" / f"{key}.wav")
+        assert record.voice_distances == backend.distances
 
 
 def test_a_failed_try_keeps_the_best_once_its_words_are_heard(run):

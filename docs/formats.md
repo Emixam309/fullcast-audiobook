@@ -474,7 +474,14 @@ A take's gain is measured once, when the worker stores the take, and kept in its
 the gain, `null` for a take left as it is). A take whose words differ from its text also has
 `forced`: per expected reading, `{"text", "words": [[token index, expected, heard,
 probability], ...]}`, Whisper's probability of each expected word at stake given the sound
-(docs/checks.md; added to older records by `fullcast audit <vol> --complete-records`). A take stored before gains were kept is measured at
+(docs/checks.md; added to older records by `fullcast audit <vol> --complete-records`). A take
+whose voice was measured has `voice_distances`: `{"whole", "worst_window", "seconds",
+"centre"}`, the cosine distances of the whole take and of its worst 1.2 s to the centre of its
+voice's references, the seconds of audio measured, and a print of that centre (16 hex digits
+of the references' contents: it changes when a reference is added, removed or replaced, never
+for a name or an order). Distances with two prints do not compare. The field is absent for a
+take under 0.25 s, a voice without a reference, and older records until `--complete-records`;
+a record without it is valid. A take stored before gains were kept is measured at
 its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
 several at once; the bytes are the same as one after the other.
 

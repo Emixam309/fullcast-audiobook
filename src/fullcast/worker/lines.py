@@ -35,8 +35,9 @@ from fullcast.quality.verdict import (
 )
 from fullcast.worker.protocol import Take
 
-# (samples, rate, transcript, verdict) of one judged take: what to keep and why
-JudgeResult = tuple[Any, int, Any, Verdict]
+# (samples, rate, transcript, verdict, voice distances) of one judged take: what to keep and
+# why; the distances (``quality.transcript.VoiceDistances``) None when not measured
+JudgeResult = tuple[Any, int, Any, Verdict, Any]
 
 
 @dataclass(frozen=True)
@@ -134,7 +135,7 @@ class Line:
                              result.finish)  # fmt: skip
             low, high = (True, result.low), (True, result.high)
         else:
-            result = (*result[:3], self._noted(result[3]))
+            result = (*result[:3], self._noted(result[3]), result[4])
             verdict = result[3]
             low = high = self._rank(verdict)
         self.tries.append(verdict)
@@ -147,7 +148,7 @@ class Line:
         ``decide`` False, nothing more: a failed try stops the line at its best)."""
         start = len(self.tries) - len(self.phase)
         for unheard, result in zip(self.to_finish, results, strict=True):
-            result = (*result[:3], self._noted(result[3]))
+            result = (*result[:3], self._noted(result[3]), result[4])
             index = next(i for i, e in enumerate(self._entries) if e.held is unheard)
             entry = self._entries[index]
             entry.low = entry.high = self._rank(result[3])

@@ -122,6 +122,7 @@ class FakeBackend:
         self.fail_judging = set(fail_judging)
         self.bad_loras = set(bad_loras)
         self.dead = False
+        self.distances = None  # the voice distances of every verdict
         self.on_judge = None  # called with (text, seed) inside each verdict
         self.requests = []
         self.starts = []
@@ -194,7 +195,7 @@ class FakeBackend:
                     Word(w, 0.1 * i, 0.1 * i + 0.08, 0.95) for i, w in enumerate(said.split())
                 )
             transcript = Transcript(said, info["language"], words)
-            return kept, rate, transcript, Verdict(score, reasons)
+            return kept, rate, transcript, Verdict(score, reasons), self.distances
 
         return run
 

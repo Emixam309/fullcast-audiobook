@@ -12,7 +12,8 @@ it. The old scan ranked a volume's takes by a sum of deviations, to listen to th
 Nothing is measured again here: the values come from the take's record (``quality.verdict``),
 the score from its verdict as the rule stands now (``quality.forced``). The record stores a
 cosine distance (similarity = 1 - distance), and stores the sound values only as notes, when
-they cross a bound: a distance over 0.60 (the voice terms count from 0.45 and 0.60), a pace
+they cross a bound: a distance over 0.60 (the voice terms count from 0.45 and 0.60; the
+distances a record now keeps apart, ``TakeRecord.voice_distances``, are not read here), a pace
 over 1.6 (its term is whole), a hiss share over 0.3 (under it, its term is lost). A take whose
 record holds none of them scores on its text alone. Standard library only.
 """

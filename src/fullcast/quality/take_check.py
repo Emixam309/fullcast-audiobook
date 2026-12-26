@@ -57,13 +57,15 @@ class VoiceProfile:
     check). ``centre``: unit ECAPA centre of the voice's references (None: no drift check).
     ``peaks``: the treble-break check (the old tool left the narrator out of it: False for the
     narrator). ``pace``: median seconds per letter of the voice's takes so far (None: no
-    pace note).
+    pace note). ``centre_print``: which references ``centre`` is made of
+    (``quality.voice_centre``; "": not known, the distances are then judged but not kept).
     """
 
     pitch: Pitch | None = None
     centre: np.ndarray | None = None
     peaks: bool = True
     pace: float | None = None
+    centre_print: str = ""
 
 
 def seconds_per_letter(language: Language) -> float:

@@ -37,6 +37,7 @@ from fullcast.languages import get_language
 from fullcast.project import Project
 from fullcast.quality.report import not_transcribed, record_take
 from fullcast.quality.verdict import SafetyStop
+from fullcast.quality.voice_centre import reference_files
 from fullcast.spoilers import FullcastError
 from fullcast.worker import protocol
 
@@ -161,9 +162,8 @@ def _volume_files(project: Project, volume: str, takes: list[Take]) -> VolumeFil
     cast = Cast.load(project, volume)
     root = Path(project.root)
     voices: dict[str, list[Path]] = {}
-    for name, voice in sorted(cast.voices.items()):
-        files = sorted({cast.ref_path(r) for r in voice.refs.values()})
-        voices[name] = [f for f in files if f.is_file()]
+    for name in sorted(cast.voices):
+        voices[name] = reference_files(cast, name)
     references = {root / t.ref: t.ref_sha for t in takes}
     loras = sorted({t.lora for t in takes if t.lora})
     drift = [f for files in voices.values() for f in files]

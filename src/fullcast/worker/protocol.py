@@ -75,7 +75,7 @@ from typing import Any
 
 # Defined with the checks (host-safe, standard library only) and sent as they are.
 from fullcast.quality.phonemes import Phoneme
-from fullcast.quality.transcript import Transcript, Word
+from fullcast.quality.transcript import Transcript, VoiceDistances, Word
 from fullcast.quality.verdict import Verdict
 
 PROTOCOL_VERSION = 1
@@ -1757,3 +1757,36 @@ class PhonemesHeard:
 
 
 OPS.update({"phonemes": OpSpec("phonemes", PhonemeParams, PhonemesHeard, "items", _by_id)})
+
+
+# -- the voice distances of kept takes --
+
+
+@dataclass(frozen=True)
+class DistanceItem:
+    """A kept take (``audio``) to compare with the references of its ``voice``."""
+
+    id: str
+    audio: str
+    voice: str
+
+
+@dataclass(frozen=True)
+class DistanceParams:
+    """``voices``: the references of each voice of the items, as in ``SynthesizeParams``;
+    ``batch_voice_windows``: as in ``EngineConfig``."""
+
+    items: tuple[DistanceItem, ...]
+    voices: tuple[Voice, ...]
+    batch_voice_windows: bool = False
+
+
+@dataclass(frozen=True)
+class VoiceMeasured:
+    """The distances of a ``DistanceItem``; None for a take too short to measure."""
+
+    distances: VoiceDistances | None = None
+
+
+_DISTANCES = OpSpec("voice_distances", DistanceParams, VoiceMeasured, "items", _by_id)
+OPS.update({"voice_distances": _DISTANCES})

@@ -22,7 +22,7 @@ from fullcast.quality.transcript import (
 )
 from fullcast.quality.verdict import Reason, Verdict
 from fullcast.session import ItemResult
-from fullcast.worker.protocol import ForcedText, ForcedToken, ForcedWords
+from fullcast.worker.protocol import ForcedText, ForcedToken, ForcedWords, VoiceMeasured
 from plan_builder import english_work, narr, plan_of
 from take_builder import store, store_plan, tone
 
@@ -87,6 +87,10 @@ class FakeSession:
             yield ItemResult(item.id, item, ForcedWords(tuple(
                 ForcedText(t, tuple(ForcedToken(" " + w, self.probability) for w in t.split()))
                 for t in item.readings)))  # fmt: skip
+
+    def voice_distances(self, items, voices):
+        for item in items:
+            yield ItemResult(item.id, item, VoiceMeasured())  # too short to measure
 
 
 def test_completing_records_adds_the_field_only_and_rewrites_the_extracts(tmp_path):

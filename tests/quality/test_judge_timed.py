@@ -84,11 +84,12 @@ def test_a_line_and_a_speech_tag_get_the_same_calls_and_verdict_as_the_judge_alo
         before, after = Recording(*answers), Recording(*answers)
         expected = the_judge_alone(audio.samples, audio.rate, line, before)
         taker, references = timed_judge(tmp_path, after)
-        samples, rate, transcript, verdict = taker(
+        samples, rate, transcript, verdict, distances = taker(
             audio.samples, audio.rate, info(line, references)
         )
         assert after.calls == before.calls
         assert verdict == expected.verdict and transcript == expected.transcript
+        assert distances.centre and distances.seconds == round(expected.audio.seconds, 4)
         assert rate == expected.audio.rate
         assert np.array(samples).tobytes() == np.array(expected.audio.samples).tobytes()
         timing = taker.last_timing()
@@ -116,7 +117,8 @@ def test_a_take_refused_on_its_sound_comes_back_untranscribed_and_is_heard_on_de
     assert [c[0] for c in after.calls] == ["embed", "embed", "embed"]  # references, take
     assert "not_transcribed" in unheard.verdict.codes
     assert unheard.low <= expected.verdict.score <= unheard.high
-    samples, rate, transcript, verdict = unheard.finish()
+    samples, rate, transcript, verdict, distances = unheard.finish()
+    assert distances.centre and distances.seconds == round(expected.audio.seconds, 4)
     assert after.calls == before.calls
     assert verdict == expected.verdict and transcript == expected.transcript
     assert np.array(samples).tobytes() == np.array(expected.audio.samples).tobytes()

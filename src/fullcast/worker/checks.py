@@ -1,5 +1,5 @@
-"""Worker ops for the take checks: ``transcribe`` and ``embed`` files; ``force_words`` and
-``phonemes``.
+"""Worker ops for the take checks: ``transcribe`` and ``embed`` files; ``force_words``,
+``phonemes`` and ``voice_distances``.
 
 Both use the worker's shared model engine (``shared_models``), which synthesis also uses to
 judge each take (``fullcast.quality.judge``). A missing file fails its own item
@@ -191,4 +191,49 @@ def phonemes(
             engine = None
             continue
         ctx.result(item.id, PhonemesHeard(tuple(found)))
+    ctx.progress(total, total)
+
+
+def voice_distances(
+    ctx: Any, params: Any, *, reader: Reader = read_sound, factory: Callable[[], Any] = LocalModels
+) -> None:
+    """The distances of each kept take to the centre of its voice's references
+    (``DistanceParams`` -> ``VoiceMeasured``), measured as the judge measures a new take, item
+    by item as ``_each_file``; each voice's centre is made once."""
+    from fullcast.quality import judge, voice_drift
+    from fullcast.worker.judging import TakeJudge
+    from fullcast.worker.protocol import VoiceMeasured
+
+    references = {v.name: [str(ctx.resolve(r)) for r in v.references] for v in params.voices}
+    centres: dict[str, tuple[Any, str]] = {}
+    maker = TakeJudge(lambda: engine, read=reader, centre_of=voice_drift.centre)
+    total = len(params.items)
+    engine: ModelEngine | None = None
+    for done, item in enumerate(params.items):
+        if ctx.cancelled:
+            return
+        path = ctx.resolve(item.audio)
+        if not path.is_file():
+            ctx.item_error(item.id, "missing_file", f"{item.audio} does not exist")
+            continue
+        if not references.get(item.voice):
+            ctx.item_error(item.id, "missing_file", "no reference of the voice is present")
+            continue
+        if engine is None or not engine.alive:
+            ctx.progress(done, total, "loading")
+            engine = shared_models(ctx.worker, factory)
+        ctx.progress(done, total, "loading" if engine.calls == 0 else "working")
+        try:
+            if item.voice not in centres:
+                centres[item.voice] = maker.centre(references[item.voice], engine)
+            centre, found = centres[item.voice]
+            drift = judge.measure_voice(reader(path), centre, engine, params.batch_voice_windows)
+        except ModelError as exc:  # this take only; a dead engine is replaced for the next
+            ctx.item_error(item.id, "failed", f"{item.audio}: {exc}")
+            engine = None
+            continue
+        except Exception as exc:  # noqa: BLE001 - one unreadable file
+            ctx.item_error(item.id, "failed", f"cannot read {item.audio}: {type(exc).__name__}")
+            continue
+        ctx.result(item.id, VoiceMeasured(judge.voice_distances(drift, found)))
     ctx.progress(total, total)

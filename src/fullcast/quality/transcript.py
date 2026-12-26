@@ -149,17 +149,45 @@ def transcript_from_dict(data: dict) -> Transcript:
     )
 
 
+VOICE_FIELD = "voice_distances"
+
+
+@dataclass(frozen=True)
+class VoiceDistances:
+    """How far a take's voice is from the centre of its voice's references
+    (``quality.voice_drift``): cosine distances of the ``whole`` take and of its
+    ``worst_window``, the ``seconds`` of audio measured, and the print of the ``centre``
+    (``quality.voice_centre``): distances of two prints do not compare."""
+
+    whole: float
+    worst_window: float
+    seconds: float
+    centre: str
+
+    def to_dict(self) -> dict:
+        return {"whole": self.whole, "worst_window": self.worst_window,
+                "seconds": self.seconds, "centre": self.centre}  # fmt: skip
+
+    @classmethod
+    def from_dict(cls, data: dict) -> VoiceDistances:
+        return cls(float(data["whole"]), float(data["worst_window"]), float(data["seconds"]),
+                   str(data["centre"]))  # fmt: skip
+
+
 @dataclass(frozen=True)
 class TakeRecord:
     """What is stored next to a kept take: its transcript, the verdict of the kept take and
     the number of tries of its line (0 and None when only the transcript was stored), and its
     loudness gain as the worker measured it (``assembly.loudness.record_gain``; None in a
-    record written before gains were kept)."""
+    record written before gains were kept), and its voice's distances (None in a record
+    written before they were kept, and for a take too short to measure or a voice without a
+    reference)."""
 
     transcript: Transcript
     verdict: Verdict | None = None
     attempts: int = 0
     gain: dict | None = None
+    voice_distances: VoiceDistances | None = None
 
 
 def write_take_record(
@@ -168,8 +196,10 @@ def write_take_record(
     verdict: Verdict | None = None,
     attempts: int = 0,
     gain: dict | None = None,
+    voice_distances: VoiceDistances | None = None,
 ) -> Path:
-    """Store transcript, verdict, tries and gain next to ``take``, in one atomic write."""
+    """Store transcript, verdict, tries, gain and voice distances next to ``take``, in one
+    atomic write."""
     path = transcript_path(take)
     data = transcript_to_dict(transcript)
     if verdict is not None:
@@ -177,11 +207,17 @@ def write_take_record(
         data["attempts"] = attempts
     if gain is not None:
         data["gain"] = gain
+    if voice_distances is not None:
+        data[VOICE_FIELD] = voice_distances.to_dict()
+    _write(path, data)
+    return path
+
+
+def _write(path: Path, data: dict) -> None:
     temporary = path.with_name(path.name + ".part")
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     temporary.write_text(text + "\n", encoding="utf-8")
     os.replace(temporary, path)
-    return path
 
 
 def write_transcript(take: Path, transcript: Transcript) -> Path:
@@ -195,8 +231,10 @@ def read_take_record(take: Path) -> TakeRecord | None:
         data = json.loads(transcript_path(take).read_text(encoding="utf-8"))
         verdict = Verdict.from_dict(data["verdict"]) if "verdict" in data else None
         gain = data.get("gain")
+        voice = data.get(VOICE_FIELD)
         return TakeRecord(transcript_from_dict(data), verdict, int(data.get("attempts", 0)),
-                          gain if isinstance(gain, dict) else None)  # fmt: skip
+                          gain if isinstance(gain, dict) else None,
+                          None if voice is None else VoiceDistances.from_dict(voice))  # fmt: skip
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -205,16 +243,22 @@ def add_forced(take: Path, forced: tuple[ForcedReading, ...]) -> bool:
     """Complete the stored record of ``take`` with ``forced``, in one atomic write: the field
     is added (or replaced), every other field is written back as it was read. False when
     there is no record."""
+    return _add_field(take, FORCED_FIELD, forced_to_list(forced))
+
+
+def add_voice_distances(take: Path, distances: VoiceDistances) -> bool:
+    """``add_forced`` for the voice distances of ``take``."""
+    return _add_field(take, VOICE_FIELD, distances.to_dict())
+
+
+def _add_field(take: Path, name: str, value: object) -> bool:
     path = transcript_path(take)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    data[FORCED_FIELD] = forced_to_list(forced)
-    temporary = path.with_name(path.name + ".part")
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    temporary.write_text(text + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    data[name] = value
+    _write(path, data)
     return True
 
 

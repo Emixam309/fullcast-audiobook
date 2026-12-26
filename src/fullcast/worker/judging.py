@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from fullcast.engine.keys import FileHashes
+from fullcast.quality.voice_centre import centre_print
 from fullcast.worker.log import say
 
 
@@ -111,26 +112,38 @@ class TakeJudge:
         """The take's voice profile; pitch and centre kept by content hash."""
         from fullcast.quality.take_check import VoiceProfile
 
-        read, pitch_of, centre_of = self._functions()
+        read, pitch_of, _ = self._functions()
         reference = Path(info["reference"])
-        references = [Path(p) for p in info["references"]]
         with self._lock:  # one computation of a profile, not one per thread
             sha = self._hashes.file(reference)
             if sha not in self._pitches:
                 self._pitches[sha] = pitch_of(read(reference), self.tracker())
-            shas = tuple(sorted(self._hashes.file(p) for p in references))
-            if shas not in self._centres:
-                models = models if models is not None else self._models()
-                vectors = []
-                for path in references:
-                    sound = read(path)
-                    vectors.append(models.embed([sound.samples], sound.rate)[0])
-                self._centres[shas] = centre_of(vectors) if vectors else None
-            pitch, centre = self._pitches[sha], self._centres[shas]
+            centre, found = self._centre(info["references"], models)
+            pitch = self._pitches[sha]
         return VoiceProfile(pitch=pitch, centre=centre, peaks=bool(info["peaks"]),
-                            pace=info["pace"])  # fmt: skip
+                            pace=info["pace"], centre_print=found)  # fmt: skip
 
-    def __call__(self, samples: Any, rate: int, info: dict) -> tuple[Any, int, Any, Any]:
+    def centre(self, references: Sequence[str], models: Any = None) -> tuple[Any, str]:
+        """The centre of a voice's ``references`` (None without any), kept by content hash,
+        and its print (``quality.voice_centre``)."""
+        with self._lock:
+            return self._centre(references, models)
+
+    def _centre(self, references: Sequence[str], models: Any) -> tuple[Any, str]:
+        read, _, centre_of = self._functions()
+        paths = [Path(p) for p in references]
+        shas = tuple(sorted(self._hashes.file(p) for p in paths))
+        if shas not in self._centres:
+            models = models if models is not None else self._models()
+            vectors = []
+            for path in paths:
+                sound = read(path)
+                vectors.append(models.embed([sound.samples], sound.rate)[0])
+            self._centres[shas] = centre_of(vectors) if vectors else None
+        return self._centres[shas], centre_print(shas)
+
+    def __call__(self, samples: Any, rate: int, info: dict) -> Any:
+        """A ``worker.lines.JudgeResult``, or an ``Unheard``."""
         from fullcast.languages import get_language
         from fullcast.quality.judge import judge
         from fullcast.quality.signal import Sound
@@ -153,22 +166,26 @@ class TakeJudge:
                        batch_windows=bool(info.get("batch_voice_windows")),
                        **_plausible(info))  # fmt: skip
         if judged.later is None:
-            return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
+            return _result(judged)
         from fullcast.worker.lines import Unheard
 
         later = judged.later
         return Unheard(judged.audio.samples, judged.audio.rate, judged.verdict, judged.low,
                        judged.high, lambda: self._transcribe_later(later))  # fmt: skip
 
-    def _transcribe_later(self, later: Callable[[Any], Any]) -> tuple[Any, int, Any, Any]:
+    def _transcribe_later(self, later: Callable[[Any], Any]) -> tuple[Any, int, Any, Any, Any]:
         """A try judged without its words (``Unheard.finish``), transcribed now with the check
         models in use, timed as a verdict (``last_timing``)."""
         timing = {"transcribe": 0.0, "embed": 0.0, "model_wait": 0.0}
         self._local.timing = timing
         engine = self._models()
         self._last_models = engine
-        judged = later(_TimedModels(engine, self._clock, timing))
-        return judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict
+        return _result(later(_TimedModels(engine, self._clock, timing)))
+
+
+def _result(judged: Any) -> tuple[Any, int, Any, Any, Any]:
+    return (judged.audio.samples, judged.audio.rate, judged.transcript, judged.verdict,
+            judged.voice_distances)  # fmt: skip
 
 
 def _plausible(info: dict) -> dict:

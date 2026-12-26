@@ -7,8 +7,8 @@ go to ``build/audit/<vol>.json``, or to ``build/private/`` past ``read_up_to``.
 suspect takes by sound join ``to_listen`` (reason ``suspect``), and the extracts to relisten
 of each chapter assembled are written again with them (``listened.json`` untouched).
 ``--complete-records`` first completes the records of takes already made with Whisper's
-probability of each expected word (``quality.complete``), then writes the extracts to
-relisten again.
+probability of each expected word and with the distances of their voice to its references
+(``quality.complete``), then writes the extracts to relisten again.
 
 Exit code 0 when every take of the volume was audited; 1 when takes are not made (the audit
 is incomplete: what was audited is still reported and written).
@@ -249,7 +249,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument(
         "--complete-records",
         action="store_true",
-        help="first add Whisper's probability of each expected word to the records of takes "
-        "already made (GPU), and write the extracts to relisten again",
+        help="first add Whisper's probability of each expected word and the voice's distances "
+        "to the records of takes already made (GPU), and write the extracts to relisten again",
     )
     parser.set_defaults(handler=_run)

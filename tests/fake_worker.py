@@ -133,6 +133,10 @@ def main() -> None:
                 ctx.item_error(key, "failed", f"could not do {key} {secret}")
             elif spec.name == "transcribe" and item.endswith(".voice.flac"):
                 ctx.result(key, fake_voice_words(scenario))
+            elif spec.name == "voice_distances":
+                from fake_distances import fake_distances
+
+                ctx.result(key, fake_distances(ctx, params, item))
             else:
                 ctx.result(key, make_result(ctx, spec.name, item, "large" in scenario))
             results += 1

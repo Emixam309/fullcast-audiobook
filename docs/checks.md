@@ -316,6 +316,17 @@ and scores 0.6, the best stays below threshold without opening fallback seeds.
 | `slow_pace` | note | Seconds per letter exceed 1.6 times the voice median |
 | `hiss` | note | Noisy loud frames such as hiss or crackle |
 
+**The voice's distances are kept, passed or not.** Every take whose voice is compared with the
+centre of its references keeps both distances in its record (field `voice_distances`,
+[formats](formats.md), section 9), with a print of the references they were measured against:
+distances to two sets of references are never mixed. They change no verdict. `fullcast audit
+<vol> --complete-records` measures the takes whose record has none, from the kept audio,
+against the references the voice has now (GPU; no take is made again, no key changes; each
+record is written as its result comes, so a run stopped halfway goes on from there). A record
+that has distances is left alone, even when the references changed since. The screen gives the
+number of records completed, to measure, failed and left out (too short, or no reference
+present).
+
 ## After generation: speech tags
 
 A short narrator tag after a character's line (`said Ilse`, `dit le garde`) is generated

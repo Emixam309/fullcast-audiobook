@@ -443,7 +443,8 @@ class Scheduler:
     def _keep(self, line: Line, note: str = "", timing: dict | None = None) -> None:
         """The line is done: counted here, its best take stored and answered by the storing
         thread (``_store``)."""
-        samples, rate, transcript, verdict = line.kept()  # stored: only the verdicts stay
+        # stored: only the verdicts stay
+        samples, rate, transcript, verdict, distances = line.kept()
         self._done += 1
         t = line.take
         seconds = len(samples) / rate if rate else 0.0
@@ -466,17 +467,19 @@ class Scheduler:
         while len(self._stores) >= STORE_BACKLOG:
             self._stores.pop(0).result()
         self._stores.append(self._storer.submit(
-            self._store, t.id, self.ctx.resolve(t.output), samples, transcript, output, timing
+            self._store, t.id, self.ctx.resolve(t.output), samples, transcript, distances, output,
+            timing,
         ))  # fmt: skip
 
-    def _store(self, item: str, path: Path, samples: Any, transcript: Any, output: TakeOutput,
-               timing: dict | None) -> None:  # fmt: skip
+    def _store(self, item: str, path: Path, samples: Any, transcript: Any, distances: Any,
+               output: TakeOutput, timing: dict | None) -> None:  # fmt: skip
         """On the storing thread: the take stored (its gain measured, ``engine.cache``), then
         its result sent; the try that ended the line logged with ``gain_s`` and ``store_s``."""
         begun = self.clock()
         measured: dict = {}
         cache.store_take(path, samples, output.sample_rate, transcript, output.verdict,
-                         output.attempts, timing=measured, clock=self.clock)  # fmt: skip
+                         output.attempts, voice_distances=distances, timing=measured,
+                         clock=self.clock)  # fmt: skip
         if timing is not None:
             timing["gain_s"] = measured.get("gain_s", 0.0)
             timing["store_s"] = self.clock() - begun

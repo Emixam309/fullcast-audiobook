@@ -60,7 +60,7 @@ from fullcast.quality.take_check import (
     words_verdict,
 )
 from fullcast.quality.text_check import LANGUAGE_MIN_WORDS, POORLY_TRANSCRIBED
-from fullcast.quality.transcript import Transcript
+from fullcast.quality.transcript import Transcript, VoiceDistances
 from fullcast.quality.verdict import REASONS, THRESHOLD, Scorer, Verdict
 
 
@@ -97,6 +97,8 @@ class Judged:
     later: Callable[[Models], Judged] | None = None
     low: float = 0.0
     high: float = 0.0
+    # of ``audio``, whether refused for them or not; None: not measured
+    voice_distances: VoiceDistances | None = None
 
 
 SILENT_DB = -80.0  # peak level under which a take holds nothing
@@ -144,17 +146,17 @@ def judge(
         kept, transcript, problems = _cut_tag(audio, whole, take, language, models, tracker)
         transcript = with_forced(models, kept, transcript, _readings_of_tag(take, language),
                                  language)  # fmt: skip
-        refusals, notes = _voice_and_notes(kept, take.tag_text, language, models, voice, tracker,
-                                           batch_windows)  # fmt: skip
+        refusals, notes, distances = _voice_and_notes(kept, take.tag_text, language, models,
+                                                      voice, tracker, batch_windows)  # fmt: skip
         problems += refusals
         if problems or notes:
             verdict = _with(verdict, problems, notes)
-        return Judged(kept, transcript, verdict)
+        return Judged(kept, transcript, verdict, voice_distances=distances)
     # a plain take: its sound and its voice first, then its words (``check_take``)
     kept = signal.trim(audio, tracker)
     caps = sound_caps(audio, take, language, voice, tracker)
-    refusals, notes = _voice_and_notes(kept, take.original, language, models, voice, tracker,
-                                       batch_windows)  # fmt: skip
+    refusals, notes, distances = _voice_and_notes(kept, take.original, language, models, voice,
+                                                  tracker, batch_windows)  # fmt: skip
 
     def heard(with_models: Models) -> Judged:
         transcript = with_models.transcribe(kept, code, detect_language=detect)
@@ -162,7 +164,7 @@ def judge(
         verdict = with_caps(words_verdict(transcript, take, language, plausible), caps)
         if refusals or notes:
             verdict = _with(verdict, refusals, notes)
-        return Judged(kept, transcript, verdict)
+        return Judged(kept, transcript, verdict, voice_distances=distances)
 
     # the words' score lies in [0, 1]: once heard, the take scores min(words, high)
     high = min((REASONS[c].cap for c, _ in caps + refusals), default=None)
@@ -174,7 +176,7 @@ def judge(
     for c, value in notes:
         scorer.note(c, value)
     scorer.note("not_transcribed", high)
-    return Judged(kept, None, scorer.verdict(), heard, min(0.0, high), high)
+    return Judged(kept, None, scorer.verdict(), heard, min(0.0, high), high, distances)
 
 
 def with_forced(
@@ -202,6 +204,23 @@ def _readings_of_tag(take: CheckedTake, language: Any) -> list[str]:
     return [take.tag_text, tag_of(take.original, language)]
 
 
+def measure_voice(
+    kept: Sound, centre: np.ndarray, models: Models, batch_windows: bool = False
+) -> voice_drift.Drift | None:
+    """The drift of the kept audio from its voice's centre; None: too short to measure."""
+    embed = functools.partial(models.embed, batched=True) if batch_windows else models.embed
+    return voice_drift.measure_drift(kept, centre, embed)
+
+
+def voice_distances(drift: voice_drift.Drift | None, centre_print: str) -> VoiceDistances | None:
+    """What a take's record keeps of ``drift``, rounded as a verdict's values are; None when
+    not measured, or against a centre that is not known."""
+    if drift is None or not centre_print:
+        return None
+    return VoiceDistances(round(float(drift.distance), 4), round(float(drift.worst_window), 4),
+                          round(float(drift.seconds), 4), centre_print)  # fmt: skip
+
+
 def _voice_and_notes(
     kept: Sound,
     said: str,
@@ -210,16 +229,16 @@ def _voice_and_notes(
     voice: VoiceProfile | None,
     tracker: PitchTracker,
     batch_windows: bool = False,
-) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
-    """(refusals, notes) of the kept audio: its voice against the centre of its references,
-    its pace, its hiss."""
+) -> tuple[list[tuple[str, float]], list[tuple[str, float]], VoiceDistances | None]:
+    """(refusals, notes, distances) of the kept audio: its voice against the centre of its
+    references, its pace, its hiss; the distances of its voice, to keep."""
     refusals: list[tuple[str, float]] = []
     notes: list[tuple[str, float]] = []
+    distances = None
     if voice is not None and voice.centre is not None:
-        embed = functools.partial(models.embed, batched=True) if batch_windows else models.embed
-        refusals, notes = voice_drift.drift_problems(
-            voice_drift.measure_drift(kept, voice.centre, embed)
-        )
+        drift = measure_voice(kept, voice.centre, models, batch_windows)
+        refusals, notes = voice_drift.drift_problems(drift)
+        distances = voice_distances(drift, voice.centre_print)
     count = letters(said, language)
     if voice is not None and voice.pace and count and kept.seconds:
         pace = kept.seconds / count / voice.pace
@@ -228,7 +247,7 @@ def _voice_and_notes(
     hiss = signal.hiss_share(kept, tracker)
     if hiss > HISS_SHARE:
         notes.append(("hiss", hiss))
-    return refusals, notes
+    return refusals, notes, distances
 
 
 def prepare(audio: Sound) -> tuple[Sound, tuple[str, float] | None]:
