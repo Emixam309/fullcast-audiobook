@@ -81,6 +81,15 @@ def letters(text: str, language: Language) -> int:
     return sum(char.isalpha() for token in language.tokens(text) for char in token)
 
 
+def letters_said(text: str, language: Language) -> int:
+    """``letters`` of a line of the book as it is said, for its length and its pace: digits
+    hold no letter, so with the numbers sent in words ("En 1984.") they are counted in words.
+    Without ``[text] numbers``, the letters as written, as always."""
+    if getattr(language, "spoken_numbers", False):
+        text = language.as_said(text)
+    return letters(text, language)
+
+
 def check_take(
     audio: Sound,
     transcript: Transcript,
@@ -139,7 +148,8 @@ def sound_caps(
             peak = signal.pitch_peak(measured, voice.pitch, signal.speech_seconds(audio))
             if peak is not None:
                 caps.append(("pitch_peak", peak))
-    length = signal.too_long(audio, letters(take.original, language), seconds_per_letter(language))
+    count = letters_said(take.original, language)
+    length = signal.too_long(audio, count, seconds_per_letter(language))
     if length is not None:
         caps.append(("too_long", length))
     return caps

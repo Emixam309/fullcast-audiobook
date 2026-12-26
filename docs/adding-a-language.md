@@ -39,6 +39,7 @@ there, with a test.
 | tags inside a quote (`Language.quote_tags`) | the draft uses the generic dash rules to find speech tags set inside a quote |
 | rules learned by ear | none: onomatopoeia, stutters and punctuation are sent as written |
 | words said otherwise than written (`Language.spoken_form`) | abbreviations are sent and compared as written: the engine reads `Mr.` as it can, and Whisper's spelling of it is compared as is |
+| numbers in words (`Language.say_numbers`) | `[text] numbers = "spoken"` in `project.toml` has no effect: numbers are sent as written |
 
 The annotating agents follow the general rules of the [annotation guide](annotation-guide.md);
 its section 9 holds the rules of each language that has some.
@@ -114,6 +115,7 @@ codes are fixed by the engine.
    | Member | What it changes |
    |---|---|
    | `Language.spoken_form` | words written one way and said another, spelled as said, first in `prepare` and on both sides of the text check (Whisper's words and the line): French says `M. Dupré`, `MM.`, `Mme`, `Mlle`, `Me`, `Dr`, `Pr`, `Mgr`, `St`, `Ste` in full where they cannot be read otherwise (not `M.` alone at a sentence end, an initial, or `Me` the pronoun) |
+   | `Language.say_numbers` | the numbers of a text in words: used only by a project that asks for it (`[text] numbers = "spoken"`), on the text sent right after the lexicon and on both sides of the comparisons (`Language.as_said`). French has it (`fr_numbers.py`: cardinals, decimals, ordinals, hours, units, `XIV`), no other language does; its rules come from the grammar and have not been measured on the engine yet. What they do not recognise must be left whole, never half converted |
    | `Language._before_quotes` | the line before its quotes are converted: onomatopoeia, stutters (French rewrites `T-tu` as `Tu… tu`) |
    | `Language._after_spacing` | punctuation, once the spaces before it are removed (French doubles a lone `?` so that the question rises) |
    | `Language._after_leading` | the start of the line, once dangling punctuation is removed |

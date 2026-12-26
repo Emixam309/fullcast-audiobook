@@ -402,7 +402,8 @@ class WorkerSession:
             group = sorted(groups[steps], key=lambda t: (t.lora or "", t.reference))
             engine = EngineConfig(steps, self.max_sequences, tuple(folders),
                                   self.settings.batch_voice_windows,
-                                  self.settings.plausible_word)  # fmt: skip
+                                  self.settings.plausible_word,
+                                  self.project.spoken_numbers)  # fmt: skip
             params = SynthesizeParams(engine, tuple(group), language, shared, every)
             self._engine_steps = steps
             yield from self._run("synthesize", params, sources)

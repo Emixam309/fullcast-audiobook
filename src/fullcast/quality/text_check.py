@@ -73,7 +73,7 @@ class Language(Protocol):
 
     def tokens(self, text: str) -> list[str]: ...
 
-    def spoken_form(self, text: str) -> str: ...
+    def as_said(self, text: str) -> str: ...
 
 
 def text_verdict(
@@ -86,7 +86,8 @@ def text_verdict(
 
     The language check uses ``transcript.language_probs`` when present, on lines of at least
     three words (counted on the last of ``expected``). Each side is compared as written and in
-    its ``Language.spoken_form`` (abbreviations said in full); the best pair counts.
+    as said (``Language.as_said``: abbreviations in full, numbers in words when the
+    project asks for them); the best pair counts.
     ``judge_start``: False for a speech tag
     said behind its carrier (what comes before the tag is cut away; the tag checks judge what
     is left in front of it).
@@ -138,7 +139,7 @@ def text_verdict(
 def _forms(text: str, language: Language) -> list[list[str]]:
     """Tokens of ``text`` as written, then as said when that differs."""
     written = language.tokens(text)
-    said = language.tokens(language.spoken_form(text))
+    said = language.tokens(language.as_said(text))
     return [written] if said == written else [written, said]
 
 

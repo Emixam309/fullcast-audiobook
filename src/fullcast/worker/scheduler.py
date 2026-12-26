@@ -74,7 +74,7 @@ class Requests(Protocol):
     def request(self, text: str, latents: bytes, reference_text: str | None,
                 lora: str | None, seed: int, cfg: float) -> Any: ...  # fmt: skip
 
-    def letters(self, text: str, language: str) -> int: ...
+    def letters(self, text: str, language: str, *, spoken_numbers: bool = False) -> int: ...
 
 
 @dataclass
@@ -448,7 +448,9 @@ class Scheduler:
         self._done += 1
         t = line.take
         seconds = len(samples) / rate if rate else 0.0
-        count = self.backend.letters(line.said, self.language)
+        count = self.backend.letters(
+            line.said, self.language, spoken_numbers=bool(self.options.get("spoken_numbers"))
+        )
         if count and seconds and verdict.accepted:
             self.paces.setdefault(t.voice, []).append(seconds / count)
         self.stats.lines += 1

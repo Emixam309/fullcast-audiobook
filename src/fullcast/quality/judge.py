@@ -53,7 +53,7 @@ from fullcast.quality.take_check import (
     CheckedTake,
     Language,
     VoiceProfile,
-    letters,
+    letters_said,
     readings_of,
     sound_caps,
     with_caps,
@@ -242,7 +242,7 @@ def _voice_and_notes(
         drift = measure_voice(kept, voice.centre, models, batch_windows)
         refusals, notes = voice_drift.drift_problems(drift, voice.drift_max)
         distances = voice_distances(drift, voice.centre_print, voice.drift_max)
-    count = letters(said, language)
+    count = letters_said(said, language)
     if voice is not None and voice.pace and count and kept.seconds:
         pace = kept.seconds / count / voice.pace
         if pace > SLOW_PACE:

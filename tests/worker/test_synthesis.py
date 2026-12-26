@@ -528,12 +528,14 @@ def test_an_error_mid_line_keeps_a_clean_tag(run):
 def test_the_judging_settings_of_the_request_go_to_the_judge_with_each_try(run):
     backend = FakeBackend({("Line.", 42): 0.5})
     for batched in (False, True):
-        params = SynthesizeParams(EngineConfig(10, 6, (), batch_voice_windows=batched),
+        params = SynthesizeParams(EngineConfig(10, 6, (), batch_voice_windows=batched,
+                                               spoken_numbers=batched),
                                   (line(run, f"k{batched}", "Line."),), "en", ())  # fmt: skip
         ctx = RequestContext(run.worker, f"b{batched}", threading.Event())
         synthesis.synthesize(ctx, params, backend)
     asked = [(info["batch_voice_windows"], info["defer"]) for _, _, info in backend.judged]
     assert asked == [(False, True), (False, True), (True, True), (True, True)]
+    assert backend.counted == [("Line.", False), ("Line.", True)]  # the pace counts alike
 
 
 def test_only_an_engine_start_or_an_encoding_is_announced_as_starting(run):

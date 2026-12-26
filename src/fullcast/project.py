@@ -17,7 +17,7 @@ from typing import Any
 
 from fullcast import spoilers
 from fullcast.casting.similar import SIMILAR
-from fullcast.languages.registry import LANGUAGES, describe_languages
+from fullcast.languages.registry import LANGUAGES, describe_languages, says_numbers
 from fullcast.quality.forced import PLAUSIBLE_WORD
 from fullcast.quality.suspicion import SUSPECTS
 from fullcast.spoilers import FullcastError
@@ -95,6 +95,8 @@ class Project:
     output_name: str | None = None
     engine: EngineSettings = field(default_factory=EngineSettings)
     gpu: GpuSettings = field(default_factory=GpuSettings)
+    # [text] numbers = "spoken": numbers sent to the voice in words (``languages``)
+    spoken_numbers: bool = False
     volume_overrides: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
 
     # -- loading ---------------------------------------------------------------------------
@@ -322,7 +324,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         ) from None
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{config}: not valid TOML: {exc}") from None
-    reader.check_keys(raw, ("project", "engine", "gpu"), "top level")
+    reader.check_keys(raw, ("project", "text", "engine", "gpu"), "top level")
     if "project" not in raw:
         raise reader.fail("top level", "missing required table [project]")
 
@@ -345,6 +347,14 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         )
     output_dir = reader.path(root, meta, "output_dir", "[project]")
     output_name = reader.output_name(meta, "[project]")
+
+    text_table = reader.table(raw.get("text", {}), "[text]")
+    reader.check_keys(text_table, ("numbers",), "[text]")
+    if text_table.get("numbers", "spoken") != "spoken":
+        raise reader.fail(
+            "[text] numbers",
+            f"expected 'spoken' (or no such line), got {_short(text_table['numbers'])}",
+        )
 
     engine_table = reader.table(raw.get("engine", {}), "[engine]")
     reader.check_keys(engine_table, (*_ENGINE_KEYS, "volumes"), "[engine]")
@@ -398,6 +408,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         output_name=output_name,
         engine=engine,
         gpu=gpu,
+        spoken_numbers="numbers" in text_table,
         volume_overrides=overrides,
     )
     if overrides:
@@ -430,6 +441,12 @@ language = {language}
 # output_dir = "../library"
 # The copy's path under output_dir, with {{title}}, {{vol}} and {{number}} (the volume's number).
 # output_name = "Volume {{number:02d}}/{{title}} - Volume {{number:02d}}.m4b"
+
+[text]
+# Numbers, hours, measures and numerals (XIV) sent to the voice in words ("15 h 30" as "quinze
+# heures trente"). French only: no effect in another language. Without this line they are sent
+# as written. Adding or removing it makes again the takes of the lines that hold one.
+{numbers}
 
 [engine]
 # Diffusion steps: plain text, narrator, and tense or intense passages (characters' anger,
@@ -543,6 +560,7 @@ def write_new_project(
             title=_toml_string(title.strip()),
             author=_toml_string(author.strip()),
             language=_toml_string(language),
+            numbers=("" if says_numbers(language) else "# ") + 'numbers = "spoken"',
         ),
         encoding="utf-8",
     )

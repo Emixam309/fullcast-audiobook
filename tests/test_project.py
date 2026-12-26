@@ -370,3 +370,15 @@ def test_two_blocks_for_one_volume_are_named_in_the_refusal(tmp_path):
         ConfigError, match=r'"vol02"\]: the same volume as \[engine\.volumes\."vol2"\]'
     ):
         Project.load(root)
+
+
+def test_numbers_in_words_are_asked_by_the_project(tmp_path):
+    root = make(tmp_path)
+    assert Project.load(root).spoken_numbers is False
+    config = root / "project.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text + '[text]\nnumbers = "spoken"\n', encoding="utf-8")
+    assert Project.load(root).spoken_numbers is True
+    config.write_text(text + '[text]\nnumbers = "digits"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"\[text\] numbers: expected 'spoken'"):
+        Project.load(root)

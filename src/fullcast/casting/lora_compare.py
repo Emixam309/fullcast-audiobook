@@ -280,7 +280,7 @@ def compare(
     from fullcast.casting import prepare
     from fullcast.casting.cast import Cast
     from fullcast.engine.settings import PlanSettings
-    from fullcast.languages import get_language
+    from fullcast.languages import project_language
     from fullcast.media.config import load_config
     from fullcast.quality.text_check import text_verdict
     from fullcast.quality.transcript import read_take_record
@@ -317,7 +317,7 @@ def compare(
     loras = [root / v.folder for v in variants if v.folder]
     paths = [p.resolve() for p in [*references, *(f for f, _ in used), *loras]]
     outside = sorted({p for p in paths if not p.is_relative_to(root.resolve())})
-    language = get_language(project.language)
+    language = project_language(project)
     factory = session or prepare.default_session()
     results: dict[str, Any] = {}
     vectors: dict[str, Sequence[float]] = {}

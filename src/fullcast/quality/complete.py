@@ -72,11 +72,11 @@ def complete_records(
     from fullcast.assembly.chapter import chapter_path, relisten_chapter
     from fullcast.assembly.relisten import INDEX_FILE, folder_for
     from fullcast.engine.commands import plan_volume
-    from fullcast.languages import get_language
+    from fullcast.languages import project_language
     from fullcast.quality.audit import _readings
     from fullcast.worker.protocol import DistanceItem, ForceItem
 
-    language = get_language(project.language)
+    language = project_language(project)
     root = Path(project.root)
     plans = list(plans) if plans is not None else plan_volume(project, volume)
     items: list[ForceItem] = []

@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fullcast import filememo
-from fullcast.languages import get_language
+from fullcast.languages import project_language
 from fullcast.languages.base import Language
 from fullcast.quality.text_check import text_verdict
 from fullcast.quality.transcript import Word
@@ -968,7 +968,7 @@ def prepare_target(
     if known is not None and known.same_as is not None:
         raise PrepareError("this voice borrows another one (same_as): add the reference there")
     timbre_only = bool(known and known.timbre_only)
-    language = get_language(project.language)
+    language = project_language(project)
     owner_text = None if text is None else given_text(text, language)
     if owner_text is not None and timbre_only:
         raise PrepareError(

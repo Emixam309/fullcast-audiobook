@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from typing import Any
 
@@ -213,12 +214,16 @@ def _build(code: str) -> Language:
 
 
 _BUILT = {code: _build(code) for code in LANGUAGES}
+_SPOKEN = {
+    code: dataclasses.replace(language, spoken_numbers=True) for code, language in _BUILT.items()
+}
 
 
-def get_language(code: str) -> Language:
-    """The text rules of language ``code``; an unknown code raises the project loader's error."""
+def get_language(code: str, *, spoken_numbers: bool = False) -> Language:
+    """The text rules of language ``code``; an unknown code raises the project loader's error.
+    For a project's own text, ``project_language`` gives them with its settings."""
     try:
-        return _BUILT[code]
+        return (_SPOKEN if spoken_numbers else _BUILT)[code]
     except (KeyError, TypeError):
         # imported here: the project module imports this one
         from fullcast.project import ConfigError, _short
@@ -226,3 +231,15 @@ def get_language(code: str) -> Language:
         raise ConfigError(
             f"language {_short(code)} is not supported; expected one of: {describe_languages()}"
         ) from None
+
+
+def project_language(project: Any) -> Language:
+    """The text rules of ``project``'s language with its ``[text]`` settings: what every step
+    that makes the text sent or a take's key, or compares words heard with a line, must use."""
+    spoken = getattr(project, "spoken_numbers", False)
+    return get_language(project.language, spoken_numbers=spoken)
+
+
+def says_numbers(code: str) -> bool:
+    """Whether language ``code`` has rules to write numbers in words."""
+    return type(get_language(code)).say_numbers is not Language.say_numbers

@@ -310,6 +310,16 @@ def audit_take(
     def word(index: int) -> Any:
         return transcript.words[found.word_of[index]]
 
+    def excused(said: str, first: int, after: int) -> str | None:
+        """``_excused`` for the tokens heard from ``first`` to before ``after``; with the
+        numbers in words, also what Whisper wrote ("15h30", "3,5 %") said as ``said``."""
+        if language.spoken_numbers and first < after:
+            written = dict.fromkeys(found.word_of[first:after])
+            text = " ".join(transcript.words[i].text.strip() for i in written)
+            if language.tokens(language.as_said(text)) == said.split():
+                return "admitted"
+        return _excused(said, " ".join(heard[first:after]), variants, words)
+
     def finding(kind: str, said: str, got: str, probability: float, at: float, weight: int):
         return Finding(chapter, take.segment_ids, take.key, take.line_key, take.voice, kind,
                        said, got, round(probability, 3), round(at, 3), weight)  # fmt: skip
@@ -348,7 +358,7 @@ def audit_take(
                 j = max(span, key=lambda k: _ratio(name, heard[k]))
                 if _ratio(name, heard[j]) >= WORD_DIFFERENT_BELOW:
                     continue
-                if _excused(name, heard[j], variants, words) is not None:
+                if excused(name, j, j + 1) is not None:
                     continue
                 w = word(j)
                 weight = 1 if w.probability < SURE_PROBABILITY else 0
@@ -357,7 +367,7 @@ def audit_take(
         probability = min((word(j).probability for j in span), default=0.0)
         at = word(j1).start if j1 < len(heard) else (transcript.words[-1].end if heard else 0.0)
         kind = "replaced" if got else "swallowed"
-        excuse = _excused(said, got, variants, words)
+        excuse = excused(said, j1, j2)
         if excuse == "admitted":
             continue
         if excuse == "unknown_number":  # no number words for this language: never weighs
@@ -386,13 +396,13 @@ def audit_volume(
     asked for it (its line key) reaches all of them."""
     from fullcast.engine import wav
     from fullcast.engine.commands import plan_volume
-    from fullcast.languages import get_language
+    from fullcast.languages import project_language
     from fullcast.quality.forced import Rejudge
     from fullcast.quality.suspicion import most_suspect
     from fullcast.quality.voice_bounds import JUDGED_SECONDS
     from fullcast.quality.voice_history import VolumeBounds
 
-    language = get_language(project.language)
+    language = project_language(project)
     lexicon = Lexicon.load(project)
     plans = plans if plans is not None else plan_volume(project, volume)
     root = Path(root) if root is not None else Path(project.root)

@@ -70,8 +70,8 @@ class NanoBackend:
 
         return SpeechRequest(text, latents, reference_text, lora, seed, cfg)
 
-    def letters(self, text: str, language: str) -> int:
+    def letters(self, text: str, language: str, *, spoken_numbers: bool = False) -> int:
         from fullcast.languages import get_language
-        from fullcast.quality.take_check import letters
+        from fullcast.quality.take_check import letters_said
 
-        return letters(text, get_language(language))
+        return letters_said(text, get_language(language, spoken_numbers=spoken_numbers))

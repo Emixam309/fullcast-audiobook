@@ -1,6 +1,7 @@
 """The volume audit: words said wrong, from the transcripts stored with the takes."""
 
 import json
+from types import SimpleNamespace
 
 from fullcast import cli
 from fullcast.engine.retakes import Retakes
@@ -414,3 +415,17 @@ def test_a_speech_tag_spoken_alone_is_listed_to_listen_to(tmp_path, capsys):
     assert "1 speech tag(s) spoken alone to listen to" in capsys.readouterr().out
     details = json.loads((project.root / "build" / "audit" / "vol01.json").read_text("utf-8"))
     assert details["to_listen"][0]["segment_ids"] == list(tag_take.segment_ids)
+
+
+def test_numbers_sent_in_words_and_heard_in_digits_are_no_finding():
+    asked = get_language("fr", spoken_numbers=True)
+    take = SimpleNamespace(
+        text="Le deuxième jour, à quinze heures trente, trois virgule cinq pour cent partirent.",
+        original="Le 2e jour, à 15 h 30, 3,5 % partirent.",
+        carrier="", segment_ids=("0001",), key="k", line_key="l", voice="narrator",
+    )  # fmt: skip
+    words = ("Le", "2e", "jour", "à", "15h30,", "trois", "virgule", "cinq", "pour", "cent",
+             "partirent.")  # fmt: skip
+    assert audit_take(take, heard(*words), asked, Lexicon()) == []
+    words = ("Le", "deuxième", "jour,", "à", "quinze", "heures", "trente,", "3,5%", "partirent.")
+    assert audit_take(take, heard(*words), asked, Lexicon()) == []

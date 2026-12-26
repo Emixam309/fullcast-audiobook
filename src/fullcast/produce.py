@@ -827,14 +827,14 @@ def _compare_retakes(ctx: _Run, every: list[Any]) -> None:
     the next run (a stop may come between)."""
     from fullcast.engine import cache
     from fullcast.engine.retakes import Retakes
-    from fullcast.languages import get_language
+    from fullcast.languages import project_language
     from fullcast.quality.audit import RETAKE_WEIGHT, audit_take
     from fullcast.quality.transcript import read_take_record
     from fullcast.text.lexicon import Lexicon
 
     if not Retakes.load(ctx.project, ctx.volume).pending:
         return
-    language, lexicon = get_language(ctx.project.language), Lexicon.load(ctx.project)
+    language, lexicon = project_language(ctx.project), Lexicon.load(ctx.project)
 
     def weight(take: Any, record: Any) -> float:
         """What the audit finds wrong in ``record``, heard for ``take``'s text. A take it hears

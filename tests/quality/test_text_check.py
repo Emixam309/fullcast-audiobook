@@ -340,3 +340,19 @@ def test_wave_clipped_carrier_start():
     assert "start_missing" in text_verdict([text], audio, FR).codes
     verdict = text_verdict([text], audio, FR, judge_start=False)
     assert "start_missing" not in verdict.codes and verdict.score > 0.6
+
+
+def test_numbers_sent_in_words_may_be_heard_in_digits_whatever_their_length():
+    # each number written its own way by Whisper: neither the text sent nor the book's
+    asked = get_language("fr", spoken_numbers=True)
+    sent = "En mille neuf cent quatre-vingt-quatre, à quinze heures trente, Ilse partit."
+    book = "En 1984, à 15 h 30, Ilse partit."
+    for words in (
+        " En 1984, à quinze heures trente, Ilse partit.",
+        " En mille neuf cent quatre-vingt-quatre, à 15h30, Ilse partit.",
+        " En 1984 à 15h30, Ilse partit.",
+        " " + sent,
+    ):
+        assert text_verdict([sent, book], heard(words), asked).score == 1.0
+    wrong = text_verdict([sent, book], heard(" En 1312, à 18h45, Ilse partit."), asked)
+    assert not wrong.accepted

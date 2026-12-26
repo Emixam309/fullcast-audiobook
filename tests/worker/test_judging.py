@@ -72,3 +72,21 @@ def test_a_voices_own_bound_holds_only_against_the_centre_it_was_computed_for(tm
     assert judge.profile({**asked, "drift_centre": centre}).drift_max == 0.37
     assert judge.profile({**asked, "drift_centre": "of other references"}).drift_max == DRIFT_MAX
     assert judge.profile(info(ref, [ref])).drift_max == DRIFT_MAX
+
+
+def test_the_numbers_setting_reaches_the_words_check(tmp_path, monkeypatch):
+    judge, _, _ = judge_with_counts()
+    ref = tmp_path / "calm.wav"
+    ref.write_bytes(b"\x01\x02")
+    asked = []
+    judged = SimpleNamespace(audio=SimpleNamespace(samples=[], rate=16000), transcript=None,
+                             verdict=None, voice_distances=None, later=None)  # fmt: skip
+    monkeypatch.setattr(
+        "fullcast.quality.judge.judge",
+        lambda _s, _t, language, *_, **__: asked.append(language) or judged,
+    )
+    line = {"text": "Oui.", "original": "Oui.", "carrier": "", "tag_text": "", "is_shout": False,
+            "language": "fr", **info(ref, [ref])}  # fmt: skip
+    judge([0.0], 16000, line)
+    judge([0.0], 16000, {**line, "spoken_numbers": True})
+    assert [language.spoken_numbers for language in asked] == [False, True]

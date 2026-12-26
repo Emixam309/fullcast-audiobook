@@ -26,7 +26,7 @@ from fullcast.annotation.model import Annotation, load_annotation
 from fullcast.annotation.validate import validate
 from fullcast.casting.characters import CHARACTERS_FILE, Characters
 from fullcast.casting.commands import check_volume_cast, describe_need
-from fullcast.languages import get_language
+from fullcast.languages import get_language, project_language
 from fullcast.project import Project
 from fullcast.spoilers import FullcastError
 from fullcast.text.chapters import CHAPTERS_FILE, excluded_annotations, volume_chapters
@@ -228,7 +228,7 @@ def _lexicon(project: Project, volume: str, annotations, report: Report) -> None
         return
     from fullcast.engine.speech import unmatched
 
-    language = get_language(project.language)
+    language = project_language(project)
     for annotation in annotations:
         for segment in annotation.segments:
             if segment.pronounce and not segment.ignore:

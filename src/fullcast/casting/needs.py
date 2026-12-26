@@ -162,10 +162,10 @@ def readable(cast: Cast, annotations: Iterable[Annotation]) -> Callable[[Segment
     from fullcast.engine.runs import merge_runs
     from fullcast.engine.settings import PlanSettings
     from fullcast.engine.speech import speak, spoken_words
-    from fullcast.languages import get_language
+    from fullcast.languages import project_language
     from fullcast.text.lexicon import Lexicon, LexiconError
 
-    language = get_language(cast.project.language)
+    language = project_language(cast.project)
     try:
         lexicon = Lexicon.load(cast.project)
     except LexiconError:

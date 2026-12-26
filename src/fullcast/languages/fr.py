@@ -1,6 +1,7 @@
 """French: rules learned by listening to many hours of generated French speech.
 
-Each rule fixes something the model said wrong; the reason is given next to the rule.
+Each rule fixes something the model said wrong; the reason is given next to the rule. The
+numbers in words (``fr_numbers``) are apart: from the grammar, and only when a project asks.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from fullcast.languages.base import (
     SpeechTag,
     SpeechTagRules,
 )
+from fullcast.languages.fr_numbers import say_numbers
 
 # Onomatopoeia the model cannot say (it turned them into unrelated words): a sayable spelling
 # chosen by ear, otherwise removed, which is only the last resort because a sound still adds to
@@ -364,6 +366,9 @@ class French(Language):
 
     def spoken_form(self, text: str) -> str:
         return abbreviations(text)
+
+    def say_numbers(self, text: str) -> str:
+        return say_numbers(text)
 
     def _before_quotes(self, text: str) -> str:
         text = stutters(onomatopoeia(text))

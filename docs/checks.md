@@ -86,10 +86,35 @@ match nothing at all, a reference to a group that does not exist, a fourth colum
 faults are reported together with their line numbers. `fullcast new` writes a commented
 starting file.
 
+**Numbers in words** (French only). With
+
+```toml
+[text]
+numbers = "spoken"
+```
+
+in `project.toml`, the numbers of a line are sent to the voice in words: `15 h 30` as `quinze
+heures trente`, `12 500`, `3,5 %`, `2e`, `n° 5`, `20 km`, `chapitre XIV`, `Louis XIV`, `XIXe`.
+`fullcast new` writes it in a new French work. Without it nothing changes: numbers are sent as
+written, and the takes already made keep their keys. Adding it to a work makes again the takes
+of the lines whose text it changes, and only those. Left whole, as written: telephone numbers,
+dates with slashes, fractions, ranges (`1914-1918`), negative numbers, `15:30`, `3.5`, `007`, a
+number glued to letters (`R2`), a lone letter after a name (`Monsieur X`), a name
+kept hidden after a title (`Monsieur XX`, `le docteur XV`), a number before a unit or a short
+form the rules do not know (`12 s`, `10 min`), and a number ending in 1, or a round million, before a word whose gender or link the rules do not know (`21
+pages`). `lexicon.tsv` goes first: a rule that matches the digits wins, and a number that its
+replacement writes is sent as you wrote it. These rules come from the grammar. Measured once on
+the engine (ten cases, each made twice as written and twice in words, their phonemes compared: a
+year, `12 500`, `3,5 km`, `1er`, `XIXe`, `Louis XIV`, `chapitre IV`, `15 h 30`, `20 %`, `30 €`):
+the speech model said the digits and signs exactly as it said the words. So the setting does not
+change what is heard in these cases; what it changes is that the checks count the letters really
+said, where a line full of digits otherwise counts as a few letters and may be found too long or
+too slow for them.
+
 To choose a respelling by ear, run
 `fullcast lexicon try "<sentence with {}>" <word> <candidate>...`: the sentence is read with the word as written, then with each candidate,
 each spelling sent exactly as given (neither `lexicon.tsv` nor the language's table is
-applied; the language rules are), `respelling_takes` times (`[engine]` in `project.toml`, 2
+applied, nor `[text] numbers`; the language rules are), `respelling_takes` times (`[engine]` in `project.toml`, 2
 by default), in the narrator's calm voice (`--voice` a voice of `cast.json`, `--emotion`
 another reference). The takes go to `build/lexicon/try/<n>/`, those of one spelling also joined
 into one sound (0.8 s of silence between two), and the [local page](ui.md) gets one `choice`
@@ -247,9 +272,10 @@ tag said behind its carrier (the audio in front of the tag is cut away; the tag 
 what is left). Four words or more after the end are also an `end_missing`. In scripts written
 without spaces a token is a character, so these two reasons never fire there.
 
-Each side is compared as written and as said (`Language.spoken_form`), and the best pair
+Each side is compared as written and as said (`Language.as_said`), and the best pair
 counts: in French, Whisper writes `M.` for a `Monsieur` said right, and the line `M. Dupré`
-is sent as `Monsieur Dupré` ([adding a language](adding-a-language.md)); the rest of the spelling of a name (an accent
+is sent as `Monsieur Dupré` ([adding a language](adding-a-language.md)), and with
+`[text] numbers = "spoken"` a number of any length may be heard in digits or in words; the rest of the spelling of a name (an accent
 Whisper adds) is still a difference.
 
 These rules judge new takes only: a take already kept is never judged again by an upgrade.

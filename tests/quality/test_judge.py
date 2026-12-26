@@ -8,9 +8,16 @@ from sounds import NumpyPitch, fade_out, noise, silence, sound, tone
 from fullcast.languages import get_language
 from fullcast.quality.judge import judge, voice_profile
 from fullcast.quality.signal import Pitch, Sound
-from fullcast.quality.take_check import VoiceProfile, check_take, seconds_per_letter
+from fullcast.quality.take_check import (
+    VoiceProfile,
+    check_take,
+    letters,
+    letters_said,
+    seconds_per_letter,
+)
 from fullcast.quality.transcript import LanguageProbability, Transcript, Word
 from fullcast.quality.verdict import Reason, Verdict
+from fullcast.worker.nano_backend import NanoBackend
 
 EN = get_language("en")
 PITCH = NumpyPitch()
@@ -364,3 +371,29 @@ def test_words_before_the_line_are_judged_except_in_front_of_a_carrier():
     carried = check_take(CLEAN, said("Well nobody knew the gate was open, said Anna."), tag_line,
                          EN, tracker=PITCH)  # fmt: skip
     assert "extra_start" not in carried.codes
+
+
+# -- numbers sent in words ----------------------------------------------------------------------
+
+
+def test_a_year_said_in_words_is_given_the_time_of_its_words():
+    # digits hold no letter: "En 1984." was allowed 1.6 s, its words take 2.3 s
+    text = "En mille neuf cent quatre-vingt-quatre."
+    line = Line(text=text, original="En 1984.")
+    audio = sound(silence(0.2), fade_out(tone(2.6), 0.3), silence(0.3))
+    voice = VoiceProfile(pace=2.8 / 33)
+    asked, written = (get_language("fr", spoken_numbers=on) for on in (True, False))
+    codes = judge(audio, line, asked, Models(said(text)), voice=voice, tracker=PITCH).verdict.codes
+    assert "too_long" not in codes and "slow_pace" not in codes
+    codes = judge(
+        audio, line, written, Models(said(text)), voice=voice, tracker=PITCH
+    ).verdict.codes
+    assert "too_long" in codes and "slow_pace" in codes  # as before, without the setting
+
+
+def test_the_letters_counted_are_those_written_without_the_setting():
+    backend = NanoBackend.__new__(NanoBackend)
+    for text in ("En 1984.", "M. Dupré a 12 ans."):
+        written = letters(text, get_language("fr"))
+        assert letters_said(text, get_language("fr")) == backend.letters(text, "fr") == written
+        assert backend.letters(text, "fr", spoken_numbers=True) > written

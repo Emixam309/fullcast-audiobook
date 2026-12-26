@@ -33,7 +33,7 @@ from fullcast.engine.commands import plan_volume, volume_chapters
 from fullcast.engine.settings import PlanSettings
 from fullcast.engine.take import Take
 from fullcast.events import EventLog
-from fullcast.languages import get_language
+from fullcast.languages import project_language
 from fullcast.project import Project
 from fullcast.quality.report import not_transcribed, record_take
 from fullcast.quality.verdict import SafetyStop
@@ -238,7 +238,7 @@ def make_takes(
     if not todo:
         return summary
     settings = PlanSettings.for_volume(project, volume)
-    language = get_language(project.language)
+    language = project_language(project)
     files = _volume_files(project, volume, plan_takes)
     bounds = VolumeBounds(project, volume).limits(t.voice for t in todo)
     events = EventLog(project)

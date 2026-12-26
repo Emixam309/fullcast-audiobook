@@ -129,6 +129,7 @@ class FakeBackend:
         self.encoded = []
         self.stops = 0
         self.judged = []
+        self.counted = []  # (text, spoken_numbers) of each count of letters
         self.unjudged = 0
         self.most_unjudged = 0
         self.lock = threading.Lock()
@@ -205,7 +206,8 @@ class FakeBackend:
             cfg=cfg,
         )  # fmt: skip
 
-    def letters(self, text, language):
+    def letters(self, text, language, *, spoken_numbers=False):
+        self.counted.append((text, spoken_numbers))
         return sum(c.isalpha() for c in text)
 
 

@@ -835,6 +835,17 @@ def test_the_voice_windows_setting_goes_with_each_synthesis(harness, project):
     with harness.session() as session:
         assert len(list(session.synthesize(takes(2)))) == 2
     assert [r["params"]["engine"]["batch_voice_windows"] for r in harness.requests()] == [True]
+    assert [r["params"]["engine"]["spoken_numbers"] for r in harness.requests()] == [False]
+
+
+def test_the_numbers_setting_goes_with_each_synthesis(harness, project):
+    config = project.config_path
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace('# numbers = "spoken"', 'numbers = "spoken"'), "utf-8")
+    harness.project = Project.load(project.root)
+    with harness.session() as session:
+        assert len(list(session.synthesize(takes(2)))) == 2
+    assert [r["params"]["engine"]["spoken_numbers"] for r in harness.requests()] == [True]
 
 
 def test_a_stop_is_seen_while_draining_an_abandoned_request(harness, project):

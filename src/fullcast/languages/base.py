@@ -202,6 +202,9 @@ class Language:
     space_ends_sentence: bool = False
     extra_sentence_ends: str = ""
     skip_sections: tuple[re.Pattern[str], ...] = field(default=())
+    # whether the project asks for its numbers in words (``[text] numbers = "spoken"``): set by
+    # ``registry.project_language``; False: nothing of ``say_numbers`` is ever used
+    spoken_numbers: bool = False
 
     def quote_tags(self, inner: str) -> list[tuple[int, int]] | None:
         """Dialogue tags set inside a quote (``inner``), as (start, end) slices, for the
@@ -343,6 +346,19 @@ class Language:
         first by ``prepare`` (the engine reads what is written) and to both sides of the text
         check (Whisper writes "M." for a "Monsieur" said right). Nothing for most languages."""
         return text
+
+    def say_numbers(self, text: str) -> str:
+        """``text`` with its numbers, hours, measures and numerals (``XIV``) written in words. A
+        language with no such rules (all but French) leaves the text as it is. Called on the
+        text sent only when the project asks for it (``engine.speech``, right after the
+        lexicon, so before ``prepare``), and by ``as_said``."""
+        return text
+
+    def as_said(self, text: str) -> str:
+        """``text`` as it is said, to compare what was heard with a line: ``spoken_form``,
+        then the numbers in words when the project asks for them."""
+        said = self.spoken_form(text)
+        return self.say_numbers(said) if self.spoken_numbers else said
 
     def prepare(self, text: str) -> str:
         """Text to send to the TTS for one line.

@@ -20,7 +20,7 @@ from fullcast.engine.plan import chapter_annotation
 from fullcast.engine.runs import Run, merge_runs
 from fullcast.engine.settings import PlanSettings
 from fullcast.engine.speech import chunks, speak, spoken_words
-from fullcast.languages import get_language
+from fullcast.languages import project_language
 from fullcast.languages.base import Language
 from fullcast.project import Project
 from fullcast.text.lexicon import Lexicon
@@ -70,7 +70,7 @@ def _say(runs: Sequence[Run], lexicon: Lexicon, language: Language) -> None:
 
 def lines(project: Project, volume: str, chapter: str) -> Iterator[Callable[[], object]]:
     """The lines of a chapter made ready, a few at each step."""
-    lexicon, language = Lexicon.load(project), get_language(project.language)
+    lexicon, language = Lexicon.load(project), project_language(project)
     merge = PlanSettings.for_volume(project, volume).merges(chapter)
     runs = merge_runs(chapter_annotation(project, volume, chapter).segments, language, merge=merge)
     for start in range(0, len(runs), LINES):

@@ -242,7 +242,8 @@ def synthesize(ctx: Any, params: SynthesizeParams, backend: Backend) -> None:
         # loaded: from now on the host's shorter stall watch applies, not the loading one
         ctx.progress(total - len(lines), total)
         options = {"batch_voice_windows": config.batch_voice_windows,
-                   "plausible_word": config.plausible_word}  # fmt: skip
+                   "plausible_word": config.plausible_word,
+                   "spoken_numbers": config.spoken_numbers}  # fmt: skip
         scheduler = Scheduler(ctx, engine, judge, backend, params.language, latents,
                               options=options)  # fmt: skip
         stats = scheduler.run(lines, total, done_before=total - len(lines))

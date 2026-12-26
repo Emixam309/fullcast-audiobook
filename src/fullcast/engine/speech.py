@@ -6,7 +6,10 @@ Order, as in the tool this one replaces:
    respelt words (a respelling that writes a sentence-initial French "Un" still gets the
    "Ain" rule; a respelt interjection is still recognised). A hyphen that a respelling
    writes (``É-lo-ize``) separates syllables: the language rules never read it as a
-   stutter (``Na-nao`` is not "Nao… nao"); a hyphen of the book is left to them;
+   stutter (``Na-nao`` is not "Nao… nao"); a hyphen of the book is left to them.
+   Then, only when the project asks for it (``Language.spoken_numbers``), the numbers of the
+   book in words (``Language.say_numbers``): a number that a respelling writes itself is
+   sent as the respelling writes it;
 2. the language rules (``Language.prepare``): quotes, dashes, interjections, final stop;
 3. the segment's own ``pronounce=written>spoken`` respellings, which win over everything
    else and apply to this take only. Each is first looked for in the text as said, after
@@ -24,6 +27,7 @@ A take with nothing sayable left after the three steps gives no take at all.
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from collections.abc import Iterable
@@ -121,11 +125,55 @@ def _mask(original: str, respelt: str, mark: str) -> str:
     return "".join(mark if c == "-" and i not in kept else c for i, c in enumerate(respelt))
 
 
+_GROUP = re.compile(r"\\(?:g<\w+>|\d+)")  # the book's own words in a replacement
+_NUMBER = re.compile(r"\d|\b[IVXLC]+(?:er|re|e|ème)?\b")
+
+
+def _respell(pieces: list[str], lexicon: Lexicon, language: Language) -> list[str]:
+    """Step 1 on the pieces of one line (cut around its overrides): the lexicon on each,
+    then, when the project asks for it, the numbers in words, read across the whole line.
+
+    What a rule wrote with a number of its own (``R2`` -> ``R 2``) is hidden meanwhile behind
+    a character the line does not hold, so that it is sent as the owner wrote it; a number it
+    only copies from the book (``\\1``) is the book's."""
+    if not language.spoken_numbers:
+        return [lexicon.apply(piece) for piece in pieces]
+    respelt, kept = [], []
+    for piece in pieces:
+        text, own = piece, [False] * len(piece)  # own: the characters written by such a rule
+        for step in lexicon.trace(piece):
+            writes = _NUMBER.search(_GROUP.sub("", step.rule.replacement)) is not None
+            marks: list[bool] = []
+            at = 0
+            for match in step.matches:
+                start, end = match.span()
+                mine = writes or any(own[start:end])
+                marks += own[at:start] + [mine] * len(match.expand(step.rule.replacement))
+                at = end
+            text, own = step.after, marks + own[at:]
+        respelt.append(text)
+        kept.append(own)
+    hidden = _free_char(respelt)
+    cut = _free_char(respelt, None, hidden)
+    masked, words = [], []
+    for text, own in zip(respelt, kept, strict=True):
+        out = ""
+        for mine, run in itertools.groupby(zip(text, own, strict=True), key=lambda c: c[1]):
+            chars = "".join(c for c, _ in run)
+            if mine:
+                words.append(chars)
+            out += hidden if mine else chars
+        masked.append(out)
+    said = language.say_numbers(cut.join(masked))
+    back = iter(words)
+    return re.sub(hidden, lambda _: next(back), said).split(cut)
+
+
 def _prepare(text: str, lexicon: Lexicon, language: Language) -> str:
     """Steps 1 and 2. Only the hyphens a respelling wrote are hidden from the rules (as a
     character the text does not hold, put back after): those of the book still reach the
     stutter rule."""
-    respelt = lexicon.apply(text)
+    [respelt] = _respell([text], lexicon, language)
     if "-" not in respelt or respelt == text:
         return language.prepare(respelt)
     mark = _free_char((text, respelt), _SYLLABLE)
@@ -207,7 +255,7 @@ def speak(
     if gave_up is not None or from_book is not None:
         return _speak(text, lexicon, language, pronounce, following, gave_up, from_book)
     pronounce = tuple(map(tuple, pronounce))
-    key = (language.code, text, following, pronounce)
+    key = (language.code, language.spoken_numbers, text, following, pronounce)
     said = lexicon.said.get(key)
     if said is None:
         if len(lexicon.said) >= MAX_SAID:
@@ -306,7 +354,7 @@ def _from_the_book(
         pieces.append(text[at:start])
         at = end
     pieces.append(said_at_cut(text[at:], following, language))
-    respelt = [lexicon.apply(piece) for piece in pieces]
+    respelt = _respell(pieces, lexicon, language)
     every = (text, *respelt, *(f"{w}{s}" for w, s in (*missed, *reached)))
     syllable = _free_char(every, _SYLLABLE)
     masked = [_mask(p, r, syllable) for p, r in zip(pieces, respelt, strict=True)]

@@ -127,7 +127,8 @@ def _context(project: Any, volume: str, voice: str) -> Any:
     # a hearing, as an audition: approval does not stop the takes
     voices = {n: dataclasses.replace(v, approved=True) for n, v in cast.voices.items()}
     context.cast = Cast(cast.project, cast.volume, voices, _Direct(), cast.nuances)
-    context.lexicon = Lexicon()  # the spellings exactly as given
+    context.lexicon = Lexicon()  # the spellings exactly as given, their digits too
+    context.language = get_language(project.language)
     return context
 
 

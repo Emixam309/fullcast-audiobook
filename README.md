@@ -29,7 +29,8 @@ From an EPUB to an m4b, one volume at a time:
    tags and cover, for one volume or several in a row.
 
 The book's language can be any of the 30 languages the speech model speaks. Only French has
-rules of its own, learned by ear; English went through the chain with none. Japanese reached
+rules of its own, learned by ear, and can have its numbers said in words (`[text] numbers`,
+[checks](docs/checks.md): the speech model already says digits right, the setting makes the checks count them right); English went through the chain with none. Japanese reached
 the m4b, but its checks are not reliable without a module
 ([languages](docs/adding-a-language.md), section 3).
 

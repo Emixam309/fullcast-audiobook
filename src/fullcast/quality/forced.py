@@ -230,12 +230,12 @@ class Rejudge:
 
     @classmethod
     def for_project(cls, project: Any, volume: str) -> Rejudge:
-        from fullcast.languages import get_language
+        from fullcast.languages import project_language
         from fullcast.quality.voice_history import VolumeBounds
         from fullcast.text.lexicon import Lexicon
 
         settings = project.volume_settings(volume)
-        return cls(get_language(project.language), Lexicon.load(project), settings.plausible_word,
+        return cls(project_language(project), Lexicon.load(project), settings.plausible_word,
                    VolumeBounds(project, volume))  # fmt: skip
 
     def variants(self, readings: Sequence[str]) -> list[set[str]]:

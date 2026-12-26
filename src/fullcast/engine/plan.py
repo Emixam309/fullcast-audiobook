@@ -42,7 +42,7 @@ from fullcast.engine.speech import (
 )
 from fullcast.engine.steps import steps_for
 from fullcast.engine.take import Plan, Skipped, Take
-from fullcast.languages import get_language
+from fullcast.languages import project_language
 from fullcast.languages.base import Language
 from fullcast.spoilers import FullcastError
 from fullcast.text.lexicon import Lexicon
@@ -81,7 +81,7 @@ class PlanContext:
             root=Path(project.root),
             cast=Cast.load(project, volume),
             lexicon=Lexicon.load(project),
-            language=get_language(project.language),
+            language=project_language(project),
             settings=PlanSettings.for_volume(project, volume),
             hashes=hashes if hashes is not None else FileHashes.for_project(project, rehash=rehash),
             retake_of=retakes.number,

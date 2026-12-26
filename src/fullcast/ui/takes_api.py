@@ -1092,12 +1092,12 @@ def get_to_listen(request: Request) -> dict[str, Any]:
         return {"count": count, "chapters": chapters}
 
     def readable() -> dict[str, Any]:
-        from fullcast.languages import get_language
+        from fullcast.languages import project_language
 
         entries = []
         chapters = []
         planner = judge.planner
-        language = get_language(project.language)
+        language = project_language(project)
         for chapter, listen, whole in found:
             if whole:
                 chapters.append({"chapter": chapter.name, "whole": True})

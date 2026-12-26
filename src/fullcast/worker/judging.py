@@ -166,7 +166,9 @@ class TakeJudge:
             tag_text=info["tag_text"],
             is_shout=info["is_shout"],
         )
-        judged = judge(Sound(samples, rate), take, get_language(info["language"]),
+        language = get_language(info["language"],
+                                spoken_numbers=bool(info.get("spoken_numbers")))  # fmt: skip
+        judged = judge(Sound(samples, rate), take, language,
                        models, profile, self.tracker(), defer=bool(info.get("defer")),
                        batch_windows=bool(info.get("batch_voice_windows")),
                        **_plausible(info))  # fmt: skip

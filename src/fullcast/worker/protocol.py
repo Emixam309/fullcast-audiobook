@@ -220,6 +220,8 @@ class EngineConfig:
     batch_voice_windows: bool = False
     # ``[engine] plausible_word`` (``quality.forced``); a judging setting, as above
     plausible_word: float | None = None
+    # ``[text] numbers = "spoken"``: numbers heard are compared in words; a judging setting
+    spoken_numbers: bool = False
 
 
 @dataclass(frozen=True)
