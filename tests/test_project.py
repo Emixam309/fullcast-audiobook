@@ -407,3 +407,20 @@ def test_a_token_written_in_the_project_is_refused_without_repeating_it(tmp_path
     with pytest.raises(ConfigError, match="unknown key 'token'") as refused:
         Project.load(make(tmp_path, '[audiobookshelf]\ntoken = "hunter2"\n'))
     assert "hunter2" not in str(refused.value)
+
+
+def test_a_folder_of_music_only_needs_no_language_and_has_no_boundary(tmp_path):
+    config = tmp_path / "project.toml"
+    head = '[project]\ntitle = "Quoll"\n'
+    config.write_text(head + "music_only = true\n", "utf-8")
+    assert Project.load(tmp_path).music_only
+    for more, needle in (
+        ("", "missing required key 'language'"),
+        ("music_only = 1\n", "expected true or false"),
+        ('music_only = true\nread_up_to = "vol01"\n', "has no volume"),
+        ('music_only = true\nlanguage = "zz"\n', "[project] language"),
+    ):
+        config.write_text(head + more, "utf-8")
+        with pytest.raises(ConfigError) as refused:
+            Project.load(tmp_path)
+        assert needle in str(refused.value)

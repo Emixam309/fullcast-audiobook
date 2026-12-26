@@ -14,6 +14,8 @@
 const WORK_VIEWS = { home: "", requests: "requests", guard: "guard", journal: "journal",
   library: "music", cast: "voices", media: "media-voices" };
 export const VOLUME_VIEWS = ["summary", "takes", "voices", "music"];
+// the views of a folder that holds music only (project.music_only): the first one opens
+export const MUSIC_VIEWS = ["library", "requests", "guard", "journal"];
 export const HOME = { view: "home", volume: null, chapter: null, voice: null };
 
 const VOLUME_ADDRESS = /^volume\/([A-Za-z0-9_-]+)(?:\/(takes|voices|music)(?:\/([0-9a-f]+))?)?$/;

@@ -46,6 +46,10 @@ A column on the left lists the views; the one you look at fills the rest.
 | Media voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
 | a volume | its Summary, Takes, Voices and Music tabs | `#/volume/<vol>`, then `/takes`, `/voices` or `/music` |
 
+A folder that holds [music only](music.md#music-without-a-book) has four views: Tracks, which
+opens first, Requests, Guard and Journal. A job at work on the music, with its buttons, is then at
+the top of the Journal.
+
 A chapter or a voice that is open is in the address too: `#/volume/<vol>/takes/<CC>`,
 `#/volume/<vol>/music/<CC>`, `#/volume/<vol>/voices/<id>` (an id drawn from the voice's name,
 never the name). So a reload and the browser's Back button bring back what you were looking at.

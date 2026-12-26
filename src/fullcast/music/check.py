@@ -26,10 +26,10 @@ gone from the disk, a stale or degraded analysis) come as one finding per code, 
 number and the path of a file under ``build/music/check/`` that lists the track ids; errors
 stay one finding per fault.
 
-What only leads to describing tracks is not said where the agent describes them (``[sheets]
-described_by = "ai"``: ``sheet_missing``, whose list is still written, ``vocals_unknown``,
-``vocals_proposal_unread``), nor what only matters to transitions where the plans take none
-(``[plans] transitions = false``: ``analysis_degraded``).
+What only leads to describing tracks is not said in a folder of music only, nor where the agent
+describes them (``[sheets] described_by = "ai"``): ``sheet_missing``, whose list is still
+written, ``vocals_unknown``, ``vocals_proposal_unread``; nor what only matters to
+transitions where the plans take none (``[plans] transitions = false``: ``analysis_degraded``).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ from fullcast.music.library import Library, Track, load_library
 from fullcast.music.paths import MusicError
 from fullcast.music.plans import Anchor, At, Cue, load_plan, planned_chapters
 from fullcast.music.registry import Registry, Transition, current, load_registry, status
-from fullcast.music.settings import Settings, load_settings
+from fullcast.music.settings import Settings, asks_descriptions, load_settings
 from fullcast.project import Project
 from fullcast.text.chapters import volume_chapters
 
@@ -189,7 +189,7 @@ def check_library(project: Project) -> list[Finding]:
     found: list[Finding] = []
     private: list[dict[str, str]] = []
     listed: dict[str, list[str]] = {code: [] for code in LISTED}
-    by_ai = settings.sheets.described_by == "ai"  # the owner is asked for no description
+    asked = asks_descriptions(project, settings)
 
     def add(code: str, track: str, text: str, detail: str = "") -> None:
         if detail and detail_open(project, settings, track):
@@ -235,7 +235,7 @@ def check_library(project: Project) -> list[Finding]:
                 "; ".join(problems))  # fmt: skip
             continue
         read[stem] = sheet
-        if sheet.described_by == "ai" and stem in tracks and not by_ai:
+        if sheet.described_by == "ai" and stem in tracks and asked:
             listed["sheet_not_heard"].append(stem)
         track = tracks.get(stem)
         for key in ("same_theme_as", "distinct_from", "excerpt_of", "same_as"):
@@ -275,7 +275,7 @@ def check_library(project: Project) -> list[Finding]:
     for track in library.tracks:
         sheet, proposal = read.get(track.id), proposal_path(project, track.id)
         unread = sheet is None or sheet.vocals == "unknown"
-        if unread and not by_ai and proposal.is_file():
+        if unread and asked and proposal.is_file():
             add("vocals_proposal_unread", track.id, f"{track.id}: vocals unknown in its sheet, "
                 f"a proposal waits: {paths.relative(project, proposal)}")  # fmt: skip
     found += _registry_findings(project, library)
@@ -285,7 +285,7 @@ def check_library(project: Project) -> list[Finding]:
             path.unlink(missing_ok=True)  # a list of an earlier check, now empty
         else:
             spoilers.atomic_write_text(path, "".join(f"{t}\n" for t in ids))
-            if code == "sheet_missing" and by_ai:  # the agent's to write: listed for it only
+            if code == "sheet_missing" and not asked:  # listed without a warning
                 continue
             found.append(_finding(code, None, None, f"{len(ids)} {LISTED[code]}; the list: "
                                   f"{paths.relative(project, path)}"))  # fmt: skip

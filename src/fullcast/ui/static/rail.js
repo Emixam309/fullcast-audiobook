@@ -9,7 +9,7 @@
 //   const rail = buildRail(nav);   rail.update(state, route)   route: routes.js
 
 import { icon } from "./icons.js";
-import { hashOf } from "./routes.js";
+import { hashOf, MUSIC_VIEWS } from "./routes.js";
 import { volumeState } from "./stages.js";
 import { t, tn, volumeName } from "./strings.js";
 import { volumesOf } from "./views.js";
@@ -107,6 +107,14 @@ export function buildRail(nav) {
     far.hidden = past.children.length === 0;
   }
 
+  // A folder that holds music only: its views alone, Tracks first.
+  function showMusicOnly() {
+    for (const [view, node] of work) node.item.hidden = !MUSIC_VIEWS.includes(view);
+    const first = work.get(MUSIC_VIEWS[0]).item;
+    if (group.children[0] !== first) group.insertBefore(first, group.children[0]);
+    workTitle.textContent = t("rail.music");
+  }
+
   function update(state, route) {
     const { overview } = state;
     for (const [view, node] of work) setCurrent(node, route?.view === view);
@@ -116,6 +124,7 @@ export function buildRail(nav) {
     setCount(work.get("library"), overview?.requests?.transitions);
     setText(work.get("guard").status, overview?.guard ? t(`rail.guard.${overview.guard}`) : "");
     work.get("media").item.hidden = !overview?.media_voices && route?.view !== "media";
+    if (overview?.project?.music_only === true) showMusicOnly();
     for (const { name, restricted } of names) {
       const node = volumes.get(name);
       const card = state.volumes?.[name] ?? null;

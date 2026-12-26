@@ -2,7 +2,8 @@
 
 ``init`` makes ``music/`` with its settings (``music/music.toml``) and a ``.gitignore`` that
 leaves the lock out. It never rewrites a settings file that exists, and writes nothing in
-``project.toml``.
+``project.toml``; ``init --alone`` first makes a folder of no work one that holds music only
+(``project.write_music_project``), where the steps of ``BOOK_STEPS`` are refused (``cli``).
 
 ``add`` takes tracks into the catalogue (``music/library.json``) by their content, then probes
 the new ones in the worker (``music_probe``), through passing copies where the container cannot
@@ -52,12 +53,18 @@ from fullcast.music.library import (
     update_library,
 )
 from fullcast.music.paths import MusicError
-from fullcast.music.settings import DEFAULT_SETTINGS, Settings, load_settings
+from fullcast.music.settings import (
+    DEFAULT_SETTINGS,
+    Settings,
+    asks_descriptions,
+    load_settings,
+)
 from fullcast.music.staging import copied_sha256, each_batch, mode_of, sha256_of
-from fullcast.project import Project
+from fullcast.project import Project, find_root, write_music_project
 from fullcast.spoilers import atomic_write_text, volume_number
 
 GITIGNORE = ".lock\n"
+BOOK_STEPS = ("render", "recognize", "brief", "pin", "bookends")  # they need a book
 
 
 def _project(args: argparse.Namespace) -> Project:
@@ -65,7 +72,16 @@ def _project(args: argparse.Namespace) -> Project:
 
 
 def _run_init(args: argparse.Namespace) -> int:
-    project = _project(args)
+    if args.alone is not None:
+        project = Project.load(write_music_project(args.alone))
+        print(f"created {project.config_path}: this folder holds music only")
+    elif not args.project and find_root(Path.cwd().resolve()) is None:
+        raise MusicError(
+            "no project.toml in this folder or any parent folder; for a folder of music "
+            "without a book, run: fullcast music init --alone"
+        )
+    else:
+        project = _project(args)
     settings = paths.settings_path(project)
     shown = paths.relative(project, settings)
     if settings.exists():
@@ -314,19 +330,20 @@ def _run_add(args: argparse.Namespace) -> int:
     unread += len(adding.unread)
     outcomes = list(adding.outcomes.values())
     code = _report_add(project, settings, library, outcomes, adding.probes, unread, missing)
-    return _report_same(adding, settings) or code
+    return _report_same(adding, asks_descriptions(project, settings)) or code
 
 
-def _report_same(adding: _Adding, settings: Settings) -> int:
+def _report_same(adding: _Adding, asked: bool) -> int:
     """What the fingerprints found, in numbers and ids; 1 when a fingerprint failed. The
-    relations proposed wait for the owner's word only where the owner describes the tracks."""
+    relations proposed wait for the owner's word only where the owner is ``asked`` for the
+    sheets."""
     for track_id, error_code in sorted(adding.unprinted.items()):
         print(f"{track_id}: not fingerprinted ({error_code}); the next add tries again")
     same = adding.same
     if any(same.get(k) for k in ("linked", "unlinked")):
         print(f"same recordings: {same.get('linked', 0)} same_as link(s) made, "
               f"{same.get('unlinked', 0)} removed (distinct_from)")  # fmt: skip
-    if same.get("pending") and settings.sheets.described_by == "owner":
+    if same.get("pending") and asked:
         print(f"{same['pending']} relation(s) proposed, waiting for your word "
               f"({same.get('proposed', 0)} new): build/music/similar.json")  # fmt: skip
     return 1 if adding.unprinted else 0
@@ -921,6 +938,11 @@ def register(subparsers: Any) -> None:
     parser = subparsers.add_parser("music", help="music under the narration (docs/music.md)")
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
     init = steps.add_parser("init", help="make music/ and its settings, music/music.toml")
+    where = init.add_mutually_exclusive_group()
+    where.add_argument("--project", help="project folder (default: search upwards from here)")
+    where.add_argument("--alone", nargs="?", const=".", metavar="FOLDER",
+                       help="a folder that holds music only, without a book "
+                       "(default: the current folder)")  # fmt: skip
     init.set_defaults(handler=_run_init)
     add = steps.add_parser("add", help="take tracks into music/library.json by their content")
     add.add_argument(
@@ -992,7 +1014,7 @@ def register(subparsers: Any) -> None:
     reopen = steps.add_parser("reopen", help="hear a decided transition again")
     reopen.add_argument("transition", help="a transition id, e.g. x00041")
     reopen.set_defaults(handler=_run_reopen)
-    for step in (init, add, status, check, render, recognize, clean, analyze, show, propose,
+    for step in (add, status, check, render, recognize, clean, analyze, show, propose,
                  reopen):  # fmt: skip
         step.add_argument("--project", help="project folder (default: search upwards from here)")
     candidates = steps.add_parser("candidates", help="propose the transitions a track's form gives")

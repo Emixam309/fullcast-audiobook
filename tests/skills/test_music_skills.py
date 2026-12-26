@@ -184,6 +184,14 @@ def test_the_way_to_a_book_never_pushes_music(name):
     assert "prepare-music" not in text and "score-volume" not in text
 
 
+def test_music_without_a_book_has_its_own_way_in():
+    text = flat(section("Music without a book"))
+    assert "`fullcast music init --alone` replaces step 1" in text
+    assert re.search(r"light or full is not asked", text)
+    assert re.search(r"Steps 4 and 5 only if they want sheets", text)
+    assert "`music/transitions.json`" in text
+
+
 # --- score-volume and the music-planner agent -------------------------------------------------
 
 SCORE = ROOT / "skills" / "score-volume" / "SKILL.md"

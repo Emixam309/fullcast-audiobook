@@ -152,7 +152,8 @@ The `prepare-music` skill prepares the music laid under the narration: the owner
 each track and hears the transitions of the tracks a plan needs, as [music](docs/music.md)
 says; or, for plain music, only says where the tracks are. The `score-volume` skill then gives a
 volume its music: the `music-planner` agent writes the plans of its chapters, batch after batch, as
-the [music guide](docs/music-guide.md) says.
+the [music guide](docs/music-guide.md) says. The library and the transitions also work
+[without a book](docs/music.md#music-without-a-book).
 
 ## Documentation
 

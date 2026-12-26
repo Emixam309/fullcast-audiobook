@@ -110,12 +110,37 @@ def _project_root(args: argparse.Namespace) -> Path | None:
     start = Path(given if given else Path.cwd()).resolve()
     if given and start.is_file():
         return start.parent
-    for folder in (start, *start.parents):
-        if (folder / project.CONFIG_NAME).is_file():
-            return folder
-        if given:  # an explicit folder is not searched upwards
-            return None
-    return None
+    if given:  # an explicit folder is not searched upwards
+        return start if (start / project.CONFIG_NAME).is_file() else None
+    return project.find_root(start)
+
+
+# What runs in a folder of music without a book ([project] music_only); all else needs a book.
+MUSIC_ONLY_COMMANDS = ("music", "ui", "status", "request", "guard", "engine")
+
+
+def _refuse_without_a_book(args: argparse.Namespace) -> None:
+    """In a folder that holds music only, one plain line for every command, step or volume
+    that needs a book, before the command starts."""
+    command = getattr(args, "command", None)
+    if command is None or not hasattr(args, "project"):  # a command of no work (``new``)
+        return
+    step = getattr(args, "step", None) if command == "music" else None
+    volume = getattr(args, "volume", None)
+    runs = command in MUSIC_ONLY_COMMANDS and step not in music.BOOK_STEPS
+    if runs and not volume:
+        return
+    root = _project_root(args)
+    try:
+        alone = root is not None and project.Project.load(root).music_only
+    except FullcastError:  # the command says what is wrong with the file
+        return
+    if alone:
+        said = " ".join(word for word in ("fullcast", command, step) if word)
+        raise FullcastError(
+            f"this folder holds music only, without a book: {said}"
+            f"{' with a volume' if runs else ''} needs one (docs/music.md)"
+        )
 
 
 def _innermost_fullcast_frame(tb: TracebackType | None) -> str:
@@ -179,6 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     try:
+        _refuse_without_a_book(args)
         return handler(args)
     except FullcastError as error:
         print(f"error: {error.render()}", file=sys.stderr)

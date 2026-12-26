@@ -11,7 +11,7 @@ import { createFold, dayOf, describe, describeFold, describeRun, entryState, eve
   isAtBottom, journalUpdate } from "./journal.js";
 import { format, t, whereName } from "./strings.js";
 import { awaiting, leaveEmptyState, registerView } from "./views.js";
-import { element } from "./volume_card.js";
+import { buildCommon, element, setText, updateCommon } from "./volume_card.js";
 
 const JOURNAL_LINES = 500;
 
@@ -60,7 +60,10 @@ function buildPage(panel) {
   page.journalEarlier.hidden = true;
   page.box.append(page.journalEarlier, page.folded.node, page.full.node);
   page.root.append(page.empty, page.box);
-  panel.replaceChildren(page.root);
+  // a folder that holds music only has no Home: the job at work and its buttons are here
+  page.common = buildCommon();
+  setText(page.common.text, t("journal.music_job"));
+  panel.replaceChildren(page.common.root, page.root);
 }
 
 function readPlace() {
@@ -235,6 +238,7 @@ function addEvents(events, stick) {
 
 function render(panel, state) {
   if (!page || !panel.contains(page.root)) buildPage(panel);
+  updateCommon(page.common, state.overview?.project?.music_only === true ? state.overview : null);
   page.waiting = awaiting(state, "events");
   const update = journalUpdate(journalView, state.events ?? [], state.eventsLog?.epoch ?? 0);
   journalView = update.view;

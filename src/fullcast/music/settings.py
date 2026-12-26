@@ -333,6 +333,12 @@ def _titles_all(value: object) -> bool:
     return isinstance(value, dict) and value.get("shown") == TITLES_ALL
 
 
+def asks_descriptions(project: Project, settings: Settings) -> bool:
+    """Whether the owner is asked what the tracks are: not where the AI describes them, nor in
+    a folder of music only, where a sheet is there only if they want one."""
+    return settings.sheets.described_by == "owner" and not project.music_only
+
+
 def load_settings(project: Project) -> Settings:
     """``music/music.toml`` read and checked; ``MusicError`` names every fault."""
     path = paths.settings_path(project)

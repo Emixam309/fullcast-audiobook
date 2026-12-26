@@ -87,6 +87,11 @@ class GpuSettings:
     model_cache: Path | None = None
 
 
+def find_root(start: Path) -> Path | None:
+    """The folder of the work ``start`` is in: itself or a parent, with a ``project.toml``."""
+    return next((f for f in (start, *start.parents) if (f / CONFIG_NAME).is_file()), None)
+
+
 @dataclass(frozen=True)
 class Project:
     """A loaded work. Paths are absolute here and relative in the files on disk."""
@@ -106,6 +111,9 @@ class Project:
     volume_overrides: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
     # the address of the owner's Audiobookshelf ([audiobookshelf] url), without a final slash
     audiobookshelf_url: str | None = None
+    # a folder of music without a book (``fullcast music init --alone``): no volume, no
+    # reading boundary, and a language only if one was written (else "")
+    music_only: bool = False
 
     # -- loading ---------------------------------------------------------------------------
 
@@ -123,10 +131,10 @@ class Project:
     ) -> Project:
         """Load the project containing ``start`` (default: the current folder), walking up."""
         here = Path(start if start is not None else Path.cwd()).resolve()
-        for folder in (here, *here.parents):
-            if (folder / CONFIG_NAME).is_file():
-                return cls.load(folder, adding=adding)
-        raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent folder")
+        folder = find_root(here)
+        if folder is None:
+            raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent folder")
+        return cls.load(folder, adding=adding)
 
     # -- derived paths ---------------------------------------------------------------------
 
@@ -359,11 +367,17 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         raise reader.fail("top level", "missing required table [project]")
 
     meta = reader.table(raw["project"], "[project]")
-    keys = ("title", "author", "language", "read_up_to", "output_dir", "output_name")
+    keys = ("title", "author", "language", "read_up_to", "output_dir", "output_name",
+            "music_only")  # fmt: skip
     reader.check_keys(meta, keys, "[project]")
     title = reader.string(meta, "title", "[project]", required=True)
-    language = reader.string(meta, "language", "[project]", required=True)
-    if language not in LANGUAGES:
+    music_only = meta.get("music_only", False)
+    if not isinstance(music_only, bool):
+        raise reader.fail(
+            "[project] music_only", f"expected true or false, got {_short(music_only)}"
+        )
+    language = reader.string(meta, "language", "[project]", required=not music_only) or ""
+    if language not in LANGUAGES and not (music_only and "language" not in meta):
         raise reader.fail(
             "[project] language",
             f"expected one of: {describe_languages()}; got {_short(language)}",
@@ -374,6 +388,10 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         raise reader.fail(
             "[project] read_up_to",
             f"expected a volume name like 'vol03', got {_short(read_up_to)}",
+        )
+    if music_only and read_up_to is not None:
+        raise reader.fail(
+            "[project] read_up_to", "a folder of music only has no volume: remove this line"
         )
     output_dir = reader.path(root, meta, "output_dir", "[project]")
     output_name = reader.output_name(meta, "[project]")
@@ -449,6 +467,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         spoken_numbers="numbers" in text_table,
         volume_overrides=overrides,
         audiobookshelf_url=reader.web_address(shelf, "url", "[audiobookshelf]"),
+        music_only=music_only,
     )
     if overrides:
         known = {spoilers.volume_number(v) for v in [*project.volumes(), adding or ""]}
@@ -622,6 +641,37 @@ def write_new_project(
         (folder / name).mkdir()
     for name in ("text", "annotations"):
         (folder / name / ".gitkeep").write_text("", encoding="utf-8")
+    return folder
+
+
+_MUSIC_TEMPLATE = """\
+# fullcast project file of a folder that holds music only, without a book (docs/music.md).
+
+[project]
+title = {title}
+music_only = true
+"""
+
+
+def write_music_project(root: str | os.PathLike[str]) -> Path:
+    """Make folder ``root`` (it may exist, with files) a work that holds music only, named
+    after the folder. Refused inside a work: its music has its place there. A new
+    ``build/`` leaves itself out of git: the folder may belong to a repository of something else."""
+    folder = Path(root).resolve()
+    above = find_root(folder)
+    if above is not None:
+        raise ConfigError(f"{folder} is already in a work ({above / CONFIG_NAME}): "
+                          "run fullcast music init there, without --alone")  # fmt: skip
+    if folder.exists() and not folder.is_dir():
+        raise ConfigError(f"{folder} is not a folder")
+    folder.mkdir(parents=True, exist_ok=True)
+    build = folder / "build"
+    if not build.exists():  # else what is in it is not ours to hide from git
+        build.mkdir()
+        (build / ".gitignore").write_text("*\n", encoding="utf-8")
+    (folder / CONFIG_NAME).write_text(
+        _MUSIC_TEMPLATE.format(title=_toml_string(folder.name or "Music")), encoding="utf-8"
+    )
     return folder
 
 

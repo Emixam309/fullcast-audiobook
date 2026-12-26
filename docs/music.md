@@ -1,7 +1,7 @@
 # Music under the narration
 
 ```
-fullcast music init [--project FOLDER]
+fullcast music init [--project FOLDER | --alone [FOLDER]]
 fullcast music add [PATH ...] [--project FOLDER]
 fullcast music status [--project FOLDER]
 fullcast music check [--volume VOLUME] [--project FOLDER]
@@ -43,6 +43,33 @@ and ends by itself or by a fade), and nothing is asked of you. It is two indepen
 false`. You may correct a sheet at any time, and change a key later without losing anything: no
 sheet is rewritten, and the transitions you kept stay in the register.
 
+## Music without a book
+
+The catalogue, the analysis and the transitions also serve music for something else: a game, a
+film, a radio show. In a folder that belongs to no work:
+
+```
+fullcast music init --alone [FOLDER]
+```
+
+It writes a `project.toml` of two lines (`title`, the folder's name, and `music_only = true`),
+`music/`, and, if there is none yet, a `build/` that git leaves out. Then name your tracks in
+`music/music.toml` (they may be in a subfolder of this folder), and:
+`add`, `analyze`, `show`, `candidates` or `propose`, `ask`, `record`. Sheets are only for you: none
+is asked for. There is no reading boundary, so titles show. [`fullcast ui`](ui.md) opens on
+Tracks. What needs a book (plans, `render`, `produce`...) says so in one line.
+
+**What another program reads.** The decisions are in
+[`music/transitions.json`](#musictransitionsjson): take the entries whose `state` is `kept`. Their
+points `from` and `to`, and the length of their fade, are in samples at 48 kHz of the track's
+[canonical decoding](#decoding), the file `build/music/decoded/<track>.flac`. `listen.pcm` of
+the entry names that decoding by its `pcm_sha256`, also in `music/library.json` (`decoded`): the
+points hold for those samples only, not for your MP3 or a decoding made elsewhere. The shapes of
+the fades are under
+[Plans of the chapters](#plans-of-the-chapters), and beats and sections, in the same samples, in
+[`music/analysis/`](#musicanalysistrackjson). No command writes a track along its loops, or a
+crossing, as a finished sound file.
+
 ## The `music/` folder
 
 ```
@@ -81,7 +108,9 @@ stops and says to run `fullcast music init`, and makes nothing.
 
 `fullcast music init` makes `music/` with `music/music.toml` (every setting at its default)
 and `music/.gitignore`. Run again, it never rewrites a `music.toml` that exists, and says so;
-it puts back a missing `.gitignore`. It writes nothing in `project.toml`.
+it puts back a missing `.gitignore`. It writes nothing in `project.toml`. Outside any work it
+refuses, unless you ask for a folder of music alone with `--alone`
+([Music without a book](#music-without-a-book)); inside a work, `--alone` is refused.
 
 ## `fullcast music add`
 

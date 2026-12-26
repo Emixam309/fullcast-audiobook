@@ -6,14 +6,14 @@
 // The address decides what is shown, and every way to a view goes through it: a link of the
 // column, a tab, openView, the browser's Back and Forward. An address that names nothing, or a
 // volume the work does not have, becomes Home; a volume past the owner's reading has its
-// Summary only.
+// Summary only. A folder that holds music only has MUSIC_VIEWS (routes.js), and opens on Tracks.
 
 import { api, ApiError, failureKind, initToken, watchToken } from "./api.js";
 import { icon } from "./icons.js";
 import { volumeControl } from "./player.js";
 import { createPoller, fetchSources } from "./poller.js";
 import { buildRail } from "./rail.js";
-import { hashOf, HOME, parseRoute, VOLUME_VIEWS } from "./routes.js";
+import { hashOf, HOME, MUSIC_VIEWS, parseRoute, VOLUME_VIEWS } from "./routes.js";
 import { tabCount } from "./stages.js";
 import { pageTitle, projectNotice, t, translatePage, volumeName } from "./strings.js";
 import { listSources, listViews, setShownView, setViewOpener, shownView, sourceView,
@@ -205,6 +205,9 @@ function measureHead() {
 
 // What an address may show, of what is known of the work so far.
 function allowed(wanted) {
+  if (state.overview?.project?.music_only === true) {
+    return MUSIC_VIEWS.includes(wanted?.view) ? wanted : { ...HOME, view: MUSIC_VIEWS[0] };
+  }
   if (!wanted) return HOME;
   if (!wanted.volume || !state.overview) return wanted;
   if (!volumesOf(state.overview).some((one) => one.name === wanted.volume)) return HOME;

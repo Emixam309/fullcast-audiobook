@@ -1,6 +1,6 @@
 ---
 name: prepare-music
-description: Use when the owner brings music for a work (a folder of tracks to lay under the narration), adds tracks to it, says what a track is, or when the plans of a volume need loops, entries, stops or crossings of a track that the owner has not heard yet.
+description: Use when the owner brings music for a work (a folder of tracks to lay under the narration), adds tracks to it, says what a track is, or when the plans of a volume need loops, entries, stops or crossings of a track that the owner has not heard yet; or when they want loops or transitions of their tracks for something that is not a book.
 ---
 
 # Prepare the music
@@ -151,6 +151,17 @@ of the structure layer. The plans take none; `score-volume` needs nothing more f
 `fullcast music check` counts the sheets they have not heard (`sheet_not_heard`): step 4 for
 those, and your sheet stands until they answer. The transitions kept before stay in the
 register, and a plan that already takes one still plays it.
+
+## Music without a book
+
+For a game, a film, or any project of the owner that is not an audiobook. In the folder they
+name, which belongs to no work, `fullcast music init --alone` replaces step 1 (never run it in a
+folder they did not name), and the question of light or full is not asked. Then steps 2 and 3, and
+steps 6 and 7 for the tracks whose transitions the owner wants: they name them, no plan does.
+Steps 4 and 5 only if they want sheets. Titles show there. Tell them where the result is:
+`music/transitions.json`, whose points are samples of `build/music/decoded/<track>.flac`
+(`${CLAUDE_PLUGIN_ROOT}/docs/music.md`, "Music without a book"). A command that needs a book
+refuses in one line: do not work around it.
 
 ## Transitions decided elsewhere
 

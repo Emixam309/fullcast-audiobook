@@ -592,7 +592,7 @@ def test_work_common_to_the_volumes_is_named_in_words(tmp_path):
     assert "A job common to the whole work is at work (music, voices" in seen["common"]
     assert seen["others"] == [True, True]  # said once, by its own card
     assert "As read by a job common to the whole work" in seen["guard"]
-    assert "This work: a job common to all volumes" in seen["guard"]
+    assert "This work: a job common to the whole work" in seen["guard"]
     assert name not in seen["follow"] + seen["guard"]
 
 

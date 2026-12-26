@@ -54,7 +54,7 @@ from fullcast.music.mixes import MixInfo, is_fresh, read_mix
 from fullcast.music.paths import MusicError
 from fullcast.music.plans import Cue, load_plan, plan_digest, planned_chapters
 from fullcast.music.registry import Registry, current, load_registry, status
-from fullcast.music.settings import Settings, load_settings
+from fullcast.music.settings import Settings, asks_descriptions, load_settings
 from fullcast.music.sheets import load_sheet, load_sheets
 from fullcast.project import Project
 from fullcast.review.requests import RequestStore
@@ -243,7 +243,7 @@ def library_view(project: Project, url_of: UrlOf | None = None) -> dict[str, Any
         "sung": sum(line["sung"] for line in lines),
     }
     chosen = {"transitions": settings.plans.transitions,
-              "ask_sheets": settings.sheets.described_by == "owner"}  # fmt: skip
+              "ask_sheets": asks_descriptions(project, settings)}  # fmt: skip
     views.counts_only({"counts": counts, "tracks": lines, **chosen}, "music",
                       fields=LIBRARY_FIELDS)  # fmt: skip
     for line, track in zip(lines, library.tracks, strict=True):

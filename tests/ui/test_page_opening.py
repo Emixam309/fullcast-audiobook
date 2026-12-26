@@ -262,3 +262,38 @@ console.log(JSON.stringify(seen));
     assert seen["opened"] == [True, "true"]
     assert seen["escape"] == [False, "false", True]
     assert seen["page"] == [False, "false"]
+
+
+def test_a_folder_of_music_only_opens_on_tracks_and_has_no_view_of_a_book(tmp_path):
+    steps = (
+        HOLD
+        + OPEN
+        + r"""
+const { hashOf } = await import("./routes.mjs");
+const entries = () => byClass(parts.get("rail"), "nav-link")
+  .filter((n) => !n.parentElement.hidden && !n.parentElement.parentElement.hidden)
+  .map((n) => byClass(n, "nav-label")[0].textContent);
+const open = () => parts.get("panels").children
+  .filter((n) => n.id?.startsWith("panel-") && !n.hidden).map((n) => n.id);
+seen.first = [entries(), open(), byClass(parts.get("rail"), "nav-title")
+  .filter((n) => !n.hidden).map((n) => n.textContent)];
+const { openView } = await import("./views.mjs");
+openView("journal"); await settle();
+const job = byClass(panel("journal"), "common-work")[0];
+seen.journal = [open(), job.hidden, shown(job)];
+openView("cast"); await settle(); // a view of a book: Tracks in its place
+seen.voices = open();
+console.log(JSON.stringify(seen));
+"""
+    )
+    alone = answers()
+    alone["/api/overview"] |= {"volumes": [], "common_work": "running"}
+    alone["/api/overview"]["project"] |= {"language": "", "music_only": True}
+    alone["/api/volumes"] = {"volumes": []}
+    seen = run_page(tmp_path, steps, alone)
+    assert seen["first"] == [["Tracks", "Requests", "Guard", "Journal"], ["panel-library"],
+                             ["Music"]]  # fmt: skip
+    where, hidden, text = seen["journal"]
+    assert where == ["panel-journal"] and hidden is False
+    assert "A job on the music is at work." in text and "Pause" in text
+    assert seen["voices"] == ["panel-library"]
