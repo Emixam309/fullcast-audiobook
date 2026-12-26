@@ -83,6 +83,15 @@
   margin: 0;
 }
 
+.book-time > input {
+  width: 110px;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-time > .action-error {
+  margin: 0;
+}
+
 .take-keys {
   display: flex;
   flex-wrap: wrap;

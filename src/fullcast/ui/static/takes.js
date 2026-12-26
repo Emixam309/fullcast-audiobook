@@ -39,6 +39,7 @@ const SHORT_TAKE_SECONDS = 1; // listening model is often wrong on it
 const RUNS_SAID = 3; // differences of one take said in full; the others counted
 const LONG_PAUSE = 1.5; // seconds of silence before a take that the strip shows as a gap
 const LISTEN_SHOWN = 5; // places to listen to shown with their player; the others folded
+const TIME_EXAMPLE = "3:12:40"; // an instant of the book, as a player shows it
 const FILTERS = ["listen", "below", "remarks"]; // which places the list holds
 
 const chosen = { volume: null, chapter: null, take: null }; // what is shown (followAddress)
@@ -49,6 +50,7 @@ let filter = "listen";
 let stale = false; // fetch the chapter again at the next load
 let followed = null; // the last state.focus.takes acted on
 let scrollTo = null; // a place of the tab to bring into view at the next render
+let jump = null; // the take an instant of the book fell on, until its chapter is shown
 let page = null;
 let loading = null; // the load in flight (selection changes wait for it)
 let asked = null; // what the render last fetched by itself (once per choice)
@@ -62,6 +64,7 @@ function followAddress() {
   const now = `${shownVolume()}/${shownChapter() ?? ""}`;
   if (now === address) return;
   address = now;
+  if (jump && (shownVolume() !== jump.volume || shownChapter() !== jump.chapter)) jump = null;
   if (shownVolume() === chosen.volume && shownChapter() === chosen.chapter) return;
   if (shownVolume() === chosen.volume) scrollTo = "top"; // elsewhere the shell does it
   chosen.volume = shownVolume();
@@ -214,6 +217,7 @@ function buildPage(panel) {
   page.headError = element("p", "action-error");
   page.headError.setAttribute("role", "alert");
   page.headError.hidden = true;
+  page.time = buildTime();
   page.chapterState = element("p", "card pad chapter-state");
   page.chapterState.hidden = true;
   page.loading = element("p", "empty", t("follow.loading"));
@@ -297,6 +301,9 @@ function buildPage(panel) {
   page.chapterNote = element("p", "action-said");
   page.chapterNote.setAttribute("role", "status");
   page.chapterNote.hidden = true;
+  page.timeSaid = element("p", "action-said"); // beside the take shown: what the instant fell on
+  page.timeSaid.setAttribute("role", "status");
+  page.timeSaid.hidden = true;
   page.player = createPlayer({ url: null, label: t("takes.player") });
   page.player.audio.addEventListener("timeupdate", follow);
   page.player.audio.addEventListener("seeked", follow);
@@ -325,8 +332,8 @@ function buildPage(panel) {
   page.others.append(othersTitle, element("p", "hint", t("takes.remarks.others_hint")),
     page.othersList);
   page.others.hidden = true;
-  page.chapter.append(page.chapterHead, page.chapterNote, page.chapterCard, page.detail.root,
-    page.others);
+  page.chapter.append(page.chapterHead, page.chapterNote, page.timeSaid, page.chapterCard,
+    page.detail.root, page.others);
 
   // the remarks of chapters the list no longer holds (not kept, or no longer annotated)
   page.elsewhere = element("section", "elsewhere-remarks card pad");
@@ -339,11 +346,35 @@ function buildPage(panel) {
   page.elsewhere.hidden = true;
 
   page.main = element("div", "takes-main");
-  page.main.append(page.headError, page.chapterState, page.loading, page.toolbar, page.listen,
-    page.chapter, page.elsewhere, shortcutHelp());
+  page.main.append(page.time.root, page.headError, page.chapterState, page.loading, page.toolbar,
+    page.listen, page.chapter, page.elsewhere, shortcutHelp());
   const columns = element("div", "takes-columns");
   columns.append(page.side, page.main);
   panel.replaceChildren(columns);
+}
+
+// "Go to an instant of the book": what the owner heard in the finished book, found here.
+function buildTime() {
+  const time = { root: element("form", "toolbar book-time"), volume: null };
+  time.label = element("label", null, t("takes.time.label"));
+  time.input = element("input");
+  time.input.type = "text";
+  time.input.id = nextId("takes-time");
+  time.input.maxLength = 20;
+  time.input.autocomplete = "off";
+  time.input.placeholder = TIME_EXAMPLE;
+  time.label.htmlFor = time.input.id;
+  time.send = element("button", "action", t("takes.time.go"));
+  time.send.type = "submit";
+  time.error = element("p", "action-error");
+  time.error.setAttribute("role", "alert");
+  time.error.hidden = true;
+  time.root.append(time.label, time.input, time.send, time.error);
+  time.root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    goToTime();
+  });
+  return time;
 }
 
 function buildDetail() {
@@ -915,6 +946,56 @@ function showInChapter(index) {
   render(page.panel, page.state);
 }
 
+// The instant typed: its chapter opened (the address follows), its take chosen and shown as
+// "Show in the chapter" does, once that chapter is there (render).
+async function goToTime() {
+  const { time } = page;
+  const { volume } = chosen;
+  if (time.send.disabled) return;
+  setText(time.error, "");
+  setText(page.timeSaid, "");
+  time.send.disabled = true;
+  try {
+    const found = await api.get(`/api/volumes/${volume}/book-time`,
+      { time: time.input.value.trim() });
+    if (shownView() !== "takes" || shownVolume() !== volume) return; // left meanwhile
+    jump = { volume, chapter: found.chapter, take: found.take, said: format.sentences([
+      t("takes.time.said", { time: clock(found.seconds), chapter: found.chapter,
+        at: clock(found.at), number: found.take + 1 }),
+      found.approximate ? t("takes.time.approximate")
+        : found.inside ? "" : t("takes.time.nearest"),
+      found.older ? t("takes.time.older") : ""].filter((part) => part)) };
+    openView("takes", { volume, chapter: found.chapter, quiet: true });
+    if (page) render(page.panel, page.state); // the chapter shown already: nothing else would
+  } catch (error) {
+    showError(time.error, error);
+  } finally {
+    time.send.disabled = false;
+  }
+}
+
+// Before the chapter is shown: the take the instant fell on becomes the one chosen in it. What
+// was said of an instant goes with its chapter.
+function followJump(data) {
+  const name = data.chapter?.chapter;
+  if (jump && data.volume === jump.volume && name === jump.chapter) {
+    chosen.take = jump.take;
+    scrollTo = "take";
+    setText(page.timeSaid, jump.said);
+    page.timeChapter = `${data.volume}/${name}`;
+    jump = null;
+  } else if (page.timeChapter !== `${data.volume}/${name}`) setText(page.timeSaid, "");
+}
+
+function updateTime(data) {
+  const { time } = page;
+  time.root.hidden = !(data.chapters?.chapters ?? []).length;
+  if (time.volume === data.volume) return;
+  time.volume = data.volume;
+  time.input.value = "";
+  setText(time.error, "");
+}
+
 // -- the chapter --------------------------------------------------------------------------
 
 function cellLabel(take, all) {
@@ -1378,6 +1459,7 @@ function render(panel, state) {
     // never another volume's takes, nor its sound
     page.loading.hidden = Boolean(state.failures?.takes) || !page.headError.hidden;
     updateChapters({});
+    updateTime({});
     updateListen({ listen: null });
     updateChapter({ chapter: null });
     updateElsewhere({});
@@ -1385,6 +1467,8 @@ function render(panel, state) {
   }
   setText(page.headError, "");
   updateChapters(data);
+  updateTime(data);
+  followJump(data);
   updateListen(data);
   updateChapter(data);
   updateElsewhere(data);

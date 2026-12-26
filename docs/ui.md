@@ -25,10 +25,10 @@ it keep running.
 
 Run one `fullcast ui` per work: that is the supported use (open its address in as many browser
 tabs as you like). Nothing stops a second server on the same work, but the two do not know of
-each other: two remarks left at the same moment through both can lose one (each server writes
-`review/remarks.jsonl` whole), the last draft or answer of a request written wins, and two
-starts at the same moment are not kept from overlapping until one of them shows in the work's
-status (a second or two).
+each other: two remarks left at the same moment through both, or through a page and `fullcast
+remarks at --note`, can lose one (each writes `review/remarks.jsonl` whole), the last draft or
+answer of a request written wins, and two starts at the same moment are not kept from
+overlapping until one of them shows in the work's status (a second or two).
 
 ## The page, and the address of a view
 
@@ -156,7 +156,18 @@ minutes old. A refusal goes once the state it refused changes.
 ### Takes
 
 The chapters are on the left, each with its length and how many takes it has to listen to; one
-not assembled yet says why. The chapter you open shows, on the right:
+not assembled yet says why.
+
+**Go to an instant of the book**, at the top, finds what you heard in the finished book: type the
+time your player shows (`3:12:40`, `62:03`, `3723` seconds or `1h02m03`). Its chapter opens, and
+the take is chosen and shown in it, as "Show in the chapter" does; it is not played until you
+ask. A line under the chapter's title gives the instant in the chapter, and says when no take is
+said then (a silence, or music alone: the nearest one is shown), when the book is older than its
+chapters (the answer is that of the chapters as they are now), and that in an opening or an
+ending with music the take is a guess. `fullcast remarks at <vol> <time>` answers the same in a
+terminal ([formats](formats.md), section 14).
+
+The chapter you open shows, on the right:
 
 - **Three filters**, each with its count: *To listen to*, *Under the threshold*, *With a
   remark*. The first holds the places of the chapter the tool says deserve an ear: the extracts

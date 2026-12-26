@@ -23,7 +23,7 @@ import math
 import re
 import tomllib
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -287,6 +287,12 @@ def bookend_chapters(project: Project, volume: str) -> dict[str, str]:
     """``{chapter: kind}`` of the volume's bookends; empty without a part for the volume."""
     found = _part(project, volume, check_tracks=False)
     return {} if found is None else {n: k for k, n in _numbers(found[1]).items()}
+
+
+def among(project: Project, volume: str, names: Sequence[str]) -> dict[str, str]:
+    """``bookend_chapters``, of the chapters ``names`` and named as they are there."""
+    own = {int(n): kind for n, kind in bookend_chapters(project, volume).items()}
+    return {c: own[int(c)] for c in names if c.isdigit() and int(c) in own}
 
 
 def text_chapters(project: Project, volume: str) -> list[str]:

@@ -30,7 +30,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
 | `review/requests/<id>/` | `fullcast request new`, then the review page | what the AI asks the owner to hear or decide, and the answer (section 13) |
-| `review/remarks.jsonl`, `review/remarks_done.json` | the review page, then `fullcast remarks done` | remarks left on takes and voices (section 14) |
+| `review/remarks.jsonl`, `review/remarks_done.json` | the review page or `fullcast remarks at --note`, then `fullcast remarks done` | remarks left on takes and voices (section 14) |
 | `build/jobs/<job id>.log` | a command started from the local page | its output (section 16) |
 | `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
 | `vault-store/vault.toml`, `handles.key`, `recheck.tsv` | `fullcast vault init`, then the plugin's agents | the vault's settings, the salt of its handles, the extracts to check again: see [vault](vault.md) |
@@ -854,10 +854,10 @@ gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"
 
 ## 14. Remarks on takes and voices (`review/remarks.jsonl`)
 
-A remark is a free text the owner leaves on one take or one voice in the page. The page's
-server is the file's only author: it writes `review/remarks.jsonl` whole, atomically, with
-the new remark last (one JSON object per line, oldest first). Nothing else writes to it, not
-even by appending a line:
+A remark is a free text left on one take or one voice, in the page or, on a take, with
+`fullcast remarks at --note`. Both write `review/remarks.jsonl` in the same way: whole,
+atomically, with the new remark last (one JSON object per line, oldest first). Nothing else
+writes to it, not even by appending a line:
 
 ```json
 {"id": "20261219-150210-004211-1c7e", "at": "2026-12-19T15:02:10+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "take": "9f2c41d07a3be861", "mark": "5ad0e2c94f17b380", "text": "The miller sounds sleepy here."}
@@ -882,8 +882,8 @@ voice as `cast.json` names it, and no chapter or segment:
 `voice` is 1 to 200 characters without control characters. Such a remark approves nothing
 and withdraws no approval: the AI reads it and changes the voice's references. The agent deals with a remark (the `listening-feedback`
 skill sorts it: an isolated defect, a rule of the work, of the language or of the engine),
-then marks it done; done ids go to `review/remarks_done.json` (`{"done": [ids]}`), so the
-page's file is never rewritten by the agent.
+then marks it done; done ids go to `review/remarks_done.json` (`{"done": [ids]}`), so
+marking a remark done never rewrites the remarks.
 
 - `fullcast remarks list [--json]`: the remarks not marked done (a remark on a voice is listed
   as `vol03 voice <name>`). A remark on a take whose take was made again since (another key or
@@ -891,6 +891,16 @@ page's file is never rewritten by the agent.
   (`take_changed`: true in JSON; false when it is the same take, null when the remark names no
   take or its chapter cannot be read). For a volume past `read_up_to`, the text (and a voice's name) is
   written to `build/private/` and the line gives its path (`text_file` in JSON) instead.
+- `fullcast remarks at <vol> <time> [--note TEXT]`: the take heard at an instant of the finished
+  book (`1:02:03`, `62:03`, `3723` or `1h02m03`): its chapter, the instant in it as the page's
+  chapter player counts it (the music before the voice left out), its number, segments and key,
+  its voice, its text, and what to add to the page's address to open its chapter. The chapters
+  are laid out as the book lays them (section 12), from their files as they are now. It says when
+  no take is said at that instant (the nearest one is given), when the book is older than its
+  chapters, and that in an opening or an ending with music the take is a guess. An instant past
+  the end, or a chapter not assembled, is refused. `--note` leaves a remark on that take, the
+  same as one left in the page. For a volume past `read_up_to`: ids and numbers only, and
+  `--note` is refused, as in the page.
 - `fullcast remarks done <id>`: mark one done; twice changes nothing.
 
 ## 15. The machine's settings (`machine.json`)

@@ -168,6 +168,42 @@ def _relative(project: Any, path: Path) -> str:
         return str(path)
 
 
+def book_order(names: Sequence[str], bookends: Mapping[str, str], mode: str) -> list[str]:
+    """``names`` (a volume's chapters) in the book's order; ``bookends``: ``{chapter: kind}``
+    of its opening, quote and ending. ``mix`` mode: opening, quote, the text, ending, whatever
+    their numbers; ``voice`` mode: the text only (an announcement is never read without its
+    music, docs/music.md); without bookends: every chapter, in order."""
+    if not bookends:
+        return list(names)
+    text = [c for c in names if c not in bookends]
+    if mode == "voice":
+        return text
+    first = {kind: c for c, kind in bookends.items()}
+    head = [first[k] for k in ("opening", "quote") if k in first]
+    return head + text + ([first["ending"]] if "ending" in first else [])
+
+
+def place_chapters(seconds: Sequence[float], gaps: Sequence[float]) -> list[tuple[float, float]]:
+    """Where chapters of these lengths start and end in the book; ``gaps``: the silence before
+    each one after the first."""
+    spans = []
+    start = 0.0
+    for index, length in enumerate(seconds):
+        if index:
+            start += gaps[index - 1]
+        spans.append((start, start + length))
+        start += length
+    return spans
+
+
+def older_than(made_ns: int, files: Mapping[str, int]) -> bool:
+    """Whether a book made at ``made_ns`` is older than one of its chapters or mixes
+    (``files``: the names in ``build/chapters/<vol>/`` with their modification times)."""
+    return any(
+        time_ns > made_ns for name, time_ns in files.items() if name.endswith((".wav", ".flac"))
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class MixEntry:
     """A chapter's mix as the book takes it: the audio and its length in samples (48 kHz)."""
@@ -201,11 +237,10 @@ def book_item(
     names = chapter_titles(project, volume, [p.chapter for p in plans])
     names.update({c: t for c, t in (titles or {}).items() if c in names})
     boundaries: list[float] = []
-    marks: list[ChapterMark] = []
+    lengths: list[float] = []
     inputs: list[str] = []
     voices: list[str] = []
     channels: list[int] = []
-    start = 0.0
     for index, plan in enumerate(plans):
         audio = chapter_path(root, volume, plan.chapter)
         timeline = read_chapter(audio, project)  # refuses an audio and timeline apart
@@ -215,19 +250,19 @@ def book_item(
                 "again", project=project, volume=volume, where=Path(volume) / plan.chapter,
             )  # fmt: skip
         if index:
-            gap = GAP_SECONDS if gaps is None else gaps.get(plan.chapter, GAP_SECONDS)
-            boundaries.append(gap)
-            start += gap
+            boundaries.append(GAP_SECONDS if gaps is None else gaps.get(plan.chapter, GAP_SECONDS))
         seconds = timeline.samples / timeline.rate if timeline.rate else 0.0
         mix = None if mixes is None else mixes.get(plan.chapter)
         if mix is not None:
             seconds = mix.samples / STEREO_RATE
-        marks.append(ChapterMark(names[plan.chapter], round(start * 1000),
-                                 round((start + seconds) * 1000)))  # fmt: skip
-        start += seconds
+        lengths.append(seconds)
         inputs.append(str(audio if mix is None else mix.audio))
         voices.append(str(audio))
         channels.append(1 if mix is None else 2)
+    marks = [
+        ChapterMark(names[plan.chapter], round(start * 1000), round(end * 1000))
+        for plan, (start, end) in zip(plans, place_chapters(lengths, boundaries), strict=True)
+    ]
     cover = find_cover(project, volume)
     item = EncodeItem(
         id=volume,

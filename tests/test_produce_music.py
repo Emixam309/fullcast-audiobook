@@ -197,3 +197,14 @@ def test_a_submitted_answer_not_yet_recorded_reruns_the_music_step(work, engine)
     assert load_registry(work).get("x00002").state == "kept"
     assert mixes.read_mix(work, "vol01", "01").cues[0]["path"] == ["x00002"]
     assert ran(run(work, engine)) == []
+
+
+def test_an_instant_is_looked_for_in_the_chapters_as_the_book_lays_them(work, engine):  # noqa: F811
+    from fullcast.assembly.book_time import read_book
+
+    with_music(work)
+    run(work, engine)
+    marks = [(c["start_ms"], c["end_ms"]) for c in book(work)["chapters"]]
+    found = read_book(work, "vol01")
+    assert [(round(c.start * 1000), round(c.end * 1000)) for c in found.chapters] == marks
+    assert found.made and not found.older

@@ -82,3 +82,27 @@ def test_a_stale_bookends_plan_stops_the_chain_at_music(bookended, engine):  # n
         produce.produce(bookended, "vol01", session=engine.session, out=lambda s: None,
                         progress=progress)  # fmt: skip
     assert progress.step == "music"
+
+
+def test_an_instant_in_an_opening_is_a_guess_among_the_chapters_as_the_book_lays_them(
+    bookended,
+    engine,  # noqa: F811
+):
+    from fullcast.assembly.book_time import read_book
+
+    run(bookended, engine)
+    marks = [(c["start_ms"], c["end_ms"]) for c in book(bookended)["chapters"]]
+    found = read_book(bookended, "vol01")
+    assert [c.name for c in found.chapters] == ["90", "91", "01", "02", "92"]
+    assert [(round(c.start * 1000), round(c.end * 1000)) for c in found.chapters] == marks
+    opening, text = found.at(0.1), found.at(found.chapters[2].voice_start + 0.1)
+    assert opening.approximate and not opening.inside and opening.chapter == "90"
+    assert not text.approximate and text.chapter == "01"
+
+
+def test_the_bookends_without_a_music_plan_are_in_no_book(bookended, engine):  # noqa: F811
+    from fullcast.assembly.book_time import read_book
+
+    run(bookended, engine)
+    paths.bookends_plan_path(bookended, "vol01").unlink()
+    assert [c.name for c in read_book(bookended, "vol01").chapters] == ["01", "02"]

@@ -14,7 +14,7 @@ import json
 import math
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fullcast import spoilers
@@ -321,6 +321,50 @@ def _run_remarks_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_remarks_at(args: argparse.Namespace) -> int:
+    from fullcast.assembly import book_time
+
+    project = _project(args)
+    volume = args.volume
+    seconds = book_time.parse_time(args.time)
+    if args.note is not None and project.is_restricted(volume):
+        raise ReviewError(
+            "{where}: past read_up_to: no remark can be left there, in the page or here",
+            where=PurePosixPath(volume),
+        )
+    book = book_time.read_book(project, volume)
+    place = book.at(seconds)
+    take = place.take
+    number = f"take {take.index + 1} of {place.takes}"
+    part = f", part {take.part[0]} of {take.part[1]} of its line" if take.part else ""
+    print(
+        f"{volume} at {book_time.clock(seconds)}: chapter {place.chapter}, "
+        f"at {book_time.clock(place.at)} in it"
+    )
+    print(f"{number}{part}, segment(s) {' '.join(take.segments)}, key {take.key}")
+    if not project.is_restricted(volume):
+        voice, text = book_time.words_of(project, volume, place.chapter, take.segments)
+        print(f"voice: {voice or 'unknown'}")
+        print(f"text: {text or '(not found in the annotation)'}")
+        print(
+            f"page: #/volume/{volume}/takes/{place.chapter} (to add to the address of the page, "
+            f"after the port and the slash), then {number}"
+        )
+    if place.approximate:
+        print("note: an opening or an ending with music: which of its takes is a guess")
+    elif not place.inside:
+        print("note: no take is said at that instant (a silence, or music alone): the nearest one")
+    if book.older:
+        print("note: the book is older than its chapters: the answer is that of the chapters as "
+              "they are now")  # fmt: skip
+    elif not book.made:
+        print("note: no book of this volume here: the answer is that of its chapters")
+    if args.note is not None:
+        remark = RemarkLog(project).add_on_take(volume, place.chapter, take, args.note, take.part)
+        print(f"remark: {remark}")
+    return 0
+
+
 def _run_remarks_done(args: argparse.Namespace) -> int:
     RemarkLog(_project(args)).mark_done(args.id)
     print(f"{args.id}: done")
@@ -364,15 +408,20 @@ def register(subparsers: Any) -> None:
     for step in (new, listing, show, wait, close):
         step.add_argument("--project", help="project folder (default: search upwards from here)")
 
-    remarks = subparsers.add_parser(
-        "remarks", help="the remarks left on takes and voices in the page"
-    )
+    remarks = subparsers.add_parser("remarks", help="the remarks left on takes and voices")
     rsteps = remarks.add_subparsers(dest="step", metavar="<step>", required=True)
     rlist = rsteps.add_parser("list", help="the remarks not marked done, oldest first")
     rlist.add_argument("--json", action="store_true", help="machine-readable output")
     rlist.set_defaults(handler=_run_remarks_list)
+    at = rsteps.add_parser(
+        "at", help="the take heard at an instant of the finished book, and a remark to leave on it"
+    )
+    at.add_argument("volume", help="the volume, such as vol03")
+    at.add_argument("time", help="the instant of the book: 1:02:03, 62:03, 3723 or 1h02m03")
+    at.add_argument("--note", metavar="TEXT", help="leave this remark on the take")
+    at.set_defaults(handler=_run_remarks_at)
     done = rsteps.add_parser("done", help="mark a remark dealt with")
     done.add_argument("id", help="the remark id")
     done.set_defaults(handler=_run_remarks_done)
-    for step in (rlist, done):
+    for step in (rlist, at, done):
         step.add_argument("--project", help="project folder (default: search upwards from here)")

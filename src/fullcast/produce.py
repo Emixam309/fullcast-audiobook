@@ -580,13 +580,8 @@ def _bookends_of(ctx: _Run) -> dict[str, str]:
     plan names them); empty without a part for the volume in ``music/bookends.toml``."""
     from fullcast.music import bookends
 
-    def read() -> dict[str, str]:
-        own = {
-            int(n): kind for n, kind in bookends.bookend_chapters(ctx.project, ctx.volume).items()
-        }
-        return {c: own[int(c)] for c in _planned_names(ctx) if c.isdigit() and int(c) in own}
-
-    return ctx.memo("bookends", read)
+    return ctx.memo("bookends", lambda: bookends.among(ctx.project, ctx.volume,
+                                                       _planned_names(ctx)))  # fmt: skip
 
 
 def _planned_names(ctx: _Run) -> list[str]:
@@ -597,16 +592,9 @@ def _planned_names(ctx: _Run) -> list[str]:
 
 
 def _book_order(ctx: _Run, mode: str) -> list[str]:
-    chapters = _planned_names(ctx)
-    own = _bookends_of(ctx)
-    if not own:
-        return chapters
-    text = [c for c in chapters if c not in own]
-    if mode == "voice":
-        return text  # an announcement is never read without its music (docs/music.md)
-    first = {kind: c for c, kind in own.items()}
-    head = [first[k] for k in ("opening", "quote") if k in first]
-    return head + text + ([first["ending"]] if "ending" in first else [])
+    from fullcast.assembly import m4b
+
+    return m4b.book_order(_planned_names(ctx), _bookends_of(ctx), mode)
 
 
 def book_chapters(ctx: _Run) -> list[str]:

@@ -14,6 +14,11 @@ left on a take, a take made again.
   written at assembly, the takes kept under the threshold, the speech tags spoken alone), each
   take once, each entry with why and a sound that plays it in context. ``?chapter=<chapter>``:
   the entries of that chapter only (the counts stay the volume's).
+- ``GET /api/volumes/<volume>/book-time?time=1:02:03``: what is heard at that instant of the
+  book (``assembly.book_time``): the chapter, the instant in it (``at``, seconds as its player
+  counts them), the index of the take, whether it is said then (``inside``) or is the nearest
+  one, ``approximate`` in an opening or an ending with music, ``older`` when the book is older
+  than its chapters.
 - ``POST /api/remarks`` ``{"volume", "chapter", "segment", "take", "text"}``: a remark on that
   take (its key; without it, the first take that starts with the segment), written to
   ``review/remarks.jsonl`` (``RemarkLog``) with the take's key, the mark of its audio and its
@@ -77,7 +82,7 @@ from fullcast.quality.audit import LISTEN_NOTES, SUSPECT
 from fullcast.quality.audit_command import AUDIT_DIR
 from fullcast.quality.transcript import transcript_path
 from fullcast.quality.verdict import REASONS, THRESHOLD
-from fullcast.review.remarks import RemarkLog, take_of_remark
+from fullcast.review.remarks import RemarkLog, line_parts, take_of_remark
 from fullcast.review.requests import MAX_TEXT, ReviewError
 from fullcast.spoilers import FullcastError, Label
 from fullcast.text.lexicon import LEXICON_FILE
@@ -87,13 +92,14 @@ from fullcast.ui.routing import ApiError, Reply, Request, route
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "unknown_chapter", "not_assembled", "unknown_take", "bad_body",
                "bad_remark", "restricted_volume", "already_running", "another_running",
-               "start_failed")  # fmt: skip
+               "start_failed", "bad_time", "past_the_end", "book_not_assembled")  # fmt: skip
 # why a take is to listen to: lot 1's extract kinds (relisten.KINDS), then the audit's notes
 LISTEN_REASONS = (*KINDS, *LISTEN_NOTES)
 STATES = ("assembled", "not_assembled", "unmatched", "unreadable")
 # the restricted views' own field names (``volume_view(fields=...)``)
 FIELDS = ("chapters", "chapter", "state", "seconds", "to_listen", "version", "revision", "below",
-          "whole", "reasons", "started", *LISTEN_REASONS)  # fmt: skip
+          "whole", "reasons", "started", "take", "at", "inside", "approximate", "older",
+          *LISTEN_REASONS)  # fmt: skip
 
 _CHAPTER = re.compile(r"[0-9]{1,4}")  # as review/remarks.py and lot 1's annotations name them
 _SEGMENT = re.compile(r"[0-9]{4,24}[a-z]{0,8}")  # annotation.model.ID_RE, ASCII digits only
@@ -948,20 +954,8 @@ def get_chapters(request: Request) -> dict[str, Any]:
     return views.volume_view(project, volume, readable, view, fields=FIELDS)
 
 
-def _part_of(takes: tuple[Take, ...]) -> list[list[int] | None]:
-    """For takes cut from one segment (the same segments, one after the other): their place
-    in the run, ``[n, of]``; None for a take alone."""
-    parts: list[list[int] | None] = [None] * len(takes)
-    i = 0
-    while i < len(takes):
-        j = i
-        while j + 1 < len(takes) and takes[j + 1].segments == takes[i].segments:
-            j += 1
-        if j > i:
-            for k in range(i, j + 1):
-                parts[k] = [k - i + 1, j - i + 1]
-        i = j + 1
-    return parts
+def _parts(chapter: Chapter) -> list[tuple[int, int] | None]:
+    return line_parts([take.segments for take in chapter.takes])
 
 
 def _words(take: Take, segments: dict[str, SegmentInfo]) -> dict[str, Any]:
@@ -1026,7 +1020,7 @@ def get_chapter(request: Request) -> dict[str, Any]:
         remarks, others = _remarks(project, volume, chapter)
         whole = relisten_of(project, volume, name)
         takes = []
-        for take, part in zip(chapter.takes, _part_of(chapter.takes), strict=True):
+        for take, part in zip(chapter.takes, _parts(chapter), strict=True):
             record = record_of(project, take.key)
             verdict = None if record is None else {
                 "accepted": record.accepted, "score": record.score,
@@ -1044,7 +1038,7 @@ def get_chapter(request: Request) -> dict[str, Any]:
                 "end": chapter.seconds(take.end_sample),
                 "pause": chapter.seconds(take.pause_samples),
                 "segments": list(take.segments),
-                "part": part,
+                "part": None if part is None else list(part),
                 **_words(take, segments),
                 "verdict": verdict,
                 "tries": None if record is None else record.tries,
@@ -1143,6 +1137,31 @@ def get_to_listen(request: Request) -> dict[str, Any]:
     return views.volume_view(project, volume, readable, restricted, fields=FIELDS)
 
 
+@route("GET", "/api/volumes/<volume>/book-time")
+def get_book_time(request: Request) -> dict[str, Any]:
+    from fullcast.assembly import book_time
+
+    volume = _known_volume(request)
+    project = request.project
+    try:
+        seconds = book_time.parse_time(request.query.get("time", ""))
+        book = book_time.read_book(project, volume)
+        place = book.at(seconds)
+    except book_time.BookTimeError as error:
+        if error.code == "bad_time":
+            raise ApiError(400, "bad_time") from None
+        if error.code == "past_the_end":
+            raise ApiError(404, "past_the_end") from None
+        raise ApiError(409, "book_not_assembled") from None
+
+    def answer() -> dict[str, Any]:  # an id and numbers: the same past the boundary
+        return {"chapter": Label(place.chapter), "take": place.take.index,
+                "seconds": place.time, "at": round(place.at, 3), "inside": place.inside,
+                "approximate": place.approximate, "older": book.older}  # fmt: skip
+
+    return views.volume_view(project, volume, answer, answer, fields=FIELDS)
+
+
 def _refuse_if_restricted(project: Project, volume: str) -> None:
     if project.is_restricted(volume):
         raise ApiError(403, "restricted_volume")
@@ -1177,11 +1196,9 @@ def post_remark(request: Request) -> Reply:
         raise ApiError(404, "unknown_take")
     if not text.strip() or len(text) > MAX_TEXT or _CONTROL.search(text):
         raise ApiError(400, "bad_remark")
-    parts = _part_of(chapter.takes)[take.index]
+    part = _parts(chapter)[take.index]
     try:
-        remark = RemarkLog(project).add(volume, chapter.name, segment, text, take=take.key,
-                                        mark=take.mark or None,
-                                        part=parts[0] if parts else None)  # fmt: skip
+        remark = RemarkLog(project).add_on_take(volume, chapter.name, take, text, part)
     except ReviewError:
         raise ApiError(400, "bad_remark") from None
 

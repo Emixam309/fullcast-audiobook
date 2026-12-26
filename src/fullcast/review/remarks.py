@@ -6,10 +6,10 @@ A remark on a take names its volume, chapter and segment, and the take it was le
 voice (the Voices tab, when the owner refuses a voice) names its volume and the voice, and no
 chapter or segment.
 
-``review/remarks.jsonl`` is written by the page's server only (one JSON object per line, the
-whole file replaced atomically on each remark); ``review/remarks_done.json`` by
-``fullcast remarks done`` only. One author per file: marking a remark done never rewrites the
-remarks.
+``review/remarks.jsonl`` is written by ``RemarkLog`` only, for the page's server and for the
+commands that leave a remark (``fullcast remarks at --note``): one JSON object per line, the
+whole file replaced atomically on each remark. ``review/remarks_done.json`` is written by
+``fullcast remarks done`` only: marking a remark done never rewrites the remarks.
 """
 
 from __future__ import annotations
@@ -136,6 +136,14 @@ class RemarkLog:
         fields.update({k: v for k, v in named.items() if v is not None})
         return self._append(problems, {**fields, "text": text})
 
+    def add_on_take(
+        self, volume: str, chapter: str, take: Any, text: str, part: Sequence[int] | None
+    ) -> str:
+        """``add`` on a take of the chapter as it is assembled (``take``: its ``key``, ``mark``
+        and ``segments``), with its ``part`` (``line_parts``); returns the remark's id."""
+        return self.add(volume, chapter, take.segments[0], text, take=take.key,
+                        mark=take.mark or None, part=part[0] if part else None)  # fmt: skip
+
     def add_voice(self, volume: str, voice: str, text: str) -> str:
         """Record a remark on a voice of a volume (no chapter, no segment); returns its id."""
         problems = []
@@ -181,6 +189,23 @@ class RemarkLog:
         done = self._done()
         if remark_id not in done:
             write_json(self.done_path, {"done": sorted(done | {remark_id})})
+
+
+def line_parts(segments: Sequence[tuple[str, ...]]) -> list[tuple[int, int] | None]:
+    """For the takes of a chapter, each by the segments it reads: the place of those cut from
+    one line (the same segments, one after the other) in their run, ``(n, of)``; None for a
+    take alone."""
+    parts: list[tuple[int, int] | None] = [None] * len(segments)
+    i = 0
+    while i < len(segments):
+        j = i
+        while j + 1 < len(segments) and segments[j + 1] == segments[i]:
+            j += 1
+        if j > i:
+            for k in range(i, j + 1):
+                parts[k] = (k - i + 1, j - i + 1)
+        i = j + 1
+    return parts
 
 
 def take_of_remark(

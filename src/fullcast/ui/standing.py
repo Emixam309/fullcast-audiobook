@@ -415,9 +415,7 @@ def standing(project: Project, volume: str, recorded: Keys | None, *, plannable:
         "mixed": len(mixed),
     }
     book = filememo.stamp(m4b.book_path(project, volume))
-    stale = book is not None and any(
-        time_ns > book[1] for name, time_ns in files.items() if name.endswith((".wav", ".flac"))
-    )
+    stale = book is not None and m4b.older_than(book[1], files)
     target = m4b.library_path(project, volume)
     library = None if target is None else _library(project).book(target, book)
     complete = (
