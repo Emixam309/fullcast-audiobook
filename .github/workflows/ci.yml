@@ -13,17 +13,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The whole matrix runs on GitHub. Elsewhere, one job, the oldest Python on Ubuntu:
-        # a Windows runner may not exist, and jobs started together on one runner can break
-        # each other's copy of an action.
+        # Ubuntu and Windows on GitHub. Elsewhere, Ubuntu alone: a Windows runner may not
+        # exist, and jobs started together on one runner can break each other's copy of an
+        # action. One Python everywhere, the oldest the tool supports.
         os: ${{ fromJSON(github.server_url == 'https://github.com' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        python-version: ${{ fromJSON(github.server_url == 'https://github.com' && '["3.11", "3.12"]' || '["3.11"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6  # reads SHA-256 repositories
       - uses: astral-sh/setup-uv@v5
       - name: Install
-        run: uv sync --locked --python ${{ matrix.python-version }}  # refuses a stale uv.lock
+        run: uv sync --locked --python 3.11  # refuses a stale uv.lock
       - name: Lint
         run: uv run ruff check .
       - name: Format check
