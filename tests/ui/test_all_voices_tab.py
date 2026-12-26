@@ -11,7 +11,7 @@ from page_driver import run_page
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
 
-A, B, C, D, N = (letter * 16 for letter in "abcde")
+A, B, C, D, N, Q = (letter * 16 for letter in "abcdef")
 
 
 def ref(key: str, **values) -> dict:
@@ -31,6 +31,7 @@ def reads(character: str, *spans: tuple[int | None, int | None]) -> dict:
     return {"character": character, "spans": [{"from": a, "to": b} for a, b in spans]}
 
 
+OPTIONAL = "Not approved yet. A minor voice: the volume can be generated without its approval."
 APPROVED = {"date": "2030-01-02", "recorded": True, "part": "shared"}
 VIEW = {
     "cast": "ok", "message": None, "bounded": True, "hidden": 3,
@@ -46,7 +47,7 @@ VIEW = {
         {"name": "Brann", "narrator": False, "narrates": False, "main": False,
          "members": ["Brann"], "voices": [{"id": C, "reads": [reads("Brann", (None, 3), (5, 5))]}]},
     ],
-    "others": [D],
+    "others": [D, Q],
     "voices": {
         N: voice(N, "narrator", narrator=True, state="approved", required=True, lora=True,
                  approval=APPROVED),
@@ -55,7 +56,8 @@ VIEW = {
         B: voice(B, "Ilse", state="changed", required=True, approval=APPROVED, changed=["calm"],
                  refs=[ref("calm"), ref("anger", transcript="<b>Out!</b>")],
                  fallbacks=[{"from": "fear", "to": "anger"}]),
-        C: voice(C, "Brann", same_as="Gate guard"),
+        Q: voice(Q, "Quill", volume=None),
+        C: voice(C, "Brann (rough)", same_as="Gate guard"),
         D: voice(D, "Gate guard", volume=None, lent=["Brann"]),
     },
 }  # fmt: skip
@@ -102,6 +104,16 @@ seen.links = nodes(child, "A").map((a) => [a.textContent, a.getAttribute("href")
 seen.notes = nodes(byClass(adult, "cast-voice-notes")[0], "LI").map((n) => n.textContent);
 seen.keys = nodes(adult, "H4").map((n) => n.textContent);
 seen.bold = nodes(root, "B").length;
+// one voice alone: no folder in its character's, which opens on it
+const brann = people()[2];
+open(brann);
+seen.single = { folders: byClass(brann, "cast-voice").length, audios: nodes(brann, "AUDIO").length,
+  first: all(byClass(brann, "cast-voice-content")[0]).filter((n) => n.tagName === "P" && !n.hidden)
+    .slice(0, 2).map((n) => n.textContent),
+  links: nodes(brann, "A").map((a) => a.getAttribute("href")),
+  notes: nodes(byClass(brann, "cast-voice-notes")[0], "LI").map((n) => n.textContent) };
+open(people()[0]); // the narrator's voice has the folder's name: not said twice
+seen.sameName = byClass(people()[0], "cast-voice-name")[0].hidden;
 const guard = people()[3];
 open(guard); // the voices no character uses stay closed
 seen.audiosOthers = nodes(guard, "AUDIO").length;
@@ -124,10 +136,27 @@ const shown = () => people().filter((n) => !n.hidden).map((n) => [head(n)[0],
 const look = (text) => { input.value = text; input.fire("input"); return shown(); };
 seen.byCharacter = look("ILS\u00c9");
 seen.byVoice = look("child");
+seen.bySingle = look("rough");
 seen.byMember = look("(heir");
 seen.none = [look("zz"), all(root).filter((n) => n.getAttribute?.("role") === "status"
   && !n.hidden).map((n) => n.textContent)];
 look("");
+// a second voice comes, then goes: each voice in a folder, then the one left without
+const bodies = answers["/api/voices"].characters[2].voices;
+const ilseVoices = answers["/api/voices"].characters[1].voices;
+const twoVoices = people()[1];
+open(twoVoices);
+byClass(twoVoices, "cast-voice")[0].open = false; // the owner closed it: a third one leaves it so
+bodies.push({ id: "ffffffffffffffff", reads: bodies[0].reads });
+ilseVoices.push({ id: "ffffffffffffffff", reads: ilseVoices[0].reads });
+await turn();
+seen.closed = byClass(twoVoices, "cast-voice")[0].open;
+seen.two = [head(brann), byClass(brann, "cast-voice").map((v) => [head(v)[0], v.open]),
+  nodes(brann, "AUDIO").length, byClass(brann, "cast-voice-name").every((n) => n.hidden)];
+bodies.pop();
+ilseVoices.pop();
+await turn();
+seen.one = [head(brann), byClass(brann, "cast-voice").length, nodes(brann, "AUDIO").length];
 answers["/api/voices"] = { cast: "unreadable", message: "cast.json: not valid JSON",
   bounded: true, characters: [], others: [], voices: {}, hidden: 0 };
 await turn();
@@ -139,13 +168,13 @@ console.log(JSON.stringify(seen));
 def test_the_view_groups_plays_and_searches(tmp_path):
     seen = run_page(tmp_path, STEPS, {"/api/voices": VIEW})
     assert seen["loading"] == 1
-    assert seen["meta"] == "5 voices"
+    assert seen["meta"] == "6 voices"
     assert seen["hidden"].startswith("3 more voices, which no volume you have read uses")
     assert seen["heads"] == [
-        ["Narrator", "1 voice, 1 reference", ["1 / 1 approved"]],
+        ["Narrator", "every volume read \u00b7 1 reference", ["approved"]],
         ["Ilse", "2 voices, 3 references", ["tells the book", "1 / 2 approved", "1 to listen to"]],
-        ["Brann", "1 voice, 1 reference", ["0 / 1 approved"]],
-        ["Voices no character uses", "1 voice, 1 reference", ["0 / 1 approved"]],
+        ["Brann", "up to volume 3, volume 5 \u00b7 1 reference", ["approval optional"]],
+        ["Voices no character uses", "2 voices, 2 references", ["0 / 2 approved"]],
     ]
     assert seen["voices"] == [
         ["Ilse (child)", "Ilse, Ilse (heir)", ["approved"]],
@@ -174,5 +203,16 @@ def test_the_view_groups_plays_and_searches(tmp_path):
     ]
     assert seen["hiddenCharacters"].startswith("1 more character, whom no volume you have read")
     assert seen["byVoice"] == [["Ilse", ["Ilse (child)"]]]
+    assert seen["bySingle"] == [["Brann", []]]
+    assert seen["single"] == {
+        "folders": 0, "audios": 1, "first": ["Voice: Brann (rough)", OPTIONAL],
+        "links": [f"#/volume/vol07/voices/{C}"],
+        "notes": ["It borrows the voice Gate guard: its references are those of Gate guard."],
+    }  # fmt: skip
+    assert seen["sameName"] is True
+    assert seen["closed"] is False
+    assert seen["two"] == [["Brann", "2 voices, 2 references", ["0 / 2 approved"]],
+                           [["Brann (rough)", True], ["Quill", True]], 2, True]  # fmt: skip
+    assert seen["one"] == [seen["heads"][2], 0, 1]
     assert seen["none"] == [[], ["No character and no voice has that name."]]
     assert seen["unreadable"] == "cast.json: not valid JSON"

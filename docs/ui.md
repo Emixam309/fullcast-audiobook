@@ -493,13 +493,15 @@ listen to (those whose approval a volume waits for). A field looks for a folder,
 voice by name.
 
 In it, a folder per voice, in the order of the volumes it reads, with those volumes and its state
-in its head (they open with their character when there are four or fewer). An open voice says
-where its approval stands, in the words of a volume's [Voices tab](#voices) (approved on which
-date, changed since, approved by hand without a record, cannot be approved yet and why), whose
-recordings it borrows or whom it lends its own to, whether it has a LoRA or is timbre only, and
-its fallbacks. Each reference has a player of its own and its transcript. A voice of
-`characters.json` that `cast.json` does not hold yet says so. A last folder holds the voices of
-`cast.json` that no character reads: lent to others, or unused.
+in its head (they open with their character when there are four or fewer). A folder that holds
+one voice only has no folder in it: its head gives the volumes, the number of references and the
+state of that voice, and it opens on the voice itself, with the voice's name when it is not the
+folder's. An open voice says where its approval stands, in the words of a volume's [Voices
+tab](#voices) (approved on which date, changed since, approved by hand without a record, cannot
+be approved yet and why), whose recordings it borrows or whom it lends its own to, whether it has
+a LoRA or is timbre only, and its fallbacks. Each reference has a player of its own and its
+transcript. A voice of `characters.json` that `cast.json` does not hold yet says so. A last
+folder holds the voices of `cast.json` that no character reads: lent to others, or unused.
 
 Nothing is approved here: the link of a voice opens it in the Voices tab of the last volume read
 where it speaks, where approving, refusing and auditions are, with what `fullcast cast check`
