@@ -22,6 +22,9 @@ def load_tool():
 def git(repo: Path, *args: str, name: str = "Plain Dev", email: str = "dev@example.invalid"):
     env = {
         **os.environ,
+        # the developer's own git settings (a signing key, hooks) stay out of these commits
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": name,
         "GIT_AUTHOR_EMAIL": email,
         "GIT_COMMITTER_NAME": name,
