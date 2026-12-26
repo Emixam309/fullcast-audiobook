@@ -1,5 +1,6 @@
 """``music/music.toml``: where the tracks are, which titles may show, levels, placing, listening,
-and how far the plans follow a video source.
+how far the plans follow a video source, who describes the tracks and whether plans take
+transitions.
 
 Written once by ``fullcast music init`` (``DEFAULT_SETTINGS``), then by the owner. A key left
 out takes its default; an unknown key, a wrong value or a format other than 1 is refused, every
@@ -26,6 +27,7 @@ from fullcast.project import Project
 FORMAT = 1
 COPY_MODES = ("auto", "always", "never")
 FOLLOW_MODES = ("never", "key_scenes", "always")  # [source] follow
+DESCRIBERS = ("owner", "ai")  # [sheets] described_by, and the same key of a sheet
 _TRACK_ID_RE = re.compile(r"t\d+")
 TITLES_ALL = "all"  # [titles] shown = "all": the owner lets every title show
 
@@ -39,6 +41,12 @@ format = 1
 
 [titles]                      # written by the owner, never by an agent
 shown = []                    # tracks whose title may show despite the reading boundary; "all"
+
+[sheets]
+described_by = "owner"        # owner: you hear and describe each track | ai: nothing is asked
+
+[plans]
+transitions = true            # false: every track plays from its start, in one piece
 
 [levels]
 under_voice_lu = 16.0         # music under the voice, in LU below it
@@ -125,6 +133,16 @@ class SourceUse:
 
 
 @dataclass(frozen=True)
+class SheetRules:
+    described_by: str  # "ai": the agent writes the sheets, and the owner is asked for none
+
+
+@dataclass(frozen=True)
+class PlanRules:
+    transitions: bool  # False: the plans take none, and none is proposed nor asked
+
+
+@dataclass(frozen=True)
 class Settings:
     tracks: tuple[TrackSource, ...]
     titles_shown: frozenset[str]
@@ -134,12 +152,14 @@ class Settings:
     book: Book
     library: LibraryRules
     source: SourceUse
+    sheets: SheetRules
+    plans: PlanRules
     titles_all: bool = False  # [titles] shown = "all": every title shows, whatever the boundary
 
 
 # What each value may be: (kind, lowest, highest). "number" a finite number, "pair" two
 # numbers in order, "count" an integer; None leaves that side open. "choice": one of the
-# strings given in place of the lowest.
+# strings given in place of the lowest. "flag": true or false.
 _Rule = tuple[str, Any, float | None]
 _RULES: dict[str, dict[str, _Rule]] = {
     "levels": {
@@ -174,9 +194,16 @@ _RULES: dict[str, dict[str, _Rule]] = {
     "source": {
         "follow": ("choice", FOLLOW_MODES, None),
     },
+    "sheets": {
+        "described_by": ("choice", DESCRIBERS, None),
+    },
+    "plans": {
+        "transitions": ("flag", None, None),
+    },
 }
 _CLASSES = {"levels": Levels, "placing": Placing, "listen": Listen, "book": Book,
-            "library": LibraryRules, "source": SourceUse}  # fmt: skip
+            "library": LibraryRules, "source": SourceUse,
+            "sheets": SheetRules, "plans": PlanRules}  # fmt: skip
 _TOP_KEYS = ("format", "tracks", "titles", *_RULES)
 
 
@@ -205,6 +232,8 @@ def _value(rule: _Rule, value: object) -> tuple[Any, str | None]:
         if value not in low:
             return None, f"expected one of {', '.join(low)}"
         return value, None
+    if kind == "flag":
+        return (value, None) if isinstance(value, bool) else (None, "expected true or false")
     if kind == "count":
         if isinstance(value, bool) or not isinstance(value, int) or not inside(value):
             return None, f"expected an integer{_bounds(low, high)}"

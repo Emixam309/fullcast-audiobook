@@ -9,7 +9,9 @@ The music of a work is a library of tracks the owner owns, described in their wo
 register of the transitions (loops, jumps, entries, stops, crossings) they heard and kept.
 `fullcast` takes the tracks in, measures their form, proposes transitions and makes the sounds
 to hear; the owner says what each track is and keeps or refuses each transition. No command
-chooses a track: the plans of a volume come later, with their own skill. Details:
+chooses a track: the plans of a volume come later, with their own skill. An owner who only
+wants plain music under their book takes the light path (below): they say where the tracks are,
+and that is all. Details:
 `${CLAUDE_PLUGIN_ROOT}/docs/music.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
@@ -29,6 +31,19 @@ boundary): never take it from the private file, and never edit `[titles]`.
 1. `fullcast music init`: makes `music/` and `music/music.toml`. Ask the owner where their
    tracks are, and remind them to use only music they have the rights to; write each folder
    or file as a `[[tracks]]` table (`path`, outside the project) of `music/music.toml`.
+   In the same message, ask once, plainly, which path they want:
+   - **light**: plain music. You describe the tracks from what the tool measures and from their
+     labels; each plays from its start and ends by itself or by a fade; they have nothing to
+     listen to;
+   - **full**: they hear and describe each track, and keep or refuse the loops and the
+     transitions the plans may take.
+
+   Write the answer in `music/music.toml`: light is `[sheets] described_by = "ai"` and
+   `[plans] transitions = false`; full is `"owner"` and `true`. The two keys are independent: an
+   owner may want one without the other. A `music.toml` that was there before you came is on the
+   path its keys say (without them, full): never ask again, change a key only on the owner's
+   word. With `described_by = "ai"`, "The light path" replaces steps 4 and 5; with
+   `transitions = false`, there is no step 6 or 7.
 2. `fullcast music add`: takes the tracks in, known by their content, each with an id
    (`t0012`). Pass its counts on to the owner (files found, read, new tracks).
 3. `fullcast music analyze --all` (or the tracks the owner keeps, by id): the form of each
@@ -104,6 +119,39 @@ boundary): never take it from the private file, and never edit `[titles]`.
    The owner may hear a decided one again with `fullcast music reopen <transition>`.
 8. Done when `fullcast music check` reports no error and every transition asked is answered.
 
+## The light path
+
+What the two keys of `music/music.toml` change. Nothing here asks the owner to listen.
+
+**`[sheets] described_by = "ai"`: you write the sheets.** After step 2:
+
+- Run `fullcast music analyze --all`, then `fullcast music analyze --all --vocals` (a song is
+  laid lower), then `fullcast music analyze --all --instruments` (it downloads a model of 346 MB
+  the first time: name it in the question of step 1, and leave this pass out if they say no).
+- For each track without a sheet, read `fullcast music show <track>` and write
+  `music/sheets/<track>.json` with `"described_by": "ai"`: the mark says the owner did not hear
+  it. `description`, `mood`, `energy`, `use_for` and `avoid_for` come from the form, the hints
+  (loudness, attacks, instruments, mood, close tracks) and the file's labels (title, album,
+  folder); `vocals` is `sung` for `probably sung`, `none` for `not sung`, else left out;
+  `theme_of` only when the title says it. Leave out what neither the measures nor the labels
+  say, and every field that is the owner's to decide (`reserved_for`, `forbidden_arrivals`,
+  `forward_only`, `grid`, `same_theme_as`, `same_as`, `excerpt_of`, `distinct_from`).
+- Ask nothing: no `listen` request, no twin, no variant, whatever `show` marks `to ask`. Tell the
+  owner how many tracks are described, and that they may correct any of them.
+- `fullcast music check` lists the tracks still without a sheet in
+  `build/music/check/sheet_missing.txt`, without a warning.
+
+**The owner's words win.** When the owner says what a track is, write it in its sheet and remove
+`described_by`: the sheet is theirs from then on. Never write over a sheet without that mark.
+
+**`[plans] transitions = false`: plain music.** No candidates, no `fullcast music ask`, no word
+of the structure layer. The plans take none; `score-volume` needs nothing more from you.
+
+**Changing later** is changing a key, and loses nothing. Back to the owner's descriptions,
+`fullcast music check` counts the sheets they have not heard (`sheet_not_heard`): step 4 for
+those, and your sheet stands until they answer. The transitions kept before stay in the
+register, and a plan that already takes one still plays it.
+
 ## Transitions decided elsewhere
 
 When the owner already has loops or crossings decided with another tool or in an earlier
@@ -119,8 +167,9 @@ without that sound, it stays to verify.
 
 - Where the tracks are: the owner says which folders the `[[tracks]]` tables name, and uses
   only music they have the rights to.
+- The path, light or full: the owner is asked once, at step 1, and may change it at any time.
 - What each track is (its description, the theme of whom, reserved for what, sung or not):
-  the owner says it; a sheet holds only their word.
+  the owner says it; a sheet holds only their word, or is marked `described_by` `ai`.
 - The families of tracks (same theme, same recording, or different): the owner hears the two
   and says; a computed likeness decides nothing.
 - Which tracks get candidates and a listening: only those a plan needs, or those the owner
@@ -158,7 +207,9 @@ writes the rest under `build/private/` and gives the path); never repeat a title
 or a sheet's text of such a track in chat, in a request or a file outside `build/private/`.
 The `listen` and `choice` requests of steps 4 and 5 carry no volume: with `read_up_to` set
 they must be `anonymous`, with no word of the story, and a track not in `[titles] shown` labelled by
-its id alone. When the owner
+its id alone. On the light path, read the closed title of a track in the private file `show`
+names, with the file-reading tool, only to write its sheet: the sheet then says a mood and a use
+in plain words, never the title, nor a name or an event it tells. When the owner
 finds an id hard to follow, tell them they can list it in `[titles] shown` themselves.
 
 Never edit the [titles] part of music/music.toml. Only the owner writes it; no sheet, no plan

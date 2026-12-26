@@ -25,6 +25,11 @@ The library's warnings that concern one track each (``LISTED``: a missing sheet,
 gone from the disk, a stale or degraded analysis) come as one finding per code, with their
 number and the path of a file under ``build/music/check/`` that lists the track ids; errors
 stay one finding per fault.
+
+What only leads to describing tracks is not said where the agent describes them (``[sheets]
+described_by = "ai"``: ``sheet_missing``, whose list is still written, ``vocals_unknown``,
+``vocals_proposal_unread``), nor what only matters to transitions where the plans take none
+(``[plans] transitions = false``: ``analysis_degraded``).
 """
 
 from __future__ import annotations
@@ -76,6 +81,7 @@ RULES: dict[str, str] = {
     "sheet_grid_invalid": "error",
     "decoded_missing": "warning",
     "sheet_missing": "warning",
+    "sheet_not_heard": "warning",
     "analysis_stale": "warning",
     "analysis_degraded": "warning",
     "registry_track_unknown": "error",
@@ -122,6 +128,7 @@ RULES: dict[str, str] = {
 LISTED = {
     "decoded_missing": "decoding(s) not on the disk; decoded again when first needed",
     "sheet_missing": "track(s) without a sheet (music/sheets/<track>.json)",
+    "sheet_not_heard": "sheet(s) described by the AI, not by the owner (described_by)",
     "analysis_stale": "analysis(es) of another decoding; run fullcast music analyze",
     "analysis_degraded": "analysis(es) made without the beats model (degraded): unreliable bars",
 }
@@ -182,6 +189,7 @@ def check_library(project: Project) -> list[Finding]:
     found: list[Finding] = []
     private: list[dict[str, str]] = []
     listed: dict[str, list[str]] = {code: [] for code in LISTED}
+    by_ai = settings.sheets.described_by == "ai"  # the owner is asked for no description
 
     def add(code: str, track: str, text: str, detail: str = "") -> None:
         if detail and detail_open(project, settings, track):
@@ -211,7 +219,8 @@ def check_library(project: Project) -> list[Finding]:
             listed["analysis_stale"].append(track.id)
         if analysis is not None and not is_current(analysis, track):
             listed["analysis_stale"].append(track.id)
-        elif analysis is not None and analysis.analyzer.mode == "degraded":
+        elif (analysis is not None and analysis.analyzer.mode == "degraded"
+              and settings.plans.transitions):  # fmt: skip
             listed["analysis_degraded"].append(track.id)
     sheets = {path.stem: path for path in sheet_files(project)}
     read: dict[str, Any] = {}
@@ -226,6 +235,8 @@ def check_library(project: Project) -> list[Finding]:
                 "; ".join(problems))  # fmt: skip
             continue
         read[stem] = sheet
+        if sheet.described_by == "ai" and stem in tracks and not by_ai:
+            listed["sheet_not_heard"].append(stem)
         track = tracks.get(stem)
         for key in ("same_theme_as", "distinct_from", "excerpt_of", "same_as"):
             value = getattr(sheet, key)
@@ -263,7 +274,8 @@ def check_library(project: Project) -> list[Finding]:
 
     for track in library.tracks:
         sheet, proposal = read.get(track.id), proposal_path(project, track.id)
-        if (sheet is None or sheet.vocals == "unknown") and proposal.is_file():
+        unread = sheet is None or sheet.vocals == "unknown"
+        if unread and not by_ai and proposal.is_file():
             add("vocals_proposal_unread", track.id, f"{track.id}: vocals unknown in its sheet, "
                 f"a proposal waits: {paths.relative(project, proposal)}")  # fmt: skip
     found += _registry_findings(project, library)
@@ -273,6 +285,8 @@ def check_library(project: Project) -> list[Finding]:
             path.unlink(missing_ok=True)  # a list of an earlier check, now empty
         else:
             spoilers.atomic_write_text(path, "".join(f"{t}\n" for t in ids))
+            if code == "sheet_missing" and by_ai:  # the agent's to write: listed for it only
+                continue
             found.append(_finding(code, None, None, f"{len(ids)} {LISTED[code]}; the list: "
                                   f"{paths.relative(project, path)}"))  # fmt: skip
     if private:
@@ -950,7 +964,7 @@ def check_chapter(project: Project, volume: str, chapter: str) -> list[Finding]:
     passing = _static(state, plan.cues, settings, library, registry, {s.id for s in segments},
                       spoken[0].id if spoken else None)  # fmt: skip
     _pending(state, plan.cues, registry, project)
-    _sheet_rules(state, plan.cues, sheets, registry, project)
+    _sheet_rules(state, plan.cues, sheets, registry, project, settings)
     _pins(state, plan.cues, project, volume, chapter, library, sheets,
           [s.id for s in segments])  # fmt: skip
     if plan.cues:
@@ -969,13 +983,15 @@ def _played(registry: Registry, ident: str) -> Transition | None:
 
 
 def _sheet_rules(state: _Chapter, cues: Sequence[Cue], sheets: dict[str, Any],
-                 registry: Registry, project: Project) -> None:  # fmt: skip
+                 registry: Registry, project: Project,
+                 settings: Settings) -> None:  # fmt: skip
     """The rules the owner wrote in the sheets and the analyses: a sung track laid whole, a
     reserved track explained, no arrival in a forbidden range, no return on a track that
     moves forward, no anchor on a uniform track, the vocals of a track laid known. A track
     without a sheet is ``sheet_missing``'s (library)."""
     from fullcast.music.analysis import load_analysis
 
+    by_ai = settings.sheets.described_by == "ai"
     for index, cue in enumerate(cues):
         if cue.anchor is not None:
             try:
@@ -990,9 +1006,10 @@ def _sheet_rules(state: _Chapter, cues: Sequence[Cue], sheets: dict[str, Any],
         if sheet is None:
             continue
         if sheet.vocals == "unknown":
-            state.add("vocals_unknown", index, cue,
-                      f"{cue.track}: its sheet does not say whether it is sung "
-                      "(vocals)")  # fmt: skip
+            if not by_ai:
+                state.add("vocals_unknown", index, cue,
+                          f"{cue.track}: its sheet does not say whether it is sung "
+                          "(vocals)")  # fmt: skip
         elif sheet.vocals == "sung" and (cue.enter != "start" or cue.path
                                          or cue.end.how in ("stop", "cross")):  # fmt: skip
             state.add("sung_not_whole", index, cue,

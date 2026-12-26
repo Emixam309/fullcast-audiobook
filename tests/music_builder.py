@@ -27,6 +27,13 @@ def with_tracks(*entries: tuple[str, str]) -> str:
     return DEFAULT_SETTINGS + tables
 
 
+def light(described_by: str = "ai", transitions: bool = False) -> str:
+    """The default settings on the light path: the agent describes the tracks, and the plans
+    take no transitions."""
+    text = DEFAULT_SETTINGS.replace('described_by = "owner"', f'described_by = "{described_by}"')
+    return text.replace("transitions = true", f"transitions = {str(transitions).lower()}")
+
+
 # -- chapters, plans and tracks for the plan tests -------------------------------------------
 
 

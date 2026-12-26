@@ -8,6 +8,8 @@ real commands) are tested in ``test_skill_files.py``; here, what is proper to th
 import re
 from pathlib import Path
 
+import pytest
+
 from plugin_text import commands_in, flat, front_matter
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,6 +143,45 @@ def test_sends_to_the_structure_layer_without_installing_it():
     assert "${CLAUDE_PLUGIN_ROOT}/docs/install.md" in text
     assert re.search(r"structure layer", text)
     assert re.search(r"[Nn]ever install", text)
+
+
+def test_the_light_path_is_asked_once_and_asks_nothing_more():
+    text = flat(body())
+    first = re.search(r"1\. `fullcast music init`.*?(?=2\. `fullcast music add`)", text)[0]
+    for said in (
+        "light",
+        "full",
+        '`[sheets] described_by = "ai"`',
+        "`[plans] transitions = false`",
+    ):
+        assert said in first, said
+    assert re.search(r"without them, full\): never ask again", first)
+    light = section("The light path")
+    assert re.search(r"no `listen` request, no twin, no variant", light)
+    assert re.search(r"No candidates, no `fullcast music ask`", light)
+    assert '`"described_by": "ai"`' in light
+    assert re.search(r"[Nn]ever write over a sheet without that mark", light)
+    assert re.search(r"loses nothing", light)
+
+
+def test_with_plain_music_the_volume_asks_no_transition_and_no_fade():
+    text = flat(front_matter(SCORE)[1])
+    assert re.search(r"fade is then the normal ending: count them[^.]*never ask", text)
+    assert re.search(r"no `needs`, and step 5 is skipped", text)
+    planner = flat(front_matter(PLANNER)[1])
+    # the very words the digest opens on (fullcast.music.brief)
+    assert "No transitions in the plans of this work" in planner
+    assert "section 9 of the guide" in planner
+    guide = flat(MUSIC_GUIDE.read_text(encoding="utf-8"))
+    nine = guide.split("## 9. Plain music")[1]
+    assert "No transitions in the plans of this work" in nine
+    assert re.search(r"\*\*No `needs`\*\*", nine)
+
+
+@pytest.mark.parametrize("name", ["new-audiobook", "produce-volume"])
+def test_the_way_to_a_book_never_pushes_music(name):
+    text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    assert "prepare-music" not in text and "score-volume" not in text
 
 
 # --- score-volume and the music-planner agent -------------------------------------------------

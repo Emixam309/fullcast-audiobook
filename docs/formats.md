@@ -39,7 +39,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `vault/` | the vault's reading view (never by hand) | the view the owner opens in Obsidian, up to `read_up_to`: see [vault](vault.md) |
 | `music/music.toml` | `fullcast music init`, then you | where your tracks are, which titles may show, the levels and placing of the music: see [music](music.md) |
 | `music/library.json` | `fullcast music add` | the catalogue of your tracks, known by their content: see [music](music.md) |
-| `music/sheets/<track>.json` | you, or the plugin's agent on your word (no command), checked by `fullcast music check` | what a track is and what it is for: mood, energy, vocals, whose theme, what it is kept for: see [music](music.md) |
+| `music/sheets/<track>.json` | you, or the plugin's agent on your word, or by itself if you chose so (no command), checked by `fullcast music check` | what a track is and what it is for: mood, energy, vocals, whose theme, what it is kept for: see [music](music.md) |
 | `music/plans/vol03/07.json` | the plugin's agent (no command), checked by `fullcast music check` | the music of a chapter: which track starts where, how it ends, and why: see [music](music.md) |
 | `music/analysis/<track>.json` | `fullcast music analyze` | the form of a track: beats, sections, silences, articulations, repeats, key moment, and where its bars came from: see [music](music.md) |
 | `music/transitions.json` | `fullcast music propose` and the other music commands (never by hand) | every transition proposed, kept or refused, with its points in samples, its fade and the proof of the sound heard: see [music](music.md) |

@@ -9,7 +9,7 @@ from fullcast.music.analysis import grid_beats, load_analysis, parse_analysis, r
 from fullcast.music.check import RULES, check_library
 from fullcast.music.sheets import GridSpan
 from fullcast.worker import music_form
-from music_builder import sound_library, write_settings, write_tracks
+from music_builder import light, sound_library, write_settings, write_tracks
 
 S = 48000
 
@@ -100,6 +100,9 @@ def test_rule_analysis_degraded(project):
     library_with_analysis(project, mode="degraded")
     (finding,) = check_library(project)
     assert finding.code == "analysis_degraded" and finding.level == "warning"
+    write_settings(project, light())  # bars only matter to transitions
+    assert check_library(project) == []
+    write_settings(project)
     library_with_analysis(project, mode="full")
     assert check_library(project) == []
 

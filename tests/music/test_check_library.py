@@ -10,7 +10,7 @@ import pytest
 from fullcast.music import paths
 from fullcast.music.check import RULES, check_library
 from fullcast.music.settings import DEFAULT_SETTINGS
-from music_builder import write_settings
+from music_builder import light, write_settings
 
 S = 48000
 TASK_11_CODES = {
@@ -148,6 +148,32 @@ def test_rule_sheet_missing(work):
     assert code == "sheet_missing" and text.startswith("2 track(s) without a sheet")
     listed = work.root / "build/music/check/sheet_missing.txt"
     assert listed.read_text("utf-8") == "t0001\nt0002\n"
+
+
+def test_rule_sheet_not_heard(work):
+    sheet(work, "t0002", {"format": 1, "described_by": "ai", "description": "Invented."})
+    ((code, text),) = codes(work)  # back on the full path, the owner has these to hear
+    assert code == "sheet_not_heard" and text.startswith("1 sheet(s) described by the AI")
+    listed = work.root / "build/music/check/sheet_not_heard.txt"
+    assert listed.read_text("utf-8") == "t0002\n"
+    write_settings(work, light())
+    assert codes(work) == [] and not listed.exists()
+
+
+def test_where_the_agent_describes_a_missing_sheet_is_listed_without_a_warning(work):
+    paths.sheet_path(work, "t0002").unlink()
+    write_settings(work, light())
+    assert codes(work) == []
+    listed = work.root / "build/music/check/sheet_missing.txt"
+    assert listed.read_text("utf-8") == "t0002\n"
+    write_settings(work, light(described_by="owner"))  # the other key says nothing of it
+    assert [c for c, _ in codes(work)] == ["sheet_missing"]
+
+
+def test_a_sheet_names_who_described_it(work):
+    sheet(work, "t0001", {"format": 1, "described_by": "me"})
+    ((code, _),) = codes(work)
+    assert code == "sheet_invalid"
 
 
 def faults(project, tmp_path) -> None:

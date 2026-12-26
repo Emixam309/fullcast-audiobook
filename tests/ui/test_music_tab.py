@@ -112,6 +112,55 @@ def test_the_tracks_view(tmp_path):
     assert seen["empty"] and seen["empty"][0].startswith("No music yet.")
 
 
+# Plans without transitions, tracks described by the AI: no part, filter nor count that leads to
+# transitions or to descriptions; all of it back once a request waits or a transition is kept.
+LIGHT_STEPS = r"""
+const tabs = await import("./views.mjs");
+await import("./library.mjs");
+tabs.setShownView("library");
+const tab = tabs.listViews().find((item) => item.name === "library");
+const panel = new El("section");
+document.body.append(panel);
+const look = () => ({
+  sections: panel.all().filter((n) => n.tagName === "SECTION" && !n.hidden && n !== panel)
+    .map((n) => n.all().find((h) => h.tagName === "H2").textContent),
+  counts: byClass(panel, "music-counts")[0].textContent,
+  chips: byClass(panel, "music-quick-button").filter((n) => !n.hidden).map((n) => n.textContent),
+  facts: byClass(panel, "music-track-facts").map((n) => n.textContent),
+});
+const library = answers["/api/music/library"];
+tab.render(panel, { musicLibrary: library, musicToListen: { tracks: [] } });
+const seen = { light: look() };
+tab.render(panel, { musicLibrary: library, musicToListen: answers["/api/music/to-listen"] });
+seen.asked = look().sections;
+library.tracks[1].kept = 1;
+tab.render(panel, { musicLibrary: library, musicToListen: { tracks: [] } });
+seen.kept = look().chips;
+console.log(JSON.stringify(seen));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page")
+def test_the_light_path_shows_nothing_that_leads_to_transitions(tmp_path):
+    plain = {"kept": 0, "refused": 0, "uses": 0}
+    library = {"counts": {"tracks": 2, "analyzed": 2, "degraded": 1, "with_sheet": 2,
+                          "by_ai": 1, "sung": 0},
+               "tracks": [dict(track("t0012", "The Mill on the Hill", 0), by_ai=True, **plain),
+                          dict(track("t0013", "t0013", 0), by_ai=False, **plain)],
+               "transitions": False, "ask_sheets": False}  # fmt: skip
+    answers = {"/api/music/library": library, "/api/music/to-listen": TO_LISTEN}
+    seen = run_page(tmp_path / "page", LIGHT_STEPS, answers)
+
+    assert seen["light"] == {
+        "sections": ["Library"],
+        "counts": "2 analyzed · 1 described by the AI · 0 sung",
+        "chips": ["All", "Analyzed · 2"],
+        "facts": ["described by the AI, not by you", ""],
+    }
+    assert seen["asked"] == ["To listen", "Library"]
+    assert seen["kept"] == ["All", "Analyzed · 2", "With kept transitions · 1"]
+
+
 # A draft saved in the Requests view while the Tracks view is shown: taken at the next turn, so
 # that k on another item sends both answers (the remark given there kept).
 ADOPT_STEPS = r"""

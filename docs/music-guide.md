@@ -12,12 +12,13 @@ this page. Every example on this page is invented. The plan's format and every c
 - **The tool never chooses.** Which track, where, how many returns: you decide from the text.
   The tool places your cues on the voice, checks them and mixes them. The owner judges by
   listening.
-- **Nothing is laid that was not heard.** A plan takes only the transitions (loops, jumps,
-  entries, stops, crosses) the owner heard and kept. A track with none plays from its very
-  start, in one piece, and ends by itself.
+- **Nothing is laid that was not heard**, unless the owner chose otherwise (section 9). A plan takes
+  only the transitions (loops, jumps, entries, stops, crosses) the owner heard and kept. A track
+  with none plays from its very start, in one piece, and ends by itself.
 - **You do not hear.** You know a track only by its sheet, written in the owner's words, and by
-  the form the analysis measured. A track without a sheet is not laid: what it is is the
-  owner's to say (`prepare-music` skill).
+  the form the analysis measured. An entry marked `described by: the AI` was written from
+  measures and labels, not heard by the owner: a weaker guide than their words. A track without a
+  sheet is not laid: what it is is the owner's to say (`prepare-music` skill).
 
 ## 2. What you read
 
@@ -240,3 +241,18 @@ assembled, then the same fault is an error that stops the mix. Treat an estimate
 `past_outro` as an error, and leave a margin of a few seconds at the end of a chapter. The skill
 runs the check again once the voices are assembled, before the mixes; its errors then come back
 to you for the chapters concerned.
+
+## 9. Plain music
+
+When the digest opens on "No transitions in the plans of this work", the owner wants music under
+the book and nothing to decide about it. The rest of this page holds, except:
+
+- **A track plays from its start, in one piece.** No `enter`, no `path`, no `stop` nor `cross`,
+  whatever `music/transitions.json` or an older plan holds. A plan you were asked to write again
+  loses those it had.
+- **A fade is a normal ending.** `track_end` when the track ends with the scene; else a `fade`
+  of a few seconds, with `until_s` where the scene ends before the track. Its `reason` may be
+  just that ("the scene ends"). Your final message only counts them.
+- **A scene longer than its track** gets another track at the next moment of the scene, or the
+  same one started again from its beginning after `relaunch_pause_s`; or it ends in silence.
+- **No `needs`**: nothing is asked of the owner.

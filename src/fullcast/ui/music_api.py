@@ -2,7 +2,8 @@
 the music of a volume's chapters.
 
 - ``GET /api/music/library``: ``{"counts": {...}, "tracks": [...]}``, a line per track
-  (``library_view``);
+  (``library_view``), with two booleans of ``music/music.toml``: ``transitions`` (the plans
+  take some) and ``ask_sheets`` (the owner describes the tracks);
 - ``GET /api/music/to-listen``: the open ``transition`` requests the page may show, by track;
 - ``POST /api/music/record``: start ``fullcast music record`` (file the submitted answers);
   409 ``another_running`` while a production of the work is at work;
@@ -65,7 +66,8 @@ from fullcast.ui.routing import ApiError, Reply, Request, route
 
 # the field names of these views beyond ``vocabulary.FIELDS``
 LIBRARY_FIELDS = ("counts", "id", "analysis", "sheet", "sung", "to_listen", "to_relisten",
-                  "uses", "analyzed", "with_sheet", "collection")  # fmt: skip
+                  "uses", "analyzed", "with_sheet", "collection", "by_ai",
+                  "transitions", "ask_sheets")  # fmt: skip
 ANALYSIS_STATES = ("none", "full", "manual", "degraded")
 # the restricted Volume part's field names (``volume_view(fields=...)``)
 VOLUME_FIELDS = ("chapters", "bookends", "plans", "mixed", "fresh")
@@ -222,6 +224,7 @@ def library_view(project: Project, url_of: UrlOf | None = None) -> dict[str, Any
             "seconds": track.seconds,
             "analysis": Label(_analysis_state(project, track)),
             "sheet": sheet is not None,
+            "by_ai": sheet is not None and sheet.described_by == "ai",
             "sung": sheet is not None and sheet.vocals == "sung",
             "kept": made.get("kept", 0),
             "refused": made.get("refused", 0),
@@ -236,16 +239,20 @@ def library_view(project: Project, url_of: UrlOf | None = None) -> dict[str, Any
         "analyzed": sum(line["analysis"] != "none" for line in lines),
         "degraded": sum(line["analysis"] == "degraded" for line in lines),
         "with_sheet": sum(line["sheet"] for line in lines),
+        "by_ai": sum(line["by_ai"] for line in lines),
         "sung": sum(line["sung"] for line in lines),
     }
-    views.counts_only({"counts": counts, "tracks": lines}, "music", fields=LIBRARY_FIELDS)
+    chosen = {"transitions": settings.plans.transitions,
+              "ask_sheets": settings.sheets.described_by == "owner"}  # fmt: skip
+    views.counts_only({"counts": counts, "tracks": lines, **chosen}, "music",
+                      fields=LIBRARY_FIELDS)  # fmt: skip
     for line, track in zip(lines, library.tracks, strict=True):
         line["label"] = track_label(project, settings, track)  # the one text of a line
         decoded = paths.decoded_path(project, track.id)
         line["url"] = (url_of(decoded) if url_of and track.decoded is not None
                        and decoded.is_file() else None)  # fmt: skip
     names = _collection_names(project, settings, collections)
-    return {"counts": counts, "collections": names, "tracks": lines}
+    return {"counts": counts, "collections": names, "tracks": lines, **chosen}
 
 
 @route("GET", "/api/music/library")

@@ -16,6 +16,7 @@ from music_builder import (
     FakeSessions,
     cue,
     kept,
+    light,
     plan_data,
     sound_library,
     write_decoded,
@@ -39,7 +40,8 @@ def test_the_library_counts_and_a_track_not_decoded_has_no_address(server, proje
 
     body = call(server, "/api/music/library").json()
     assert body["counts"] == {"tracks": 2, "analyzed": 0, "degraded": 0, "with_sheet": 1,
-                              "sung": 1}  # fmt: skip
+                              "by_ai": 0, "sung": 1}  # fmt: skip
+    assert body["transitions"] is True and body["ask_sheets"] is True
     first, second = body["tracks"]
     assert first["id"] == "t0001" and first["label"] == "t0001"  # the boundary: its id
     assert (first["seconds"], first["analysis"], first["sheet"], first["sung"]) == (
@@ -47,6 +49,19 @@ def test_the_library_counts_and_a_track_not_decoded_has_no_address(server, proje
     assert (first["kept"], first["refused"], first["to_listen"], first["uses"]) == (1, 1, 2, 2)
     assert first["to_relisten"] == 0 and first["url"].startswith("/media/")
     assert second["url"] is None and second["kept"] == second["to_listen"] == 0
+
+
+def test_the_library_says_what_the_ai_described_and_what_the_work_chose(server, project):
+    write_settings(project, light())
+    write_tracks(project, ("t0001", 60.0, None), ("t0002", 30.0, None))
+    sheet(project, "t0001", description="Quoll", described_by="ai")
+    sheet(project, "t0002", description="Quoll")
+    reply = call(server, "/api/music/library")
+    body = reply.json()
+    assert [t["by_ai"] for t in body["tracks"]] == [True, False]
+    assert (body["counts"]["with_sheet"], body["counts"]["by_ai"]) == (2, 1)
+    assert body["transitions"] is False and body["ask_sheets"] is False
+    assert "Quoll" not in reply.body.decode("utf-8")
 
 
 def test_the_open_requests_are_grouped_by_track(server, project):

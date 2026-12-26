@@ -19,7 +19,7 @@ from fullcast.music.settings import (
     load_settings,
     settings_digest,
 )
-from music_builder import with_tracks, write_settings
+from music_builder import light, with_tracks, write_settings
 
 
 def test_the_default_file_loads_with_the_values_of_the_design(project):
@@ -188,3 +188,29 @@ def test_the_digest_is_a_sha256(project):
     assert len(digest) == 64 and int(digest, 16) >= 0
     moved = dataclasses.replace(settings, book=Book(bitrate_k=192))
     assert settings_digest(moved) != digest
+
+
+# -- the light path: who describes the tracks, and whether plans take transitions --------------
+
+
+def test_the_owner_describes_and_plans_take_transitions_unless_said(project):
+    settings = load_settings(write_settings(project, "format = 1\n"))  # a file from before
+    assert (settings.sheets.described_by, settings.plans.transitions) == ("owner", True)
+    assert load_settings(write_settings(project)) == settings
+
+
+def test_the_two_keys_are_independent_and_change_no_mix(project):
+    before = settings_digest(load_settings(write_settings(project)))
+    settings = load_settings(write_settings(project, light()))
+    assert (settings.sheets.described_by, settings.plans.transitions) == ("ai", False)
+    assert settings_digest(settings) == before
+    only = load_settings(write_settings(project, "format = 1\n[plans]\ntransitions = false\n"))
+    assert (only.sheets.described_by, only.plans.transitions) == ("owner", False)
+
+
+def test_a_wrong_value_of_the_two_keys_is_refused(project):
+    text = 'format = 1\n[sheets]\ndescribed_by = "me"\n[plans]\ntransitions = 0\n'
+    assert problems_of(project, text) == [
+        "[sheets] described_by: expected one of owner, ai",
+        "[plans] transitions: expected true or false",
+    ]

@@ -35,6 +35,14 @@ Two skills of the plugin lead the music, for two moments.
   its final message every fade it used as an end and every reserved track it laid: you
   decide.
 
+**The light path.** If you only want plain music under your book, say so when `prepare-music`
+asks: you say where your tracks are, and that is all. The AI describes them from what the tool
+measures and from their labels, the plans take no transitions (each track plays from its start
+and ends by itself or by a fade), and nothing is asked of you. It is two independent keys of
+[`music/music.toml`](#musicmusictoml): `[sheets] described_by = "ai"` and `[plans] transitions =
+false`. You may correct a sheet at any time, and change a key later without losing anything: no
+sheet is rewritten, and the transitions you kept stay in the register.
+
 ## The `music/` folder
 
 ```
@@ -42,7 +50,8 @@ music/
   music.toml      settings: where the tracks are, which titles may show, levels, placing
   library.json    the catalogue: every track taken in, known by its content
   sheets/t0012.json
-                  what a track is and what it is for, in your words (see Track sheets)
+                  what a track is and what it is for, in your words or the AI's (see Track
+                  sheets)
   plans/vol03/07.json
                   the music of a chapter (see Plans of the chapters)
   pins.json       your own choices of a track for a scene (written by `fullcast music pin`)
@@ -129,7 +138,7 @@ read`). A track known and unchanged that has no fingerprint yet is read once for
   edit, an excerpt). It is only **proposed**, in `build/music/similar.json` (`kind` `same_as` or
   `excerpt_of`, with `track`, `of`, `share`, `offset_s`), never in `music/`. A proposal has no
   effect until you write it in a sheet (`same_as`, `excerpt_of`); nothing is deduced from two
-  proposals. `add` gives their number in one line.
+  proposals. `add` gives their number in one line (not with `[sheets] described_by = "ai"`).
 - **Same first minute** (a second measure, for two editions of one recording the fingerprints
   do not bring together): the worker also keeps the chroma of each track's first minute
   (`build/music/fingerprints/t0012.chroma.npy`; a track fingerprinted before it existed is read
@@ -392,7 +401,8 @@ what the folder held and writes it again.
   transitions (id, kind, instants, bars, grid) and those to hear again, where its group (the
   track and the tracks of the same recording) is already laid in this volume and the volumes
   before it, the `same_theme_as` pairs to propose as crosses by hand, and the tracks without
-  a sheet.
+  a sheet. A sheet described by the AI is marked so. With `[plans] transitions = false`, the
+  digest says that the plans take no transitions, and gives neither them nor the pairs.
 - `batches.json`, `{"format": 1, "batches": [["01", "02"], ["03"]]}`: the chapters in batches
   of about an hour of voice, in order. The agent writes the plans one batch after the other,
   each seeing what the batches before it laid.
@@ -511,12 +521,18 @@ boundary, and otherwise go to `build/private/`, whose path the line gives):
 | `sheet_grid_invalid` | error | spans of `grid` that overlap, or one that ends past the track's end |
 | `decoded_missing` | warning | a decoding the catalogue knows, gone from the disk: it is made again at its next need, so `fullcast music clean --decoded` never makes an error |
 | `sheet_missing` | warning | tracks without a sheet |
+| `sheet_not_heard` | warning | sheets described by the AI (`described_by`), once `[sheets] described_by` is `owner` again: yours to hear and describe |
 | `analysis_stale` | warning | analyses that speak of another decoding than the one in place (or that can no longer be read): `fullcast music analyze` makes them again |
 | `analysis_degraded` | warning | analyses made without the beats model (mode `degraded`): their bars are unreliable |
 
-The four warnings about single tracks (`decoded_missing`, `sheet_missing`, `analysis_stale`,
-`analysis_degraded`) come as one line per code, with their number and the path of a file under
-`build/music/check/` that lists the track ids; errors come one line per fault.
+The warnings about single tracks (`decoded_missing`, `sheet_missing`, `sheet_not_heard`,
+`analysis_stale`, `analysis_degraded`) come as one line per code, with their number and the path of
+a file under `build/music/check/` that lists the track ids; errors come one line per fault.
+
+**On the light path**, what only leads to descriptions or to transitions is not said. With
+`[sheets] described_by = "ai"`: no `sheet_missing` (its list is still written, for the AI),
+`vocals_unknown` nor `vocals_proposal_unread`. With `[plans] transitions = false`: no
+`analysis_degraded` (bars only matter to transitions). Every other rule holds.
 
 A track's length is its decoding's, else the one read at `add`; with neither, the rules that
 need it are not judged.
@@ -1098,9 +1114,11 @@ unknown track, and names every fault at once.
 
 `music/sheets/t0012.json` says what track `t0012` is and what it is for. You write it, or the
 plugin's agent writes it **on your word** (what you said of the track after hearing it): never
-from an automatic label. No command writes, repairs or removes a sheet; `fullcast music check`
-reports a sheet it cannot read (`sheet_invalid`) and leaves it as it is. A track without a sheet
-reads as an empty one. A JSON object, `format` `1`, every other field optional:
+from an automatic label, unless you chose `[sheets] described_by = "ai"`; the sheet is then
+marked `"described_by": "ai"`, and the first words of yours replace it. No command writes, repairs
+or removes a sheet; `fullcast music check` reports a sheet it cannot read (`sheet_invalid`) and
+leaves it as it is. A track without a sheet reads as an empty one. A JSON object, `format` `1`,
+every other field optional:
 
 ```json
 {
@@ -1141,6 +1159,7 @@ reads as an empty one. A JSON object, `format` `1`, every other field optional:
 | `same_as` | tracks you know are the same recording as this one, though the fingerprints did not link them: they join its group. A track named both here and in `distinct_from` (in this sheet, or in the other's) makes the sheet invalid |
 | `grid` | bars made by hand, span by span: from `from_s` to `to_s`, at `bpm`, a bar starting at `downbeat_s` (inside the span), `beats_per_bar` beats; it wins over the analysis |
 | `notes` | free text |
+| `described_by` | `owner` (the default), or `ai`: written from measures and labels, not heard by you |
 
 Every reader refuses an unknown key, another format, a `vocals` other than the four words, an
 `energy` outside 1 to 3, and names every fault of the file at once. Only `vocals` changes a
@@ -1778,6 +1797,9 @@ them, and an even or odd count is said only on a `full` or `manual` grid. None o
 refuses a transition; you decide. The defects you may tick once you refuse one, if you wish:
 rhythm breaks, a note carries over, wrong place, too abrupt.
 
+With `[plans] transitions = false`, `fullcast music ask` without a track asks nothing and says
+so; tracks you name are asked as above.
+
 The request is anonymous as soon as `read_up_to` is set, unless `--volume` names a volume you
 have read. The register gets, for each transition asked, the sound you will hear (`listen`)
 and its request and item. The command first files any answer already submitted (as `fullcast
@@ -1873,6 +1895,14 @@ source). It changes what the planner reads, never a mix.
 | Key | Default | Meaning |
 |---|---|---|
 | `follow` | `key_scenes` | `never`: the planner is shown no use; `key_scenes`: the uses of `high` confidence (the key scenes, where the work's music in its order is wanted) and the linked scenes of a `confidence` of 0.75 or more; `always`: every use and every linked scene |
+
+**`[sheets]`** and **`[plans]`**: how much of the music is yours to decide (see the light path,
+above). Neither changes a mix already made.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[sheets] described_by` | `owner` | `owner`: you hear and describe each track; `ai`: the AI describes them, and you are asked nothing about them |
+| `[plans] transitions` | `true` | `false`: new plans take no transition, and none is proposed nor asked unless you name a track |
 
 Example, with one folder of tracks and one title allowed to show:
 

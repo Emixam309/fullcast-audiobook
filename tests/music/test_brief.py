@@ -12,6 +12,7 @@ from music_builder import (
     EVEN_IDS,
     cue,
     kept,
+    light,
     plan_data,
     write_annotation,
     write_plan,
@@ -76,6 +77,26 @@ def test_the_digest_holds_no_title_nor_file_name(project):
     assert "x00001 loop" in digest and "8 bars" in digest
     assert "- t0001 and t0003" in digest
     assert "t0002" in digest.split("## Tracks without a sheet")[1]
+
+
+def test_without_transitions_the_digest_gives_none_and_marks_the_ais_sheets(project):
+    work(project)
+    path = paths.sheet_path(project, "t0003")
+    path.write_text('{"format": 1, "energy": 3, "described_by": "ai"}', "utf-8")
+    register = paths.registry_path(project).read_bytes()
+    write_settings(project, light())
+    write_brief(project, "vol01")
+    digest = (paths.private_dir(project, "vol01") / "tracks.md").read_text("utf-8")
+    assert "No transitions in the plans of this work" in digest
+    for word in ("x00001", "kept transitions", "Same theme", "t0001 and t0003"):
+        assert word not in digest
+    assert "not heard by the owner" in digest.split("## t0003")[1]
+    assert "not heard" not in digest.split("## t0003")[0]
+    assert "t0002" in digest.split("## Tracks without a sheet")[1]
+    assert paths.registry_path(project).read_bytes() == register  # nothing kept is dropped
+    write_settings(project)
+    write_brief(project, "vol01")
+    assert "x00001 loop" in (paths.private_dir(project, "vol01") / "tracks.md").read_text("utf-8")
 
 
 def test_a_dossier_marks_estimates_pins_pauses_and_the_plan(project):

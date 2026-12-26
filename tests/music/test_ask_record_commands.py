@@ -11,7 +11,7 @@ from fullcast import cli
 from fullcast.music import paths, sessions
 from fullcast.music.registry import load_registry
 from fullcast.review.requests import RequestStore
-from music_builder import FakeSessions, sound_library, write_settings, write_tracks
+from music_builder import FakeSessions, light, sound_library, write_settings, write_tracks
 
 S = 48000
 LONG_AGO = "2026-12-01T10:00:00+00:00"
@@ -66,6 +66,15 @@ def test_ask_then_record_in_numbers_and_ids(work, capsys):
     assert review_files(work) >= files  # nothing removed under review/
     code, said = music(work, "record", capsys=capsys)
     assert said.strip().splitlines()[-1] == "0 kept, 0 refused, 0 skipped"
+
+
+def test_ask_asks_nothing_by_itself_where_plans_take_no_transitions(work, capsys):
+    write_settings(work, light(described_by="owner"))
+    code, said = music(work, "ask", capsys=capsys)
+    assert code == 0 and "nothing to ask" in said and "[plans] transitions" in said
+    assert list(RequestStore(work).ids()) == []
+    code, said = music(work, "ask", "t0001", capsys=capsys)  # the owner named the track
+    assert code == 0 and "1 request(s) made" in said
 
 
 def test_check_files_a_submitted_answer_first(work, capsys):

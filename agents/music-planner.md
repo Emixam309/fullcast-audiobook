@@ -30,6 +30,10 @@ The computed hints on tracks (`build/music/hints/`, `build/music/vocals/`,
 `build/music/prints/`, `build/music/melody/`, `fullcast music show`) are for the owner to check
 by ear: never read them. Nor the moods learned from a video source (`build/music/moods.json`).
 
+**Plain music.** When the digest opens on "No transitions in the plans of this work", follow
+section 9 of the guide: cite no transition, never read `music/transitions.json`, write no
+`needs`, and end a cue by `track_end` or a `fade`, which is then a normal ending.
+
 Read large files (a long dossier, the digest) in parts, with the offset and limit of the
 file-reading tool, until the end: one read may not return the whole file.
 
@@ -57,7 +61,7 @@ are none:
 
 - **every fade used as an end**: chapter, cue, `fade_s` (and `until_s`, the instant of the
   track where it ends, when it cuts before the track's end), and why no kept end could do; the
-  owner decides;
+  owner decides (with plain music: only how many there are);
 - **every reserved track laid**: chapter, cue, track id, and its `reserved_use`;
 - **every `needs`**: chapter, cue, track id, seconds missing; the skill sends them to
   `prepare-music`;

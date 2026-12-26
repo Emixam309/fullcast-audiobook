@@ -12,6 +12,7 @@ from music_builder import (
     S,
     cue,
     kept,
+    light,
     plan_data,
     write_annotation,
     write_plan,
@@ -144,6 +145,18 @@ def test_rule_vocals_unknown(project):
     (unknown,) = of(chapter(project, cue(), vocals="unknown"), "vocals_unknown")
     assert unknown.level == "warning" and "t0001" in unknown.text
     assert of(chapter(project, cue()), "vocals_unknown") == []
+    chapter(project, cue(), vocals="unknown")
+    write_settings(project, light())  # the agent describes the tracks: not the owner's to say
+    assert of(check_chapter(project, "vol01", "07"), "vocals_unknown") == []
+
+
+def test_plain_music_has_nothing_to_say(project):
+    """The light path: a track cut by a fade, then the same one started again from its start."""
+    faded = {"how": "fade", "fade_s": 3.0, "until_s": 14.0, "reason": "the scene ends"}
+    chapter(project, cue("walk", end=faded), cue("again", segment="0010", end=faded),
+            vocals="unknown", described_by="ai")  # fmt: skip
+    write_settings(project, light())
+    assert check_chapter(project, "vol01", "07") == []
 
 
 def test_rule_cover_to_short(project):

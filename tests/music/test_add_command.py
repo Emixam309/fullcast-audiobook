@@ -15,7 +15,7 @@ from fullcast.music import paths, sessions
 from fullcast.music.library import load_library
 from fullcast.project import Project
 from fullcast.session import WorkerSession
-from music_builder import with_tracks, write_settings
+from music_builder import light, with_tracks, write_settings
 from session_builder import FAST, gpu_lock
 
 FAKE = Path(__file__).resolve().parents[1] / "fake_worker.py"
@@ -316,6 +316,9 @@ def test_a_probable_same_sound_is_only_proposed(project, album, tmp_path, monkey
     similar = json.loads((project.root / "build" / "music" / "similar.json").read_text("utf-8"))
     assert [r["kind"] for r in similar["relations"]] == ["same_as"]
     assert "1 relation(s) proposed" in out
+    write_settings(project, light() + f'\n[[tracks]]\npath = "{album.as_posix()}"\n')
+    code, out = music(project, "add", capsys=capsys)  # the owner is asked for no sheet
+    assert code == 0 and "relation(s)" not in out
 
 
 def test_a_sheet_refused_stops_add_before_anything_is_written(

@@ -53,6 +53,7 @@ def test_without_a_boundary_the_detail_shows(project, capsys):
     code, said = music(project, "show", "t0001", capsys=capsys)
     assert code == 0, said
     assert "The Mill on the Hill" in said and "Secret flute by the water" in said
+    assert "described by the AI" not in said
     assert "mode degraded" in said and "unreliable" in said
     assert " *2.00 s  phrase, confirmed, novelty 0.412" in said
     assert "  3.00 s  entry, not confirmed, novelty 0.100" in said
@@ -104,3 +105,10 @@ def test_show_says_when_there_are_no_segments(project, capsys):
     shown_track(project)
     code, said = music(project, "show", "t0001", capsys=capsys)
     assert "segments: none (analysed without the structure model)" in said
+
+
+def test_show_says_which_sheet_the_ai_described(project, capsys):
+    shown_track(project)
+    paths.sheet_path(project, "t0001").write_text('{"format": 1, "described_by": "ai"}', "utf-8")
+    code, said = music(project, "show", "t0001", capsys=capsys)
+    assert code == 0 and "0 grid span(s), described by the AI" in said

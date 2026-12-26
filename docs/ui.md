@@ -458,18 +458,21 @@ The work's music (see [music](music.md)). *To listen* comes first: the open requ
 requests, and a draft saved there is taken here, never written over); a button starts `fullcast
 music record`, which files the answers sent into the register, and is refused while a
 production of the work runs. *Library*: its counts (tracks, analyzed, in degraded mode, with a
-sheet, sung), a text filter (label or id) and quick filters (all, to hear, analyzed, with kept
-transitions, each with how many), then one line per track: its label (by the titles rule, its
-id in small beside it), its length, the state of its analysis, its transitions kept, refused
-and to hear again, how many cues of the plans use it, and a button that plays its canonical
-decoding; a track with transitions to hear has a button that opens its folder above. A
+sheet, described by the AI if some are, sung), a text filter (label or id) and quick filters (all,
+to hear, analyzed, with kept transitions, each with how many), then one line per track: its label
+(by the titles rule, its id in small beside it), its length, the state of its analysis, its
+transitions kept, refused and to hear again, how many cues of the plans use it, and a button that
+plays its canonical decoding; a track with transitions to hear has a button that opens its folder
+above. A track whose sheet you did not hear says "described by the AI, not by you". On the light
+path of [music](music.md#your-path-with-the-plugin), *To listen* and its two filters show only while
+there is something in them, and the counts of degraded analyses and of sheets are left out. A
 collection is a folder that directly holds track files under a `[[tracks]]` entry of
-`music/music.toml`; a track is in one only, even when the same recording has files in several.
-When there is more than one, the library has a folder per collection (closed until opened,
-opened where a filter finds a track), in the order of the entries, then by name (`Disc 2`
-before `Disc 10`), then the tracks under no entry. A collection is named by its path below the
-entry (`Box set / Disc 2`), or by the entry's own folder name for the files directly in it,
-only when every one of its tracks may show its title, else "Collection 1", "Collection 2"…
+`music/music.toml`; a track is in one only, even when the same recording has files in several. When
+there is more than one, the library has a folder per collection (closed until opened, opened where a
+filter finds a track), in the order of the entries, then by name (`Disc 2` before `Disc 10`), then
+the tracks under no entry. A collection is named by its path below the entry (`Box set / Disc 2`),
+or by the entry's own folder name for the files directly in it, only when every one of its tracks
+may show its title, else "Collection 1", "Collection 2"…
 
 The library's routes are not by volume: their filter (`music_api.library_view`) keeps to a
 convention. A track's line is built of numbers and fixed words, checked as such, plus two

@@ -9,7 +9,7 @@ The music of a volume is a plan per chapter, `music/plans/<vol>/<CC>.json`, writ
 `fullcast:music-planner` agent from the text and the owner's sheets; `fullcast` checks the
 plans, places the cues on the voice and mixes them. No command chooses a track, and you never
 write a plan yourself. The music must be prepared first (`prepare-music` skill: the tracks
-taken in, analysed and described by the owner). Details: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`;
+taken in, analysed and described). Details: `${CLAUDE_PLUGIN_ROOT}/docs/music.md`;
 the agent's rules: `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`.
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
@@ -18,6 +18,11 @@ the agent's rules: `${CLAUDE_PLUGIN_ROOT}/docs/music-guide.md`.
 Once per volume. The plans name segments of the text, not instants: they can be written while
 the voices of the volume are generated, once its annotations are reviewed (`produce-volume`
 skill, up to its generation). With the voices assembled, the dossiers carry the true instants.
+
+**Plain music.** Where `music/music.toml` says `[plans] transitions = false`, the plans take no
+transition: every track plays from its start, in one piece, and ends by itself or by a fade. A
+fade is then the normal ending: count them in your report, never ask about them. The plans have
+no `needs`, and step 5 is skipped.
 
 ## Steps
 
@@ -32,7 +37,9 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
    each chapter (`<CC>.md`), the digest of the sheets (`tracks.md`) and the batches of about
    an hour of voice (`batches.json`). It prints the folder and its numbers only: pass them on
    (chapters, tracks, batches). Tracks without a sheet are never laid: if many lack one, ask
-   the owner whether to describe them first (`prepare-music`).
+   the owner whether to describe them first (`prepare-music`). With `[sheets] described_by =
+   "ai"`, ask nothing: write the missing sheets yourself (`prepare-music`, "The light path"),
+   then run the brief again.
 2. **The plans, batch after batch.** The plans already in `music/plans/<vol>/` are the
    owner's: if there are any, ask the owner which chapters to plan again. Only those chapters
    and the chapters with no plan are planned; every other plan is kept as it is. For the first
@@ -43,7 +50,8 @@ skill, up to its generation). With the voices assembled, the dossiers carry the 
    batches before it laid, else the same "new" tracks come back in every batch. Never write or
    change a plan yourself.
 3. From each agent's final message, pass on to the owner every fade used as an end and every
-   reserved track laid (both are the owner's to accept), and gather the `needs`.
+   reserved track laid (both are the owner's to accept), and gather the `needs`. With plain
+   music, the reserved tracks only.
 4. `fullcast music check --volume <vol>`, **before** any production: it finds early what
    would stop the chain of `produce`. Its errors go back to the agent, for the chapters
    concerned only; run the check again until it reports no error. An error on a plan kept
@@ -107,8 +115,9 @@ says stale. `--force` writes over a bookend retouched by hand: only on the owner
 
 - What each track is and each transition: the owner says it and keeps or refuses each one in
   the `prepare-music` skill; a plan never takes what the owner has not kept.
-- Every fade used as an end: the agent names it, and the owner accepts it or asks for another
-  end (a kept stop, a jump to the true ending, through `prepare-music`).
+- Every fade used as an end, where the plans take transitions: the agent names it, and the owner
+  accepts it or asks for another end (a kept stop, a jump to the true ending, through
+  `prepare-music`).
 - Every reserved track laid: the agent names it with its use, and the owner agrees or not.
 - The opening and the ending of a volume: the owner says their tracks and their words.
 - A choice of a track for a scene: the owner pins it with `fullcast music pin`; no plan moves

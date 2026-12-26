@@ -65,13 +65,16 @@ function errorText(error) {
 
 // -- the library ---------------------------------------------------------------------------
 
-function countsText(counts) {
+// Where the plans take no transitions, or the owner describes no track (music/music.toml),
+// the counts that only lead there are left out.
+function countsText({ counts = {}, transitions = true, ask_sheets: asked = true }) {
   return [ // how many there are: beside the page's title (meta)
     tn("music.library.analyzed", counts.analyzed ?? 0),
-    tn("music.library.degraded", counts.degraded ?? 0),
-    tn("music.library.with_sheet", counts.with_sheet ?? 0),
+    transitions ? tn("music.library.degraded", counts.degraded ?? 0) : "",
+    asked ? tn("music.library.with_sheet", counts.with_sheet ?? 0) : "",
+    counts.by_ai ? tn("music.library.by_ai", counts.by_ai) : "",
     tn("music.library.sung", counts.sung ?? 0),
-  ].join(t("music.transition.sep"));
+  ].filter(Boolean).join(t("music.transition.sep"));
 }
 
 function transitionsText(track) {
@@ -80,6 +83,7 @@ function transitionsText(track) {
   if (track.refused) parts.push(tn("music.count.refused", track.refused));
   if (track.to_relisten) parts.push(tn("music.library.to_relisten", track.to_relisten));
   if (track.uses) parts.push(tn("music.library.uses", track.uses));
+  if (track.by_ai) parts.push(t("music.library.sheet_by_ai"));
   return parts.join(t("music.transition.sep"));
 }
 
@@ -168,7 +172,8 @@ function layOut(library) {
 // filtered: the owner changed a filter (folders open where it finds something, close when
 // every filter is cleared); a turn of the loop leaves them as they are.
 function renderLibrary(library, filtered = false) {
-  setText(view.counts, countsText(library.counts ?? {}));
+  setText(view.counts, countsText(library));
+  hideUnused(library);
   for (const [name, button] of view.quickButtons) {
     setText(button, name === "all" ? t("music.filter.all") : t("music.filter.counted", {
       name: t(`music.filter.${name}`),
@@ -214,6 +219,16 @@ function renderLibrary(library, filtered = false) {
   }
   setText(view.none, (library.tracks ?? []).length && !shownAll ? t("music.library.no_match") : "");
   view.none.hidden = !view.none.textContent;
+}
+
+// Plans without transitions: "To listen" and its two filters show only while something is there.
+function hideUnused(library) {
+  const plain = library.transitions === false;
+  view.listen.hidden = plain && folders.size === 0;
+  for (const name of ["to_hear", "kept"]) {
+    view.quickButtons.get(name).hidden = plain && quick !== name
+      && !(library.tracks ?? []).some(PASSES[name]);
+  }
 }
 
 function pressQuick(name) {
@@ -424,6 +439,7 @@ function renderToListen(data) {
     }));
   }
   view.how.hidden = none;
+  if (view.library) hideUnused(view.library);
   for (const name of ["card", "pad", "music-idle"]) view.toHear.classList.toggle(name, none);
 }
 
@@ -475,6 +491,7 @@ async function recordAnswers() {
 function buildView(panel) {
   view = {};
   const listen = element("section");
+  view.listen = listen;
   listen.append(element("h2", null, t("music.listen.title")));
   view.waiting = element("p", "folders-line");
   view.folders = element("div");

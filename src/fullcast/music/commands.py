@@ -314,18 +314,19 @@ def _run_add(args: argparse.Namespace) -> int:
     unread += len(adding.unread)
     outcomes = list(adding.outcomes.values())
     code = _report_add(project, settings, library, outcomes, adding.probes, unread, missing)
-    return _report_same(adding) or code
+    return _report_same(adding, settings) or code
 
 
-def _report_same(adding: _Adding) -> int:
-    """What the fingerprints found, in numbers and ids; 1 when a fingerprint failed."""
+def _report_same(adding: _Adding, settings: Settings) -> int:
+    """What the fingerprints found, in numbers and ids; 1 when a fingerprint failed. The
+    relations proposed wait for the owner's word only where the owner describes the tracks."""
     for track_id, error_code in sorted(adding.unprinted.items()):
         print(f"{track_id}: not fingerprinted ({error_code}); the next add tries again")
     same = adding.same
     if any(same.get(k) for k in ("linked", "unlinked")):
         print(f"same recordings: {same.get('linked', 0)} same_as link(s) made, "
               f"{same.get('unlinked', 0)} removed (distinct_from)")  # fmt: skip
-    if same.get("pending"):
+    if same.get("pending") and settings.sheets.described_by == "owner":
         print(f"{same['pending']} relation(s) proposed, waiting for your word "
               f"({same.get('proposed', 0)} new): build/music/similar.json")  # fmt: skip
     return 1 if adding.unprinted else 0
@@ -756,7 +757,7 @@ def _show_hints(project: Project, track: Any, sheet: Any) -> list[str]:
     pcm = track.decoded.pcm_sha256 if track.decoded else None
     sung = None if pcm is None else hints.sung_hint(project, track.id, pcm)
     if sung is not None:
-        if sheet.vocals == "unknown":
+        if sheet.vocals == "unknown" or sheet.described_by == "ai":
             lines.append(_sung_line(sung))
         spans = load_proposal(project, track.id)["vocal_free"]
         free = ", ".join(f"{a:g}-{b:g} s" for a, b in spans) or "none"
@@ -795,7 +796,8 @@ def _run_show(args: argparse.Namespace) -> int:
         lines.append(f"  same recording as {track.same_as}")
     lines.append(f"sheet: vocals {sheet.vocals}, energy {sheet.energy or '-'}, forward only: "
                  f"{'yes' if sheet.forward_only else 'no'}, {len(sheet.forbidden_arrivals)} "
-                 f"forbidden arrival(s), {len(sheet.grid)} grid span(s)")  # fmt: skip
+                 f"forbidden arrival(s), {len(sheet.grid)} grid span(s)"
+                 f"{', described by the AI' if sheet.described_by == 'ai' else ''}")  # fmt: skip
     detail = {
         "title": track.title or "", "album": track.album or "", "name": track.name,
         "folder": track.folder, "files": [f.path for f in track.files],
@@ -1166,6 +1168,10 @@ def _run_ask(args: argparse.Namespace) -> int:
     if args.volume is not None:
         project.volume_settings(args.volume)  # validates the name
     record(project, out=print)  # a point skipped in a submitted answer is asked again
+    if not args.tracks and not load_settings(project).plans.transitions:
+        print("nothing to ask: the plans of this work take no transitions ([plans] transitions "
+              "in music/music.toml); name tracks to hear theirs")  # fmt: skip
+        return 0
     made = ask(project, sessions.default_session(), args.tracks or None, volume=args.volume,
                out=print)  # fmt: skip
     print(f"{len(made)} request(s) made: answer them in the Requests tab, then: fullcast music "

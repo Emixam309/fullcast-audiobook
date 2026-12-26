@@ -1,10 +1,12 @@
 """``music/sheets/<track>.json``: what a track is and what it is for, in the owner's words.
 
-A sheet is written by the owner, or by the plugin's agent on the owner's word; the tool never
-writes one, never repairs one, never removes one. Every field may be left out: a track without
-a sheet reads as an empty sheet (``vocals`` ``unknown``). This module reads a sheet and refuses
-a malformed one, every fault named at once (``MusicError.problems``); whether it agrees with the
-catalogue (known tracks, ranges inside the track) is the library check's work
+A sheet is written by the owner, or by the plugin's agent on the owner's word; or, where
+``[sheets] described_by`` of ``music.toml`` is ``ai``, by the agent from what the tool measures
+and the file's own labels, and then marked ``described_by: "ai"``: not heard by the owner. The
+tool never writes one, never repairs one, never removes one. Every field may be left out: a
+track without a sheet reads as an empty sheet (``vocals`` ``unknown``). This module reads a
+sheet and refuses a malformed one, every fault named at once (``MusicError.problems``); whether
+it agrees with the catalogue (known tracks, ranges inside the track) is the library check's work
 (``fullcast.music.check.check_library``). A problem names a place and a key and never quotes a
 value of the file, but an unknown key is named as written. The text of a sheet counts as a
 title: it shows under the same rule (``fullcast.music.labels``).
@@ -22,6 +24,7 @@ from pathlib import Path
 from fullcast import filememo
 from fullcast.music import paths
 from fullcast.music.paths import MusicError
+from fullcast.music.settings import DESCRIBERS
 from fullcast.project import Project
 
 FORMAT = 1
@@ -30,7 +33,7 @@ ENERGY = (1, 3)  # the lowest and the highest energy
 _TRACK_RE = re.compile(r"t\d+")
 _KEYS = ("format", "description", "mood", "energy", "vocals", "use_for", "avoid_for", "theme_of",
          "reserved_for", "forbidden_arrivals", "forward_only", "same_theme_as", "excerpt_of",
-         "distinct_from", "same_as", "grid", "notes")  # fmt: skip
+         "distinct_from", "same_as", "grid", "notes", "described_by")  # fmt: skip
 _GRID_KEYS = ("from_s", "to_s", "bpm", "downbeat_s", "beats_per_bar")
 _TEXTS = ("description", "reserved_for", "notes")
 _WORD_LISTS = ("mood", "use_for", "avoid_for", "theme_of")
@@ -68,6 +71,7 @@ class Sheet:
     same_as: tuple[str, ...] = ()  # the same recording, as the owner knows it
     grid: tuple[GridSpan, ...] = ()
     notes: str = ""
+    described_by: str = "owner"  # "ai": not in the owner's words, not heard by them
 
 
 def _number(value: object) -> bool:
@@ -186,6 +190,11 @@ def parse_sheet(data: object, problems: list[str]) -> Sheet:
             fields["vocals"] = data["vocals"]
         else:
             problems.append(f"vocals: expected one of {', '.join(VOCALS)}")
+    if "described_by" in data:
+        if data["described_by"] in DESCRIBERS:
+            fields["described_by"] = data["described_by"]
+        else:
+            problems.append(f"described_by: expected one of {', '.join(DESCRIBERS)}")
     if "forward_only" in data:
         if isinstance(data["forward_only"], bool):
             fields["forward_only"] = data["forward_only"]

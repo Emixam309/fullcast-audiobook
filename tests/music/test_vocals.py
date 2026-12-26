@@ -10,7 +10,7 @@ from recognize_builder import PLANTED, project_with_media_items
 from fullcast.music import paths
 from fullcast.music.check import check_library
 from fullcast.music.vocals import load_proposal, proposal_path, propose
-from music_builder import FakeSessions
+from music_builder import FakeSessions, light, write_settings
 
 
 def snapshot(folder):
@@ -58,6 +58,8 @@ def test_rule_vocals_proposal_unread(tmp_path):
     found = [f for f in check_library(project) if f.code == "vocals_proposal_unread"]
     assert [f.level for f in found] == ["warning"]
     assert "t0002" in found[0].text and "t0001" not in found[0].text
+    write_settings(project, light())  # the agent describes the tracks: nothing waits for the owner
+    assert not [f for f in check_library(project) if f.code == "vocals_proposal_unread"]
 
 
 # the words heard on the separated voice: counted, never kept

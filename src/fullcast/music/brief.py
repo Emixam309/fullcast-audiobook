@@ -15,6 +15,9 @@ owner's words: never shown past the reading boundary):
   volume), and the scenes of the source linked to this volume's text with their proposed
   anchors (``scenes.load_scenes``; ``key_scenes``: from ``scenes.KEY_MIN`` of likeness);
 - ``batches.json``, the chapters in batches of about an hour of text, in order.
+
+Where the plans take no transitions (``[plans] transitions = false``), the digest says so and
+gives none: neither those kept, nor those to hear again, nor the pairs to cross.
 """
 
 from __future__ import annotations
@@ -247,8 +250,10 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
     from fullcast.music.analysis import load_analysis
     from fullcast.music.library import group, load_library
     from fullcast.music.registry import load_registry, status
+    from fullcast.music.settings import load_settings
     from fullcast.music.sheets import load_sheets
 
+    transitions = load_settings(project).plans.transitions
     library = load_library(project)
     sheets = load_sheets(project)
     registry = load_registry(project)
@@ -258,6 +263,10 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
     lines = [f"# Tracks for {volume}", "",
              "Tracks by id only: choose on the sheet and the energy, never on a name.",
              ""]  # fmt: skip
+    if not transitions:
+        lines += ["No transitions in the plans of this work ([plans] transitions = false): every "
+                  "track plays from its start, in one piece, and ends by itself or by a fade.",
+                  ""]  # fmt: skip
     for track in library.tracks:
         sheet = sheets.get(track.id)
         members = group(library, track.id, sheets)
@@ -272,6 +281,9 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
         if sheet is None:
             lines.append("- sheet: none")
         else:
+            if sheet.described_by == "ai":
+                lines.append("- described by: the AI, from measures and labels (not heard by the "
+                             "owner)")  # fmt: skip
             fields = {"description": sheet.description, "mood": ", ".join(sheet.mood),
                       "energy": sheet.energy, "vocals": sheet.vocals,
                       "use for": "; ".join(sheet.use_for),
@@ -283,15 +295,15 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
                       "excerpt of": sheet.excerpt_of}  # fmt: skip
             lines += [f"- {key}: {value}" for key, value in fields.items() if value]
         lines += _form(load_analysis(project, track.id))
-        mine = [e for e in registry.entries if track.id in (e.track, e.to_track)]
-        kept = [e for e in mine if status(e, library) in ("ok", "to_verify")]
-        again = [e for e in mine if status(e, library) == "to_relisten"]
-        lines.append("- kept transitions: " + ("; ".join(
-            _transition(e) + (" (to verify)" if status(e, library) == "to_verify" else "")
-            for e in kept)
-                                               or "none: played whole from its start"))  # fmt: skip
-        if again:
-            lines.append("- to hear again (not usable): " + "; ".join(e.id for e in again))
+        if transitions:
+            mine = [e for e in registry.entries if track.id in (e.track, e.to_track)]
+            kept = [e for e in mine if status(e, library) in ("ok", "to_verify")]
+            again = [e for e in mine if status(e, library) == "to_relisten"]
+            lines.append("- kept transitions: " + ("; ".join(
+                _transition(e) + (" (to verify)" if status(e, library) == "to_verify" else "")
+                for e in kept) or "none: played whole from its start"))  # fmt: skip
+            if again:
+                lines.append("- to hear again (not usable): " + "; ".join(e.id for e in again))
         here = sorted({w for m in members for w in laid.get(m, ()) if w.startswith(f"{volume}/")})
         before = sorted({w for m in members for w in laid.get(m, ())} - set(here))
         if here or before:
@@ -305,12 +317,14 @@ def _digest(project: Project, volume: str) -> tuple[str, int]:
                          "never an order; an anchor reads track instant ~ segment):")  # fmt: skip
             lines += [_scene_line(s) for s in scenes[track.id]]
         lines.append("")
-    pairs = sorted({tuple(sorted((stem, other))) for stem, sheet in sheets.items()
-                    for other in sheet.same_theme_as if other != stem})  # fmt: skip
-    lines += ["## Same theme: crosses to propose by hand", ""]
-    lines += [f"- {a} and {b}" for a, b in pairs] or ["- none"]
+    if transitions:
+        pairs = sorted({tuple(sorted((stem, other))) for stem, sheet in sheets.items()
+                        for other in sheet.same_theme_as if other != stem})  # fmt: skip
+        lines += ["## Same theme: crosses to propose by hand", ""]
+        lines += [f"- {a} and {b}" for a, b in pairs] or ["- none"]
+        lines.append("")
     without = [t.id for t in library.tracks if t.id not in sheets]
-    lines += ["", "## Tracks without a sheet", "", ", ".join(without) or "none", ""]
+    lines += ["## Tracks without a sheet", "", ", ".join(without) or "none", ""]
     return "\n".join(lines), len(library.tracks)
 
 
