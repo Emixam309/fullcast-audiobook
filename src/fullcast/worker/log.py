@@ -18,8 +18,12 @@ _LOCK = _new_lock()
 
 
 def say(text: str) -> None:
-    """Write ``text`` and its newline to the worker log in one piece."""
+    """Write ``text`` and its newline to the worker log in one piece. With the host gone the log
+    has no reader and the write fails: the stop that says so must go on."""
     with _LOCK:
         stream = sys.stderr
-        stream.write(text + "\n")
-        stream.flush()
+        try:
+            stream.write(text + "\n")
+            stream.flush()
+        except OSError:
+            pass

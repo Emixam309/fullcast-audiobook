@@ -21,6 +21,43 @@ def _taken(argv: list[str], name: str) -> str:
     return value
 
 
+def end_together() -> int | None:
+    """Everything this process starts ends with it, however it ends, as with a container: a job
+    whose only handle is held here, returned (None: refused). Without it, the engine's processes
+    would outlive a worker that crashed, and keep the GPU."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [
+            ("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+            ("flags", wintypes.DWORD),
+            ("min_working_set", ctypes.c_size_t), ("max_working_set", ctypes.c_size_t),
+            ("active_processes", wintypes.DWORD), ("affinity", ctypes.c_size_t),
+            ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD),
+            ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4),
+        ]  # fmt: skip
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    kernel.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+    )  # fmt: skip
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    limits = Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    job = kernel.CreateJobObjectW(None, None)
+    if (
+        job
+        and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        and kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess())
+    ):
+        return job
+    sys.stderr.write("note: the engine's processes could not be tied to the worker\n")
+    return None
+
+
 def main(argv: list[str]) -> None:
     engine = Path(_taken(argv, "--engine"))
     files, models = _taken(argv, "--files"), _taken(argv, "--models")
@@ -45,4 +82,5 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
+    _job = end_together()  # held until this process ends
     main(sys.argv[1:])

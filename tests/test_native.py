@@ -16,6 +16,7 @@ from fullcast.native import EngineError, NativeEngine, NativeLauncher, default_l
 from fullcast.project import Project
 from fullcast.session import WorkerSession
 from fullcast.spoilers import FullcastError
+from test_session import alive, wait_dead
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCKER = ROOT / "docker"
@@ -136,6 +137,42 @@ def test_the_worker_finds_the_folders_it_is_given(tmp_path):
         "argv": ["--root", "x"], "models": str(models), "files": str(files),
         "patches": str(files), "native": True, "trainer": str(engine / "voxcpm-train"),
     }  # fmt: skip
+
+
+CRASHES = """
+import os, subprocess, sys
+sys.path[:0] = {path!r}
+from fullcast.worker import native
+job = native.end_together()
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         stdout=subprocess.PIPE)
+os.write(1, (str(child.pid) + "\\n").encode())
+sys.stdin.readline()
+os._exit(3)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows job")
+def test_what_the_worker_started_ends_with_it():
+    code = CRASHES.format(path=[str(ROOT / "src")])
+    worker = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True)  # fmt: skip
+    child = int(worker.stdout.readline())
+    assert alive(child)
+    worker.communicate("crash\n", timeout=20)
+    assert worker.returncode == 3
+    assert wait_dead(child)
+
+
+def test_a_log_without_a_reader_does_not_stop_the_worker_from_ending(monkeypatch):
+    from fullcast.worker.log import say
+
+    class Closed:
+        def write(self, text):
+            raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(sys, "stderr", Closed())
+    say("worker: exiting (input closed)")
 
 
 def test_the_guard_knows_the_engine_by_its_name():
