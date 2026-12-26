@@ -20,6 +20,7 @@ from takes_builder import (
 )
 from ui_client import TOKEN, call, post_json
 
+from fullcast.review.remarks import RemarkLog
 from fullcast.ui.server import make_server
 
 STEPS = r"""
@@ -145,6 +146,33 @@ def test_remarks_of_a_chapter_no_longer_listed_are_shown_under_the_volume(tmp_pa
     assert seen["shown"] is True
     assert "Zq gone chapter." in seen["text"] and "chapter 07, segment 0042" in seen["text"]
     assert "unknown segment" in seen["others"]
+
+
+# the take clicked plays, and the stand-in's sound never ends: the page is left at once
+DOUBTS_SHOWN = STEPS.split("const others = ")[0] + (
+    'process.stdout.write(JSON.stringify(seen) + "\\n", () => process.exit(0));'
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's Takes tab")
+def test_a_remark_says_why_its_take_is_not_certain(tmp_path):
+    project = work(tmp_path / "work")
+    assembled(project)
+    with make_server(project, port=0, token=TOKEN) as server:
+        path = "/api/volumes/vol01/chapters/01"
+        take = call(server, path).json()["takes"][2]
+        log = RemarkLog(project)
+        for text, doubts in (("Zq sure.", ()), ("Zq unsure.", ("approximate", "remade_book"))):
+            log.add("vol01", "01", take["segments"][0], text, take=take["key"], doubts=doubts)
+        answers = {path: call(server, path).json() for path in (
+            "/api/volumes/vol01/chapters", path, "/api/volumes/vol01/to-listen")}  # fmt: skip
+    answers["/api/gpu"] = {"project_guarded": False}
+    remarks = answers[path]["takes"][2]["remarks"]
+    assert [r["doubts"] for r in remarks] == [[], ["approximate", "remade_book"]]
+    sure, unsure = run_page(tmp_path / "page", DOUBTS_SHOWN, answers)["remarks"].split("Zq unsure.")
+    assert "Zq sure." in sure and "not certain" not in sure
+    assert "(take not certain: the nearest one or a guess" in unsure
+    assert "; the book was made again since the bookmark)" in unsure
 
 
 COUNT_PENDING = r"""

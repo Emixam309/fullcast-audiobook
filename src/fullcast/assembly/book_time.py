@@ -39,7 +39,7 @@ from fullcast.assembly.chapter import (
     chapter_path,
     read_chapter,
 )
-from fullcast.review.remarks import line_parts
+from fullcast.review.remarks import APPROXIMATE, OLDER_BOOK, REMADE_BOOK, line_parts
 from fullcast.spoilers import FullcastError
 
 SAME_LENGTH = 2.0  # seconds: a book this close to a layout's length was made from it
@@ -107,6 +107,7 @@ class Book:
     chapters: tuple[BookChapter, ...]
     made: bool  # ``build/m4b/<vol>.m4b`` exists
     older: bool  # that book is older than its chapters
+    made_ns: int | None = None  # when that book was made (nanoseconds since 1970)
 
     @property
     def seconds(self) -> float:
@@ -135,6 +136,14 @@ class Book:
         return Place(self.volume, chapter.name, seconds, min(max(at, 0.0), chapter.seconds), take,
                      len(chapter.takes), inside and not chapter.approximate,
                      chapter.approximate)  # fmt: skip
+
+
+def doubts(book: Book, place: Place, heard_ms: float | None = None) -> list[str]:
+    """Why the take of ``place`` may not be the one that was heard, as a remark keeps it
+    (``remarks.DOUBTS``); ``heard_ms``: when the instant was noted (milliseconds since 1970)."""
+    remade = heard_ms is not None and book.made_ns is not None and heard_ms * 1e6 < book.made_ns
+    said = {OLDER_BOOK: book.older, APPROXIMATE: not place.inside, REMADE_BOOK: remade}
+    return [doubt for doubt, applies in said.items() if applies]
 
 
 def _first_said(chapter: BookChapter) -> float:
@@ -248,11 +257,12 @@ def read_book(project: Any, volume: str) -> Book:
         older = not fitting or (older and chosen is layouts[0])
     mixed = bool(sources) and chosen is layouts[0]
     made = book.is_file()
-    if made and not older:
+    made_ns = book.stat().st_mtime_ns if made else None
+    if made_ns is not None and not older:
         folder = root / CHAPTERS_DIR / volume
         files = {p.name: p.stat().st_mtime_ns for p in folder.glob("*.*" if mixed else "*.wav")}
-        older = m4b.older_than(book.stat().st_mtime_ns, files)
-    return Book(volume, chosen, made, made and older)
+        older = m4b.older_than(made_ns, files)
+    return Book(volume, chosen, made, made and older, made_ns)
 
 
 def _mixed_chapters(project: Any, volume: str, names: list[str]) -> tuple[list[str], bool]:

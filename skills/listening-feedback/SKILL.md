@@ -102,6 +102,9 @@ Invented remarks, one per level:
 
 ## Local page
 
+When `project.toml` has an `[audiobookshelf]` table, first run `fullcast remarks bookmarks`,
+which makes remarks of the bookmarks the owner left while listening (never ask for its token in
+chat: the message says where the owner sets it).
 Start with pending remarks, including refusals of voices. Match each id to its volume and
 voice or chapter and segment. Sort it at one of the four levels below. For a comparison use
 `listen` with labelled variants and `blind` when the labels would bias the choice. Read the

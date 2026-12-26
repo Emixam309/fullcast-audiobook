@@ -26,9 +26,10 @@ it keep running.
 Run one `fullcast ui` per work: that is the supported use (open its address in as many browser
 tabs as you like). Nothing stops a second server on the same work, but the two do not know of
 each other: two remarks left at the same moment through both, or through a page and `fullcast
-remarks at --note`, can lose one (each writes `review/remarks.jsonl` whole), the last draft or
-answer of a request written wins, and two starts at the same moment are not kept from
-overlapping until one of them shows in the work's status (a second or two).
+remarks at --note` or `fullcast remarks bookmarks`, can lose one (each writes
+`review/remarks.jsonl` whole), the last draft or answer of a request written wins, and two
+starts at the same moment are not kept from overlapping until one of them shows in the work's
+status (a second or two).
 
 ## The page, and the address of a view
 
@@ -208,9 +209,10 @@ The chapter you open shows, on the right:
 - **A remark** is written to `review/remarks.jsonl` (section 14) with the volume, the chapter,
   the segment the take starts with and the take itself (its part, for a line cut into several
   takes); the AI reads it with `fullcast remarks list`, which says when that take was made
-  again since. A remark on a take made again since says so beside it; remarks that fit no take
-  of the chapter any more (its lines merged or split since) are listed under the chapter with
-  the segment they named. The take chosen stays chosen when the chapter is assembled again: the
+  again since. A remark on a take made again since says so beside it, and so does one whose take
+  was not certain when it was left at an instant of the finished book; remarks that fit no
+  take of the chapter any more (its lines merged or split since) are listed under the chapter
+  with the segment they named. The take chosen stays chosen when the chapter is assembled again: the
   same take, or the one that now reads its line; a draft remark follows it.
 - **Make it again now** asks you to confirm on the page, then runs `fullcast produce <vol>
   --retake <CC>/<segment> --chapters <CC> --no-auto-retakes` as the page starts a production: it

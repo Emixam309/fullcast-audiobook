@@ -1226,7 +1226,7 @@ function updateDetail(chapter) {
 
 // A remark as the take's detail and the list apart show it: when, its text, whether the AI
 // dealt with it, whether the take changed since (made again: the remark was about the earlier
-// one).
+// one), why its take is not certain (left at an instant of the finished book).
 function remarkItem(remark, where = null) {
   const item = element("li");
   const when = element("time", "when", format.time(remark.at));
@@ -1235,6 +1235,11 @@ function remarkItem(remark, where = null) {
   if (where) item.append(element("span", "hint", where), " ");
   item.append(element("span", "line-text", remark.text));
   if (remark.changed) item.append(" ", element("span", "hint", t("takes.remark.changed")));
+  if (remark.doubts?.length) {
+    const why = remark.doubts.map((doubt) => t(`takes.remark.doubt.${doubt}`));
+    item.append(" ", element("span", "hint",
+      t("takes.remark.doubts", { why: format.items(why) })));
+  }
   if (remark.done) item.append(" ", element("span", "hint", t("takes.remark.done")));
   return item;
 }

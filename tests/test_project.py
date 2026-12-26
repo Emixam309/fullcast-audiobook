@@ -382,3 +382,28 @@ def test_numbers_in_words_are_asked_by_the_project(tmp_path):
     config.write_text(text + '[text]\nnumbers = "digits"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match=r"\[text\] numbers: expected 'spoken'"):
         Project.load(root)
+
+
+def test_the_audiobookshelf_address_is_optional_and_may_have_a_path(tmp_path):
+    assert Project.load(make(tmp_path)).audiobookshelf_url is None
+    shutil.rmtree(tmp_path / "work")
+    root = make(tmp_path, '[audiobookshelf]\nurl = "https://abs.example.org/audiobookshelf/"\n')
+    assert Project.load(root).audiobookshelf_url == "https://abs.example.org/audiobookshelf"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://ilse:hunter2@abs.example.org", "ilse:hunter2@abs.example.org",
+     "ftp://hunter2.example.org", "https://abs.example.org:hunter2",
+     "https://abs.example.org/?token=hunter2"],
+)  # fmt: skip
+def test_an_unusable_audiobookshelf_address_is_refused_without_repeating_it(tmp_path, url):
+    with pytest.raises(ConfigError, match=r"\[audiobookshelf\] url") as refused:
+        Project.load(make(tmp_path, f'[audiobookshelf]\nurl = "{url}"\n'))
+    assert "hunter2" not in str(refused.value)
+
+
+def test_a_token_written_in_the_project_is_refused_without_repeating_it(tmp_path):
+    with pytest.raises(ConfigError, match="unknown key 'token'") as refused:
+        Project.load(make(tmp_path, '[audiobookshelf]\ntoken = "hunter2"\n'))
+    assert "hunter2" not in str(refused.value)

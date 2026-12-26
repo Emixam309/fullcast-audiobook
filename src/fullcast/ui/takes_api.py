@@ -82,7 +82,7 @@ from fullcast.quality.audit import LISTEN_NOTES, SUSPECT
 from fullcast.quality.audit_command import AUDIT_DIR
 from fullcast.quality.transcript import transcript_path
 from fullcast.quality.verdict import REASONS, THRESHOLD
-from fullcast.review.remarks import RemarkLog, line_parts, take_of_remark
+from fullcast.review.remarks import RemarkLog, doubts_of, line_parts, take_of_remark
 from fullcast.review.requests import MAX_TEXT, ReviewError
 from fullcast.spoilers import FullcastError, Label
 from fullcast.text.lexicon import LEXICON_FILE
@@ -918,7 +918,8 @@ def _summary(project: Project, volume: str, name: str,
 def _shown_remark(record: dict[str, Any]) -> dict[str, Any]:
     at, text = record.get("at"), record.get("text")
     return {"id": record["id"], "at": at if isinstance(at, str) else None,
-            "text": text if isinstance(text, str) else "", "done": record["done"]}  # fmt: skip
+            "text": text if isinstance(text, str) else "", "done": record["done"],
+            "doubts": doubts_of(record)}  # fmt: skip
 
 
 def _remarks_elsewhere(project: Project, volume: str, listed: set[str]) -> list[dict[str, Any]]:

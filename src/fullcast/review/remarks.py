@@ -4,12 +4,17 @@ A remark on a take names its volume, chapter and segment, and the take it was le
 (``take``), the mark of its audio (``mark``) and, for a line cut into several takes, its part
 (``part``, from 1). Lines written before these fields keep working without them. A remark on a
 voice (the Voices tab, when the owner refuses a voice) names its volume and the voice, and no
-chapter or segment.
+chapter or segment. A remark made of a bookmark of the owner's player (``fullcast remarks
+bookmarks``) also says where it comes from (``source``) and which bookmark it is (``bookmark``:
+``item``, ``time``, ``createdAt``), so that it is never taken twice. A remark left at an instant
+of the finished book, by a bookmark or by ``fullcast remarks at --note``, says why its take may
+not be the one heard (``doubts``, codes of ``DOUBTS``); without a doubt it has no such field.
 
 ``review/remarks.jsonl`` is written by ``RemarkLog`` only, for the page's server and for the
-commands that leave a remark (``fullcast remarks at --note``): one JSON object per line, the
-whole file replaced atomically on each remark. ``review/remarks_done.json`` is written by
-``fullcast remarks done`` only: marking a remark done never rewrites the remarks.
+commands that leave a remark (``fullcast remarks at --note`` and ``bookmarks``): one JSON
+object per line, the whole file replaced atomically on each remark.
+``review/remarks_done.json`` is written by ``fullcast remarks done`` only: marking a remark done
+never rewrites the remarks.
 """
 
 from __future__ import annotations
@@ -46,6 +51,14 @@ _TAKE_RE = re.compile(r"[0-9a-f]{8,64}")
 _MARK_RE = re.compile(r"[0-9a-f]{1,64}")
 MAX_VOICE = 200  # characters of a voice name (as a voice request's ``voice``)
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+AUDIOBOOKSHELF = "audiobookshelf"  # the ``source`` of a remark made of one of its bookmarks
+OLDER_BOOK, APPROXIMATE, REMADE_BOOK = "older_book", "approximate", "remade_book"
+# why the take of a remark left at an instant of the book is not certain (its ``doubts``)
+DOUBTS = {
+    OLDER_BOOK: "the book was older than its chapters",
+    APPROXIMATE: "the nearest one or a guess (a silence, music alone, an opening or an ending)",
+    REMADE_BOOK: "the book was made again since the bookmark",
+}
 _LOCK = threading.Lock()  # the server may take two remarks at once
 
 
@@ -61,6 +74,39 @@ def usable_voice_name(voice: object) -> bool:
     character, not blank."""
     return (isinstance(voice, str) and bool(voice.strip()) and len(voice) <= MAX_VOICE
             and not _CONTROL_RE.search(voice))  # fmt: skip
+
+
+def one_line(text: str) -> str:
+    """``text`` as a remark can hold it on one line: control characters (and halves of a
+    character that UTF-8 cannot write) and runs of spaces made one space."""
+    return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", " ", text).split())
+
+
+@dataclass(frozen=True)
+class Bookmark:
+    """Which bookmark of an Audiobookshelf server: its item, its instant in seconds and when it
+    was made (milliseconds), as the server gives them."""
+
+    item: str
+    time: int | float
+    created_at: int | float | None
+
+    def record(self) -> dict[str, Any]:
+        return {"item": self.item, "time": self.time, "createdAt": self.created_at}
+
+
+def _bookmark_of(record: Mapping[str, Any]) -> Bookmark | None:
+    found = record.get("bookmark")
+    if record.get("source") != AUDIOBOOKSHELF or not isinstance(found, dict):
+        return None
+    return Bookmark(found.get("item"), found.get("time"), found.get("createdAt"))
+
+
+def doubts_of(record: Mapping[str, Any]) -> list[str]:
+    """The doubts a remark keeps on its take, those of ``DOUBTS`` only; none for a remark
+    without the field."""
+    kept = record.get("doubts")
+    return [doubt for doubt in DOUBTS if doubt in kept] if isinstance(kept, list) else []
 
 
 class RemarkLog:
@@ -114,9 +160,11 @@ class RemarkLog:
         take: str | None = None,
         mark: str | None = None,
         part: int | None = None,
+        doubts: Sequence[str] = (),
     ) -> str:
         """Record a remark on one segment of a chapter (``take``, ``mark``, ``part``: the take
-        it was left on, as the module says); returns its id."""
+        it was left on, ``doubts``: why it may not be the one heard, as the module says);
+        returns its id."""
         problems = []
         if take is not None and not (isinstance(take, str) and _TAKE_RE.fullmatch(take)):
             problems.append("take: expected a take key")
@@ -134,15 +182,46 @@ class RemarkLog:
         fields: dict[str, Any] = {"volume": volume, "chapter": chapter, "segment_id": segment_id}
         named = {"take": take, "mark": mark, "part": part}
         fields.update({k: v for k, v in named.items() if v is not None})
+        if doubts:
+            fields["doubts"] = list(doubts)
         return self._append(problems, {**fields, "text": text})
 
     def add_on_take(
-        self, volume: str, chapter: str, take: Any, text: str, part: Sequence[int] | None
+        self,
+        volume: str,
+        chapter: str,
+        take: Any,
+        text: str,
+        part: Sequence[int] | None,
+        doubts: Sequence[str] = (),
     ) -> str:
         """``add`` on a take of the chapter as it is assembled (``take``: its ``key``, ``mark``
         and ``segments``), with its ``part`` (``line_parts``); returns the remark's id."""
         return self.add(volume, chapter, take.segments[0], text, take=take.key,
-                        mark=take.mark or None, part=part[0] if part else None)  # fmt: skip
+                        mark=take.mark or None, part=part[0] if part else None,
+                        doubts=doubts)  # fmt: skip
+
+    def bookmarks(self) -> set[Bookmark]:
+        """The bookmarks already made remarks, whether these are marked done or not."""
+        return {b for r in self._records() if (b := _bookmark_of(r)) is not None}
+
+    def add_bookmarks(self, found: Sequence[tuple[Bookmark, Any, str, Sequence[str]]]) -> list[str]:
+        """Record a remark for each bookmark (with the ``book_time.Place`` it falls on, the
+        remark's text and its ``doubts``), in one write; one already there is left
+        out. Returns the new ids."""
+        problems: list[str] = []
+        fields = []
+        for bookmark, place, text, doubts in found:
+            take = place.take
+            _check_text(text, problems)
+            entry = {"volume": place.volume, "chapter": place.chapter,
+                     "segment_id": take.segments[0], "take": take.key, "mark": take.mark,
+                     "part": take.part[0] if take.part else None}  # fmt: skip
+            if doubts:
+                entry["doubts"] = list(doubts)
+            fields.append({**{k: v for k, v in entry.items() if v}, "text": text,
+                           "source": AUDIOBOOKSHELF, "bookmark": bookmark.record()})  # fmt: skip
+        return self._append_all(problems, fields)
 
     def add_voice(self, volume: str, voice: str, text: str) -> str:
         """Record a remark on a voice of a volume (no chapter, no segment); returns its id."""
@@ -155,16 +234,31 @@ class RemarkLog:
         return self._append(problems, {"volume": volume, "voice": voice, "text": text})
 
     def _append(self, problems: list[str], fields: dict[str, Any]) -> str:
+        return self._append_all(problems, [fields])[0]
+
+    def _append_all(self, problems: list[str], added: Sequence[dict[str, Any]]) -> list[str]:
         if problems:
             raise ReviewError("remark refused: {count} problem(s)", problems, count=len(problems))
+        new: list[str] = []
         with _LOCK:
             records = self._records()
-            remark_id = new_id([r["id"] for r in records if ID_RE.fullmatch(r["id"])])
-            records.append({"id": remark_id, "at": now_text(), **fields})
-            atomic_write_text(
-                self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
-            )
-        return remark_id
+            taken = {b for r in records if (b := _bookmark_of(r)) is not None}
+            ids = [r["id"] for r in records if ID_RE.fullmatch(r["id"])]
+            last = [max(ids)] if ids else []
+            for fields in added:
+                bookmark = _bookmark_of(fields)
+                if bookmark is not None:
+                    if bookmark in taken:
+                        continue
+                    taken.add(bookmark)
+                last = [new_id(last)]
+                new += last
+                records.append({"id": last[0], "at": now_text(), **fields})
+            if new:
+                atomic_write_text(
+                    self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+                )
+        return new
 
     def records(self) -> list[dict[str, Any]]:
         """Every readable remark, oldest first, each with ``done`` (marked done by the AI)."""

@@ -30,7 +30,7 @@ Files of one volume (`vol03`, chapter `07`):
 | `build/m4b/vol03.m4b` | `fullcast produce` | the volume as one audiobook (section 12) |
 | `build/produce/vol03.json`, `vol03.plan.json` | `fullcast produce` | what each step last read and wrote, to resume: see [produce](produce.md) |
 | `review/requests/<id>/` | `fullcast request new`, then the review page | what the AI asks the owner to hear or decide, and the answer (section 13) |
-| `review/remarks.jsonl`, `review/remarks_done.json` | the review page or `fullcast remarks at --note`, then `fullcast remarks done` | remarks left on takes and voices (section 14) |
+| `review/remarks.jsonl`, `review/remarks_done.json` | the review page, `fullcast remarks at --note` or `fullcast remarks bookmarks`, then `fullcast remarks done` | remarks left on takes and voices (section 14) |
 | `build/jobs/<job id>.log` | a command started from the local page | its output (section 16) |
 | `proposals.md` | the plugin's `listening-feedback` skill (no command), optional | rules heard while listening that hold for a whole language or for the engine: proposed changes of the fullcast repository, never applied to the installed tool |
 | `vault-store/vault.toml`, `handles.key`, `recheck.tsv` | `fullcast vault init`, then the plugin's agents | the vault's settings, the salt of its handles, the extracts to check again: see [vault](vault.md) |
@@ -855,9 +855,9 @@ gave (`position`, from 1). A `voice` request adds `"decision": "approved"` or `"
 ## 14. Remarks on takes and voices (`review/remarks.jsonl`)
 
 A remark is a free text left on one take or one voice, in the page or, on a take, with
-`fullcast remarks at --note`. Both write `review/remarks.jsonl` in the same way: whole,
-atomically, with the new remark last (one JSON object per line, oldest first). Nothing else
-writes to it, not even by appending a line:
+`fullcast remarks at --note` or `fullcast remarks bookmarks`. All write `review/remarks.jsonl`
+in the same way: whole, atomically, with the new remark last (one JSON object per line, oldest
+first). Nothing else writes to it, not even by appending a line:
 
 ```json
 {"id": "20261219-150210-004211-1c7e", "at": "2026-12-19T15:02:10+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "take": "9f2c41d07a3be861", "mark": "5ad0e2c94f17b380", "text": "The miller sounds sleepy here."}
@@ -871,6 +871,27 @@ line cut into several takes. With them the page and `fullcast remarks list` tell
 was made again since the remark. A line written before these three fields keeps working: its
 take is the first one that starts with `segment_id`. A truncated last line, or one without a
 volume, is skipped when read.
+
+A remark made of a bookmark of Audiobookshelf has two more fields, `source`
+(`"audiobookshelf"`) and `bookmark`, which bookmark it is, as the server gives it: `item` (the
+library item's id), `time` (seconds in the book), `createdAt` (milliseconds, null when the
+server gives none). They only keep a bookmark from being imported twice. Its `text` is the
+instant in the book, then the bookmark's title:
+
+```json
+{"id": "20261226-101500-300410-5b0d", "at": "2026-12-26T10:15:00+00:00", "volume": "vol03", "chapter": "07", "segment_id": "0012", "take": "9f2c41d07a3be861", "mark": "5ad0e2c94f17b380", "text": "[3:12:40] Brann too loud", "source": "audiobookshelf", "bookmark": {"item": "li_4f1c", "time": 11560, "createdAt": 1766700000000}}
+```
+
+A remark left at an instant of the finished book, by a bookmark or by `fullcast remarks at
+--note`, has a field `doubts` when its take may not be the one that was heard: a list of one or
+more of these codes. Without a doubt there is no such field, and a remark without it (any
+written before it existed) says nothing about it:
+
+| Code | Why the take is not certain |
+|---|---|
+| `older_book` | the book was older than its chapters when the remark was made: the take is that of the chapters |
+| `approximate` | no take is said at that instant (a silence, music alone: the nearest one), or it is in an opening or an ending with music (a guess) |
+| `remade_book` | bookmarks only: `build/m4b/<vol>.m4b` was made after the bookmark (`createdAt`), so the instant may fall on another line now |
 
 A remark on a voice (the Voices tab, when the owner refuses a voice) names the volume and the
 voice as `cast.json` names it, and no chapter or segment:
@@ -889,7 +910,8 @@ marking a remark done never rewrites the remarks.
   as `vol03 voice <name>`). A remark on a take whose take was made again since (another key or
   mark in the timeline now, or no take of the chapter left for it) says so on its line
   (`take_changed`: true in JSON; false when it is the same take, null when the remark names no
-  take or its chapter cannot be read). For a volume past `read_up_to`, the text (and a voice's name) is
+  take or its chapter cannot be read). One whose take was not certain when it was left says why
+  on its line (`doubts` in JSON). For a volume past `read_up_to`, the text (and a voice's name) is
   written to `build/private/` and the line gives its path (`text_file` in JSON) instead.
 - `fullcast remarks at <vol> <time> [--note TEXT]`: the take heard at an instant of the finished
   book (`1:02:03`, `62:03`, `3723` or `1h02m03`): its chapter, the instant in it as the page's
@@ -899,8 +921,34 @@ marking a remark done never rewrites the remarks.
   no take is said at that instant (the nearest one is given), when the book is older than its
   chapters, and that in an opening or an ending with music the take is a guess. An instant past
   the end, or a chapter not assembled, is refused. `--note` leaves a remark on that take, the
-  same as one left in the page. For a volume past `read_up_to`: ids and numbers only, and
-  `--note` is refused, as in the page.
+  same as one left in the page, with its `doubts` if any. For a volume past
+  `read_up_to`: ids and numbers only, and `--note` is refused, as in the page.
+- `fullcast remarks bookmarks [--dry-run]`: makes a remark of each bookmark you left in
+  [Audiobookshelf](https://www.audiobookshelf.org) while listening, on the take heard at its
+  instant (found as `remarks at` finds it). It prints the counts, then a line per bookmark
+  imported: volume, instant, chapter, take, title, and says when the book was made again since
+  the bookmark; the remark keeps it (`doubts`). `--dry-run` shows the same and writes
+  nothing. A bookmark already imported is not taken again, even once its remark is marked done
+  or its title is changed. One past the end of its book, or in a volume whose chapters are not
+  all assembled, is counted and left out; run the command again once the volume is assembled.
+  For a volume past `read_up_to`, the bookmark is imported and its title is not shown.
+  - **The address** goes in `project.toml`, http or https, with a path if the server has one:
+
+    ```toml
+    [audiobookshelf]
+    url = "https://abs.example.org"
+    ```
+
+  - **The token**, an API key of your Audiobookshelf user, is read from the environment variable
+    `AUDIOBOOKSHELF_TOKEN` and is never written, shown or logged. On Windows, add it under "Edit
+    environment variables for your account", then open a new terminal. With an `http` address
+    it crosses the network unencrypted: keep that for your own network.
+  - **Which book is which volume**: the item one of whose files has the file name of the copy
+    `produce` puts in the library (`[project] output_dir` and `output_name`, section 12), its
+    folder and the case ignored. Bookmarks of other books are counted and left alone. The file
+    name must therefore differ from one volume to the next.
+  - The server is only read (GET requests, 20 s at most without an answer). A redirection is
+    refused, for it would be given the token: write the final address. No proxy is used.
 - `fullcast remarks done <id>`: mark one done; twice changes nothing.
 
 ## 15. The machine's settings (`machine.json`)

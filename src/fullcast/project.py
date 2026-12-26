@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from fullcast import spoilers
 from fullcast.casting.similar import SIMILAR
@@ -98,6 +99,8 @@ class Project:
     # [text] numbers = "spoken": numbers sent to the voice in words (``languages``)
     spoken_numbers: bool = False
     volume_overrides: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+    # the address of the owner's Audiobookshelf ([audiobookshelf] url), without a final slash
+    audiobookshelf_url: str | None = None
 
     # -- loading ---------------------------------------------------------------------------
 
@@ -270,6 +273,28 @@ class _Reader:
             )
         return text
 
+    def web_address(self, table: Mapping[str, Any], key: str, where: str) -> str | None:
+        """An http or https address, a path allowed, without its final slash. What was written
+        is never repeated in a refusal: it may hold a password."""
+        text = self.string(table, key, where)
+        if text is None:
+            return None
+        try:
+            parts = urlsplit(text)
+            _ = parts.port  # raises when it is not a number
+        except ValueError:
+            parts = None
+        if parts is not None and "@" in parts.netloc:
+            raise self.fail(f"{where} {key}", "expected an address without a user or a password")
+        if (parts is None or parts.scheme not in ("http", "https") or not parts.hostname
+                or parts.query or parts.fragment or not re.fullmatch(r"[!-~]+", text)):  # fmt: skip
+            raise self.fail(
+                f"{where} {key}",
+                'expected an address such as "https://abs.example.org" or '
+                '"https://example.org/audiobookshelf"',
+            )
+        return text.rstrip("/")
+
     def engine_values(self, table: Mapping[str, Any], where: str) -> dict[str, Any]:
         """Validate the engine keys present in ``table`` (common block or one volume's)."""
         out: dict[str, Any] = {}
@@ -324,7 +349,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         ) from None
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{config}: not valid TOML: {exc}") from None
-    reader.check_keys(raw, ("project", "text", "engine", "gpu"), "top level")
+    reader.check_keys(raw, ("project", "text", "engine", "gpu", "audiobookshelf"), "top level")
     if "project" not in raw:
         raise reader.fail("top level", "missing required table [project]")
 
@@ -398,6 +423,8 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         image=reader.string(gpu_table, "image", "[gpu]") or DEFAULT_IMAGE,
         model_cache=reader.path(root, gpu_table, "model_cache", "[gpu]"),
     )
+    shelf = reader.table(raw.get("audiobookshelf", {}), "[audiobookshelf]")
+    reader.check_keys(shelf, ("url",), "[audiobookshelf]")
     project = Project(
         root=root,
         title=title,
@@ -410,6 +437,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         gpu=gpu,
         spoken_numbers="numbers" in text_table,
         volume_overrides=overrides,
+        audiobookshelf_url=reader.web_address(shelf, "url", "[audiobookshelf]"),
     )
     if overrides:
         known = {spoilers.volume_number(v) for v in [*project.volumes(), adding or ""]}
@@ -495,6 +523,11 @@ language = {language}
 # Engine image, and a host folder for downloaded models (default: a Docker volume).
 # image = "fullcast-engine:dev"
 # model_cache = "../models"
+
+# Your Audiobookshelf server, whose bookmarks `fullcast remarks bookmarks` turns into remarks.
+# Its token is never written here: it is read from the environment (docs/formats.md, section 14).
+#   [audiobookshelf]
+#   url = "https://abs.example.org"
 """
 
 _GITIGNORE = """\

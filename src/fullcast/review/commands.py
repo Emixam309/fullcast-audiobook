@@ -19,7 +19,7 @@ from typing import Any
 
 from fullcast import spoilers
 from fullcast.project import Project
-from fullcast.review.remarks import RemarkLog, take_changed
+from fullcast.review.remarks import DOUBTS, REMADE_BOOK, RemarkLog, doubts_of, take_changed
 from fullcast.review.requests import (
     VARIANT_KINDS,
     Request,
@@ -299,6 +299,8 @@ def _run_remarks_list(args: argparse.Namespace) -> int:
             row["take_changed"] = take_changed(project, remark)
             if row["take_changed"]:
                 place += " [the take was made again since this remark: hear it as it is now]"
+            if doubts := doubts_of(remark):
+                place += f" [take not certain: {'; '.join(DOUBTS[d] for d in doubts)}]"
         if spoilers.is_hidden(project, remark.get("volume")):
             row.pop("text", None)
             if "voice" in row:  # a voice's name is story information too
@@ -360,8 +362,55 @@ def _run_remarks_at(args: argparse.Namespace) -> int:
     elif not book.made:
         print("note: no book of this volume here: the answer is that of its chapters")
     if args.note is not None:
-        remark = RemarkLog(project).add_on_take(volume, place.chapter, take, args.note, take.part)
+        remark = RemarkLog(project).add_on_take(
+            volume, place.chapter, take, args.note, take.part, book_time.doubts(book, place)
+        )
         print(f"remark: {remark}")
+    return 0
+
+
+def _run_remarks_bookmarks(args: argparse.Namespace) -> int:
+    from fullcast.assembly.book_time import clock
+    from fullcast.review.bookshelf import read_bookmarks
+
+    project = _project(args)
+    log = RemarkLog(project)
+    reading = read_bookmarks(project, log.bookmarks())
+    if reading.found and not args.dry_run:
+        log.add_bookmarks([(f.bookmark, f.place, f.text, f.doubts) for f in reading.found])
+    made = "to import (nothing written)" if args.dry_run else "imported"
+    counts = [f"{len(reading.found)} {made}", f"{reading.known} imported before",
+              f"{reading.others} in other books"]  # fmt: skip
+    for count, what in ((reading.gone, "of items the server no longer gives"),
+                        (reading.unclear, "of an item that holds several volumes"),
+                        (reading.unreadable, "unreadable")):  # fmt: skip
+        if count:
+            counts.append(f"{count} {what}")
+    print(f"{reading.total} bookmark(s): {', '.join(counts)}")
+    for volume, count in reading.past_the_end.items():
+        print(f"{volume}: {count} bookmark(s) past the end of the book, left out")
+    for volume, count in reading.unplaced.items():
+        print(f"{volume}: {count} bookmark(s) left out, for its chapters are not all assembled")
+    for volume, book in reading.books.items():
+        if book.older:
+            print(f"{volume}: the book is older than its chapters: the takes are those of the "
+                  "chapters as they are now")  # fmt: skip
+        elif not book.made:
+            print(f"{volume}: no book of this volume here: the takes are those of its chapters")
+    for found in reading.found:
+        place = found.place
+        line = (f"{place.volume} at {clock(place.time)}: chapter {place.chapter}, "
+                f"take {place.take.index + 1} of {place.takes}")  # fmt: skip
+        if place.approximate:
+            line += " (a guess: an opening or an ending with music)"
+        elif not place.inside:
+            line += " (the nearest: none is said then)"
+        if REMADE_BOOK in found.doubts:
+            line += f" (not certain: {DOUBTS[REMADE_BOOK]})"
+        if project.is_restricted(place.volume):
+            print(f"{line}: past read_up_to, title hidden")
+        else:
+            print(f"{line}: {found.title or '(no title)'}")
     return 0
 
 
@@ -420,8 +469,15 @@ def register(subparsers: Any) -> None:
     at.add_argument("time", help="the instant of the book: 1:02:03, 62:03, 3723 or 1h02m03")
     at.add_argument("--note", metavar="TEXT", help="leave this remark on the take")
     at.set_defaults(handler=_run_remarks_at)
+    bookmarks = rsteps.add_parser(
+        "bookmarks", help="make remarks of the bookmarks left in Audiobookshelf while listening"
+    )
+    bookmarks.add_argument(
+        "--dry-run", action="store_true", help="show what would be imported, write nothing"
+    )
+    bookmarks.set_defaults(handler=_run_remarks_bookmarks)
     done = rsteps.add_parser("done", help="mark a remark dealt with")
     done.add_argument("id", help="the remark id")
     done.set_defaults(handler=_run_remarks_done)
-    for step in (rlist, at, done):
+    for step in (rlist, at, bookmarks, done):
         step.add_argument("--project", help="project folder (default: search upwards from here)")
