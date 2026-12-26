@@ -1,5 +1,5 @@
 /* The Voices view of a volume: a card per voice, the one open in a panel at their right; then
-   the voices of the media items. */
+   the voices of the media items, and those of the whole work. */
 
 .voices-cast-message {
   white-space: pre-wrap;
@@ -264,4 +264,44 @@
 
 .media-name input {
   flex: 0 1 260px;
+}
+
+/* -- every voice of the work: a folder per character, one per voice in it ------------------ */
+
+.cast-search {
+  width: 320px;
+}
+
+.cast-refs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 14px 24px;
+}
+
+.cast-ref {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.cast-ref > h4 {
+  font-size: 14px;
+  margin: 0 0 4px;
+}
+
+.cast-ref-words,
+.cast-ref > .hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.cast-voice-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.cast-voice-notes {
+  padding-left: 16px;
 }

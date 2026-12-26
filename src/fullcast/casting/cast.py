@@ -55,6 +55,15 @@ def check_cast_file(project: Any) -> list[str]:
     return [name for name, _ in blocks.values()]
 
 
+def voice_names(project: Any) -> dict[str | None, set[str]]:
+    """The names cast.json holds: those of the shared part (None), then those of each volume's
+    block by the block's name. Story information: the caller judges what may be shown."""
+    shared, blocks = _read(project, Path(project.root) / CAST_FILE)
+    return {None: set(shared)} | {
+        name: set(block) if isinstance(block, dict) else set() for name, block in blocks.values()
+    }
+
+
 def written_voices(project: Any, volume: str | None) -> dict[str, Voice]:
     """The voices as cast.json writes them for ``volume``, no recording looked at."""
     path = Path(project.root) / CAST_FILE

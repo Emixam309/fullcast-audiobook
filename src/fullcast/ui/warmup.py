@@ -1,6 +1,7 @@
 """What the page's server makes ready while nobody asks: the first Voices and Takes tabs of each
 volume read, which cost one to three seconds of reading and planning the first time (most of it
-the lines made ready for the voice model: ``engine.speech.speak``, remembered by the lexicon).
+the lines made ready for the voice model: ``engine.speech.speak``, remembered by the lexicon),
+then the Voices view of the work.
 
 Nothing is answered from here: it calls what the routes call, which keeps its results under the
 sizes and times of the files read. A volume opened before its turn waits for the chapter being
@@ -24,7 +25,7 @@ from fullcast.languages import project_language
 from fullcast.languages.base import Language
 from fullcast.project import Project
 from fullcast.text.lexicon import Lexicon
-from fullcast.ui import takes_api, voices_api
+from fullcast.ui import all_voices_api, takes_api, voices_api
 
 if TYPE_CHECKING:
     from fullcast.ui.server import App
@@ -108,6 +109,13 @@ def warm(app: App, stop: threading.Event) -> None:
         _warm(app, stop, waiting)
     finally:
         _waiting.pop(root, None)
+    if stop.is_set():
+        return
+    try:  # then the voices of the work, from what the volumes' turns left ready
+        with filememo.keeping():
+            all_voices_api.work_voices(app.project)
+    except Exception:  # noqa: BLE001 - the route says what is wrong
+        pass
 
 
 def _warm(app: App, stop: threading.Event, waiting: dict[str, None]) -> None:

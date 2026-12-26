@@ -157,6 +157,14 @@ class FileRegistry:
                     del self._by_path[old.path]
             return file_id
 
+    def still_listed(self, file_id: str) -> bool:
+        """Whether an id given earlier is still known, its turn to be forgotten put off."""
+        with self._lock:
+            if file_id not in self._by_id:
+                return False
+            self._by_id.move_to_end(file_id)
+            return True
+
     def lookup(self, file_id: str) -> Entry | None:
         """The entry of a registered id whose file is still as it was listed; None for
         anything else (malformed, unknown, or a file changed or gone since)."""

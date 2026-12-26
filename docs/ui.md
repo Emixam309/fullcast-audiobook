@@ -42,7 +42,8 @@ A column on the left lists the views; the one you look at fills the rest.
 | Guard | the GPU guard | `#/guard` |
 | Journal | what happened | `#/journal` |
 | Tracks | the work's music, the transitions to hear | `#/music` |
-| Media item voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
+| Voices | every voice of the work, by character | `#/voices` |
+| Media voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
 | a volume | its Summary, Takes, Voices and Music tabs | `#/volume/<vol>`, then `/takes`, `/voices` or `/music` |
 
 A chapter or a voice that is open is in the address too: `#/volume/<vol>/takes/<CC>`,
@@ -476,6 +477,37 @@ values: its label, made by the titles rule, and the address of its decoding; a c
 name is sent only under the same rule. No full path, file name, other folder name, sheet text
 or plan reason is sent; read that filter as a convention when you change it.
 
+## Voices of the work
+
+Every voice of the work, to look at and to listen to. A folder per character of
+`characters.json`: the narrator first, then the main characters (the one who tells the book
+first), then the others by name. So a character read by one voice as a child and by another
+later is one folder. Its head stays in sight while you scroll and says how many voices and
+references the character has, how many voices are approved, and how many you have to listen to
+(those whose approval a volume waits for). A field looks for a character or a voice by name.
+
+In it, a folder per voice, in the order of the volumes it reads, with those volumes and its state
+in its head (they open with their character when there are four or fewer). An open voice says
+where its approval stands, in the words of a volume's [Voices tab](#voices) (approved on which
+date, changed since, approved by hand without a record, cannot be approved yet and why), whose
+recordings it borrows or whom it lends its own to, whether it has a LoRA or is timbre only, and
+its fallbacks. Each reference has a player of its own and its transcript. A voice of
+`characters.json` that `cast.json` does not hold yet says so. A last folder holds the voices of
+`cast.json` that no character reads: lent to others, or unused.
+
+Nothing is approved here: the link of a voice opens it in the Voices tab of the last volume read
+where it speaks, where approving, refusing and auditions are, with what `fullcast cast check`
+says of it. What the view shows is the voice as that volume plays it; when the block of another
+volume in `cast.json` gives it other recordings or an approval of its own, a second link leads
+to that volume.
+
+The view comes from `GET /api/voices`, which writes nothing. With `read_up_to` set, it names a
+character only when the annotations of a volume you have read name them, and a voice only when it
+reads such a character there or lends it its recordings (the rule of `fullcast cast show`). The
+other voices of `cast.json`, of later volumes or of none, are one count, under no character. A
+voice whose volumes reach `read_up_to` or go past it is said to read "from volume 7", never up to
+where it stops: that it changes later would tell something.
+
 ## Media voices
 
 The voices found in media ([media](media.md)), for a work with a `media/` folder.
@@ -518,10 +550,11 @@ next answer.
 The server keeps in memory what it read of the work's files and reads a file again when its
 size or its times change; it writes nothing in the work for that. For about a minute after it
 starts, it also reads the volumes you have read, one after the other and starting with the one
-you open, so that their tabs show at once; it stops for every request of the page. Until a
-volume's turn comes, its marks and counts say that they are being checked. A tab opened before
+you open, so that their tabs show at once, then the voices of the work; it stops for every
+request of the page. Until a volume's turn comes, its marks and counts say that they are being checked. A tab opened before
 its volume's turn can take one to three seconds, longer when the disk has not read these files
-since the computer started; the rest of the page shows meanwhile.
+since the computer started; the work's Voices view, opened that early on a work of two dozen
+volumes, five to ten seconds. The rest of the page shows meanwhile.
 
 ## Security
 

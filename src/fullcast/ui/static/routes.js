@@ -3,6 +3,7 @@
 //   #/                                  home
 //   #/requests  #/guard  #/journal      the views of the work
 //   #/music                             library: the work's tracks, the transitions to hear
+//   #/voices                            cast: every voice of the work, by character
 //   #/media-voices                      media: the voices found in media items
 //   #/volume/<vol>                      summary of a volume, then its other views:
 //   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music[/<chapter>]
@@ -11,7 +12,7 @@
 // Pure: app.js reads and writes the address, and says what an unknown one becomes.
 
 const WORK_VIEWS = { home: "", requests: "requests", guard: "guard", journal: "journal",
-  library: "music", media: "media-voices" };
+  library: "music", cast: "voices", media: "media-voices" };
 export const VOLUME_VIEWS = ["summary", "takes", "voices", "music"];
 export const HOME = { view: "home", volume: null, chapter: null, voice: null };
 

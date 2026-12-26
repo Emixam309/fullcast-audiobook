@@ -39,6 +39,7 @@ import os
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -185,6 +186,91 @@ def _lora_ok(folder: Path | None) -> bool:
     return folder is None or (folder / "lora_config.json").is_file()
 
 
+@dataclass
+class Played:
+    """What a voice of a cast plays, and where its approval stands: all that is found without
+    the lines of a volume."""
+
+    content: approval.Content
+    refs: list[RefInfo]
+    blocked: list[dict[str, Any]]
+    state: str
+    approval: dict[str, Any] | None
+    paths: list[Path]  # the files it plays, looked at
+
+
+def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
+              stamps: dict[Path, tuple[int, ...] | None]) -> Played:  # fmt: skip
+    """What voice ``name`` of ``cast`` plays. ``heard``: the auditions on record; ``stamps``:
+    where the prepared references looked at are noted."""
+    from fullcast.engine import cache
+
+    project = cast.project
+    root = Path(project.root).resolve()
+    voice = cast.voices[name]
+    played = cast.voices[voice.same_as or name]
+    content = approval.content_of(project, cast.voices, name, hashes)
+    refs: list[RefInfo] = []
+    paths: list[Path] = []
+    blocked: list[dict[str, Any]] = []
+    lora = cast.lora_path(played)
+    if not played.refs:
+        blocked.append({"code": "no_reference"})
+    for key in sorted(played.refs):
+        path = cast.ref_path(played.refs[key])
+        paths += [path, path.with_suffix(".txt"), record_path(path)]
+        exists = path.is_file()
+        text = None if played.timbre_only else _transcript(path.with_suffix(".txt"))
+        if not exists:
+            blocked.append({"code": "ref_missing", "key": key})
+        elif path.suffix.lower() not in AUDIO_TYPES or not path.resolve().is_relative_to(root):
+            # the page plays files of the work only: one outside it cannot be heard here
+            blocked.append({"code": "ref_not_playable", "key": key})
+        source = None
+        if exists:
+            try:
+                prepared = cache.prepared_reference(root, hashes.file(path))
+            except OSError:
+                prepared = None
+            if prepared is not None:  # prepared later: what the audition copies changes
+                stamps[prepared] = _stat(prepared)
+            source = prepared if prepared is not None and prepared.is_file() else path
+        if not played.timbre_only and text is None:
+            blocked.append({"code": "transcript_missing", "key": key})
+        record = heard.get(name, {}).get(key) if isinstance(heard.get(name), dict) else None
+        digest = content.refs.get(key, "missing")
+        state = "never"
+        heard_in = None
+        if isinstance(record, dict):
+            state = "current" if record.get("digest") == digest else "earlier"
+            heard_in = record.get("volume") if isinstance(record.get("volume"), str) else ""
+        inputs = [path.with_suffix(".txt")] if not played.timbre_only else []
+        inputs += _lora_files(lora)
+        times = [s.st_mtime_ns for s in map(_stat_of, inputs) if s is not None]
+        refs.append(RefInfo(key, path, exists, text, 0, state, digest, [], source, heard_in,
+                            max(times) if times else None))  # fmt: skip
+    if lora is not None:
+        # its weights too, as ``FileHashes.lora`` reads them (D/M-1)
+        paths += [lora, *_lora_files(lora)]
+        if not _lora_ok(lora):
+            blocked.append({"code": "lora"})
+    part = "volume" if voice.approved_in_block else "shared"
+    shown = None
+    if voice.approval is not None:
+        shown = {"date": voice.approval.get("date"), "recorded": True, "part": part}
+    elif voice.approved:
+        shown = {"date": None, "recorded": False, "part": part}
+    if blocked:
+        state = "blocked"
+    elif voice.approved:
+        state = "approved"
+    elif voice.approval_stale:
+        state = "changed"
+    else:
+        state = "to_approve"
+    return Played(content, refs, blocked, state, shown, paths)
+
+
 def analyse(project: Project, volume: str) -> Analysis:
     """What ``cast check`` and the cast say of the voices of ``volume``; an ``Analysis`` with
     ``error`` when the casting files or the annotations cannot be read."""
@@ -193,10 +279,9 @@ def analyse(project: Project, volume: str) -> Analysis:
     from fullcast.casting.needs import readable
     from fullcast.casting.ref_check import reference_findings
     from fullcast.casting.resolve import candidates, resolve
-    from fullcast.engine import cache
 
     try:
-        before = _played_stamps(project, volume)
+        before = played_stamps(project, volume)
         annotations = volume_annotations(project, volume)
         cast = Cast.load(project, volume)
         reads = readable(cast, annotations)  # once for all the passes over the lines
@@ -233,65 +318,23 @@ def analyse(project: Project, volume: str) -> Analysis:
                     through[(name, source)] += 1
     hashes = approval._hashes(project)
     heard = approval._read_auditions(project)["voices"]
-    root = Path(project.root).resolve()
     out = Analysis()
     paths: list[Path] = []
     for name in (n for n in cast.voices if n in present):  # the order of cast.json
         voice = cast.voices[name]
         played_name = voice.same_as or name
         played = cast.voices[played_name]
-        content = approval.content_of(project, cast.voices, name, hashes)
-        refs = []
-        blocked: list[dict[str, Any]] = []
-        if not played.refs:
-            blocked.append({"code": "no_reference"})
-        for key in sorted(played.refs):
-            path = cast.ref_path(played.refs[key])
-            paths += [path, path.with_suffix(".txt"), record_path(path)]
-            exists = path.is_file()
-            text = None if played.timbre_only else _transcript(path.with_suffix(".txt"))
-            if not exists:
-                blocked.append({"code": "ref_missing", "key": key})
-            elif path.suffix.lower() not in AUDIO_TYPES or not path.resolve().is_relative_to(root):
-                # the page plays files of the work only: one outside it cannot be heard here
-                blocked.append({"code": "ref_not_playable", "key": key})
-            source = None
-            if exists:
-                try:
-                    prepared = cache.prepared_reference(root, hashes.file(path))
-                except OSError:
-                    prepared = None
-                if prepared is not None:  # prepared later: what the audition copies changes
-                    out.stamps[prepared] = _stat(prepared)
-                source = prepared if prepared is not None and prepared.is_file() else path
-            if not played.timbre_only and text is None:
-                blocked.append({"code": "transcript_missing", "key": key})
-            record = heard.get(name, {}).get(key) if isinstance(heard.get(name), dict) else None
-            digest = content.refs.get(key, "missing")
-            state = "never"
-            heard_in = None
-            if isinstance(record, dict):
-                state = "current" if record.get("digest") == digest else "earlier"
-                heard_in = record.get("volume") if isinstance(record.get("volume"), str) else ""
-            inputs = [path.with_suffix(".txt")] if not played.timbre_only else []
-            inputs += _lora_files(cast.lora_path(played))
-            times = [s.st_mtime_ns for s in map(_stat_of, inputs) if s is not None]
-            ref_findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
-                            if f.voice == played_name and f.key == key]  # fmt: skip
-            refs.append(RefInfo(key, path, exists, text, key_lines[(name, key)], state, digest,
-                                ref_findings, source, heard_in,
-                                max(times) if times else None))  # fmt: skip
-        lora = cast.lora_path(played)
-        if lora is not None:
-            # its weights too, as ``FileHashes.lora`` reads them (D/M-1)
-            paths += [lora, *_lora_files(lora)]
-            if not _lora_ok(lora):
-                blocked.append({"code": "lora"})
+        plays = played_of(cast, name, hashes, heard, out.stamps)
+        paths += plays.paths
+        for ref in plays.refs:
+            ref.lines = key_lines[(name, ref.key)]
+            ref.findings = [{"code": _code(f.finding.code), "level": f.level} for f in found
+                            if f.voice == played_name and f.key == ref.key]  # fmt: skip
         findings = []
         for need in check.needs:
             own = need.voice == name and need.kind in ("ref", "family", "approval")
-            plays = need.voice == played_name and need.kind in ("ref_file", "transcript", "lora")
-            if own or plays:
+            lent = need.voice == played_name and need.kind in ("ref_file", "transcript", "lora")
+            if own or lent:
                 item = {"code": need.kind, "level": "error", "count": need.count}
                 if need.key is not None:
                     item["key"] = need.key
@@ -300,31 +343,16 @@ def analyse(project: Project, volume: str) -> Analysis:
                      if f.voice == name and not f.key]  # fmt: skip
         fallbacks = [{"from": k, "to": v, "lines": through[(name, k)]}
                      for k, v in sorted(played.fallbacks.items())]  # fmt: skip
-        record = voice.approval
         # lot 1's own rule: where an approval of what an audition of this volume let the
         # owner hear is recorded (``fullcast cast approve --audition`` and the listing alike)
         scope = approval_scope(cast, name, volume)
         block = scope is not None
-        part = "volume" if voice.approved_in_block else "shared"
-        shown = None
-        if record is not None:
-            shown = {"date": record.get("date"), "recorded": True, "part": part}
-        elif voice.approved:
-            shown = {"date": None, "recorded": False, "part": part}
-        if blocked:
-            state = "blocked"
-        elif voice.approved:
-            state = "approved"
-        elif voice.approval_stale:
-            state = "changed"
-        else:
-            state = "to_approve"
         out.voices.append(VoiceInfo(
-            revision=content.revision(block),
-            name=name, lines=lines[name], required=cast.requires_approval(name), state=state,
-            approval=shown, changed=list(voice.approval_stale), block=block, scope=scope,
-            same_as=voice.same_as, timbre_only=played.timbre_only, refs=refs,
-            findings=findings, blocked=blocked, fallbacks=fallbacks,
+            revision=plays.content.revision(block),
+            name=name, lines=lines[name], required=cast.requires_approval(name), state=plays.state,
+            approval=plays.approval, changed=list(voice.approval_stale), block=block, scope=scope,
+            same_as=voice.same_as, timbre_only=played.timbre_only, refs=plays.refs,
+            findings=findings, blocked=plays.blocked, fallbacks=fallbacks,
         ))  # fmt: skip
     hashes.save()
     # one row per character (and kind), its lines in all: the needs come by emotion too (P-1)
@@ -365,7 +393,7 @@ def _lora_files(folder: Path | None) -> list[Path]:
 _stat = filememo.stamp
 
 
-def _played_stamps(project: Project, volume: str) -> dict[Path, tuple[int, ...] | None]:
+def played_stamps(project: Project, volume: str | None) -> dict[Path, tuple[int, ...] | None]:
     """The stamps of every file the voices of ``volume`` play, taken before any is read."""
     cast = Cast(project, volume, written_voices(project, volume))
     paths: set[Path] = set()
@@ -393,35 +421,38 @@ def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
             tuple((p.name, _stat(p)) for p in annotations))  # fmt: skip
 
 
-_memo: dict[tuple[str, str], tuple[tuple[Any, ...], Analysis]] = {}
+_memo: dict[tuple[str, str], tuple[tuple[Any, ...], Any]] = {}
 _memo_lock = threading.Lock()
-_analysing: dict[tuple[str, str], threading.Lock] = {}
+_making: dict[tuple[str, str], threading.Lock] = {}
 
 
 def analysis_of(project: Project, volume: str) -> Analysis:
     """``analyse``, kept while none of the files it read changes (by size and time): a poll
     costs a few ``stat`` per reference, not a reading of every annotation and reference. Two
     answers never analyse the same volume at once: the second waits for the first."""
-    key = (str(project.root), volume)
-    with _memo_lock:
-        analysing = _analysing.setdefault(key, threading.Lock())
-    with analysing:
-        return _analysis_of(project, volume, key)
+    return kept((str(project.root), volume), lambda: _first_stamp(project, volume),
+                lambda: analyse(project, volume))  # fmt: skip
 
 
-def _analysis_of(project: Project, volume: str, key: tuple[str, str]) -> Analysis:
-    first = _first_stamp(project, volume)
+def kept(key: tuple[str, str], first_stamp: Callable[[], tuple[Any, ...]],
+         make: Callable[[], Any]) -> Any:  # fmt: skip
+    """``make()``, an answer that names the files it read (``stamps``), kept under ``key`` while
+    ``first_stamp()`` and those files stay the same; made by one thread at a time."""
     with _memo_lock:
-        kept = _memo.get(key)
-    if kept is not None and kept[0] == first:
-        if all(_stat(p) == stamp for p, stamp in kept[1].stamps.items()):
-            return kept[1]
-    found = analyse(project, volume)
-    with _memo_lock:
-        if len(_memo) > 256:
-            _memo.clear()
-        _memo[key] = (first, found)
-    return found
+        making = _making.setdefault(key, threading.Lock())
+    with making:
+        first = first_stamp()
+        with _memo_lock:
+            before = _memo.get(key)
+        if before is not None and before[0] == first:
+            if all(_stat(p) == stamp for p, stamp in before[1].stamps.items()):
+                return before[1]
+        found = make()
+        with _memo_lock:
+            if len(_memo) > 256:
+                _memo.clear()
+            _memo[key] = (first, found)
+        return found
 
 
 def forget() -> None:
@@ -651,11 +682,11 @@ def _audition_job(project: Project, volume: str) -> dict[str, Any] | None:
     return {"running": job.running(), "code": job.code(), "voices": named}
 
 
-def _sound(request: Request, path: Path | None, volume: str) -> str | None:
+def _sound(request: Request, path: Path | None, volume: str | None) -> str | None:
     if path is None:
         return None
     try:
-        return request.app.media_url(path, volume=volume)
+        return request.app.listed_media_url(path, volume=volume)
     except ValueError:  # gone, or not a sound
         return None
 
@@ -668,6 +699,17 @@ def sounds_of(voice: VoiceInfo, examples: list[dict[str, Any]]) -> str:
              for p in (e["reference"], e["example"]) if p is not None]  # fmt: skip
     body = json.dumps([voice.revision, files], default=str)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+
+
+def ref_view(request: Request, ref: RefInfo, volume: str | None) -> dict[str, Any]:
+    """A reference as the page plays and tells it; ``volume``: the one it is heard for."""
+    return {
+        "key": ref.key,
+        "audio": _sound(request, ref.path, volume) if ref.exists else None,
+        "seconds": wav_seconds(ref.path) if ref.exists else None,
+        "transcript": ref.transcript,
+        "heard": ref.heard,
+    }
 
 
 def _voice_view(request: Request, volume: str, voice: VoiceInfo,
@@ -691,12 +733,8 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
         "timbre_only": voice.timbre_only,
         "refs": [
             {
-                "key": ref.key,
-                "audio": _sound(request, ref.path, volume) if ref.exists else None,
-                "seconds": wav_seconds(ref.path) if ref.exists else None,
-                "transcript": ref.transcript,
+                **ref_view(request, ref, volume),
                 "lines": ref.lines,
-                "heard": ref.heard,
                 "heard_here": ref.key in here,
                 "findings": ref.findings,
             }

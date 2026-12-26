@@ -86,6 +86,7 @@ ROUTE_MODULES = (
     "fullcast.ui.requests_api",
     "fullcast.ui.takes_api",
     "fullcast.ui.voices_api",
+    "fullcast.ui.all_voices_api",
     "fullcast.ui.music_api",
     "fullcast.ui.media_api",
 )
@@ -168,6 +169,8 @@ class App:
         self.static = static_files()
         self.port = 0
         self._kept: dict[tuple[str, ...], str] = {}
+        # (path, volume) -> the file's stamp and the id it was listed under (listed_media_url)
+        self._listed: dict[tuple[str, str | None], tuple[tuple[int, ...] | None, str]] = {}
         self._kept_lock = threading.Lock()
         # what each address was given for: (volume, anonymous); checked again at each play
         self._grants: dict[str, set[tuple[str | None, bool]]] = {}
@@ -224,6 +227,23 @@ class App:
             return None
         file_id = self.files.register(path, blind=blind)
         self._grant(file_id, volume, anonymous)
+        return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
+
+    def listed_media_url(self, path: Path, *, volume: str | None) -> str | None:
+        """As ``media_url``, for an answer that lists hundreds of sounds at each poll: a file
+        whose stamp has not changed keeps its address without being looked up again."""
+        if spoilers.is_hidden(self.project, volume):
+            return None
+        stamp = filememo.stamp(path)
+        key = (str(path), volume)
+        with self._kept_lock:
+            listed = self._listed.get(key)
+        if listed is not None and listed[0] == stamp and self.files.still_listed(listed[1]):
+            return f"/media/{listed[1]}?{MEDIA_KEY_PARAM}={self.media_key}"
+        file_id = self.files.register(path)
+        self._grant(file_id, volume, False)
+        with self._kept_lock:
+            self._listed[key] = (stamp, file_id)
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
 
     def kept_media_url(

@@ -163,12 +163,12 @@ function word(prefix, code, values = {}) {
   return text === key ? t(`${prefix}.unknown`, values) : text;
 }
 
-function voiceName(voice) {
+export function voiceName(voice) {
   return voice.narrator ? t("voice.narrator") : voice.name;
 }
 
 // Its name as a title: the narrator, who has none, with a capital.
-function titleOf(voice) {
+export function titleOf(voice) {
   return voice.narrator ? t("voices.narrator") : voice.name;
 }
 
@@ -181,7 +181,7 @@ function initialOf(voice) {
 const keyNames = (keys) => format.list(keys.map(emotionName));
 
 // Without its capitals and accents: how a name is looked for.
-const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 const dotted = (parts) => parts.filter((part) => part).join(t("music.transition.sep"));
 
@@ -205,12 +205,12 @@ function blockedText(voice) {
     { key: emotionName(item.key) })));
 }
 
-// The state of a voice in a sentence.
-function stateText(voice) {
+// The state of a voice in a sentence; `part`: how an approval of the volume's block is said.
+export function stateText(voice, part = t("voices.part.volume")) {
   if (voice.state === "approved") {
     if (!voice.approval?.recorded) return t("voices.state_long.approved_by_hand");
     return format.sentences([t("voices.state_long.approved_on", { date: voice.approval.date }),
-      voice.approval?.part === "volume" ? t("voices.part.volume") : ""]);
+      voice.approval?.part === "volume" ? part : ""]);
   }
   if (voice.state === "blocked") return t("voices.state_long.blocked", { reasons: blockedText(voice) });
   if (voice.state === "changed") {

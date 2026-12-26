@@ -15,7 +15,7 @@ import { t, tn, volumeName } from "./strings.js";
 import { volumesOf } from "./views.js";
 
 const WORK = [["home", "home"], ["requests", "inbox"], ["guard", "shield"], ["journal", "list"],
-  ["library", "music"], ["media", "mic"]];
+  ["library", "music"], ["cast", "people"], ["media", "mic"]];
 
 function element(tag, className, text) {
   const node = document.createElement(tag);

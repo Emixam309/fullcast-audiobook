@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fullcast import spoilers
+from fullcast import filememo, spoilers
 from fullcast.annotation.model import NARRATOR, Annotation, Segment, load_annotation
 from fullcast.casting.cast import Cast, check_cast_file
 from fullcast.casting.cast_file import Voice
@@ -33,14 +33,39 @@ def _project(args: argparse.Namespace) -> Project:
     return project
 
 
-def volume_annotations(project: Project, volume: str) -> list[Annotation]:
-    """Final annotations of ``volume`` (``annotations/<vol>/<number>.json``), in order."""
+def _annotation_paths(project: Project, volume: str) -> list[Path]:
     project.volume_settings(volume)  # validates the name
     folder = project.annotations_dir / volume
     from fullcast.text.chapters import volume_chapters
 
     paths = [folder / f"{name}.json" for name in volume_chapters(project, volume)]
-    return [load_annotation(p) for p in paths if p.is_file()]
+    return [p for p in paths if p.is_file()]
+
+
+def volume_annotations(project: Project, volume: str) -> list[Annotation]:
+    """Final annotations of ``volume`` (``annotations/<vol>/<number>.json``), in order."""
+    return [load_annotation(p) for p in _annotation_paths(project, volume)]
+
+
+def annotated_names(project: Project, volume: str) -> dict[str, bool]:
+    """Who the annotations of ``volume`` name (``narrator`` or a character), and whether one of
+    their lines at least is read: a volume has thousands of lines and a few dozen names. Kept
+    by chapter in the page's server (``filememo``)."""
+
+    def names_of(path: Path) -> dict[str, bool]:
+        found: dict[str, bool] = {}
+        for segment in load_annotation(path).segments:
+            if segment.voice:
+                read = segment.kind not in ("break", "silent") and not segment.ignore
+                found[segment.voice] = found.get(segment.voice, False) or read
+        return found
+
+    out: dict[str, bool] = {}
+    for path in _annotation_paths(project, volume):
+        chapter = filememo.read("annotated names", path, lambda path=path: names_of(path))
+        for name, read in chapter.items():
+            out[name] = out.get(name, False) or read
+    return out
 
 
 def describe_need(need: Need) -> str:
@@ -231,9 +256,7 @@ def _visible_voices(project: Project, volume: str | None, cast: Cast) -> set[str
         if project.is_restricted(name):
             continue
         known = Cast(project=project, volume=name, characters=cast.characters)
-        # each annotated name once: a volume has thousands of lines and a few dozen voices
-        annotated = {s.voice for a in volume_annotations(project, name) for s in a.segments}
-        seen.update(v for n in annotated if n and (v := known.voice_name(n)))
+        seen.update(v for n in annotated_names(project, name) if (v := known.voice_name(n)))
     lenders = {cast.voices[v].same_as for v in seen if v in cast.voices}
     return seen | {v for v in lenders if v}
 
