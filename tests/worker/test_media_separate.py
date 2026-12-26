@@ -545,14 +545,14 @@ def outside_private(project) -> str:
 def test_the_session_sends_the_separator_and_takes_the_gpu(project, tmp_path):
     from fullcast.events import read_events
 
-    episodes = tmp_path / "episodes"
-    episodes.mkdir()
-    (episodes / "mix.flac").write_bytes(b"x")
-    items = [SeparateItem("s0", str(episodes / "mix.flac"), 0.0, 60.0, "build/media/v.flac",
+    media_items = tmp_path / "media_items"
+    media_items.mkdir()
+    (media_items / "mix.flac").write_bytes(b"x")
+    items = [SeparateItem("s0", str(media_items / "mix.flac"), 0.0, 60.0, "build/media/v.flac",
                           "build/media/r.flac"),
-             SeparateItem("s1", str(episodes / "gone.flac"), 0.0, 60.0, "build/media/v1.flac",
+             SeparateItem("s1", str(media_items / "gone.flac"), 0.0, 60.0, "build/media/v1.flac",
                           "build/media/r1.flac")]  # fmt: skip
-    with open_session(project, tmp_path, outside=[episodes]) as session:
+    with open_session(project, tmp_path, outside=[media_items]) as session:
         results = {r.item: r for r in session.separate(items, separator="roformer")}
         assert session.lock.held
     assert isinstance(results["s0"].data, Separated) and results["s0"].data.rate == RATE
@@ -566,13 +566,13 @@ def test_the_session_sends_the_separator_and_takes_the_gpu(project, tmp_path):
 
 
 def test_an_item_error_of_the_session_stays_out_of_every_output(project, tmp_path, capsys):
-    episodes = tmp_path / "episodes"
-    episodes.mkdir()
-    (episodes / f"{SECRET}.flac").write_bytes(b"x")
-    items = [SeparateItem("s0", str(episodes / f"{SECRET}.flac"), 0.0, 60.0,
+    media_items = tmp_path / "media_items"
+    media_items.mkdir()
+    (media_items / f"{SECRET}.flac").write_bytes(b"x")
+    items = [SeparateItem("s0", str(media_items / f"{SECRET}.flac"), 0.0, 60.0,
                           "build/media/v.flac", "build/media/r.flac")]  # fmt: skip
     with open_session(project, tmp_path, f"item-error=s0,secret={SECRET}",
-                      outside=[episodes]) as session:  # fmt: skip
+                      outside=[media_items]) as session:  # fmt: skip
         (result,) = session.separate(items, separator="htdemucs")
     assert SECRET in result.error  # given to the caller, never shown
     shown = capsys.readouterr()

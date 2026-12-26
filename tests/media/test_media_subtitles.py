@@ -7,7 +7,7 @@ import json
 import pytest
 
 from fullcast.media import guard, subtitles
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack
 from fullcast.media.errors import MediaError
 from fullcast.media.subtitles import Cue
 from media_builder import add_source, media_project
@@ -15,8 +15,8 @@ from subtitle_builder import ass_text, srt_text, vtt_text
 
 SPEAKERS = SubtitleTrack("speakers", Selector(language="en"))
 DUB_TEXT = SubtitleTrack("dub_text", Selector(language="en"))
-READ = EpisodeRef("serie-s1", "e01")  # vol01, read
-HIDDEN = EpisodeRef("serie-s1", "e02")  # unattached: hidden
+READ = MediaItemRef("serie-s1", "e01")  # vol01, read
+HIDDEN = MediaItemRef("serie-s1", "e02")  # unattached: hidden
 SECRET = "Quorvane"
 
 FOUR = [
@@ -208,7 +208,9 @@ BAD_HOUR = {  # suffix: (codec, builder, the second start written, the line it i
 
 
 @pytest.mark.parametrize("suffix", sorted(BAD_HOUR))
-def test_an_unreadable_hour_of_a_hidden_episode_shows_nothing_of_the_work(bounded, capsys, suffix):
+def test_an_unreadable_hour_of_a_hidden_media_item_shows_nothing_of_the_work(
+    bounded, capsys, suffix
+):
     project, config = bounded
     codec, build, hour, where = BAD_HOUR[suffix]
     lines = [(1, 2, "Brann", "Now."), (3, 4, f"Ilse / {SECRET}", f"Run, {SECRET}!")]
@@ -388,7 +390,7 @@ def test_read_cues_is_empty_when_the_file_is_missing(bounded):
     [("ass", "speakers-2.ass"), ("ssa", "speakers-2.ass"), ("subrip", "speakers-2.srt"),
      ("webvtt", "speakers-2.vtt")],
 )  # fmt: skip
-def test_subtitle_path_is_in_the_private_folder_of_the_episode(bounded, codec, name):
+def test_subtitle_path_is_in_the_private_folder_of_the_media_item(bounded, codec, name):
     project, _ = bounded
     path = subtitles.subtitle_path(project, HIDDEN, "speakers", 2, codec)
     folder = project.private_dir / "media" / "sources" / "serie-s1" / "e02" / "subtitles"

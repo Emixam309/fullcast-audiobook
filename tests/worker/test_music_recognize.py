@@ -1,4 +1,4 @@
-"""Tracks recognized in a synthetic episode (strict pass), and the music_recognize op."""
+"""Tracks recognized in a synthetic media item (strict pass), and the music_recognize op."""
 
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ def piece(track: str, at_s: float, seconds: float) -> np.ndarray:
     return whole[round(at_s * RATE) : round((at_s + seconds) * RATE)]
 
 
-def episode(parts: list) -> tuple[np.ndarray, list[tuple[float, str, float, float]]]:
+def media_item(parts: list) -> tuple[np.ndarray, list[tuple[float, str, float, float]]]:
     """Glue noise (seconds) and pieces (track, where in it, seconds); give the sound and the
-    expected passages (episode start, track, track offset, seconds)."""
+    expected passages (media item start, track, track offset, seconds)."""
     sound, expected, now = [], [], 0.0
     for seed, part in enumerate(parts):
         if isinstance(part, float):
@@ -64,7 +64,7 @@ def prints(tracks: dict) -> dict:
 
 
 def test_the_strict_pass_finds_each_passage_its_track_its_start_and_its_offset():
-    sound, expected = episode(
+    sound, expected = media_item(
         [13.3, ("t0001", 21.7, 30.0), 9.1, ("t0002", 3.2, 25.0), 11.6, ("t0003", 40.5, 20.0), 7.0]
     )
     found = mr.recognize(sound, prints({**TRACKS, **ABSENT}), RATE)
@@ -81,7 +81,7 @@ def test_noise_alone_holds_no_passage():
 
 
 def test_one_track_taken_up_again_elsewhere_gives_two_passages():
-    sound, expected = episode([6.0, ("t0002", 10.0, 20.0), 8.0, ("t0002", 55.0, 20.0), 5.0])
+    sound, expected = media_item([6.0, ("t0002", 10.0, 20.0), 8.0, ("t0002", 55.0, 20.0), 5.0])
     found = mr.recognize(sound, prints(TRACKS), RATE)
     assert [p["track"] for p in found] == ["t0002", "t0002"]
     assert [round(p["track_offset"]) for p in found] == [10, 55]
@@ -94,7 +94,7 @@ class Sink(io.BytesIO):
 
 
 def test_the_op_writes_the_cues_file_with_numbers_and_ids_only(tmp_path):
-    sound, _ = episode([10.0, ("t0001", 5.0, 30.0), 10.0])
+    sound, _ = media_item([10.0, ("t0001", 5.0, 30.0), 10.0])
     (tmp_path / "rest.flac").write_bytes(b"")
     for track, values in prints(TRACKS).items():
         path = tmp_path / f"build/music/fingerprints/{track}.npy"
@@ -115,8 +115,8 @@ def test_the_op_writes_the_cues_file_with_numbers_and_ids_only(tmp_path):
     assert from_dict(MusicRecognized, results["e01"]["data"]) == MusicRecognized(output, 1)
     assert results["e02"]["code"] == "missing_file"
     written = json.loads((tmp_path / output).read_text(encoding="utf-8"))
-    assert set(written) == {"format", "source", "episode", "cues"}
-    assert (written["format"], written["source"], written["episode"]) == (1, "s1", "e01")
+    assert set(written) == {"format", "source", "media_item", "cues"}
+    assert (written["format"], written["source"], written["media_item"]) == (1, "s1", "e01")
     (cue,) = written["cues"]
     assert set(cue) == {"start", "end", "track", "track_offset", "votes", "pass", "confirmed"}
     assert cue["track"] == "t0001" and cue["confirmed"] is None

@@ -1,4 +1,4 @@
-"""The find-voices skill: from a folder of dubbed episodes to proposed references, in order,
+"""The find-voices skill: from a folder of dubbed media items to proposed references, in order,
 with the owner's stops (rights, tracks, volumes, main voices, listening) and no silent
 fallback."""
 
@@ -58,7 +58,7 @@ def test_rules_of_the_method():
     assert re.search(r"covers the end of one volume[^.]*tied to the last volume it covers", body)
     assert re.search(r"confirm it yourself for a minor voice; for a main voice, the owner "
                      r"decides", body)  # fmt: skip
-    assert re.search(r"one line per range of episodes", body)
+    assert re.search(r"one line per range of media items", body)
     assert re.search(r"listening is required for every main voice", body)
     assert re.search(r"borrows another voice \(`same_as`.{0,40}only with the owner's "
                      r"agreement", body)  # fmt: skip

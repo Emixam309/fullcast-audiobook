@@ -11,7 +11,7 @@ from fake_cast_session import spoken
 from fake_media_session import install
 from fullcast import cli
 from fullcast.languages import get_language
-from fullcast.media.config import EpisodeRef, ReferenceSettings
+from fullcast.media.config import MediaItemRef, ReferenceSettings
 from fullcast.scout.clips import ClipText
 from fullcast.scout.draft import draft_parts, fits_draft
 from fullcast.scout.proposals import load_proposal
@@ -29,11 +29,11 @@ def run(project, capsys, *words):
     return code, out.out + out.err
 
 
-def ready(tmp_path, monkeypatch, capsys, episodes: dict[str, tuple[str, ...]]):
-    """Ilse says ``episodes[code]`` in each episode; every line cut and measured."""
+def ready(tmp_path, monkeypatch, capsys, media_items: dict[str, tuple[str, ...]]):
+    """Ilse says ``media_items[code]`` in each media item; every line cut and measured."""
     project = scout_project(tmp_path)
     write_cast(project, ["Ilse"])
-    for code, sentences in episodes.items():
+    for code, sentences in media_items.items():
         sound = spoken(*sentences, lead=1.0, pause=2.0)
         cues = [(a - 0.1, b + 0.1, "Ilse", s) for (a, b), s in zip(sound["loud"], sentences,
                                                                   strict=True)]  # fmt: skip
@@ -49,7 +49,7 @@ def ready(tmp_path, monkeypatch, capsys, episodes: dict[str, tuple[str, ...]]):
 
 def found(ident, seconds, *, level="mid", flags=(), start=0.0, code="e01", distance=0.1):
     clip = SimpleNamespace(id=ident, seconds=seconds, start=start)
-    return RowClip(clip, EpisodeRef(SOURCE, code), distance, 0.1, 0.0, level, flags)
+    return RowClip(clip, MediaItemRef(SOURCE, code), distance, 0.1, 0.0, level, flags)
 
 
 def parts_of(clips, target):

@@ -1,4 +1,4 @@
-"""The Episode voices view, of the voices found in media (static/media_voices.js), run
+"""The Media voices view, of the voices found in media (static/media_voices.js), run
 under node: a folder per dub, a folder per group named by its label (its id in small), one
 player per clip, the gestures sent with the table's stamp, a refusal said in the view, the
 fixed sentence while a line waits to be revealed, and one sentence without ``media/``."""
@@ -28,7 +28,7 @@ def sound(clip: str) -> dict:
 
 def group(ident: str, **values) -> dict:
     base = {"id": ident, "label": "", "voice": "", "use": "", "same_as": "", "split": "",
-            "recheck": "", "clips": 4, "seconds": 12.0, "episodes": 2, "sounds": []}  # fmt: skip
+            "recheck": "", "clips": 4, "seconds": 12.0, "media_items": 2, "sounds": []}  # fmt: skip
     return {**base, **values}
 
 
@@ -38,7 +38,7 @@ VIEW = {
     "voices": ["Ada", "Bram"],
     "dubs": [{
         "dub": "dub-a",
-        "episodes": {"prepared": 2, "total": 3, "unprepared": ["show", "show-extra"]},
+        "media_items": {"prepared": 2, "total": 3, "unprepared": ["show", "show-extra"]},
         "rows": {"matched": 1, "unmatched": 2},
         "alerts": 1,
         "hidden": {"rows": 1, "groups": 2},
@@ -149,10 +149,10 @@ def test_the_section_shows_each_group_and_sends_each_gesture_with_the_stamp(tmp_
     assert seen["meta"] == "0 / 2 groups decided"
     assert seen["lengths"] == ["0:00 / 0:02"] * 2  # known before a clip plays
     assert seen["dubCount"] == "0 / 2 groups decided, 1 to listen to again"
-    assert seen["facts"] == ("2 / 3 episodes prepared. Lines matched to a voice: 1; "
+    assert seen["facts"] == ("2 / 3 media items prepared. Lines matched to a voice: 1; "
                              "not matched: 2. 1 alert.")  # fmt: skip
     assert seen["prepare"] == (
-        "Episodes are prepared with fullcast media prepare show, fullcast media prepare "
+        "Media items are prepared with fullcast media prepare show, fullcast media prepare "
         "show-extra (voices separated and transcribed, on the graphics card).")  # fmt: skip
     assert seen["hint"] == "3 more past your reading, counted only."  # a count, nothing more
     assert seen["labels"] == ["Unnamed voice", "<b>Old sailor</b>"]  # the label, as text
@@ -236,7 +236,7 @@ console.log(JSON.stringify(seen));
 def test_without_a_media_folder_the_view_says_there_is_none(tmp_path):
     empty = {"stamp": "", "pending_reveal": False, "voices": ["Ada"], "dubs": []}
     seen = run_page(tmp_path / "page", EMPTY, {PATH: empty})
-    assert seen == {"said": ["This work has no episode to take voices from."], "folders": 0}
+    assert seen == {"said": ["This work has no media to take voices from."], "folders": 0}
 
 
 def test_every_refusal_of_the_routes_has_its_sentence_in_both_languages():

@@ -85,7 +85,7 @@ from fullcast.text import lexicon_try  # noqa: E402
 
 COMMAND_MODULES += (lexicon_try,)
 
-# dubbed episodes as a source of voices (lot V)
+# dubbed media items as a source of voices (lot V)
 from fullcast.media import commands as media_commands  # noqa: E402
 from fullcast.scout import commands as scout_commands  # noqa: E402
 

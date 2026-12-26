@@ -245,19 +245,19 @@ def test_the_music_guide_carries_the_owners_rules():
 DESCRIBER = ROOT / "agents" / "cue-describer.md"
 
 
-def test_score_volume_launches_the_cue_describer_per_episode_after_recognize():
+def test_score_volume_launches_the_cue_describer_per_media_item_after_recognize():
     commands = commands_in(score_steps())
     steps = [tuple(w[:2]) for w in commands]
     assert steps.index(("music", "recognize")) < steps.index(("music", "brief"))
     text = flat(score_steps())
-    assert re.search(r"`fullcast:cue-describer` once per episode", text)
+    assert re.search(r"`fullcast:cue-describer` once per media item", text)
 
 
 def test_the_cue_describer_reads_the_context_writes_the_usage_and_never_the_titles():
     meta, body = front_matter(DESCRIBER)
     assert meta["model"] == "sonnet"
     text = flat(body)
-    assert "build/private/music/sources/<source>/<episode>.md" in text
+    assert "build/private/music/sources/<source>/<media_item>.md" in text
     assert "`music/usage/<track>.json`" in text
     assert re.search(r"read first, whole", text)  # an existing file is merged, never lost
     match = re.search(r"^## Spoiler boundary\n(.*?)(?=^## |\Z)", body, re.S | re.M)

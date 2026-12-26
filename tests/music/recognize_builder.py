@@ -1,4 +1,4 @@
-"""A project with a media source of three episodes and two tracks, for the recognize tests."""
+"""A project with a media source of three media items and two tracks, for the recognize tests."""
 
 from __future__ import annotations
 
@@ -16,12 +16,12 @@ from music_builder import write_settings
 PLANTED = "Wolfsbane"
 
 
-def project_with_episodes(tmp_path):
-    """Episodes e01 (vol01, read), e02 (vol02, hidden) prepared, e03 (vol02) not prepared;
+def project_with_media_items(tmp_path):
+    """Media items e01 (vol01, read), e02 (vol02, hidden) prepared, e03 (vol02) not prepared;
     two tracks whose titles and file names hold the planted word."""
     project = media_project(tmp_path, read_up_to="vol01")
     add_source(project, codes=("e01", "e02", "e03"), volumes=("vol01", "vol02", "vol02"))
-    folder = project.root.parent / "media-episodes" / "serie-s1"
+    folder = project.root.parent / "media-media_items" / "serie-s1"
     (folder / "e02.mkv").rename(folder / f"e02 {PLANTED}.mkv")
     with pytest.MonkeyPatch.context() as patch:
         fake_media_session.install(patch)

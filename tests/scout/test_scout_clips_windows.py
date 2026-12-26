@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from fullcast.media.config import ClipSettings, EpisodeRef
+from fullcast.media.config import ClipSettings, MediaItemRef
 from fullcast.scout.clips import (
     Clip,
     ClipText,
@@ -61,7 +61,7 @@ def test_a_shared_line_belongs_to_no_line(tmp_path):
     project = media_project(tmp_path)
     config = add_source(project, "serie-s1", codes=("e01",), volumes=("vol01",))
     table = Table((Row("spk-0001", "serie-s1", "Ilse"),), "")
-    ref = EpisodeRef("serie-s1", "e01")
+    ref = MediaItemRef("serie-s1", "e01")
     assert unit_row(project, config, table, ref, Unit("u", 1, 2, ("Ilse",))).id == "spk-0001"
     assert unit_row(project, config, table, ref, Unit("u", 1, 2, ("Ilse", "Brann"))) is None
     off = Table((Row("spk-0001", "serie-s1", "Ilse", use="no"),), "")

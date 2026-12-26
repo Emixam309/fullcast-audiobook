@@ -1,6 +1,6 @@
-"""Bounded slices of an episode, and the two alerts of a prepared one (standard library only).
+"""Bounded slices of a media item, and the two alerts of a prepared one (standard library only).
 
-The worker never holds the GPU for a whole episode: its separation and its transcription go
+The worker never holds the GPU for a whole media item: its separation and its transcription go
 slice by slice, one item each (spec, "Tranches bornées").
 
 - ``fixed_slices``: for the separation, fixed bounds with an overlap. By construction no
@@ -30,7 +30,7 @@ _PLACES = 3
 
 @dataclass(frozen=True)
 class Slice:
-    """One slice of an episode, in seconds; ``id`` its start in hundredths, on 7 digits."""
+    """One slice of a media item, in seconds; ``id`` its start in hundredths, on 7 digits."""
 
     id: str
     start: float

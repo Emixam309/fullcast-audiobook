@@ -3,7 +3,7 @@
 //   #/                                  home
 //   #/requests  #/guard  #/journal      the views of the work
 //   #/music                             library: the work's tracks, the transitions to hear
-//   #/media-voices                      media: the voices found in episodes
+//   #/media-voices                      media: the voices found in media items
 //   #/volume/<vol>                      summary of a volume, then its other views:
 //   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music[/<chapter>]
 //                                       (a voice by its id: 16 hex digits, never its name)

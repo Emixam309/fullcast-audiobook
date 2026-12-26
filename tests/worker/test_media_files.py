@@ -25,7 +25,7 @@ from fullcast.worker.protocol import (
 
 MEDIA_OPS = ("media_probe", "media_extract", "media_assemble")
 
-# What ffprobe says of an invented episode: the container's title, tags and chapters are there,
+# What ffprobe says of an invented media item: the container's title, tags and chapters are there,
 # and must not come out.
 PROBED = {
     "streams": [
@@ -55,7 +55,7 @@ PROBED = {
     ],
     "format": {
         "duration": "1430.560000",
-        "tags": {"title": "Secret Episode Title", "comment": "Secret Tag"},
+        "tags": {"title": "Secret Media item Title", "comment": "Secret Tag"},
     },
     "chapters": [{"id": 0, "tags": {"title": "Secret Chapter"}}],
 }
@@ -111,7 +111,7 @@ class FakeRun:
         return 0, b"", b""
 
 
-def episode(root: Path, name: str = "ep01.mkv") -> str:
+def media_item(root: Path, name: str = "ep01.mkv") -> str:
     (root / "in").mkdir(exist_ok=True)
     (root / "in" / name).write_bytes(b"x")
     return f"in/{name}"
@@ -153,7 +153,7 @@ def test_the_media_payloads_round_trip_through_json(cls, value):
 def test_probe_gives_the_tracks_and_nothing_of_the_container(tmp_path):
     ctx, sink = context(tmp_path)
     run = FakeRun()
-    name = episode(tmp_path)
+    name = media_item(tmp_path)
     media_files.media_probe(ctx, MediaProbeParams((name,)), run=run)
     (result,) = of(sink, "result")
     assert result["item"] == name
@@ -175,7 +175,7 @@ def test_probe_gives_the_tracks_and_nothing_of_the_container(tmp_path):
 def test_probe_fails_a_missing_file_alone(tmp_path):
     ctx, sink = context(tmp_path)
     media_files.media_probe(
-        ctx, MediaProbeParams(("in/gone.mkv", episode(tmp_path))), run=FakeRun()
+        ctx, MediaProbeParams(("in/gone.mkv", media_item(tmp_path))), run=FakeRun()
     )
     (error,) = of(sink, "item_error")
     assert error["item"] == "in/gone.mkv" and error["code"] == "missing_file"
@@ -185,7 +185,7 @@ def test_probe_fails_a_missing_file_alone(tmp_path):
 def test_probe_fails_an_item_alone_with_the_programs_message(tmp_path):
     ctx, sink = context(tmp_path)
     run = FakeRun(code=1, error=b"in/ep01.mkv: Invalid data found")
-    media_files.media_probe(ctx, MediaProbeParams((episode(tmp_path),)), run=run)
+    media_files.media_probe(ctx, MediaProbeParams((media_item(tmp_path),)), run=run)
     (error,) = of(sink, "item_error")
     assert error["code"] == "failed" and "Invalid data found" in error["message"]
     assert of(sink, "done") == [] and of(sink, "error") == []
@@ -194,13 +194,13 @@ def test_probe_fails_an_item_alone_with_the_programs_message(tmp_path):
 def test_probe_fails_an_unreadable_answer_alone(tmp_path):
     ctx, sink = context(tmp_path)
     run = FakeRun(probed=["not", "an", "answer"])
-    media_files.media_probe(ctx, MediaProbeParams((episode(tmp_path),)), run=run)
+    media_files.media_probe(ctx, MediaProbeParams((media_item(tmp_path),)), run=run)
     assert [e["code"] for e in of(sink, "item_error")] == ["failed"]
 
 
 def test_probe_stops_between_two_files_when_cancelled(tmp_path):
     ctx, sink = context(tmp_path, cancel_after=1)
-    files = (episode(tmp_path, "a.mkv"), episode(tmp_path, "b.mkv"))
+    files = (media_item(tmp_path, "a.mkv"), media_item(tmp_path, "b.mkv"))
     run = FakeRun()
     media_files.media_probe(ctx, MediaProbeParams(files), run=run)
     assert [r["item"] for r in of(sink, "result")] == ["in/a.mkv"]
@@ -241,7 +241,7 @@ def test_a_window_is_cut_before_the_input_and_no_tag_or_chapter_is_copied():
 def test_an_audio_track_is_extracted_as_flac_without_resampling(tmp_path):
     ctx, sink = context(tmp_path)
     run = FakeRun()
-    item = ExtractItem("mix", episode(tmp_path), 2, "audio", "build/media/mix.flac")
+    item = ExtractItem("mix", media_item(tmp_path), 2, "audio", "build/media/mix.flac")
     media_files.media_extract(ctx, MediaExtractParams((item,)), run=run)
     (result,) = of(sink, "result")
     assert from_dict(Extracted, result["data"]) == Extracted("build/media/mix.flac", 12.5, 48000, 2)
@@ -259,7 +259,7 @@ def test_a_subtitle_track_is_copied_in_its_own_format(tmp_path):
     ctx, sink = context(tmp_path)
     run = FakeRun()
     output = "build/private/media/subtitles/3.ass"
-    item = ExtractItem("subs", episode(tmp_path), 3, "subtitle", output)
+    item = ExtractItem("subs", media_item(tmp_path), 3, "subtitle", output)
     media_files.media_extract(ctx, MediaExtractParams((item,)), run=run)
     (result,) = of(sink, "result")
     assert from_dict(Extracted, result["data"]) == Extracted(output, 0.0, 0, 0)
@@ -275,7 +275,7 @@ def test_extract_refuses_an_output_outside_the_project(tmp_path):
     root.mkdir()
     ctx, sink = context(root)
     run = FakeRun()
-    item = ExtractItem("mix", episode(root), 1, "audio", str(tmp_path / "elsewhere.flac"))
+    item = ExtractItem("mix", media_item(root), 1, "audio", str(tmp_path / "elsewhere.flac"))
     media_files.media_extract(ctx, MediaExtractParams((item,)), run=run)
     (error,) = of(sink, "item_error")
     assert error["code"] == "bad_request" and run.calls == []
@@ -283,7 +283,7 @@ def test_extract_refuses_an_output_outside_the_project(tmp_path):
 
 def test_extract_refuses_an_unknown_kind(tmp_path):
     ctx, sink = context(tmp_path)
-    item = ExtractItem("v", episode(tmp_path), 0, "video", "build/v.mkv")
+    item = ExtractItem("v", media_item(tmp_path), 0, "video", "build/v.mkv")
     media_files.media_extract(ctx, MediaExtractParams((item,)), run=FakeRun())
     assert [e["code"] for e in of(sink, "item_error")] == ["bad_request"]
 
@@ -292,7 +292,7 @@ def test_extract_fails_a_missing_source_or_a_failed_program_for_that_item_alone(
     ctx, sink = context(tmp_path)
     items = (
         ExtractItem("gone", "in/gone.mkv", 1, "audio", "build/gone.flac"),
-        ExtractItem("bad", episode(tmp_path), 1, "audio", "build/bad.flac"),
+        ExtractItem("bad", media_item(tmp_path), 1, "audio", "build/bad.flac"),
     )
     run = FakeRun(code=1, error=b"Stream map '0:1' matches no streams")
     media_files.media_extract(ctx, MediaExtractParams(items), run=run)
@@ -304,7 +304,7 @@ def test_extract_fails_a_missing_source_or_a_failed_program_for_that_item_alone(
 
 def test_extract_stops_between_two_items_when_cancelled(tmp_path):
     ctx, sink = context(tmp_path, cancel_after=1)
-    source = episode(tmp_path)
+    source = media_item(tmp_path)
     items = tuple(ExtractItem(f"s{i}", source, 3, "subtitle", f"build/{i}.ass") for i in range(3))
     run = FakeRun()
     media_files.media_extract(ctx, MediaExtractParams(items), run=run)

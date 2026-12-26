@@ -1,8 +1,8 @@
 """The uses of a track seen in a video source: ``music/usage/<track>.json`` (docs/music.md).
 
-Written by the ``cue-describer`` agent from the context of an episode
+Written by the ``cue-describer`` agent from the context of a media item
 (``recognize.write_context``), never by a command: each use is tied to the volume of its
-episode, with what the agent says of the scene. ``uses_for`` gives the planner of a volume the
+media item, with what the agent says of the scene. ``uses_for`` gives the planner of a volume the
 uses of that volume and the ones before it, never of a later one. The text of these files
 (``who``, ``summary``) is never shown: no command prints it, the digest that cites it lives
 in ``build/private/``.
@@ -27,7 +27,7 @@ CONFIDENCES = ("high", "medium", "low")
 class Use:
     volume: str
     source: str
-    episode: str
+    media_item: str
     start: float
     end: float
     track_from: float
@@ -60,7 +60,7 @@ def _use(raw: object, where: str, problems: list[str]) -> Use | None:
         problems.append(f"{where} confidence: expected one of {', '.join(CONFIDENCES)}")
         return None
     try:
-        return Use(str(raw["volume"]), str(raw["source"]), str(raw["episode"]),
+        return Use(str(raw["volume"]), str(raw["source"]), str(raw["media_item"]),
                    float(raw["start"]), float(raw["end"]), float(raw["track_from"]),
                    str(raw["scene_kind"]), str(raw["mood"]), str(raw["intensity"]),
                    bool(raw["fight"]), tuple(str(n) for n in raw["who"] or ()),

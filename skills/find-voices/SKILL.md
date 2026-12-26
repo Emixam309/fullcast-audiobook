@@ -1,19 +1,19 @@
 ---
 name: find-voices
-description: Use when the owner has videos or long recordings (episodes of a dubbed series, a film, an interview) from which to take the voices of a fullcast volume, and the subtitles name who speaks; or when the lines of such recordings name nobody (subtitles without names, none at all, or a recording of a single voice); or when they ask to analyse an episode to find the voice of a character.
+description: Use when the owner has videos or long recordings (episodes of a dubbed series, a film, an interview) from which to take the voices of a fullcast volume, and the subtitles name who speaks; or when the lines of such recordings name nobody (subtitles without names, none at all, or a recording of a single voice); or when they ask to analyse a media item to find the voice of a character.
 ---
 
-# Find voices in episodes
+# Find voices in media
 
 A dubbed series already gives most characters a voice. This skill goes from a folder of
-episodes to reference recordings: `fullcast` reads the tracks, separates the voices from the
+media items (the episodes of a series, a film, a video) to reference recordings: `fullcast` reads the tracks, separates the voices from the
 music, transcribes, cuts every line of each speaker the subtitles name and measures it; the
 `voice-scout` agent chooses the clips of each reference; the owner listens and decides. The
 references then follow the `cast-voices` skill. Details: `${CLAUDE_PLUGIN_ROOT}/docs/media.md`
 (how to choose clips: its section "Choosing clips").
 
 **Before anything:** the plugin folder is `${CLAUDE_PLUGIN_ROOT}`. Read
-`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: preparing episodes and cutting
+`${CLAUDE_PLUGIN_ROOT}/docs/setup.md` and do all its checks: preparing media items and cutting
 clips need the GPU and the engine.
 
 **The GPU, one job at a time.** `fullcast media prepare`, `fullcast scout clips` and
@@ -36,17 +36,17 @@ never stop the other program, and never change the guard on the owner's behalf.
    tell the owner what it says). `--story other` only for a source that tells nothing of the
    book (another work where voices are borrowed), and only when the owner says so. An
    audiobook the owner has (a narrator playing roles) is declared with
-   `fullcast media add <name> <folder or files> --audiobook`: one episode a chapter, nothing
+   `fullcast media add <name> <folder or files> --audiobook`: one media item a chapter, nothing
    separated, no subtitle track to confirm, and `scout groups` tells the roles apart
    (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "An audiobook as a source").
-2. **Tracks and volumes.** `fullcast media tracks <source>` shows the tracks of each episode
+2. **Tracks and volumes.** `fullcast media tracks <source>` shows the tracks of each media item
    and the ones chosen. The owner confirms the dubbed track and the subtitle track that names
    the speakers (chosen by language and title, never by rank). A wrong or refused choice is
    corrected in `media/media.toml`: the choosers `[source.audio]` and `[[source.subtitles]]`
    (language, `title_includes`, `title_excludes`, `role`), or `audio_stream` /
-   `subtitle_streams` on one episode, then `fullcast media tracks <source>` again
+   `subtitle_streams` on one media item, then `fullcast media tracks <source>` again
    (`${CLAUDE_PLUGIN_ROOT}/docs/media.md`, "Declaring a source"). Then the owner says which
-   volume each episode covers: `fullcast media assign <source> <episodes> <vol>`. An episode
+   volume each media item covers: `fullcast media assign <source> <media_items> <vol>`. A media item
    that covers the end of one volume and the start of the next is tied to the last volume it
    covers.
 3. **Prepare.** `fullcast media prepare <source>` extracts, separates and transcribes. It is
@@ -60,7 +60,7 @@ never stop the other program, and never change the guard on the owner's behalf.
    The owner confirms the voice of every main speaker; write what was decided with
    `fullcast scout speakers <dub> --set <id> voice=<voice>`. A character whose voice changes
    along the adaptation (a child who grows up, another actor) gets one line per range of
-   episodes (`episodes`), each with its own voice of the book: a person keeps one voice from
+   media items (`media_items`), each with its own voice of the book: a person keeps one voice from
    volume to volume, and a change of period follows the cut the adaptation makes, not the
    character's age in the book. **For a volume past `read_up_to`**, never read the plain
    listing: run `fullcast scout speakers <dub> --volume <vol>`, which prints counts and the path
@@ -139,10 +139,10 @@ never stop the other program, and never change the guard on the owner's behalf.
 A source whose subtitles name no speaker (or that has none) has no speakers to list: steps 4
 and 5 change, the rest stays.
 
-- **Groups.** After step 3, `fullcast scout groups <dub>` groups the voices heard, episode by
-  episode, then across episodes, and adds a line `group-NNNN` per group to
+- **Groups.** After step 3, `fullcast scout groups <dub>` groups the voices heard, media item by
+  media item, then across media items, and adds a line `group-NNNN` per group to
   `media/speakers.tsv`. A group is the tool's guess, never a finding: say it so to the owner.
-  It does not take the card. A group heard only in episodes past `read_up_to` is a count.
+  It does not take the card. A group heard only in media items past `read_up_to` is a count.
 - **The owner names each group.** In the Voices tab of the page, or, without the page, by
   listening to the clips of `build/media/dubs/<dub>/groups/<group>/` (one `.wav` per clip, played
   one by one, never joined). Never name a group yourself from what you guess. Their gestures:
@@ -158,7 +158,7 @@ and 5 change, the rest stays.
 - **Clips.** Then `fullcast scout clips <dub> --voice <voice>` (step 5) takes a named group as it
   takes any line, and the steps go on from step 6.
 
-To free room once the episodes are done with, `fullcast media clean <source> [episodes]`
+To free room once the media items are done with, `fullcast media clean <source> [media_items]`
 removes their `mix.flac` (more with `--rest` or `--all`) at once, with no dry listing and no
 `--yes`: first show the owner the rooms of `fullcast media status <source>` and what would go,
 and run it only if they decide so.
@@ -184,7 +184,7 @@ options. Never put another voice or another emotion in its place on your own.
   of these recordings; asked before the first command, written in `decisions.md`.
 - The owner confirms the dubbed track and the subtitles shown by
   `fullcast media tracks <source>`.
-- The owner decides which volume each episode covers, written with `fullcast media assign`.
+- The owner decides which volume each media item covers, written with `fullcast media assign`.
 - The owner confirms the voice of each main speaker in `media/speakers.tsv` (main characters
   of `characters.json`).
 - The owner names each group nobody named (`fullcast scout groups`), in the Voices tab or by
@@ -213,17 +213,17 @@ audition's folder, or a clip's `path` from the candidates) and wait for the owne
 
 ## Spoiler boundary
 
-`read_up_to` in `project.toml` is the last volume the owner has read. An episode tied to a
+`read_up_to` in `project.toml` is the last volume the owner has read. A media item tied to a
 later volume, or tied to none (outside a source declared `story = "other"`), is hidden: speaker names, lines, track titles and file names of
-its episodes are story. For a hidden episode or an unread volume, what the owner sees is
+its media items are story. For a hidden media item or an unread volume, what the owner sees is
 numbers and paths only: counts, identifiers (`spk-0004`, `serie-s1:e05`) and paths. Never copy
-a name or a line from such an episode into a message, a question, `decisions.md` or a file
+a name or a line from such a media item into a message, a question, `decisions.md` or a file
 outside `build/private/`. The commands already hide them: `fullcast scout speakers`,
 `fullcast scout candidates` and `fullcast scout table` give counts and paths, and write the
 details under `build/private/`. Never open `media-store/` (the hidden store: nothing in it is to
-be read or quoted), nor the episodes' files and subtitles. A command line that would name a
+be read or quoted), nor the media items' files and subtitles. A command line that would name a
 hidden speaker or voice goes in a file under `build/private/`, run in the shell it is written
-for. Give each `voice-scout` its volume: it reads only the episodes admitted for that volume.
+for. Give each `voice-scout` its volume: it reads only the media items admitted for that volume.
 
 This rule holds for the prompts of agents too, and for everything you write in the
 conversation: past the boundary, an agent's prompt carries a label (`new-03`), a volume and a

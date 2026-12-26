@@ -1,7 +1,7 @@
-// The Episode voices view (#/media-voices): the voices found in media (ui/media_api.py).
+// The Media voices view (#/media-voices): the voices found in media (ui/media_api.py).
 //
 // A folder per dub (transition.js createFolder): in its head the dub and how many of its
-// groups carry a decision, and how many are to listen to again; in it, its episodes prepared,
+// groups carry a decision, and how many are to listen to again; in it, its media items prepared,
 // its lines matched to a voice or not, its alerts, what is past the owner's reading (a count
 // only), and a folder per group nobody named. A group's head gives its name (the label or the
 // voice the owner gave it; an unnamed group says so) with its id in small, and where it stands.
@@ -158,16 +158,16 @@ function updateDub(dub, data) {
   const block = view.dubs.get(dub.dub) ?? buildDub(dub.dub);
   const groups = Array.isArray(dub.groups) ? dub.groups : [];
   setText(block.facts, format.sentences([
-    tn("media.dub.episodes", dub.episodes?.total ?? 0,
-      { prepared: format.number(dub.episodes?.prepared ?? 0) }),
+    tn("media.dub.media_items", dub.media_items?.total ?? 0,
+      { prepared: format.number(dub.media_items?.prepared ?? 0) }),
     t("media.dub.rows", { matched: format.number(dub.rows?.matched ?? 0),
       unmatched: format.number(dub.rows?.unmatched ?? 0) }),
     dub.alerts ? tn("media.dub.alerts", dub.alerts) : "",
   ]));
-  // episodes left to prepare: the command that does it, for each of their sources
-  const left = dub.episodes?.unprepared ?? [];
-  setText(block.prepare, left.length ? t("media.dub.episodes.prepare", {
-    commands: format.list(left.map((source) => t("media.dub.episodes.command", { source }))) })
+  // media items left to prepare: the command that does it, for each of their sources
+  const left = dub.media_items?.unprepared ?? [];
+  setText(block.prepare, left.length ? t("media.dub.media_items.prepare", {
+    commands: format.list(left.map((source) => t("media.dub.media_items.command", { source }))) })
     : "");
   // past the owner's reading: how many, never what
   const hidden = (dub.hidden?.rows ?? 0) + (dub.hidden?.groups ?? 0);
@@ -307,7 +307,7 @@ function updateGroup(block, group, groups, data) {
 
   setText(item.facts, format.sentences([
     tn("media.group.clips", group.clips ?? 0, { duration: format.duration(group.seconds ?? 0),
-      episodes: format.number(group.episodes ?? 0) }),
+      media_items: format.number(group.media_items ?? 0) }),
     group.voice ? t("media.group.voice", { voice: group.voice }) : "",
   ]));
   const marked = group.same_as || group.split === "yes" || group.use === "no";

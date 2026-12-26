@@ -1,5 +1,5 @@
-"""The routes of the voices found in media and the reading boundary, episode by episode: no
-sound, number or string of an episode not read, nor of the hidden store, leaves the server."""
+"""The routes of the voices found in media and the reading boundary, media item by media item: no
+sound, number or string of a media item not read, nor of the hidden store, leaves the server."""
 
 from __future__ import annotations
 
@@ -26,16 +26,16 @@ def gesture(server, group, **body):
     return post_json(server, f"{ROUTE}/{SOURCE}/groups/{group}", body)
 
 
-def test_a_mixed_group_shows_its_readable_episodes_only(server, project):
+def test_a_mixed_group_shows_its_readable_media_items_only(server, project):
     media_voices_project(project)
     body, text = text_of(server)
     assert "_e03_" not in text and "group-0003" not in text
     mixed = next(g for g in body["dubs"][0]["groups"] if g["id"] == "group-0002")
-    assert (mixed["clips"], mixed["episodes"], mixed["seconds"]) == (1, 1, SECONDS)
+    assert (mixed["clips"], mixed["media_items"], mixed["seconds"]) == (1, 1, SECONDS)
     assert [s["clip"] for s in mixed["sounds"]] == [f"{SOURCE}_e01_0050000"]
 
 
-def test_a_group_with_no_readable_episode_is_a_count_and_takes_no_gesture(server, project):
+def test_a_group_with_no_readable_media_item_is_a_count_and_takes_no_gesture(server, project):
     media_voices_project(project)
     body, _ = text_of(server)
     dub = body["dubs"][0]

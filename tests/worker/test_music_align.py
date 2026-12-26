@@ -1,4 +1,4 @@
-"""An edit of a source measured on the episode (``music_align``), on synthetic sounds."""
+"""An edit of a source measured on the media item (``music_align``), on synthetic sounds."""
 
 from __future__ import annotations
 
@@ -37,8 +37,8 @@ def heard(signal: np.ndarray, seed: int = 9) -> np.ndarray:
     return (smooth + np.random.default_rng(seed).normal(0.0, 0.005, len(smooth))).astype(np.float32)
 
 
-def measure(episode, track, kind, at, until, from_, to):
-    return ma.align_edit(ma.spectrum(episode), ma.spectrum(track), BEATS, kind, at, until,
+def measure(media_item, track, kind, at, until, from_, to):
+    return ma.align_edit(ma.spectrum(media_item), ma.spectrum(track), BEATS, kind, at, until,
                          from_, to)  # fmt: skip
 
 
@@ -119,12 +119,12 @@ def run(tmp_path, specs: dict[str, dict]) -> tuple[dict, list]:
     for name in ("build/music/decoded/t0001.flac", "build/media/e01.rest.flac"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(b"fLaC")
-    episode = heard(np.concatenate([part(0, 20), part(35, 55)]))
+    media_item = heard(np.concatenate([part(0, 20), part(35, 55)]))
     asked = []
 
     def read(path, rate):
         asked.append((path.name, rate))
-        return episode if path.name.startswith("e01") else TRACK
+        return media_item if path.name.startswith("e01") else TRACK
 
     sink = Sink()
     worker = Worker(Channel(io.BytesIO(), sink), {}, root=tmp_path)
@@ -147,7 +147,7 @@ def spec(**more) -> dict:
         "kept_loops": [],
     }
     track.update(more.pop("track", {}))
-    return {"track": track, "episode": "build/media/e01.rest.flac", "kind": "jump",
+    return {"track": track, "media_item": "build/media/e01.rest.flac", "kind": "jump",
             "at_s": 20.3, "until_s": 19.6, "from": 19.8, "to": 35.4, **more}  # fmt: skip
 
 
@@ -155,7 +155,7 @@ def test_the_op_gives_a_candidate_once_per_file_and_keeps_the_common_rules(tmp_p
     said, asked = run(tmp_path, {
         "a": spec(), "b": spec(track={"forbidden_arrivals": [[30, 40]]}),
         "c": spec(track={"analysis": analysis(arts_every_s=30.0)}),
-        "d": spec(track={"pcm_sha256": "0" * 64}), "e": spec(episode="../outside.flac"),
+        "d": spec(track={"pcm_sha256": "0" * 64}), "e": spec(media_item="../outside.flac"),
     })  # fmt: skip
     a = said["a"]["data"]
     assert a["confirmed"] and [c["origin"] for c in a["candidates"]] == ["source"]

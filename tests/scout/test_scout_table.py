@@ -102,7 +102,7 @@ def test_a_part_past_the_destination_is_refused_and_passes_for_its_own_volume(
         path = write(project, [A1, clip], volume=volume, hidden=volume is not None)
         before = path.read_text(encoding="utf-8")
         code, out = run(project, capsys, "scout", "table", str(path))
-        assert code == 1 and "episode_not_admitted" in out, out
+        assert code == 1 and "media_item_not_admitted" in out, out
         assert tables(project) == [] and path.read_text(encoding="utf-8") == before
         path.unlink()
     path = write(project, [A1, A2], volume="vol02", hidden=True)

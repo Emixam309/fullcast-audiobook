@@ -42,7 +42,7 @@ A column on the left lists the views; the one you look at fills the rest.
 | Guard | the GPU guard | `#/guard` |
 | Journal | what happened | `#/journal` |
 | Tracks | the work's music, the transitions to hear | `#/music` |
-| Episode voices | the voices found in episodes; only for a work with a `media/` folder | `#/media-voices` |
+| Media item voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
 | a volume | its Summary, Takes, Voices and Music tabs | `#/volume/<vol>`, then `/takes`, `/voices` or `/music` |
 
 A chapter or a voice that is open is in the address too: `#/volume/<vol>/takes/<CC>`,
@@ -476,16 +476,16 @@ values: its label, made by the titles rule, and the address of its decoding; a c
 name is sent only under the same rule. No full path, file name, other folder name, sheet text
 or plan reason is sent; read that filter as a convention when you change it.
 
-## Episode voices
+## Media voices
 
 The voices found in media ([media](media.md)), for a work with a `media/` folder.
 
-They are not tied to a volume: by dub group, the episodes prepared out of all, the lines of
+They are not tied to a volume: by dub group, the media items prepared out of all, the lines of
 `media/speakers.tsv` matched to a voice or not, the alerts, and the groups nobody named
 (`fullcast scout groups`), each with its label, its voice and its marks, and a player for each
-of its representative clips (one sound per clip, never joined). The boundary is judged episode
-by episode: a group's clips, seconds and episodes count its readable episodes only, and only a
-clip of a readable episode is ever given an address. A group heard only in episodes past
+of its representative clips (one sound per clip, never joined). The boundary is judged media item
+by media item: a group's clips, seconds and media items count its readable media items only, and only a
+clip of a readable media item is ever given an address. A group heard only in media items past
 `read_up_to`, and a hidden line, are only counted, with no player and no gesture. The voices
 offered for a name are those `fullcast cast show` names. What waits in the hidden store is
 never shown: while a line that became readable still waits there, the page shows the line by
@@ -493,7 +493,7 @@ its id, writes nothing, and asks to run `fullcast scout speakers`, which reveals
 is written in `media/speakers.tsv` only if the table has not changed since the page read it.
 
 The view has a folder per dub group, its head giving how many groups carry a decision and how
-many are to listen to again, then its counts (episodes prepared, with the `fullcast media
+many are to listen to again, then its counts (media items prepared, with the `fullcast media
 prepare` command to run while some are not, lines matched or not, alerts, and a count of what
 is past `read_up_to`), and a folder per group. A group's head gives its label (or its voice; an
 unnamed group says so) with its id in small, and where it stands. A group is the tool's guess,

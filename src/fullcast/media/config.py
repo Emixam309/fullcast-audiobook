@@ -1,4 +1,4 @@
-"""``media/media.toml``: the sources (dubbed episodes, audiobooks), and every setting of the
+"""``media/media.toml``: the sources (dubbed media items, audiobooks), and every setting of the
 media work.
 
 The settings dataclasses below are the only place where a threshold or a provisional value of
@@ -6,7 +6,7 @@ the media work is written: each field is a key of the table of the same name in
 ``media.toml``, and ``docs/media.md`` lists them all (``provisional_values``).
 
 Unknown keys are refused at every level, every problem is named at once, and the file is
-written atomically. No file name of an episode is ever kept here: an episode is known by its
+written atomically. No file name of a media item is ever kept here: a media item is known by its
 fingerprint.
 """
 
@@ -50,8 +50,8 @@ DEFAULT_SEPARATORS = ("/", "&")
 
 
 @dataclass(frozen=True)
-class EpisodeRef:
-    """An episode, always named by its source and its code: ``serie-s1:e05``."""
+class MediaItemRef:
+    """A media item, always named by its source and its code: ``serie-s1:e05``."""
 
     source: str
     code: str
@@ -64,7 +64,7 @@ class EpisodeRef:
             and _CODE_RE.fullmatch(self.code)
         ):
             raise MediaError(
-                "an episode is named <source>:<code>: a source of lowercase letters, digits and "
+                "a media item is named <source>:<code>: a source of lowercase letters, digits and "
                 "dashes (24 at most), a code of lowercase letters and digits (12 at most)",
                 {"source": repr(self.source), "code": repr(self.code)},
                 code="ref",
@@ -74,19 +74,19 @@ class EpisodeRef:
         return f"{self.source}:{self.code}"
 
 
-def parse_ref(text: str) -> EpisodeRef:
-    """``serie-s1:e05`` -> ``EpisodeRef("serie-s1", "e05")``."""
+def parse_ref(text: str) -> MediaItemRef:
+    """``serie-s1:e05`` -> ``MediaItemRef("serie-s1", "e05")``."""
     parts = text.split(":") if isinstance(text, str) else []
     if len(parts) != 2:
         raise MediaError(
-            "an episode is named <source>:<code>, such as serie-s1:e05",
-            {"episode": repr(text)},
+            "a media item is named <source>:<code>, such as serie-s1:e05",
+            {"media_item": repr(text)},
             code="ref",
         )
-    return EpisodeRef(parts[0], parts[1])
+    return MediaItemRef(parts[0], parts[1])
 
 
-def clip_id(ref: EpisodeRef, start: float) -> str:
+def clip_id(ref: MediaItemRef, start: float) -> str:
     """``<source>_<code>_<start in hundredths of a second, on seven digits>``."""
     hundredths = round(start * 100)
     if not 0 <= hundredths < 10**_CLIP_DIGITS:
@@ -96,8 +96,8 @@ def clip_id(ref: EpisodeRef, start: float) -> str:
     return f"{ref.source}_{ref.code}_{hundredths:0{_CLIP_DIGITS}d}"
 
 
-def parse_clip_id(text: str) -> tuple[EpisodeRef, int]:
-    """The episode of a clip and its start in hundredths of a second."""
+def parse_clip_id(text: str) -> tuple[MediaItemRef, int]:
+    """The media item of a clip and its start in hundredths of a second."""
     match = _CLIP_RE.fullmatch(text) if isinstance(text, str) else None
     if match is None:
         raise MediaError(
@@ -105,7 +105,7 @@ def parse_clip_id(text: str) -> tuple[EpisodeRef, int]:
             {"clip": repr(text)},
             code="ref",
         )
-    return EpisodeRef(match.group(1), match.group(2)), int(match.group(3))
+    return MediaItemRef(match.group(1), match.group(2)), int(match.group(3))
 
 
 # -- sources --------------------------------------------------------------------------------
@@ -131,7 +131,7 @@ class SubtitleTrack:
 
 
 @dataclass(frozen=True)
-class Episode:
+class MediaItem:
     code: str
     fingerprint: str
     volume: str | None = None
@@ -154,8 +154,8 @@ class Source:
     speaker: str | None
     audio: Selector
     subtitles: tuple[SubtitleTrack, ...]
-    episodes: tuple[Episode, ...]
-    kind: str = "video"  # or "audiobook": only the files declared, one episode per chapter
+    media_items: tuple[MediaItem, ...]
+    kind: str = "video"  # or "audiobook": only the files declared, one media item per chapter
 
 
 # -- settings: the only place where a threshold of the media work is written ---------------
@@ -208,7 +208,7 @@ class GroupSettings:
     min_sentence_seconds: float = 0.8
     pause_seconds: float = 0.6
     max_unit_seconds: float = 15.0
-    # these five: provisional, set from one real episode
+    # these five: provisional, set from one real media item
     min_unit_seconds: float = 2.0  # a shorter unit never founds a group
     link: float = 0.55
     loose_link: float = 0.70  # a unit that founds no group is attached under this, else left out
@@ -240,7 +240,7 @@ class ReferenceSettings:
 class RecordingSettings:
     """Which parts of a source share a recording (docs/media.md, "Recordings")."""
 
-    parts: int = 4  # the equal parts of an episode, each measured alone
+    parts: int = 4  # the equal parts of a media item, each measured alone
     min_part_seconds: float = 60.0  # fewer parts when one would last less
     link_db: float = 1.2  # parts are one recording under this mean difference per band
     floor_weight: float = 0.2  # the noise floor counts as one more band, at this weight
@@ -353,23 +353,23 @@ class MediaConfig:
             code="unknown_source",
         )
 
-    def episode(self, ref: EpisodeRef) -> Episode:
-        for episode in self.source(ref.source).episodes:
-            if episode.code == ref.code:
-                return episode
+    def media_item(self, ref: MediaItemRef) -> MediaItem:
+        for media_item in self.source(ref.source).media_items:
+            if media_item.code == ref.code:
+                return media_item
         raise MediaError(
-            "no episode of that code in its media source",
-            {"episode": str(ref)},
-            code="unknown_episode",
+            "no media item of that code in its media source",
+            {"media_item": str(ref)},
+            code="unknown_media_item",
         )
 
-    def refs(self, dub: str | None = None) -> list[EpisodeRef]:
-        """Every episode (of one dub when given), by source order, then by code."""
+    def refs(self, dub: str | None = None) -> list[MediaItemRef]:
+        """Every media item (of one dub when given), by source order, then by code."""
         return [
-            EpisodeRef(source.name, code)
+            MediaItemRef(source.name, code)
             for source in self.sources
             if dub is None or source.dub == dub
-            for code in sorted(e.code for e in source.episodes)
+            for code in sorted(e.code for e in source.media_items)
         ]
 
     def dubs(self) -> list[str]:
@@ -384,17 +384,17 @@ class MediaConfig:
             sources = (*self.sources, source)
         return dataclasses.replace(self, sources=sources)
 
-    def with_episode(self, ref: EpisodeRef, episode: Episode) -> MediaConfig:
-        """Add ``episode`` to its source, or replace the episode of the same code in its place."""
-        if episode.code != ref.code:
-            raise ValueError("the episode's code must be the code of its ref")
+    def with_media_item(self, ref: MediaItemRef, media_item: MediaItem) -> MediaConfig:
+        """Add ``media_item`` to its source, or replace the one of the same code in its place."""
+        if media_item.code != ref.code:
+            raise ValueError("the media item's code must be the code of its ref")
         source = self.source(ref.source)
-        codes = [e.code for e in source.episodes]
+        codes = [e.code for e in source.media_items]
         if ref.code in codes:
-            episodes = tuple(episode if e.code == ref.code else e for e in source.episodes)
+            media_items = tuple(media_item if e.code == ref.code else e for e in source.media_items)
         else:
-            episodes = (*source.episodes, episode)
-        return self.with_source(dataclasses.replace(source, episodes=episodes))
+            media_items = (*source.media_items, media_item)
+        return self.with_source(dataclasses.replace(source, media_items=media_items))
 
 
 def config_path(project: Project) -> Path:
@@ -562,7 +562,7 @@ class _Reader:
     def source(self, table: Mapping[str, Any], where: str) -> Source | None:
         allowed = (
             "name", "folder", "pattern", "access", "dub", "language", "story", "separate",
-            "speaker", "audio", "subtitles", "episode", "kind",
+            "speaker", "audio", "subtitles", "media_item", "kind",
         )  # fmt: skip
         self.keys(table, allowed, where)
         before = len(self.problems)
@@ -576,7 +576,7 @@ class _Reader:
             for number, item in enumerate(self.tables(table.get("subtitles", []),
                                                       f"{where} [[source.subtitles]]"), 1)
         )  # fmt: skip
-        episodes = self.episodes(table.get("episode", []), where)
+        media_items = self.media_items(table.get("media_item", []), where)
         source = Source(
             name=name or "",
             folder=folder or Path(),
@@ -589,7 +589,7 @@ class _Reader:
             speaker=self.text(table, "speaker", where),
             audio=self.selector(audio_table, f"{where} [source.audio]"),
             subtitles=subtitles,
-            episodes=episodes,
+            media_items=media_items,
             kind=self.text(table, "kind", where, default="video", choices=KINDS),
         )
         return None if len(self.problems) > before else source
@@ -614,18 +614,20 @@ class _Reader:
             speaker_separators=self.texts(table, "speaker_separators", where, DEFAULT_SEPARATORS),
         )
 
-    def episodes(self, value: Any, source_where: str) -> tuple[Episode, ...]:
-        episodes = []
+    def media_items(self, value: Any, source_where: str) -> tuple[MediaItem, ...]:
+        media_items = []
         codes: set[str] = set()
         allowed = (
             "code", "fingerprint", "volume", "audio_stream", "subtitle_streams", "start", "end",
         )  # fmt: skip
-        for number, table in enumerate(self.tables(value, f"{source_where} [[source.episode]]"), 1):
-            where = f"{source_where} [[source.episode]] #{number}"
+        for number, table in enumerate(
+            self.tables(value, f"{source_where} [[source.media_item]]"), 1
+        ):
+            where = f"{source_where} [[source.media_item]] #{number}"
             self.keys(table, allowed, where)
             code = self.text(table, "code", where, required=True, form=_CODE_RE)
             if code is not None and code in codes:
-                self.bad(where, "an episode of this code is written twice in its source")
+                self.bad(where, "a media item of this code is written twice in its source")
             if code is not None:
                 codes.add(code)
             audio_stream = table.get("audio_stream")
@@ -636,8 +638,8 @@ class _Reader:
                 self.bad(f"{where} subtitle_streams", f"expected a list, got {_short(streams)}")
                 streams = []
             start, end = self.window(table, where)
-            episodes.append(
-                Episode(
+            media_items.append(
+                MediaItem(
                     code=code or "",
                     fingerprint=self.text(table, "fingerprint", where, default="", required=True),
                     volume=self.text(table, "volume", where, form=_VOLUME_RE),
@@ -649,7 +651,7 @@ class _Reader:
                     end=end,
                 )
             )
-        return tuple(episodes)
+        return tuple(media_items)
 
     def window(self, table: Mapping[str, Any], where: str) -> tuple[float | None, float | None]:
         if "start" not in table and "end" not in table:
@@ -790,17 +792,17 @@ def _source_lines(source: Source) -> list[str]:
         lines += _selector_lines(track.selector)
         if track.speaker_separators != DEFAULT_SEPARATORS:
             lines.append(f"speaker_separators = {_value(track.speaker_separators)}")
-    for episode in source.episodes:
-        lines += ["", "[[source.episode]]", f"code = {_value(episode.code)}"]
-        lines.append(f"fingerprint = {_value(episode.fingerprint)}")
-        if episode.volume is not None:
-            lines.append(f"volume = {_value(episode.volume)}")
-        if episode.audio_stream is not None:
-            lines.append(f"audio_stream = {_value(episode.audio_stream)}")
-        if episode.subtitle_streams:
-            lines.append(f"subtitle_streams = {_value(episode.subtitle_streams)}")
-        if episode.start is not None:
-            lines += [f"start = {_value(episode.start)}", f"end = {_value(episode.end)}"]
+    for media_item in source.media_items:
+        lines += ["", "[[source.media_item]]", f"code = {_value(media_item.code)}"]
+        lines.append(f"fingerprint = {_value(media_item.fingerprint)}")
+        if media_item.volume is not None:
+            lines.append(f"volume = {_value(media_item.volume)}")
+        if media_item.audio_stream is not None:
+            lines.append(f"audio_stream = {_value(media_item.audio_stream)}")
+        if media_item.subtitle_streams:
+            lines.append(f"subtitle_streams = {_value(media_item.subtitle_streams)}")
+        if media_item.start is not None:
+            lines += [f"start = {_value(media_item.start)}", f"end = {_value(media_item.end)}"]
     return lines
 
 

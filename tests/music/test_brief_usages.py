@@ -1,4 +1,4 @@
-"""The digest of a volume shows the uses of its episodes seen in a video source."""
+"""The digest of a volume shows the uses of its media items seen in a video source."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ LATER = "Quillmarrow"  # the summary of a use in a later volume
 
 
 def use(volume, summary, confidence="high"):
-    return {"volume": volume, "source": "serie-s1", "episode": "e01", "start": 12.0, "end": 40.0,
+    return {"volume": volume, "source": "serie-s1", "media_item": "e01", "start": 12.0, "end": 40.0,
             "track_from": 5.0, "scene_kind": "fight", "mood": "tense", "intensity": "high",
             "fight": True, "who": ["Ann"], "summary": summary,
             "confidence": confidence}  # fmt: skip
@@ -38,7 +38,7 @@ def digest(project):
     return (paths.private_dir(project, "vol01") / "tracks.md").read_text(encoding="utf-8")
 
 
-def test_the_digest_of_a_volume_shows_the_uses_of_its_episodes(project):
+def test_the_digest_of_a_volume_shows_the_uses_of_its_media_items(project):
     work(project)
     before = {p for p in project.root.rglob("*") if p.is_file()}
     write_brief(project, "vol01")
@@ -53,7 +53,7 @@ def test_the_digest_of_a_volume_shows_the_uses_of_its_episodes(project):
 
 
 def scene(volume, source, confidence):
-    return {"source": source, "episode": "e01", "start": 12.0, "end": 40.0, "track": "t0001",
+    return {"source": source, "media_item": "e01", "start": 12.0, "end": 40.0, "track": "t0001",
             "track_from": 5.0, "volume": volume, "chapter": "07", "from_segment": "0004",
             "to_segment": "0009", "confidence": confidence,
             "anchors": [{"track_s": 7.5, "segment": "0004", "score": 0.6}]}  # fmt: skip

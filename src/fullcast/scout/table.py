@@ -2,9 +2,9 @@
 to references"): one line per part, with ``part``, ``gap`` and the clip's text in a file of its
 own, under ``build/private/`` (the table carries names).
 
-Every part is judged against the proposal's destination: a part of an episode not admitted
+Every part is judged against the proposal's destination: a part of a media item not admitted
 for it is refused. A part whose clip was cut again under another id finds it again by its
-window in the episode. Messages name a reference key and a part's rank, nothing of an episode.
+window in the media item. Messages name a reference key and a part's rank, nothing of a media item.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def _clip_index(project: Project, clip_id: str) -> tuple[Any, list[Clip]]:
 
 def resolve_clip(project: Project, config: MediaConfig, part: Part) -> tuple[str, bool]:
     """The clip of the part today, and whether it was replaced: a clip cut again under another
-    id is the one of the same episode whose window overlaps the part's best, when their common
+    id is the one of the same media item whose window overlaps the part's best, when their common
     part is at least ``clips.rematch`` of the longer of the two."""
     _, clips = _clip_index(project, part.clip)
     if any(c.id == part.clip for c in clips):
@@ -162,19 +162,19 @@ def check_proposal(
                 continue
             if replaced:
                 check.replaced.append((part.clip, clip_id))
-            episode, _ = parse_clip_id(clip_id)
+            media_item, _ = parse_clip_id(clip_id)
             try:
-                dub = config.source(episode.source).dub
+                dub = config.source(media_item.source).dub
             except MediaError:
                 dub = ""
             if dub != proposal.dub:
                 error(Finding("two_dubs", f"{where}: its clip is of another dub group"))
-            if not is_admitted(project, config, episode, proposal.volume):
-                error(Finding("episode_not_admitted", f"{where}: its episode is not admitted "
+            if not is_admitted(project, config, media_item, proposal.volume):
+                error(Finding("media_item_not_admitted", f"{where}: its media item is not admitted "
                               "for the destination"))  # fmt: skip
                 continue
-            clip = next(c for c in read_clips(project, episode) if c.id == clip_id)
-            if found := lookup.of(episode, clip):
+            clip = next(c for c in read_clips(project, media_item) if c.id == clip_id)
+            if found := lookup.of(media_item, clip):
                 own.add(found)
             start = 0.0 if part.start is None else part.start
             end = clip.seconds if part.end is None else part.end
@@ -191,12 +191,12 @@ def check_proposal(
             seconds += (end - start) + (gap if gap and not last else 0.0)
             last_level = levels.get(clip_id, "")
             low = low or last_level == "low"
-            if episode not in texts:
-                texts[episode] = read_texts(project, episode)
+            if media_item not in texts:
+                texts[media_item] = read_texts(project, media_item)
             text = ""
             if not proposal.timbre_only:
-                text = _part_text(project, clip, texts[episode].get(clip_id, ClipText("", "", "")),
-                                  part)  # fmt: skip
+                found = texts[media_item].get(clip_id, ClipText("", "", ""))
+                text = _part_text(project, clip, found, part)
                 if last and not ends_sentence(text, language):
                     warn(Finding("last_part_no_sentence_end", f"{where}: its text ends on no "
                                  "sentence end; it would be refused: choose another"))  # fmt: skip

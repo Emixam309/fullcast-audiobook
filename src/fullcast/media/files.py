@@ -1,7 +1,7 @@
-"""The files of a source: fingerprints, episode codes and the private map code -> file.
+"""The files of a source: fingerprints, media item codes and the private map code -> file.
 
-The name of an episode's file often carries its title: it is never written in
-``media/media.toml``. An episode is known there by its fingerprint (its size and a hash of the
+The name of a media item's file often carries its title: it is never written in
+``media/media.toml``. A media item is known there by its fingerprint (its size and a hash of the
 first and the last MiB; not its date, which a copy changes); the map from each code to its
 file is kept in ``build/private/media/sources/<source>/files.json`` and is made again by
 reading the folder. The chapters of one file (an audiobook) share its fingerprint.
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.media import paths
-from fullcast.media.config import Episode, EpisodeRef, MediaConfig, Source
+from fullcast.media.config import MediaConfig, MediaItem, MediaItemRef, Source
 from fullcast.spoilers import atomic_write_text
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ def scan(folder: Path, pattern: str | None, *, audio_only: bool = False) -> list
 
 
 def scan_source(source: Source) -> list[Path]:
-    """The files of the source's folder that its episodes may be."""
+    """The files of the source's folder that its media items may be."""
     return scan(source.folder, source.pattern, audio_only=source.kind == "audiobook")
 
 
@@ -99,7 +99,7 @@ def _number_codes(names: list[str]) -> list[str] | None:
     return [f"e{row[varying[0]]:02d}" for row in numbers]
 
 
-def episode_codes(names: list[str]) -> list[str]:
+def media_item_codes(names: list[str]) -> list[str]:
     """A code for each file name, in the same order: the ``sNNeNN`` read in the name when
     every name has one and only one; else the one number that varies from name to name; else
     the order of the names (``e01``, ``e02``...)."""
@@ -166,11 +166,11 @@ def _matches(path: Path, wanted: str) -> bool:
         return False
 
 
-def locate(project: Project, config: MediaConfig, ref: EpisodeRef) -> Path | None:
-    """The file of the episode: by ``files.json``, else by reading the folder again and
+def locate(project: Project, config: MediaConfig, ref: MediaItemRef) -> Path | None:
+    """The file of the media item: by ``files.json``, else by reading the folder again and
     comparing the fingerprints (the map is then written again); None when it is gone."""
     source = config.source(ref.source)
-    wanted = config.episode(ref).fingerprint
+    wanted = config.media_item(ref).fingerprint
     entries = load_files(project, ref.source)
     entry = entries.get(ref.code)
     if entry is not None and _matches(source.folder / entry.name, wanted):
@@ -190,59 +190,63 @@ def locate(project: Project, config: MediaConfig, ref: EpisodeRef) -> Path | Non
 def refresh(
     project: Project, config: MediaConfig, source: str
 ) -> tuple[MediaConfig, list[str], list[str]]:
-    """Read the folder of ``source`` again: return the config with a new episode (no volume)
-    for each new file, the new codes, and the codes whose file has gone (their episodes are
+    """Read the folder of ``source`` again: return the config with a new media item (no volume)
+    for each new file, the new codes, and the codes whose file has gone (their media items are
     kept). ``files.json`` is written again; the config is the caller's to save. An audiobook
-    holds the files declared and never grows: no new episode, only the map.
+    holds the files declared and never grows: no new media item, only the map.
 
-    A fingerprint that cannot be computed raises the episode's error (``guard``)."""
+    A fingerprint that cannot be computed raises the media item's error (``guard``)."""
     from fullcast.media import guard
 
     found = config.source(source)
     if found.kind == "audiobook":
         return config, [], _map_declared(project, found)
     files = scan(found.folder, found.pattern)
-    named = episode_codes([path.name for path in files])
-    known = {episode.fingerprint: episode.code for episode in found.episodes}
+    named = media_item_codes([path.name for path in files])
+    known = {media_item.fingerprint: media_item.code for media_item in found.media_items}
     entries: FileMap = {}
     new: list[str] = []
     for path, code in zip(files, named, strict=True):
-        ref = EpisodeRef(source, code)
+        ref = MediaItemRef(source, code)
         # an error is told under the code the file's name gives (unattached when new)
-        told = config if code in known.values() else config.with_episode(ref, Episode(code, ""))
+        told = (
+            config if code in known.values() else config.with_media_item(ref, MediaItem(code, ""))
+        )
         with guard.guarded(project, told, ref, "fingerprint_failed"):
             print_ = fingerprint(path)
             size = path.stat().st_size
-        if print_ in known:  # a known episode, or the same content twice: one episode
+        if print_ in known:  # a known media item, or the same content twice: one media item
             entries.setdefault(known[print_], FileEntry(path.name, size, print_))
             continue
-        if code in known.values():  # the name gives the code of another episode
+        if code in known.values():  # the name gives the code of another media item
             code = _free_code(set(known.values()))
-            ref = EpisodeRef(source, code)
-        config = config.with_episode(ref, Episode(code, print_))
+            ref = MediaItemRef(source, code)
+        config = config.with_media_item(ref, MediaItem(code, print_))
         entries[code] = FileEntry(path.name, size, print_)
         new.append(code)
         known[print_] = code
-    gone = [e.code for e in found.episodes if e.code not in entries]
+    gone = [e.code for e in found.media_items if e.code not in entries]
     save_files(project, source, entries)
     return config, new, gone
 
 
 def _map_declared(project: Project, source: Source) -> list[str]:
-    """Write ``files.json`` of an audiobook: each episode with the file of its fingerprint
+    """Write ``files.json`` of an audiobook: each media item with the file of its fingerprint
     (several chapters, one file); the codes whose file has gone."""
-    wanted = {episode.fingerprint for episode in source.episodes}
+    wanted = {media_item.fingerprint for media_item in source.media_items}
     present: dict[str, FileEntry] = {}
     for path in scan_source(source):
         try:
             print_, size = fingerprint(path), path.stat().st_size
         except OSError:
-            continue  # the episodes of a file that cannot be read are told missing
+            continue  # the media items of a file that cannot be read are told missing
         if print_ in wanted:
             present.setdefault(print_, FileEntry(path.name, size, print_))
-    entries = {e.code: present[e.fingerprint] for e in source.episodes if e.fingerprint in present}
+    entries = {
+        e.code: present[e.fingerprint] for e in source.media_items if e.fingerprint in present
+    }
     save_files(project, source.name, entries)
-    return [e.code for e in source.episodes if e.code not in entries]
+    return [e.code for e in source.media_items if e.code not in entries]
 
 
 def _free_code(taken: set[str]) -> str:

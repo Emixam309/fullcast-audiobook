@@ -1,6 +1,6 @@
 """Scenes of a video source linked to the text of the book: ``music/scenes.json`` (docs/music.md).
 
-Each use of a track in an episode (``recognize.usages``: strict, or tolerant and confirmed by
+Each use of a track in a media item (``recognize.usages``: strict, or tolerant and confirmed by
 ear) is compared with the text of the volume by what is **said in the language of the book**
 around it (``spoken_text``): the subtitle track that carries the dub's text when the source
 has one, else the timed words heard on the dub. A track that only names the speakers is never
@@ -15,11 +15,11 @@ the scene's paragraphs and ``ANCHOR_WINDOW`` around them, kept from ``ANCHOR_MIN
 ``{track_s, segment, score}``, the instant of the track played at that line and the first
 segment of that paragraph.
 
-No episode past the volume's boundary is linked, nor one in another language than the
+No media item past the volume's boundary is linked, nor one in another language than the
 project's. Linking again replaces the tool's own scenes of the volume; a scene of another
 volume is never removed, and an entry holding a field the tool does not write (the owner's
 scene) is kept as it is. The owner's scene, whatever its volume, stands for every use of its
-source and episode that it overlaps in time, of its track or another copy of the recording:
+source and media item that it overlaps in time, of its track or another copy of the recording:
 no scene is proposed for such a use. No command prints the file and no route serves it: the
 planner's digest, which cites it, is written under ``build/private/``.
 """
@@ -42,7 +42,7 @@ FORMAT = 1
 LINK_MIN = 0.5  # provisional: to be measured on a real work
 KEY_MIN = 0.75  # provisional: a scene this alike is a key scene for ``follow = "key_scenes"``
 ANCHOR_MIN = 0.34  # a line's anchor is kept from this share of its words in the paragraph
-# provisional: on one real episode, 11 of the 21 uses passing LINK_MIN were compared on 1 to 3
+# provisional: on one real media item, 11 of the 21 uses passing LINK_MIN were compared on 1 to 3
 # words, and the chapters found were scattered over the volume
 WORDS_MIN = 6
 ANCHOR_WINDOW = 15  # paragraphs around the scene where a line's paragraph is searched
@@ -51,7 +51,7 @@ PHRASE_GAP_S = 1.0  # timed words: a silence this long ends a phrase
 MIN_LETTERS = 3  # words of fewer letters are not compared
 _ENDS = tuple(".!?…")
 _WORD = re.compile(r"[^\W\d_]+")
-_ORDER = ("source", "episode", "start", "end", "track", "track_from", "volume", "chapter",
+_ORDER = ("source", "media_item", "start", "end", "track", "track_from", "volume", "chapter",
           "from_segment", "to_segment", "confidence", "anchors")  # fmt: skip
 _TOOL_KEYS = frozenset(_ORDER)
 
@@ -91,11 +91,11 @@ def similarity(a: str, b: str, *, stop: frozenset[str] = frozenset()) -> float:
     return _share(_words(a, stop), _words(b, stop))
 
 
-def spoken_text(project: Project, episode: media_source.Episode, *,
+def spoken_text(project: Project, media_item: media_source.MediaItem, *,
                 for_volume: str) -> list[tuple[float, float, str]]:  # fmt: skip
-    """What is said in the language of the book in ``episode``: its ``dub_text`` lines, else
+    """What is said in the language of the book in ``media_item``: its ``dub_text`` lines, else
     its timed words gathered in phrases; nothing from a ``speakers`` track alone."""
-    lines = media_source.lines(project, episode, for_volume=for_volume)
+    lines = media_source.lines(project, media_item, for_volume=for_volume)
     dub = [(x.start, x.end, x.text) for x in lines if x.role == "dub_text"]
     if dub:
         return dub
@@ -106,7 +106,7 @@ def spoken_text(project: Project, episode: media_source.Episode, *,
         found.append((phrase[0].start, phrase[-1].end, " ".join(w.text for w in phrase)))
         phrase.clear()
 
-    for word in media_source.words(project, episode, for_volume=for_volume):
+    for word in media_source.words(project, media_item, for_volume=for_volume):
         if phrase and word.start - phrase[-1].end >= PHRASE_GAP_S:
             close()
         phrase.append(word)
@@ -168,17 +168,17 @@ def _scene(cue: dict, said: list[tuple[float, float, str]], chapter: str,
 
 
 def _key(scene: dict) -> tuple:
-    return (scene.get("source"), scene.get("episode"), scene.get("start"), scene.get("track"),
+    return (scene.get("source"), scene.get("media_item"), scene.get("start"), scene.get("track"),
             scene.get("volume"))  # fmt: skip
 
 
 def _order(scene: dict) -> tuple:
-    where = tuple(str(scene.get(k)) for k in ("volume", "source", "episode"))
+    where = tuple(str(scene.get(k)) for k in ("volume", "source", "media_item"))
     return (*where, float(scene.get("start") or 0))
 
 
 def _owners_spans(project: Project, owned: list[dict]) -> list[tuple]:
-    """``(source, episode, tracks, start, end)`` of each owner's scene that says a track and a
+    """``(source, media_item, tracks, start, end)`` of each owner's scene that says a track and a
     time span, ``tracks`` being every copy of its recording."""
     owned = [s for s in owned if all(s.get(k) is not None for k in ("track", "start", "end"))]
     if not owned:
@@ -188,19 +188,19 @@ def _owners_spans(project: Project, owned: list[dict]) -> list[tuple]:
 
     library, sheets = load_library(project), load_sheets(project)
     known = {t.id for t in library.tracks}
-    return [(s.get("source"), s.get("episode"),
+    return [(s.get("source"), s.get("media_item"),
              group(library, s["track"], sheets) if s["track"] in known else {s["track"]},
              float(s["start"]), float(s["end"])) for s in owned]  # fmt: skip
 
 
 def _covered(use: dict, spans: list[tuple]) -> bool:
-    return any(use["source"] == source and use["episode"] == episode and use["track"] in tracks
+    return any(use["source"] == source and use["media_item"] == item and use["track"] in tracks
                and use["start"] < end and start < use["end"]
-               for source, episode, tracks, start, end in spans)  # fmt: skip
+               for source, item, tracks, start, end in spans)  # fmt: skip
 
 
 def link(project: Project, volume: str, *, out: Callable[[str], None] | None = None) -> int:
-    """Link each use of an episode admitted for ``volume``, in the project's language, to the
+    """Link each use of a media item admitted for ``volume``, in the project's language, to the
     chapter and paragraphs of ``volume`` that resemble it most, from ``LINK_MIN``; write
     ``music/scenes.json``; return the number of scenes of ``volume`` found. No scene is
     proposed for a use an owner's scene covers, nor for one around which fewer than
@@ -211,22 +211,22 @@ def link(project: Project, volume: str, *, out: Callable[[str], None] | None = N
     stop = get_language(project.language).stop_words
     chapters = {c: _paragraphs(project, volume, c, stop) for c in volume_chapters(project, volume)}
     uses: list[tuple[dict, int, dict | None]] = []  # the use, its words said, its scene
-    for episode in media_source.episodes(project):
-        if episode.language != project.language:
+    for media_item in media_source.media_items(project):
+        if media_item.language != project.language:
             continue
-        if not media_source.admitted(project, episode, volume):
+        if not media_source.admitted(project, media_item, volume):
             continue
-        cues = usages(project, episode.source, episode.code)
+        cues = usages(project, media_item.source, media_item.code)
         if not cues:
             continue
-        lines = spoken_text(project, episode, for_volume=volume)
+        lines = spoken_text(project, media_item, for_volume=volume)
         for cue in cues:
             a, b = float(cue["start"]), float(cue["end"])
             said = [x for x in lines if a - LEAD_S <= x[0] <= b]
             found = [s for c, paras in chapters.items()
                      if (s := _scene(cue, said, c, paras, stop)) is not None]  # fmt: skip
             best = max(found, key=lambda s: s["confidence"], default=None)
-            use = {"source": episode.source, "episode": episode.code, "volume": volume,
+            use = {"source": media_item.source, "media_item": media_item.code, "volume": volume,
                    "start": round(a, 3), "end": round(b, 3), "track": cue["track"]}  # fmt: skip
             words = frozenset().union(*(_words(text, stop) for _, _, text in said))
             uses.append((use, len(words), best))

@@ -12,7 +12,7 @@ from fullcast.media.config import load_config, save_config
 from fullcast.scout import groups
 from fullcast.scout.clips import read_clips, unit_row, units_of
 from fullcast.scout.speakers import load_table
-from scout_builder import SOURCE, heard_episode, scout_project, write_cast
+from scout_builder import SOURCE, heard_media_item, scout_project, write_cast
 
 PRINTS = {"A": (1.0, 0.0, 0.0, 0.0), "B": (0.0, 1.0, 0.0, 0.0), "C": (0.0, 0.0, 1.0, 0.0)}
 TURNS = ["A", "B", "A", "C", "B", "A"]  # A three times, B twice, C once: groups 1, 2, 3
@@ -39,7 +39,7 @@ def group_rows(project):
 def grouped(tmp_path, monkeypatch, capsys, prints=PRINTS, turns=TURNS):
     project = scout_project(tmp_path, read_up_to="vol02")
     keep_groups_of(project, 1)
-    heard_episode(project, "e01", turns, said=LONG)
+    heard_media_item(project, "e01", turns, said=LONG)
     install(monkeypatch, voice_vectors=prints)
     code, out = run(project, capsys, "scout", "groups", SOURCE)
     assert code == 0, out
@@ -58,21 +58,21 @@ def test_three_voices_give_three_groups_each_with_clips_to_listen_to(tmp_path, m
         assert group.id in out
 
 
-def test_run_again_after_an_episode_is_added_it_keeps_the_numbers(tmp_path, monkeypatch, capsys):
+def test_run_again_after_an_media_item_is_added_it_keeps_the_numbers(tmp_path, monkeypatch, capsys):
     project, _ = grouped(tmp_path, monkeypatch, capsys)
     before = {g.id: set(g.clips) for g in groups.read_groups(project, SOURCE)}
-    heard_episode(project, "e02", ["C", "A", "B"], said=LONG)
+    heard_media_item(project, "e02", ["C", "A", "B"], said=LONG)
     code, out = run(project, capsys, "scout", "groups", SOURCE)
     assert code == 0, out
     assert sorted(group_rows(project)) == ["group-0001", "group-0002", "group-0003"]
     for group in groups.read_groups(project, SOURCE):
         assert before[group.id] < set(group.clips)
-        assert group.episodes == {f"{SOURCE}:e01": len(before[group.id]), f"{SOURCE}:e02": 1}
+        assert group.media_items == {f"{SOURCE}:e01": len(before[group.id]), f"{SOURCE}:e02": 1}
 
 
 def _rebuild(project, monkeypatch, prints):
     shutil.rmtree(project.root / "build")
-    heard_episode(project, "e01", TURNS, said=LONG)
+    heard_media_item(project, "e01", TURNS, said=LONG)
     install(monkeypatch, voice_vectors=prints)
 
 
@@ -113,9 +113,9 @@ def test_a_named_group_found_again_nowhere_is_to_be_listened_to_again_never_rena
 
 
 def paths_ref():
-    from fullcast.media.config import EpisodeRef
+    from fullcast.media.config import MediaItemRef
 
-    return EpisodeRef(SOURCE, "e01")
+    return MediaItemRef(SOURCE, "e01")
 
 
 def test_same_as_puts_the_units_of_a_group_with_the_other(tmp_path, monkeypatch, capsys):
@@ -193,8 +193,8 @@ def test_units_too_short_or_too_far_from_every_group_are_counted_and_get_no_line
     tmp_path, monkeypatch, capsys
 ):
     project = scout_project(tmp_path, read_up_to="vol02")
-    heard_episode(project, "e01", ["A", "A", "A", "B", "B"], said=LONG)  # B: too small a group
-    heard_episode(project, "e02", ["A", "C"], said=SHORT)  # C is far from the group of A
+    heard_media_item(project, "e01", ["A", "A", "A", "B", "B"], said=LONG)  # B: too small a group
+    heard_media_item(project, "e02", ["A", "C"], said=SHORT)  # C is far from the group of A
     install(monkeypatch, voice_vectors=PRINTS)
     code, out = run(project, capsys, "scout", "groups", SOURCE)
     assert code == 0, out
@@ -206,7 +206,7 @@ def test_units_too_short_or_too_far_from_every_group_are_counted_and_get_no_line
 
 def test_when_every_unit_is_short_they_are_all_left_out(tmp_path, monkeypatch, capsys):
     project = scout_project(tmp_path, read_up_to="vol02")
-    heard_episode(project, "e01", ["A", "A", "A"], said=SHORT)
+    heard_media_item(project, "e01", ["A", "A", "A"], said=SHORT)
     install(monkeypatch, voice_vectors=PRINTS)
     code, out = run(project, capsys, "scout", "groups", SOURCE)
     assert code == 0, out
@@ -222,7 +222,7 @@ def test_with_no_unit_left_out_no_count_is_shown(tmp_path, monkeypatch, capsys):
 def test_the_grouping_and_the_split_take_the_values_of_the_settings(tmp_path, monkeypatch, capsys):
     project = scout_project(tmp_path, read_up_to="vol02")
     keep_groups_of(project, 1)
-    heard_episode(project, "e01", TURNS, said=LONG)
+    heard_media_item(project, "e01", TURNS, said=LONG)
     fake = install(monkeypatch, voice_vectors=PRINTS)
     assert run(project, capsys, "scout", "groups", SOURCE)[0] == 0
     assert run(project, capsys, "scout", "speakers", SOURCE, "--set", "group-0001",

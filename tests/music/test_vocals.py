@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from recognize_builder import PLANTED, project_with_episodes
+from recognize_builder import PLANTED, project_with_media_items
 
 from fullcast.music import paths
 from fullcast.music.check import check_library
@@ -18,7 +18,7 @@ def snapshot(folder):
 
 
 def test_a_track_with_a_voice_is_proposed_sung_with_its_passages_without_singing(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     before = snapshot(paths.music_dir(project))
     factory = FakeSessions(tmp_path, "music-seconds=60,music-voice-share=0.3")
     said: list[str] = []
@@ -38,7 +38,7 @@ def test_a_track_with_a_voice_is_proposed_sung_with_its_passages_without_singing
 
 
 def test_a_track_without_a_voice_is_not_sung(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path, "music-seconds=60")
     assert propose(project, factory, ["t0002"], out=lambda line: None) == {"t0002": False}
     assert load_proposal(project, "t0002")["vocal_free"] == [[0.0, 60.0]]
@@ -46,14 +46,14 @@ def test_a_track_without_a_voice_is_not_sung(tmp_path):
 
 @pytest.mark.parametrize(("seconds", "passages"), [(1.75, []), (2.25, [[0.0, 2.25]])])
 def test_a_passage_without_singing_lasts_two_seconds_or_more(tmp_path, seconds, passages):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path, f"music-seconds={seconds}")  # no voice: one run, the track
     propose(project, factory, ["t0002"], out=lambda line: None)
     assert load_proposal(project, "t0002")["vocal_free"] == passages
 
 
 def test_rule_vocals_proposal_unread(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     propose(project, FakeSessions(tmp_path), ["t0002"], out=lambda line: None)
     found = [f for f in check_library(project) if f.code == "vocals_proposal_unread"]
     assert [f.level for f in found] == ["warning"]
@@ -71,7 +71,7 @@ def written(project) -> str:
 
 
 def test_a_sung_track_gets_its_count_of_words_and_never_the_words(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path, "music-seconds=60,music-voice-share=0.3,music-words=7")
     said: list[str] = []
     propose(project, factory, ["t0001"], out=said.append)
@@ -86,7 +86,7 @@ def test_a_sung_track_gets_its_count_of_words_and_never_the_words(tmp_path):
 
 
 def test_no_transcription_is_asked_of_a_track_without_a_voice(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path, "music-seconds=60,music-words=7")
     propose(project, factory, ["t0002"], out=lambda line: None)
     assert factory.requests("transcribe") == []
@@ -95,7 +95,7 @@ def test_no_transcription_is_asked_of_a_track_without_a_voice(tmp_path):
 
 
 def test_a_failed_transcription_keeps_the_proposal_and_says_so(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     voice = "build/music/vocals/tmp/t0001.voice.flac"
     factory = FakeSessions(tmp_path, f"music-seconds=60,music-voice-share=0.3,item-error={voice}")
     said: list[str] = []
@@ -105,7 +105,7 @@ def test_a_failed_transcription_keeps_the_proposal_and_says_so(tmp_path):
 
 
 def test_a_sung_proposal_without_words_is_measured_again(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     scenario = "music-seconds=60,music-voice-share=0.3,music-words=2"
     propose(project, FakeSessions(tmp_path, scenario), ["t0001"], out=lambda line: None)
     path = proposal_path(project, "t0001")

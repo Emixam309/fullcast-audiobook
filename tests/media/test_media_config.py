@@ -1,4 +1,4 @@
-"""media/media.toml: the sources, their episodes, the settings tables and the identifiers."""
+"""media/media.toml: the sources, their media items, the settings tables and the identifiers."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from fullcast.media.config import (
     FORMAT,
     ClipSettings,
     EmotionSettings,
-    Episode,
-    EpisodeRef,
     MediaConfig,
+    MediaItem,
+    MediaItemRef,
     ReferenceSettings,
     Selector,
     Source,
@@ -35,7 +35,7 @@ from media_builder import media_project
 def two_sources(tmp_path: Path) -> MediaConfig:
     first = Source(
         name="serie-s1",
-        folder=tmp_path / "episodes" / "s1",
+        folder=tmp_path / "media_items" / "s1",
         pattern="*.mkv",
         access="auto",
         dub="serie",
@@ -52,14 +52,14 @@ def two_sources(tmp_path: Path) -> MediaConfig:
                 speaker_separators=(";",),
             ),
         ),
-        episodes=(
-            Episode(code="e01", fingerprint="10:ab", volume="vol01"),
-            Episode(code="e02", fingerprint="11:cd", audio_stream=2, subtitle_streams=(3, 4)),
+        media_items=(
+            MediaItem(code="e01", fingerprint="10:ab", volume="vol01"),
+            MediaItem(code="e02", fingerprint="11:cd", audio_stream=2, subtitle_streams=(3, 4)),
         ),
     )
     second = Source(
         name="other-show",
-        folder=tmp_path / "episodes" / "other",
+        folder=tmp_path / "media_items" / "other",
         pattern=None,
         access="copy",
         dub="other-show",
@@ -69,7 +69,7 @@ def two_sources(tmp_path: Path) -> MediaConfig:
         speaker="Ilse",
         audio=Selector(),
         subtitles=(),
-        episodes=(Episode(code="s01e05", fingerprint="12:ef"),),
+        media_items=(MediaItem(code="s01e05", fingerprint="12:ef"),),
     )
     return MediaConfig(
         sources=(first, second),
@@ -146,7 +146,7 @@ def test_dub_and_language_have_their_defaults(tmp_path):
     assert source.language == project.language
     assert (source.access, source.story, source.separate) == ("auto", "book", True)
     assert source.audio == Selector()
-    assert source.subtitles == () and source.episodes == ()
+    assert source.subtitles == () and source.media_items == ()
 
 
 def test_a_relative_folder_is_read_from_the_project(tmp_path):
@@ -172,7 +172,10 @@ def test_the_subtitle_separators_default_to_slash_and_ampersand(tmp_path):
         ("colour = 1\n", "top level"),
         ('[source.audio]\nlanguage = "en"\nrank = 1\n', "[source.audio]"),
         ('[[source.subtitles]]\nrole = "speakers"\nlang = "en"\n', "[source.subtitles]"),
-        ('[[source.episode]]\ncode = "e01"\nfingerprint = "1:a"\nvolumes = "vol01"\n', "episode"),
+        (
+            '[[source.media_item]]\ncode = "e01"\nfingerprint = "1:a"\nvolumes = "vol01"\n',
+            "media_item",
+        ),
         ("[clips]\nagreemnt = 0.85\n", "[clips]"),
         ("[lora]\nepochs = 3\n", "[lora]"),
         ('[emotion]\nkey = "x"\n', "[emotion]"),
@@ -196,11 +199,13 @@ def test_an_unknown_key_of_a_source_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("key", ["file", "filename", "name", "path"])
-def test_no_file_name_key_is_allowed_for_an_episode(tmp_path, key):
+def test_no_file_name_key_is_allowed_for_an_media_item(tmp_path, key):
     project = media_project(tmp_path)
     write(
         project,
-        minimal(tmp_path, f'[[source.episode]]\ncode = "e01"\nfingerprint = "1:a"\n{key} = "x"\n'),
+        minimal(
+            tmp_path, f'[[source.media_item]]\ncode = "e01"\nfingerprint = "1:a"\n{key} = "x"\n'
+        ),
     )
     assert "unknown key" in problems(config_error(project))
 
@@ -241,16 +246,18 @@ def test_a_name_or_dub_out_of_form_is_refused(tmp_path, field, value):
 
 
 @pytest.mark.parametrize("code", ["E01", "e-01", "e" * 13, ""])
-def test_an_episode_code_out_of_form_is_refused(tmp_path, code):
+def test_an_media_item_code_out_of_form_is_refused(tmp_path, code):
     project = media_project(tmp_path)
-    write(project, minimal(tmp_path, f'[[source.episode]]\ncode = "{code}"\nfingerprint = "1:a"\n'))
+    write(
+        project, minimal(tmp_path, f'[[source.media_item]]\ncode = "{code}"\nfingerprint = "1:a"\n')
+    )
     assert "code" in problems(config_error(project))
 
 
-def test_two_episodes_of_one_code_in_a_source_are_refused(tmp_path):
+def test_two_media_items_of_one_code_in_a_source_are_refused(tmp_path):
     project = media_project(tmp_path)
-    episode = '[[source.episode]]\ncode = "e01"\nfingerprint = "1:a"\n'
-    write(project, minimal(tmp_path, episode + episode.replace("1:a", "2:b")))
+    media_item = '[[source.media_item]]\ncode = "e01"\nfingerprint = "1:a"\n'
+    write(project, minimal(tmp_path, media_item + media_item.replace("1:a", "2:b")))
     assert "e01" not in str(config_error(project))
     assert "twice" in problems(config_error(project))
 
@@ -263,11 +270,11 @@ def test_two_sources_of_one_name_are_refused(tmp_path):
 
 def test_the_same_code_in_two_sources_is_allowed(tmp_path):
     project = media_project(tmp_path)
-    episode = '[[source.episode]]\ncode = "e01"\nfingerprint = "1:a"\n'
+    media_item = '[[source.media_item]]\ncode = "e01"\nfingerprint = "1:a"\n'
     second = minimal(tmp_path).replace("format = 1\n", "").replace("serie-s1", "serie-sp")
-    write(project, minimal(tmp_path, episode) + second + episode)
+    write(project, minimal(tmp_path, media_item) + second + media_item)
     loaded = load_config(project)
-    assert loaded.refs() == [EpisodeRef("serie-s1", "e01"), EpisodeRef("serie-sp", "e01")]
+    assert loaded.refs() == [MediaItemRef("serie-s1", "e01"), MediaItemRef("serie-sp", "e01")]
 
 
 @pytest.mark.parametrize("value", ["2", "0", '"1"'])
@@ -283,7 +290,7 @@ def test_a_format_other_than_1_is_refused(tmp_path, value):
         'access = "ftp"\n',
         'story = "novel"\n',
         'separate = "yes"\n',
-        '[[source.episode]]\ncode = "e01"\nfingerprint = "1:a"\nvolume = "three"\n',
+        '[[source.media_item]]\ncode = "e01"\nfingerprint = "1:a"\nvolume = "three"\n',
         '[[source.subtitles]]\nrole = "lyrics"\n',
     ],
 )
@@ -444,22 +451,25 @@ def test_provisional_values_name_every_setting_but_keep_mix():
 def test_queries_of_a_config(tmp_path):
     config = two_sources(tmp_path)
     assert config.source("other-show").story == "other"
-    assert config.episode(EpisodeRef("serie-s1", "e02")).audio_stream == 2
+    assert config.media_item(MediaItemRef("serie-s1", "e02")).audio_stream == 2
     assert config.refs() == [
-        EpisodeRef("serie-s1", "e01"),
-        EpisodeRef("serie-s1", "e02"),
-        EpisodeRef("other-show", "s01e05"),
+        MediaItemRef("serie-s1", "e01"),
+        MediaItemRef("serie-s1", "e02"),
+        MediaItemRef("other-show", "s01e05"),
     ]
-    assert config.refs("serie") == [EpisodeRef("serie-s1", "e01"), EpisodeRef("serie-s1", "e02")]
+    assert config.refs("serie") == [
+        MediaItemRef("serie-s1", "e01"),
+        MediaItemRef("serie-s1", "e02"),
+    ]
     assert config.dubs() == ["serie", "other-show"]
 
 
-def test_an_unknown_source_or_episode_is_a_media_error(tmp_path):
+def test_an_unknown_source_or_media_item_is_a_media_error(tmp_path):
     config = two_sources(tmp_path)
     with pytest.raises(MediaError):
         config.source("nope")
     with pytest.raises(MediaError):
-        config.episode(EpisodeRef("serie-s1", "e09"))
+        config.media_item(MediaItemRef("serie-s1", "e09"))
 
 
 def test_with_source_adds_or_replaces(tmp_path):
@@ -472,22 +482,24 @@ def test_with_source_adds_or_replaces(tmp_path):
     assert [s.name for s in added.sources] == ["serie-s1", "other-show", "serie-sp"]
 
 
-def test_with_episode_adds_or_replaces(tmp_path):
+def test_with_media_item_adds_or_replaces(tmp_path):
     config = two_sources(tmp_path)
-    ref = EpisodeRef("serie-s1", "e02")
-    changed = config.with_episode(ref, Episode(code="e02", fingerprint="11:cd", volume="vol02"))
-    assert changed.episode(ref).volume == "vol02"
-    assert [e.code for e in changed.source("serie-s1").episodes] == ["e01", "e02"]
-    new = EpisodeRef("serie-s1", "e03")
-    added = config.with_episode(new, Episode(code="e03", fingerprint="13:aa"))
+    ref = MediaItemRef("serie-s1", "e02")
+    changed = config.with_media_item(
+        ref, MediaItem(code="e02", fingerprint="11:cd", volume="vol02")
+    )
+    assert changed.media_item(ref).volume == "vol02"
+    assert [e.code for e in changed.source("serie-s1").media_items] == ["e01", "e02"]
+    new = MediaItemRef("serie-s1", "e03")
+    added = config.with_media_item(new, MediaItem(code="e03", fingerprint="13:aa"))
     assert added.refs("serie")[-1] == new
 
 
 # -- identifiers ------------------------------------------------------------------------------
 
 
-def test_an_episode_ref_reads_as_source_and_code():
-    ref = EpisodeRef("serie-s1", "e05")
+def test_an_media_item_ref_reads_as_source_and_code():
+    ref = MediaItemRef("serie-s1", "e05")
     assert str(ref) == "serie-s1:e05"
     assert parse_ref("serie-s1:e05") == ref
 
@@ -500,7 +512,7 @@ def test_a_malformed_ref_is_refused(text):
 
 @pytest.mark.parametrize("start", [0.0, 1.234, 83.5, 99999.99])
 def test_clip_id_and_parse_clip_id_are_inverse(start):
-    ref = EpisodeRef("serie-s1", "e05")
+    ref = MediaItemRef("serie-s1", "e05")
     text = clip_id(ref, start)
     assert parse_clip_id(text) == (ref, round(start * 100))
     back, hundredths = parse_clip_id(text)
@@ -508,7 +520,7 @@ def test_clip_id_and_parse_clip_id_are_inverse(start):
 
 
 def test_a_clip_id_has_seven_digits():
-    assert clip_id(EpisodeRef("serie-s1", "e05"), 83.5) == "serie-s1_e05_0008350"
+    assert clip_id(MediaItemRef("serie-s1", "e05"), 83.5) == "serie-s1_e05_0008350"
 
 
 @pytest.mark.parametrize("text", ["serie-s1_e05_835", "serie-s1_e05", "serie-s1_E05_0008350"])

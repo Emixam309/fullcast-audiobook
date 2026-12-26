@@ -1,10 +1,10 @@
-"""The reading boundary of a reference cut from an episode (docs/casting.md, "References cut
-from an episode").
+"""The reading boundary of a reference cut from a media item (docs/casting.md, "References cut
+from a media item").
 
-A recording is the clip of an episode when it lies under ``build/media/sources/<source>/<code>/``,
+A recording is the clip of a media item when it lies under ``build/media/sources/<source>/<code>/``,
 or when its content is the content of a known clip (a file is hashed only when its size is the
 ``bytes`` of a clip of a ``clips.tsv``, then compared with its ``sha256``). Such a recording
-only goes into a reference whose destination (a volume, or the shared part) admits its episode
+only goes into a reference whose destination (a volume, or the shared part) admits its media item
 (``fullcast.media.boundary.is_admitted``). ``media/media.toml`` is read only for a recording
 recognised that way: a reference made of ordinary recordings never opens it.
 
@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Any
 from fullcast.casting.prepare import Finding, PrepareError, file_sha
 
 if TYPE_CHECKING:
-    from fullcast.media.config import EpisodeRef
+    from fullcast.media.config import MediaItemRef
 
-PAST_VOLUME = "episode_past_volume"
+PAST_VOLUME = "media_item_past_volume"
 PAST_VOLUME_WARNING = "reference_past_volume"
 
 
@@ -32,18 +32,18 @@ def _sources_dir(project: Any) -> Path:
     return paths.source_dir(project, "-").parent  # build/media/sources/
 
 
-def _ref(source: str, code: str) -> EpisodeRef | None:
-    from fullcast.media.config import EpisodeRef
+def _ref(source: str, code: str) -> MediaItemRef | None:
+    from fullcast.media.config import MediaItemRef
     from fullcast.media.errors import MediaError
 
     try:
-        return EpisodeRef(source, code)
+        return MediaItemRef(source, code)
     except MediaError:
         return None
 
 
-def episode_of(project: Any, recording: Path) -> EpisodeRef | None:
-    """The episode ``recording`` was cut from, or None (never reads ``media/media.toml``)."""
+def media_item_of(project: Any, recording: Path) -> MediaItemRef | None:
+    """The media item ``recording`` was cut from, or None (never reads ``media/media.toml``)."""
     sources = _sources_dir(project)
     if not sources.is_dir():
         return None
@@ -60,7 +60,7 @@ def episode_of(project: Any, recording: Path) -> EpisodeRef | None:
         size = recording.stat().st_size
     except OSError:
         return None
-    known: list[tuple[EpisodeRef, str]] = []
+    known: list[tuple[MediaItemRef, str]] = []
     for source in sorted(p for p in sources.iterdir() if p.is_dir()):
         for code in sorted(p for p in source.iterdir() if p.is_dir()):
             ref = _ref(source.name, code.name)
@@ -72,13 +72,13 @@ def episode_of(project: Any, recording: Path) -> EpisodeRef | None:
     return next((ref for ref, sha in known if sha == digest), None)
 
 
-def _admitted(project: Any, config: Any, ref: EpisodeRef, volume: str | None) -> bool:
+def _admitted(project: Any, config: Any, ref: MediaItemRef, volume: str | None) -> bool:
     from fullcast.media.boundary import is_admitted
     from fullcast.media.errors import MediaError
 
     try:
         return is_admitted(project, config, ref, volume)
-    except MediaError:  # a source or an episode no longer in media.toml: never admitted
+    except MediaError:  # a source or a media item no longer in media.toml: never admitted
         return False
 
 
@@ -89,11 +89,11 @@ def check_admitted(
     *,
     rank: int | None = None,
     line: int | None = None,
-) -> EpisodeRef | None:
-    """The episode of ``recording`` (None: an ordinary recording); refused
-    (``episode_past_volume``) when that episode is not admitted for ``volume`` (None: the
-    shared part). The message names the part by its rank and line, never the episode."""
-    ref = episode_of(project, recording)
+) -> MediaItemRef | None:
+    """The media item of ``recording`` (None: an ordinary recording); refused
+    (``media_item_past_volume``) when that media item is not admitted for ``volume`` (None: the
+    shared part). The message names the part by its rank and line, never the media item."""
+    ref = media_item_of(project, recording)
     if ref is None:
         return None
     from fullcast.media.config import load_config
@@ -107,29 +107,29 @@ def check_admitted(
     elif line is not None:
         where, params = "the recording (line {line} of the table)", {"line": line}
     raise PrepareError(
-        where + " comes from an episode not admitted for the destination of the reference "
+        where + " comes from a media item not admitted for the destination of the reference "
         '(--volume, or the shared part without it): see docs/casting.md, "References cut from '
-        'an episode"',
+        'a media item"',
         codes=[PAST_VOLUME],
         **params,
     )
 
 
-def episode_entry(ref: EpisodeRef | None) -> dict[str, str] | None:
-    """What a ``.check.json`` keeps of the episode of a recording."""
+def media_item_entry(ref: MediaItemRef | None) -> dict[str, str] | None:
+    """What a ``.check.json`` keeps of the media item of a recording."""
     return None if ref is None else {"source": ref.source, "code": ref.code}
 
 
 def past_volume_findings(project: Any, record: dict, playing: str | None) -> list[Finding]:
     """``reference_past_volume`` for a reference already written: a part (or the simple
-    reference) whose episode is no longer admitted for its ``destination`` by today's
+    reference) whose media item is no longer admitted for its ``destination`` by today's
     boundary; a reference made for the block of a hidden volume played by another volume."""
     from fullcast.spoilers import volume_number
 
     out: list[Finding] = []
     destination = record.get("destination")
-    entries = [(None, record.get("episode"))] + [
-        (part.get("rank"), part.get("episode"))
+    entries = [(None, record.get("media_item"))] + [
+        (part.get("rank"), part.get("media_item"))
         for part in record.get("parts", [])
         if isinstance(part, dict)
     ]
@@ -144,7 +144,7 @@ def past_volume_findings(project: Any, record: dict, playing: str | None) -> lis
             config = None
         if config is None:
             message = (
-                "media/media.toml cannot be read: the episodes this reference was cut from "
+                "media/media.toml cannot be read: the media items this reference was cut from "
                 "cannot be judged against the reading boundary"
             )
             out.append(Finding(PAST_VOLUME_WARNING, message))
@@ -157,9 +157,9 @@ def past_volume_findings(project: Any, record: dict, playing: str | None) -> lis
             if past:
                 which = ", ".join(f"part {r}" for r in past if r is not None) or "the recording"
                 out.append(Finding(PAST_VOLUME_WARNING,
-                                   f"{which}: cut from an episode no longer admitted for the "
+                                   f"{which}: cut from a media item no longer admitted for the "
                                    "destination of this reference (the boundary moved back, or "
-                                   "the episode was tied to a later volume): make a new "
+                                   "the media item was tied to a later volume): make a new "
                                    "reference"))  # fmt: skip
     if (
         playing is not None

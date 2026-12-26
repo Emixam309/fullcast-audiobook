@@ -1,5 +1,5 @@
 """The census of the speakers of a dub (docs/media.md, "Speakers"): who speaks in the prepared
-episodes, how many lines and seconds each, and the spellings that may be one speaker.
+media items, how many lines and seconds each, and the spellings that may be one speaker.
 
 Only the cues of the ``speakers`` role count. A cue that names nobody counts for nobody; a cue
 that names several speakers (``Ilse / Brann``) is a **shared** line: it counts in ``shared``
@@ -7,7 +7,7 @@ for each of them, never in their lines or seconds (it gives no clip). A cue laid
 picture (a sign, a song) is not speech and is left out. A name that a general line of the table
 lists among its spellings counts for that line's speaker.
 
-What a caller shows is computed on the episodes it passes: the command passes the readable
+What a caller shows is computed on the media items it passes: the command passes the readable
 ones, or those admitted for the volume asked, never more.
 """
 
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from fullcast.media import paths
 from fullcast.media.boundary import readable_refs
-from fullcast.media.config import EpisodeRef, MediaConfig
+from fullcast.media.config import MediaConfig, MediaItemRef
 from fullcast.media.subtitles import read_cues, same_speaker
 from fullcast.scout import store
 from fullcast.scout.speakers import Row, Table, load_table
@@ -38,13 +38,13 @@ _FINAL_MARK = re.compile(r"^(.*\S)\s+([^\W\d_]|\d+)$")
 
 @dataclass(frozen=True)
 class SpeakerCount:
-    """One speaker: its own ``cues`` and their ``seconds``, the ``episodes`` it speaks in,
+    """One speaker: its own ``cues`` and their ``seconds``, the ``media_items`` it speaks in,
     its ``shared`` lines, and the ``near`` spellings among the names counted with it."""
 
     speaker: str
     cues: int
     seconds: float
-    episodes: tuple[EpisodeRef, ...]
+    media_items: tuple[MediaItemRef, ...]
     shared: int
     near: tuple[str, ...]
 
@@ -54,7 +54,7 @@ class _Tally:
     names: list[str] = field(default_factory=list)  # the spellings seen, first one first
     cues: int = 0
     seconds: float = 0.0
-    episodes: list[EpisodeRef] = field(default_factory=list)
+    media_items: list[MediaItemRef] = field(default_factory=list)
     shared: int = 0
 
 
@@ -66,13 +66,15 @@ def _general_line(table: Table, dub: str, name: str) -> Row | None:
     return None
 
 
-def _tallies(project: Project, table: Table, dub: str, refs: list[EpisodeRef]) -> dict[str, _Tally]:
+def _tallies(
+    project: Project, table: Table, dub: str, refs: list[MediaItemRef]
+) -> dict[str, _Tally]:
     found: dict[str, _Tally] = {}
     for ref in refs:
         try:
             cues = read_cues(project, ref)
         except ValueError:
-            continue  # unreadable cues: the episode says nothing
+            continue  # unreadable cues: the media item says nothing
         for cue in cues:
             if cue.role != ROLE or cue.overlay or not cue.speakers:
                 continue
@@ -87,14 +89,14 @@ def _tallies(project: Project, table: Table, dub: str, refs: list[EpisodeRef]) -
                 else:
                     tally.cues += 1
                     tally.seconds += cue.end - cue.start
-                if ref not in tally.episodes:
-                    tally.episodes.append(ref)
+                if ref not in tally.media_items:
+                    tally.media_items.append(ref)
     return found
 
 
 def _shown_name(table: Table, key: str, tally: _Tally) -> str:
-    """The line's speaker when the counted episodes say it, else the first spelling seen:
-    never a name these episodes do not hold."""
+    """The line's speaker when the counted media items say it, else the first spelling seen:
+    never a name these media items do not hold."""
     if key.startswith("spk-"):
         speaker = table.row(key).speaker
         if any(same_speaker(speaker, seen) for seen in tally.names):
@@ -103,7 +105,7 @@ def _shown_name(table: Table, key: str, tally: _Tally) -> str:
 
 
 def count_speakers(
-    project: Project, config: MediaConfig, dub: str, refs: list[EpisodeRef]
+    project: Project, config: MediaConfig, dub: str, refs: list[MediaItemRef]
 ) -> list[SpeakerCount]:
     """The speakers of the ``speakers`` cues of ``refs`` (those of ``dub``), most lines first."""
     refs = [ref for ref in refs if ref in config.refs(dub)]
@@ -125,7 +127,7 @@ def count_speakers(
                 speaker=_shown_name(table, key, tally),
                 cues=tally.cues,
                 seconds=round(tally.seconds, 3),
-                episodes=tuple(tally.episodes),
+                media_items=tuple(tally.media_items),
                 shared=tally.shared,
                 near=spellings,
             )
@@ -177,7 +179,7 @@ def near_spellings(names: list[str]) -> dict[str, tuple[str, ...]]:
 
 
 def hidden_totals(project: Project, config: MediaConfig, dub: str) -> tuple[int, int]:
-    """The speakers seen only in hidden episodes of ``dub``, and their lines there."""
+    """The speakers seen only in hidden media items of ``dub``, and their lines there."""
     readable = readable_refs(project, config, dub)
     hidden = [ref for ref in config.refs(dub) if ref not in readable]
     if not hidden:

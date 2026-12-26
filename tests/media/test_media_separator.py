@@ -14,7 +14,7 @@ from fullcast import cli
 from fullcast.media import files, paths, state, tracks
 from fullcast.media import prepare as media_prepare
 from fullcast.media.config import (
-    EpisodeRef,
+    MediaItemRef,
     Selector,
     SubtitleTrack,
     config_path,
@@ -23,7 +23,7 @@ from fullcast.media.config import (
     save_config,
 )
 from fullcast.media.errors import MediaError
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn")])
@@ -34,8 +34,8 @@ REBUILD_LINE = (
 REGISTRY_LINE = "the model htdemucs is not in the model cache and cannot be downloaded: retry"
 
 
-def episode(code: str, seconds: float = 150.0) -> dict:
-    return episode_description(code, seconds=seconds, audio=speech(seconds),
+def media_item(code: str, seconds: float = 150.0) -> dict:
+    return media_item_description(code, seconds=seconds, audio=speech(seconds),
                                subtitles={2: SUBTITLES})  # fmt: skip
 
 
@@ -44,14 +44,14 @@ def make_source(project, codes=("e01", "e02"), volumes=None, **fields):
         project,
         codes=codes,
         volumes=volumes or tuple("vol01" for _ in codes),
-        episodes={code: episode(code) for code in codes},
+        media_items={code: media_item(code) for code in codes},
         subtitles=(SubtitleTrack("speakers", Selector()),),
         **fields,
     )
 
 
-def ref(code: str) -> EpisodeRef:
-    return EpisodeRef("serie-s1", code)
+def ref(code: str) -> MediaItemRef:
+    return MediaItemRef("serie-s1", code)
 
 
 def run(project, capsys, *words):
@@ -71,7 +71,7 @@ def write_prepare_table(project, text: str) -> None:
     path.write_text(path.read_text(encoding="utf-8") + f"\n[prepare]\n{text}\n", encoding="utf-8")
 
 
-def read(project, code: str) -> state.EpisodeState:
+def read(project, code: str) -> state.MediaItemState:
     return state.read_state(project, ref(code))
 
 
@@ -141,7 +141,7 @@ def test_changing_the_separator_makes_the_separation_again(tmp_path, monkeypatch
     assert run(project, capsys, "serie-s1")[0] == 0
     before = {code: read(project, code) for code in ("e01", "e02")}
     # a slice of the other separator left in slices/: never read, never kept
-    stray = paths.episode_dir(project, ref("e01")) / "slices" / "0000000.htdemucs.voice.flac"
+    stray = paths.media_item_dir(project, ref("e01")) / "slices" / "0000000.htdemucs.voice.flac"
     stray.parent.mkdir(parents=True)
     stray.write_text(json.dumps({"seconds": 1.0, "words": [], "loud": []}), encoding="utf-8")
     for separator, number in (("roformer", 2), ("htdemucs", 3)):
@@ -207,7 +207,7 @@ def test_a_slice_cut_short_makes_the_separation_again(tmp_path, monkeypatch, cap
     found = read(project, "e01")
     assert found.step("assemble").state == "failed"
     assert found.step("separate") == state.StepState()
-    assert not (paths.episode_dir(project, ref("e01")) / "slices").exists()
+    assert not (paths.media_item_dir(project, ref("e01")) / "slices").exists()
     assert not media_prepare.voice_path(project, ref("e01")).exists()
     assert media_prepare.mix_path(project, ref("e01")).is_file()
     assert read(project, "e02").step("transcribe").state == "done"
@@ -278,11 +278,11 @@ def test_a_new_file_whose_code_is_taken_is_prepared_under_a_free_code(
     project = media_project(tmp_path)
     make_source(project)
     folder = load_config(project).source("serie-s1").folder
-    (folder / "e01 again.mkv").write_text(json.dumps(episode("e09")), encoding="utf-8")
+    (folder / "e01 again.mkv").write_text(json.dumps(media_item("e09")), encoding="utf-8")
     code, out = run(project, capsys, "serie-s1")
     assert code == 0, out
     config = load_config(project)
-    new = [e for e in config.source("serie-s1").episodes if e.code not in ("e01", "e02")]
+    new = [e for e in config.source("serie-s1").media_items if e.code not in ("e01", "e02")]
     assert len(new) == 1 and new[0].volume is None
     assert read(project, new[0].code).step("transcribe").state == "done"
     assert "e01 again" not in out
@@ -309,7 +309,7 @@ def test_an_error_of_the_reading_stops_before_any_session(tmp_path, monkeypatch,
         assert not state.state_path(project, ref(name)).exists()
 
 
-def test_two_files_of_one_content_are_one_episode_told_by_a_count(tmp_path, monkeypatch, capsys):
+def test_two_files_of_one_content_are_one_media_item_told_by_a_count(tmp_path, monkeypatch, capsys):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
     make_source(project)
@@ -318,7 +318,7 @@ def test_two_files_of_one_content_are_one_episode_told_by_a_count(tmp_path, monk
     copy.write_bytes((folder / "e02.mkv").read_bytes())
     code, out = run(project, capsys, "serie-s1")
     assert code == 0, out
-    assert len(load_config(project).source("serie-s1").episodes) == 2
+    assert len(load_config(project).source("serie-s1").media_items) == 2
     assert "note: 1 file(s) of the folder have the same content as another file" in out
     assert "Secret Copy Name" not in out
 
@@ -329,12 +329,12 @@ def test_the_tracks_are_read_again_without_their_private_files(
 ):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
-    titled = episode("e01")
+    titled = media_item("e01")
     titled["tracks"][1]["title"] = "Main Dub Of The Hidden Duel"
     commentary = {**titled["tracks"][1], "index": 3, "title": "Commentary"}
     titled["tracks"].append(commentary)
     titled["audio"]["3"] = {"seconds": 150.0, "words": [], "loud": []}
-    add_source(project, codes=("e01",), volumes=("vol01",), episodes={"e01": titled},
+    add_source(project, codes=("e01",), volumes=("vol01",), media_items={"e01": titled},
                audio=Selector(title_excludes=("commentary",)))  # fmt: skip
     assert run(project, capsys, "serie-s1", "--steps", "probe,extract")[0] == 0
     extracted = read(project, "e01").step("extract")
@@ -344,7 +344,7 @@ def test_the_tracks_are_read_again_without_their_private_files(
 
         shutil.rmtree(project.build_dir / "private")
     else:
-        (paths.private_episode_dir(project, ref("e01")) / removed).unlink()
+        (paths.private_media_item_dir(project, ref("e01")) / removed).unlink()
     assert tracks.read_probe(project, ref("e01")) is None
     again = fake_media_session.install(monkeypatch)
     code, out = run(project, capsys, "serie-s1", "--steps", "probe,extract")
@@ -357,7 +357,7 @@ def test_the_tracks_are_read_again_without_their_private_files(
     assert read(project, "e01").step("extract").inputs == extracted.inputs
     config = load_config(project)
     found = tracks.read_probe(project, ref("e01"))
-    chosen = tracks.choose(config.source("serie-s1"), config.episode(ref("e01")), found)
+    chosen = tracks.choose(config.source("serie-s1"), config.media_item(ref("e01")), found)
     assert chosen.audio == 1 and not chosen.problems
     probe = tracks.probe_path(project, ref("e01")).read_text(encoding="utf-8")
     assert "Hidden Duel" not in probe and "Hidden Duel" not in out

@@ -56,7 +56,7 @@ def test_the_clean_clips_by_default_and_what_each_flag_sets_aside(tmp_path, monk
     assert listing.total == 4
     assert listing.hidden_by_flag == {"other_voice": 1, "overlap": 1, "text_unsure": 1}
     first = listing.items[0]
-    assert (first.source, first.episode, first.level, first.intensity) == (
+    assert (first.source, first.media_item, first.level, first.intensity) == (
         SOURCE,
         "e02",
         "low",
@@ -110,7 +110,7 @@ def test_each_clip_gives_the_path_of_its_file_from_the_project_folder(tmp_path, 
         assert project.root / path == clip_path(project, item.clip)
 
 
-def test_each_clip_gives_its_window_in_the_episode_for_a_proposal(tmp_path, monkeypatch):
+def test_each_clip_gives_its_window_in_the_media_item_for_a_proposal(tmp_path, monkeypatch):
     from fullcast.scout.proposals import window_of
 
     project, config, table = setup(tmp_path, monkeypatch)

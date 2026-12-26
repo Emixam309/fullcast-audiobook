@@ -1,11 +1,11 @@
-"""Uses of a track seen in a video source: the context of an episode, ``music/usage/``."""
+"""Uses of a track seen in a video source: the context of a media item, ``music/usage/``."""
 
 from __future__ import annotations
 
 import json
 
 import pytest
-from recognize_builder import PLANTED, project_with_episodes
+from recognize_builder import PLANTED, project_with_media_items
 
 from fullcast.music import media_source
 from fullcast.music.paths import MusicError
@@ -13,12 +13,12 @@ from fullcast.music.recognize import context_path, merge_cues, recognize, write_
 from fullcast.music.usage import load_usage, usage_path, uses_for
 from music_builder import FakeSessions
 
-HIDDEN = "Quillmarrow"  # said in e02, an episode of vol02 (past the boundary)
+HIDDEN = "Quillmarrow"  # said in e02, a media item of vol02 (past the boundary)
 
 
-def fake_lines(project, episode, *, for_volume):
-    assert media_source.admitted(project, episode, for_volume)
-    said = HIDDEN if episode.code == "e02" else "Hold the gate"
+def fake_lines(project, media_item, *, for_volume):
+    assert media_source.admitted(project, media_item, for_volume)
+    said = HIDDEN if media_item.code == "e02" else "Hold the gate"
     line = media_source.Line
     return [line(1.0, 2.0, ("Ann",), "Far before", "speakers"),
             line(8.0, 10.0, ("Bo",), "Here they come!", "speakers"),
@@ -27,7 +27,7 @@ def fake_lines(project, episode, *, for_volume):
 
 
 def use(volume, **extra):
-    return {"volume": volume, "source": "serie-s1", "episode": "e01", "start": 12.0, "end": 40.0,
+    return {"volume": volume, "source": "serie-s1", "media_item": "e01", "start": 12.0, "end": 40.0,
             "track_from": 5.0, "scene_kind": "fight", "mood": "tense", "intensity": "high",
             "fight": True, "who": ["Ann"], "summary": "A stand at the gate.",
             "confidence": "high", **extra}  # fmt: skip
@@ -40,7 +40,7 @@ def write_usage(project, track, *uses):
 
 
 def test_the_context_of_each_use_is_written_under_build_private_only(tmp_path, monkeypatch):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     monkeypatch.setattr(media_source, "lines", fake_lines)
     before = {p for p in project.root.rglob("*") if p.is_file()}
     said: list[str] = []
@@ -58,8 +58,8 @@ def test_the_context_of_each_use_is_written_under_build_private_only(tmp_path, m
     assert not any(HIDDEN in line or PLANTED in line for line in said)
 
 
-def test_an_episode_not_admitted_for_the_volume_asked_has_no_context(tmp_path, monkeypatch):
-    project = project_with_episodes(tmp_path)
+def test_an_media_item_not_admitted_for_the_volume_asked_has_no_context(tmp_path, monkeypatch):
+    project = project_with_media_items(tmp_path)
     monkeypatch.setattr(media_source, "lines", fake_lines)
     recognize(project, FakeSessions(tmp_path), "serie-s1", out=lambda line: None)
     context_path(project, "serie-s1", "e02").unlink()

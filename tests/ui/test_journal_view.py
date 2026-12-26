@@ -107,8 +107,8 @@ seen.words.push(word());
 seen.lines = look().slice(1).map((line) => line[1]);
 seen.runs = byClass(list(), "run").length;
 const from = look().length;
-const episode = (state) => ev("media_episode", "vol02", { step: "extract", state });
-add(...["done", "failed", "failed", "suspect", "done", "skipped"].map(episode));
+const mediaItem = (state) => ev("media_item", "vol02", { step: "extract", state });
+add(...["done", "failed", "failed", "suspect", "done", "skipped"].map(mediaItem));
 add(ev("scout_clips", null, { clips: 3, errors: 0 }), ev("scout_clips", null, { errors: 2 }));
 seen.sources = look().slice(from).map((line) => line[1]);
 seen.clips = look().at(-1)[0];
@@ -118,7 +118,7 @@ console.log(JSON.stringify(seen));
     seen = run_page(tmp_path, steps, {})
     assert seen["lines"] == ["none", "bad", "bad", "none", "warn", "warn", "warn", "warn", "bad"]
     assert seen["runs"] == 1
-    # what the preparation of episodes and the cutting of clips could not do, too
+    # what the preparation of media items and the cutting of clips could not do, too
     assert seen["sources"] == ["none", "bad", "bad", "warn", "none", "none", "warn"]
     assert seen["clips"].endswith("with 2 errors.")
     # the colour is not all that tells them apart

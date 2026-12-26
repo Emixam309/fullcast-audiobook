@@ -496,11 +496,11 @@ until a real try confirms them ([media](media.md#provisional-values)); a `media/
 that cannot be read stops a table with parts before any work, never a table of simple
 references.
 
-#### References cut from an episode
+#### References cut from a media item
 
-A clip of an episode ([media](media.md)) only goes into a reference whose destination admits
-its episode: with `--volume V`, an episode that is readable or tied to a volume up to V; without
-it (the shared part, played by every volume), a readable episode only. An episode tied to no
+A clip of a media item ([media](media.md)) only goes into a reference whose destination admits
+its media item: with `--volume V`, a media item that is readable or tied to a volume up to V; without
+it (the shared part, played by every volume), a readable media item only. A media item tied to no
 volume, in a source that tells the book, is admitted nowhere; a source declared `story = "other"`
 is admitted everywhere. `cast add` and `cast add-many` know a clip by its path (under
 `build/media/sources/<source>/<code>/`) or, wherever it lies, by its content: a file whose size
@@ -511,16 +511,16 @@ its error is shown and nothing is written.
 
 What this recognition does not cover, where the owner keeps the rule by hand: a clip encoded
 again (another format, another level) has other bytes and is no longer known. A copy of an
-episode's voice track, mix or rest (`voice.flac`, `mix.flac`, `rest.flac`) is known by its path
+media item's voice track, mix or rest (`voice.flac`, `mix.flac`, `rest.flac`) is known by its path
 only while it stays under `build/media/sources/<source>/<code>/`; copied out of it, it is an
-ordinary recording. The episode's own video file, given to `cast add` with `--from` and `--to`,
-is never known as an episode.
+ordinary recording. The media item's own video file, given to `cast add` with `--from` and `--to`,
+is never known as a media item.
 
-A clip of an episode the destination does not admit refuses the reference before any work
-(`episode_past_volume`): the message names the part by its rank and its table line, never the
-episode, its volume, a name or a text; nothing is written and nothing is removed. A table edited
+A clip of a media item the destination does not admit refuses the reference before any work
+(`media_item_past_volume`): the message names the part by its rank and its table line, never the
+media item, its volume, a name or a text; nothing is written and nothing is removed. A table edited
 by hand after `fullcast scout table` therefore cannot bring such a clip in. `<name>.check.json`
-keeps the episode of each clip (`"episode": {"source", "code"}`, in each part, or at the top of a
+keeps the media item of each clip (`"media_item": {"source", "code"}`, in each part, or at the top of a
 simple reference).
 
 Without `--volume`, `cast add-many` refuses before any work, in one fixed line that names no
@@ -540,12 +540,12 @@ one voice; a voice new to every volume is not judged; nothing changes without `r
 nothing past it is read when no volume past it exists.
 
 Afterwards, `cast check` (and `fullcast check`, the page and the `check` step of
-`fullcast produce`, which read the same findings) judges these episodes again with today's
+`fullcast produce`, which read the same findings) judges these media items again with today's
 boundary and gives the **warning** `reference_past_volume` in two cases only: a part whose
-episode is no longer admitted for the reference's destination (`read_up_to` moved back, or the
-episode was tied to a later volume with `fullcast media assign`), and a reference made for the
+media item is no longer admitted for the reference's destination (`read_up_to` moved back, or the
+media item was tied to a later volume with `fullcast media assign`), and a reference made for the
 block of a volume not read yet that another volume plays. It says nothing of a shared voice made
-on readable episodes, which plays in every volume. A warning changes no exit code and stops
+on readable media items, which plays in every volume. A warning changes no exit code and stops
 nothing; the remedy is a new reference (`cast check` never mends nor removes one).
 
 ### `fullcast audition <vol> [--all] [--voices A,B] [--fallbacks] [--out DIR]`

@@ -49,7 +49,7 @@ def chapter_text(project, family: str, volume="vol01", chapter="05", count=4,
 
 def scene(track="t0001", track_from=0.0, seconds=60.0, volume="vol01", chapter="05",
           segments=("0001", "0004")) -> dict:  # fmt: skip
-    return {"source": "show", "episode": "e01", "start": 10.0, "end": 10.0 + seconds,
+    return {"source": "show", "media_item": "e01", "start": 10.0, "end": 10.0 + seconds,
             "track": track, "track_from": track_from, "volume": volume, "chapter": chapter,
             "from_segment": segments[0], "to_segment": segments[1], "confidence": 0.9,
             "anchors": []}  # fmt: skip

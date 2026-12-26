@@ -138,10 +138,10 @@ On Windows, the computer does not go to sleep on its own:
   or from the page: the steps without the GPU (assembly, music, the m4b, the copy), a pause, a
   game the guard waits for, and every volume of a queue;
 - **while any other command holds the GPU**: `fullcast generate`, voice trials, and the parts of
-  the preparation of episodes and of the cutting of clips that use the card.
+  the preparation of media items and of the cutting of clips that use the card.
 
 A command run alone that does not use the GPU is not covered (a music mix, the extraction of
-episodes), nor are the parts of a command that leave the card free: the computer may go to sleep
+media items), nor are the parts of a command that leave the card free: the computer may go to sleep
 during them.
 
 The screen may still turn off, and there is nothing to set. The request ends with the work,

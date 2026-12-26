@@ -41,7 +41,7 @@ def outside_private(project) -> str:
     )
 
 
-def test_the_listing_speaks_of_the_read_episodes_only(tmp_path, capsys):
+def test_the_listing_speaks_of_the_read_media_items_only(tmp_path, capsys):
     project = setup(tmp_path)
     code, out = run(project, capsys)
     assert code == 0
@@ -50,7 +50,7 @@ def test_the_listing_speaks_of_the_read_episodes_only(tmp_path, capsys):
     for hidden in (PLANTED, LATER, "Wrenna"):
         assert hidden not in out and hidden not in outside_private(project)
     assert "e02" not in out and "e03" not in out
-    assert "3 more speaker(s), 3 line(s) in episodes not read yet" in out
+    assert "3 more speaker(s), 3 line(s) in media items not read yet" in out
     assert out.strip().splitlines()[-1].startswith("next: ")
     names = {r.speaker for r in load_table(project).rows}
     assert names == {"Ilse", "Brann", PLANTED, LATER, "Wrenna"}
@@ -107,12 +107,12 @@ def test_build_removed_the_table_and_store_stay_and_names_come_back(tmp_path, ca
     store_before = store.store_speakers_path(project, SOURCE).read_text(encoding="utf-8")
     hidden_id = load_table(project).find(SOURCE, PLANTED)[0].id
     cues = {
-        code: (paths.private_episode_dir(project, ref) / "cues.json").read_text("utf-8")
+        code: (paths.private_media_item_dir(project, ref) / "cues.json").read_text("utf-8")
         for code, ref in (("e01", _ref("e01")), ("e02", _ref("e02")), ("e03", _ref("e03")))
     }
     shutil.rmtree(project.build_dir)
     for code, text in cues.items():  # the cues come back with media prepare
-        target = paths.private_episode_dir(project, _ref(code)) / "cues.json"
+        target = paths.private_media_item_dir(project, _ref(code)) / "cues.json"
         target.parent.mkdir(parents=True)
         target.write_text(text, encoding="utf-8")
     assert run(project, capsys)[0] == 0
@@ -133,6 +133,6 @@ def test_lines_the_owner_filled_are_left_as_they_are(tmp_path, capsys):
 
 
 def _ref(code):
-    from fullcast.media.config import EpisodeRef
+    from fullcast.media.config import MediaItemRef
 
-    return EpisodeRef(SOURCE, code)
+    return MediaItemRef(SOURCE, code)

@@ -1,5 +1,5 @@
 """How the engine container reads a source: through a mount of its folder, or through a copy
-of each episode in the work (docs/media.md, "A folder the container cannot read").
+of each media item in the work (docs/media.md, "A folder the container cannot read").
 
 Docker does not mount a network drive: the worker then does not start, or starts on an empty
 folder. A UNC path or a network drive letter is copied without a trial; any other folder is
@@ -8,7 +8,7 @@ same file is copied and read again. The decision is kept in
 ``build/media/sources/<source>/access.json``, which holds no path and no file name: only the
 mode, the reason, the rate of the trial's copy and a print of the folder's path.
 
-A copy is named ``source<ext>`` (the extension of the file, never its name) in the episode's
+A copy is named ``source<ext>`` (the extension of the file, never its name) in the media item's
 folder under ``build/media/``; it lives there only while its tracks are read.
 """
 
@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from fullcast.casting import prepare
 from fullcast.media import files, guard, paths, tracks
-from fullcast.media.config import EpisodeRef, MediaConfig, Source
+from fullcast.media.config import MediaConfig, MediaItemRef, Source
 from fullcast.session import WorkerError, WorkerStartError
 from fullcast.spoilers import atomic_write_text
 
@@ -126,7 +126,7 @@ def write_access(project: Project, source: str, access: Access) -> None:
 
 
 def _copies(folder: Path) -> list[Path]:
-    """The copy files of an episode's folder: ``source``, ``source<ext>``, ``source.part``."""
+    """The copy files of a media item's folder: ``source``, ``source<ext>``, ``source.part``."""
     if not folder.is_dir():
         return []
     return [
@@ -136,11 +136,15 @@ def _copies(folder: Path) -> list[Path]:
     ]
 
 
-def _locate(project: Project, config: MediaConfig, ref: EpisodeRef) -> Path:
+def _locate(project: Project, config: MediaConfig, ref: MediaItemRef) -> Path:
     path = files.locate(project, config, ref)
     if path is None:
-        raise guard.episode_error(
-            project, config, ref, "missing_file", "the episode's file is not in its source's folder"
+        raise guard.media_item_error(
+            project,
+            config,
+            ref,
+            "missing_file",
+            "the media item's file is not in its source's folder",
         )
     return path
 
@@ -148,22 +152,22 @@ def _locate(project: Project, config: MediaConfig, ref: EpisodeRef) -> Path:
 def copy_in(
     project: Project,
     config: MediaConfig,
-    ref: EpisodeRef,
+    ref: MediaItemRef,
     *,
     progress: Callable[[int, int], None] | None = None,
     chunk: int = 8 * 2**20,
 ) -> Path:
-    """Copy the episode's file by blocks to ``source.part`` in its folder, check its size and
+    """Copy the media item's file by blocks to ``source.part`` in its folder, check its size and
     fingerprint, and rename it ``source<ext>``: the extension of the file only, never its
-    name, and only a known container's (``CONTAINERS``). A system error is the episode's
+    name, and only a known container's (``CONTAINERS``). A system error is the media item's
     ``copy_failed``. The ``source.part`` is removed on any exception; only a killed process
     leaves one (``clean_leftovers``)."""
     original = _locate(project, config, ref)
-    folder = paths.episode_dir(project, ref)
+    folder = paths.media_item_dir(project, ref)
     part = folder / PART_NAME
     extension = original.suffix[1:].lower()
     target = folder / (f"{_COPY_STEM}.{extension}" if extension in CONTAINERS else _COPY_STEM)
-    wanted = config.episode(ref).fingerprint
+    wanted = config.media_item(ref).fingerprint
     with guard.guarded(project, config, ref, "copy_failed"):
         folder.mkdir(parents=True, exist_ok=True)
         total = original.stat().st_size
@@ -189,14 +193,14 @@ def copy_in(
     return target
 
 
-def drop_copy(project: Project, ref: EpisodeRef) -> None:
-    """Remove the copy of the episode (``source*`` in its folder), whole or cut."""
-    for path in _copies(paths.episode_dir(project, ref)):
+def drop_copy(project: Project, ref: MediaItemRef) -> None:
+    """Remove the copy of the media item (``source*`` in its folder), whole or cut."""
+    for path in _copies(paths.media_item_dir(project, ref)):
         path.unlink(missing_ok=True)
 
 
 def clean_leftovers(project: Project, source: str) -> int:
-    """Remove the copies a cut run left in the episodes of ``source``; how many were removed.
+    """Remove the copies a cut run left in the media items of ``source``; how many were removed.
     Only one copy exists at a time: at a launch, any copy is a leftover."""
     root = paths.source_dir(project, source)
     removed = 0
@@ -210,9 +214,9 @@ def clean_leftovers(project: Project, source: str) -> int:
 
 
 def _timed_copy(
-    project: Project, config: MediaConfig, ref: EpisodeRef
+    project: Project, config: MediaConfig, ref: MediaItemRef
 ) -> tuple[Path, float | None]:
-    """The copy of the episode and its rate in bytes per second (None when too fast to
+    """The copy of the media item and its rate in bytes per second (None when too fast to
     measure)."""
     started = time.perf_counter()
     copy = copy_in(project, config, ref)
@@ -235,7 +239,7 @@ def detect(
     project: Project,
     config: MediaConfig,
     source: Source,
-    first: EpisodeRef,
+    first: MediaItemRef,
     *,
     session: prepare.SessionFactory | None = None,
 ) -> Access:
@@ -247,7 +251,7 @@ def detect(
     starts and does not find the file. A start error is no proof: the worker must first
     start without the mount (else the batch error, nothing copied), then the mount is tried
     a second time. Only then is the file copied and read again: readable, ``copy``; else the
-    episode's ``unreadable`` error, the worker's words in its ``errors.log``. A reading made
+    media item's ``unreadable`` error, the worker's words in its ``errors.log``. A reading made
     is kept (``tracks.write_probe``); the copy is removed in every case."""
     folder = folder_print(source.folder)
     if source.access in MODES:
@@ -276,7 +280,7 @@ def detect(
             raise guard.batch_error(project, config, [first], exc) from None
         result = results[0]
         if not result.ok:
-            raise guard.episode_error(
+            raise guard.media_item_error(
                 project,
                 config,
                 first,
@@ -294,7 +298,7 @@ def _through_mount(
     project: Project,
     config: MediaConfig,
     source: Source,
-    first: EpisodeRef,
+    first: MediaItemRef,
     path: Path,
     factory: prepare.SessionFactory,
 ) -> Access | WorkerStartError | str:
@@ -320,14 +324,14 @@ def _through_mount(
 def _starts_without_mount(
     project: Project,
     config: MediaConfig,
-    first: EpisodeRef,
+    first: MediaItemRef,
     mount_error: WorkerStartError,
     factory: prepare.SessionFactory,
 ) -> None:
     """Whether the worker starts at all, nothing mounted and nothing copied: it is asked for
     the tracks of a file of the work that does not exist. When it does not start either, the
     mount was not the cause: the batch error, with the mount's own start error."""
-    probe = paths.episode_dir(project, first) / "start.check"
+    probe = paths.media_item_dir(project, first) / "start.check"
     try:
         with factory(project, prepare.NO_VOLUME, outside=[]) as worker:
             list(worker.media_probe([probe]))
@@ -339,24 +343,24 @@ def _starts_without_mount(
 
 
 def reader(
-    project: Project, config: MediaConfig, ref: EpisodeRef, access: Access
+    project: Project, config: MediaConfig, ref: MediaItemRef, access: Access
 ) -> tuple[Path, list[Path]]:
-    """The path to give the worker for the episode, and the ``outside`` paths of its session:
+    """The path to give the worker for the media item, and the ``outside`` paths of its session:
     the file and its source's folder through a mount; the copy in the work, nothing outside,
     with a copy."""
     if access.mode == "mount":
         return _locate(project, config, ref), [config.source(ref.source).folder]
-    made = [p for p in _copies(paths.episode_dir(project, ref)) if p.name != PART_NAME]
+    made = [p for p in _copies(paths.media_item_dir(project, ref)) if p.name != PART_NAME]
     if not made:
-        raise guard.episode_error(
-            project, config, ref, "missing_copy", "the episode has no copy in the work"
+        raise guard.media_item_error(
+            project, config, ref, "missing_copy", "the media item has no copy in the work"
         )
     return made[0], []
 
 
 def copy_cost(source_files: list[Path], access: Access) -> tuple[int, float | None]:
     """The room a copy takes (the largest file, in bytes), and the seconds it takes per
-    episode on average at the rate the trial measured (None without a rate)."""
+    media item on average at the rate the trial measured (None without a rate)."""
     sizes = [path.stat().st_size for path in source_files]
     largest = max(sizes, default=0)
     rate = access.copy_bytes_per_second

@@ -1,4 +1,4 @@
-"""fullcast media prepare: episode by episode, slice by slice, resumed where it stopped."""
+"""fullcast media prepare: media item by media item, slice by slice, resumed where it stopped."""
 
 from __future__ import annotations
 
@@ -14,34 +14,34 @@ from fullcast import cli
 from fullcast.media import access, paths, state
 from fullcast.media import prepare as media_prepare
 from fullcast.media.config import (
-    EpisodeRef,
+    MediaItemRef,
     Selector,
     SubtitleTrack,
     load_config,
     save_config,
 )
 from fullcast.media.errors import MediaError
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn"), (11.0, 12.4, "Brann", "So we do")])
 SPEAKERS = (SubtitleTrack("speakers", Selector()),)
 
 
-def episode(code: str, seconds: float = 150.0, **sound) -> dict:
-    return episode_description(
+def media_item(code: str, seconds: float = 150.0, **sound) -> dict:
+    return media_item_description(
         code, seconds=seconds, audio={**speech(seconds), **sound}, subtitles={2: SUBTITLES}
     )
 
 
-def make_source(project, codes=("e01", "e02"), volumes=None, episodes=None, **fields):
-    described = {code: episode(code) for code in codes}
-    described.update(episodes or {})
+def make_source(project, codes=("e01", "e02"), volumes=None, media_items=None, **fields):
+    described = {code: media_item(code) for code in codes}
+    described.update(media_items or {})
     return add_source(
         project,
         codes=codes,
         volumes=volumes or tuple("vol01" for _ in codes),
-        episodes=described,
+        media_items=described,
         subtitles=SPEAKERS,
         **fields,
     )
@@ -53,11 +53,11 @@ def run(project, capsys, *words):
     return code, out.out + out.err
 
 
-def ref(code: str) -> EpisodeRef:
-    return EpisodeRef("serie-s1", code)
+def ref(code: str) -> MediaItemRef:
+    return MediaItemRef("serie-s1", code)
 
 
-def read(project, code: str) -> state.EpisodeState:
+def read(project, code: str) -> state.MediaItemState:
     return state.read_state(project, ref(code))
 
 
@@ -74,12 +74,12 @@ def set_prepare(project, **changes) -> None:
         config, prepare=dataclasses.replace(config.prepare, **changes)))  # fmt: skip
 
 
-def episode_files(project, code: str) -> set[str]:
-    folder = paths.episode_dir(project, ref(code))
+def media_item_files(project, code: str) -> set[str]:
+    folder = paths.media_item_dir(project, ref(code))
     return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
 
 
-def test_a_source_of_two_episodes_goes_to_the_end(tmp_path, monkeypatch, capsys):
+def test_a_source_of_two_media_items_goes_to_the_end(tmp_path, monkeypatch, capsys):
     sessions = fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
     make_source(project)
@@ -87,12 +87,12 @@ def test_a_source_of_two_episodes_goes_to_the_end(tmp_path, monkeypatch, capsys)
     assert code == 0, out
     for name in ("e01", "e02"):
         r = ref(name)
-        assert episode_files(project, name) == {
+        assert media_item_files(project, name) == {
             "probe.json", "state.json", "voice.flac", "rest.flac", "levels.json",
         }  # fmt: skip
         assert media_prepare.words_path(project, r).is_file()
-        assert (paths.private_episode_dir(project, r) / "cues.json").is_file()
-        assert not (paths.private_episode_dir(project, r) / "words").exists()
+        assert (paths.private_media_item_dir(project, r) / "cues.json").is_file()
+        assert not (paths.private_media_item_dir(project, r) / "words").exists()
         words = json.loads(media_prepare.words_path(project, r).read_text("utf-8"))
         assert words["format"] == 1 and words["words"][0]["text"] == "we"
         levels = json.loads(media_prepare.voice_levels_path(project, r).read_text("utf-8"))
@@ -113,8 +113,8 @@ def test_a_source_of_two_episodes_goes_to_the_end(tmp_path, monkeypatch, capsys)
     assert len(sessions.made) == 3
     folder = load_config(project).source("serie-s1").folder
     assert all(s.outside == [folder] and s.volume == "vol00" for s in sessions.made)
-    assert "2 episode(s): 2 prepared, 0 skipped, 0 failed, 0 with an alert" in out
-    kinds = [e for e in events(project) if e["kind"] == "media_episode"]
+    assert "2 media item(s): 2 prepared, 0 skipped, 0 failed, 0 with an alert" in out
+    kinds = [e for e in events(project) if e["kind"] == "media_item"]
     assert len(kinds) == 2 * 5
     assert {e["step"] for e in kinds} == {"probe", "extract", "separate", "assemble",
                                           "transcribe"}  # fmt: skip
@@ -183,12 +183,12 @@ def test_the_steps_asked_stop_the_work_there(tmp_path, monkeypatch, capsys):
     assert not media_prepare.voice_path(project, ref("e01")).exists()
 
 
-def test_an_ambiguous_episode_fails_and_the_other_goes_on(tmp_path, monkeypatch, capsys):
+def test_an_ambiguous_media_item_fails_and_the_other_goes_on(tmp_path, monkeypatch, capsys):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
-    two = episode("e01")
+    two = media_item("e01")
     two["tracks"].insert(2, {**two["tracks"][1], "index": 3})
-    make_source(project, episodes={"e01": two})
+    make_source(project, media_items={"e01": two})
     code, out = run(project, capsys, "serie-s1")
     assert code == 1
     assert read(project, "e01").step("extract").code == "audio_ambiguous"
@@ -198,12 +198,12 @@ def test_an_ambiguous_episode_fails_and_the_other_goes_on(tmp_path, monkeypatch,
     assert "1 prepared, 0 skipped, 1 failed" in out
 
 
-def test_an_episode_shorter_than_announced_is_incomplete(tmp_path, monkeypatch, capsys):
+def test_an_media_item_shorter_than_announced_is_incomplete(tmp_path, monkeypatch, capsys):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
-    short = episode("e01")
+    short = media_item("e01")
     short["audio"]["1"]["seconds"] = 147.5  # 2.5 s short of what the file announces
-    make_source(project, episodes={"e01": short})
+    make_source(project, media_items={"e01": short})
     code, out = run(project, capsys, "serie-s1")
     assert code == 1
     assert read(project, "e01").step("extract").code == "incomplete"
@@ -252,25 +252,27 @@ def test_too_little_room_is_refused_before_any_extraction(tmp_path, monkeypatch)
         media_prepare.prepare(project, "serie-s1", None, free_bytes=lambda: 5 * 10**6)
     assert caught.value.code == "disk_full"
     # 2 x 150 s at 250000 bytes a second: 75 MB
-    assert "about 75 MB needed to prepare 2 episode(s), 5 MB free" in str(caught.value)
+    assert "about 75 MB needed to prepare 2 media item(s), 5 MB free" in str(caught.value)
     assert "media_extract" not in sessions.calls
 
 
-def test_a_new_file_is_an_episode_and_a_file_gone_keeps_its_episode(tmp_path, monkeypatch, capsys):
+def test_a_new_file_is_an_media_item_and_a_file_gone_keeps_its_media_item(
+    tmp_path, monkeypatch, capsys
+):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
     make_source(project)
     folder = load_config(project).source("serie-s1").folder
     (folder / "e02.mkv").unlink()
-    (folder / "e03.mkv").write_text(json.dumps(episode("e03")), encoding="utf-8")
+    (folder / "e03.mkv").write_text(json.dumps(media_item("e03")), encoding="utf-8")
     code, out = run(project, capsys, "serie-s1")
     assert code == 0, out
     config = load_config(project)
-    assert config.episode(ref("e03")).volume is None
+    assert config.media_item(ref("e03")).volume is None
     assert read(project, "e02").missing
     assert read(project, "e03").step("transcribe").state == "done"
     assert "serie-s1:e02: its file is not in the folder: skipped" in out
-    assert "3 episode(s): 2 prepared, 1 skipped" in out
+    assert "3 media item(s): 2 prepared, 1 skipped" in out
 
 
 def test_one_event_per_step_finished(tmp_path, monkeypatch, capsys):
@@ -279,7 +281,7 @@ def test_one_event_per_step_finished(tmp_path, monkeypatch, capsys):
     make_source(project, codes=("e01",))
     run(project, capsys, "serie-s1")
     found = [(e["step"], e["state"], e["volume"]) for e in events(project)
-             if e["kind"] == "media_episode"]  # fmt: skip
+             if e["kind"] == "media_item"]  # fmt: skip
     steps = ["probe", "extract", "separate", "assemble", "transcribe"]
     assert found == [(step, "done", "vol01") for step in steps]
     assert all(isinstance(e["seconds"], float) for e in events(project) if "step" in e)
@@ -300,7 +302,9 @@ def test_access_is_detected_again_when_access_json_is_gone(tmp_path, monkeypatch
     assert read(project, "e02").step("transcribe").state == "done"
 
 
-def test_the_detection_tries_the_first_episode_whose_file_is_found(tmp_path, monkeypatch, capsys):
+def test_the_detection_tries_the_first_media_item_whose_file_is_found(
+    tmp_path, monkeypatch, capsys
+):
     sessions = fake_media_session.install(monkeypatch)
     project = media_project(tmp_path)
     make_source(project, codes=("e01", "e02", "e03"))

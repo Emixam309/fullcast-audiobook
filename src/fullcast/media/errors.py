@@ -2,7 +2,7 @@
 
 Source names, file names, speaker names and subtitle text come from the owner's media or from
 the work: they never go in a message, only in ``details``, shown or hidden in
-``build/private/`` by ``FullcastError.render`` according to the episode's volume.
+``build/private/`` by ``FullcastError.render`` according to the media item's volume.
 """
 
 from __future__ import annotations

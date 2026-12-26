@@ -1,5 +1,5 @@
 """The tool's draft of a voice's ordinary tone (docs/media.md, "Drafts"): clean clips of a ``low``
-or ``mid`` register, from the episodes admitted for the destination only, taken closest to the
+or ``mid`` register, from the media items admitted for the destination only, taken closest to the
 voice's centre first until the target length, then given back in story order; written in the
 voice's proposal, which the agent then edits.
 
@@ -139,7 +139,7 @@ def draft_parts(
 
 
 def _story_order(config: MediaConfig, dub: str, clips: list[RowClip]) -> list[RowClip]:
-    """By the rank of the episode in ``media.toml`` (sources in their order), then by start."""
+    """By the rank of the media item in ``media.toml`` (sources in their order), then by start."""
     rank = {ref: i for i, ref in enumerate(config.refs(dub))}
     return sorted(clips, key=lambda c: (rank.get(c.ref, len(rank)), c.clip.start, c.clip.id))
 
@@ -157,7 +157,7 @@ def draft(
     recording: str | None = None,
 ) -> Drafted:
     """Open the proposal of ``(voice, volume)`` or create it, and draft ``key`` from the clips of
-    one recording (``recordings.select``) of the episodes admitted for that destination; only
+    one recording (``recordings.select``) of the media items admitted for that destination; only
     absent keys are written, unless ``replace``."""
     from fullcast.casting.commands import showable_voices
     from fullcast.languages import get_language

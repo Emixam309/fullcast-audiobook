@@ -48,28 +48,28 @@ def requests(tmp_path) -> list[dict]:
 
 
 @pytest.fixture
-def episodes(tmp_path):
-    folder = tmp_path / "episodes"
+def media_items(tmp_path):
+    folder = tmp_path / "media_items"
     folder.mkdir()
     for code in ("e01", "e02"):
-        (folder / f"{code}.mkv").write_text(json.dumps({"episode": code}), encoding="utf-8")
+        (folder / f"{code}.mkv").write_text(json.dumps({"media_item": code}), encoding="utf-8")
     return folder
 
 
 def test_the_three_media_methods_give_typed_results_and_never_take_the_gpu(
-    project, tmp_path, episodes
+    project, tmp_path, media_items
 ):
-    e01, e02 = episodes / "e01.mkv", episodes / "e02.mkv"
+    e01, e02 = media_items / "e01.mkv", media_items / "e02.mkv"
     slices = ("build/media/s0.flac", "build/media/s1.flac")
     for name in slices:
         (project.root / name).parent.mkdir(parents=True, exist_ok=True)
         (project.root / name).write_bytes(b"x")
-    with open_session(project, tmp_path, outside=[episodes]) as session:
-        probed = list(session.media_probe([e01, episodes / "gone.mkv"]))
+    with open_session(project, tmp_path, outside=[media_items]) as session:
+        probed = list(session.media_probe([e01, media_items / "gone.mkv"]))
         extracted = {r.item: r for r in session.media_extract([
             ExtractItem("mix", str(e02), 1, "audio", "build/media/mix.flac"),
             ExtractItem("subs", str(e02), 2, "subtitle", "build/private/media/2.ass"),
-            ExtractItem("gone", str(episodes / "gone.mkv"), 1, "audio", "build/media/g.flac"),
+            ExtractItem("gone", str(media_items / "gone.mkv"), 1, "audio", "build/media/g.flac"),
         ])}  # fmt: skip
         (assembled,) = session.media_assemble(
             [AssembleItem("e01", slices, (0.0, 290.0), "build/media/voice.flac", mono=True)]
@@ -95,11 +95,13 @@ def test_the_three_media_methods_give_typed_results_and_never_take_the_gpu(
     assert not {"gpu_wait", "gpu_acquired"} & kinds
 
 
-def test_an_output_outside_the_project_is_refused_before_any_request(project, tmp_path, episodes):
+def test_an_output_outside_the_project_is_refused_before_any_request(
+    project, tmp_path, media_items
+):
     from fullcast.session import SessionMisuse
 
-    item = ExtractItem("mix", str(episodes / "e01.mkv"), 1, "audio", str(tmp_path / "x.flac"))
-    with open_session(project, tmp_path, outside=[episodes]) as session:
+    item = ExtractItem("mix", str(media_items / "e01.mkv"), 1, "audio", str(tmp_path / "x.flac"))
+    with open_session(project, tmp_path, outside=[media_items]) as session:
         with pytest.raises(SessionMisuse):
             list(session.media_extract([item]))
     assert not (tmp_path / "state" / "requests.jsonl").exists()

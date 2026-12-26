@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from fullcast import filememo
 from fullcast.media import paths
 from fullcast.media.boundary import is_readable
-from fullcast.media.config import EpisodeRef, MediaConfig
+from fullcast.media.config import MediaConfig, MediaItemRef
 from fullcast.media.subtitles import cues_path, read_cues, same_speaker, speaker_names
 from fullcast.scout import store
 from fullcast.scout.errors import ScoutError
@@ -28,14 +28,14 @@ if TYPE_CHECKING:
     from fullcast.project import Project
 
 COLUMNS = (
-    "id", "dub", "speaker", "episodes", "volume", "voice", "label", "use", "same_as", "split",
+    "id", "dub", "speaker", "media_items", "volume", "voice", "label", "use", "same_as", "split",
     "recheck", "aliases", "note",
 )  # fmt: skip
 PUBLIC_WHEN_HIDDEN = ("id", "dub", "speaker", "use")
 TABLE_NAME = "speakers.tsv"
 USES = ("yes", "no")
 ALIAS_SEPARATOR = "|"
-HELD_COLUMN = "held"  # in the store's files only: the unread episodes that name the line
+HELD_COLUMN = "held"  # in the store's files only: the unread media items that name the line
 
 _GROUP_RE = re.compile(r"group-\d{4}")
 _VOLUME_RE = re.compile(r"vol\d{2}")
@@ -48,7 +48,7 @@ class Row:
     id: str
     dub: str
     speaker: str
-    episodes: str = ""
+    media_items: str = ""
     volume: str = ""
     voice: str = ""
     label: str = ""
@@ -106,7 +106,7 @@ class Table:
         return dataclasses.replace(self, rows=rows)
 
 
-# -- episode ranges ----------------------------------------------------------------------------
+# -- media item ranges ----------------------------------------------------------------------------
 
 
 def parse_ranges(text: str) -> list[tuple[str, str, str]]:
@@ -119,9 +119,9 @@ def parse_ranges(text: str) -> list[tuple[str, str, str]]:
         match = _RANGE_RE.fullmatch(piece)
         if match is None:
             raise ScoutError(
-                "episodes are given as <source>:<first>-<last>, separated by commas, "
+                "media items are given as <source>:<first>-<last>, separated by commas, "
                 "such as serie-s1:e01-e12, serie-sp:e01",
-                {"episodes": text},
+                {"media_items": text},
                 code="ranges",
             )
         source, first, last = match.groups()
@@ -129,7 +129,7 @@ def parse_ranges(text: str) -> list[tuple[str, str, str]]:
     return found
 
 
-def within(ranges: list[tuple[str, str, str]], ref: EpisodeRef) -> bool:
+def within(ranges: list[tuple[str, str, str]], ref: MediaItemRef) -> bool:
     """Whether ``ref`` is in one of ``ranges`` (from ``parse_ranges``)."""
     return _within(ranges, ref)
 
@@ -138,7 +138,7 @@ def _key(code: str) -> tuple:
     return tuple(int(p) if p.isdigit() else p for p in _DIGITS.split(code) if p)
 
 
-def _within(ranges: list[tuple[str, str, str]], ref: EpisodeRef) -> bool:
+def _within(ranges: list[tuple[str, str, str]], ref: MediaItemRef) -> bool:
     return any(
         ref.source == source and _key(first) <= _key(ref.code) <= _key(last)
         for source, first, last in ranges
@@ -162,16 +162,16 @@ def _same_speaker_rows(table: Table, row: Row) -> list[Row]:
     ]
 
 
-def covered(config: MediaConfig, table: Table, row: Row) -> list[EpisodeRef]:
-    """The episodes of the dub the line holds for: its ranges; without one, for a general line,
+def covered(config: MediaConfig, table: Table, row: Row) -> list[MediaItemRef]:
+    """The media items of the dub the line holds for: its ranges; without one, for a general line,
     those no other general line of the same speaker covers; for a line of a volume, all."""
     refs = config.refs(row.dub)
-    if row.episodes:
-        ranges = parse_ranges(row.episodes)
+    if row.media_items:
+        ranges = parse_ranges(row.media_items)
         return [ref for ref in refs if _within(ranges, ref)]
     if row.volume:
         return refs
-    taken = [parse_ranges(o.episodes) for o in _same_speaker_rows(table, row) if o.episodes]
+    taken = [parse_ranges(o.media_items) for o in _same_speaker_rows(table, row) if o.media_items]
     return [ref for ref in refs if not any(_within(ranges, ref) for ranges in taken)]
 
 
@@ -184,10 +184,10 @@ def _folded(name: str) -> str:
 _SAID: dict[Path, tuple[tuple[int, ...], frozenset[str] | None]] = {}
 
 
-def _said(project: Project, ref: EpisodeRef) -> frozenset[str] | None:
-    """The speaker names the episode's subtitle lines say, folded; None when its cues cannot
+def _said(project: Project, ref: MediaItemRef) -> frozenset[str] | None:
+    """The speaker names the media item's subtitle lines say, folded; None when its cues cannot
     be read. Kept while the file does not change (``filememo.stamp_of``), in a command as in
-    the page: every line of the table asks every episode it covers, and a table of some
+    the page: every line of the table asks every media item it covers, and a table of some
     hundred lines read each file as many times. Raises ``OSError`` when the file is not
     there."""
     path = cues_path(project, ref)
@@ -205,10 +205,10 @@ def _said(project: Project, ref: EpisodeRef) -> frozenset[str] | None:
     return kept[1]
 
 
-def _heard_names(project: Project, ref: EpisodeRef, row: Row) -> set[int] | None:
-    """Which of the line's names (by rank in ``row.names()``) a subtitle line of the episode
-    says, a shared line included; None when the episode's cues are not there (its absence
-    proves nothing). A group has no name in the subtitles: its episodes are its range, every
+def _heard_names(project: Project, ref: MediaItemRef, row: Row) -> set[int] | None:
+    """Which of the line's names (by rank in ``row.names()``) a subtitle line of the media item
+    says, a shared line included; None when the media item's cues are not there (its absence
+    proves nothing). A group has no name in the subtitles: its media items are its range, every
     name heard."""
     names = row.names()
     if _GROUP_RE.fullmatch(row.speaker):
@@ -218,12 +218,12 @@ def _heard_names(project: Project, ref: EpisodeRef, row: Row) -> set[int] | None
     except OSError:
         return None
     if said is None:
-        return set()  # unreadable: the episode proves nothing
+        return set()  # unreadable: the media item proves nothing
     return {i for i, known in enumerate(names) if _folded(known) in said}
 
 
 def _stored_held(project: Project, dub: str) -> dict[str, tuple[str, ...]]:
-    """The ``held`` column of the store's file of ``dub``: by line id, the unread episodes
+    """The ``held`` column of the store's file of ``dub``: by line id, the unread media items
     whose subtitles named one of its names."""
     try:
         text = store.store_speakers_path(project, dub).read_text(encoding="utf-8")
@@ -245,14 +245,14 @@ def _stored_held(project: Project, dub: str) -> dict[str, tuple[str, ...]]:
 def _hearing(
     project: Project, config: MediaConfig, table: Table, row: Row
 ) -> tuple[set[int], set[int], tuple[str, ...]]:
-    """The names heard in the episodes the line covers, those heard in readable ones, and the
-    unread episodes the store holds the line hidden for (``held``): a hidden episode whose cues
-    name a name heard in no readable episode enters; one kept from before stays while its cues
-    are missing, it is still hidden and the line still has a name heard in no readable one."""
+    """The names heard in the media items the line covers, those heard in readable ones, and the
+    unread media items the store holds the line hidden for (``held``): a hidden media item whose
+    cues name a name heard in no readable media item enters; one kept from before stays while its
+    cues are missing, it is still hidden and the line still has a name heard in no readable one."""
     before = set(_stored_held(project, row.dub).get(row.id, ()))
     heard: set[int] = set()
     heard_readable: set[int] = set()
-    unread: dict[EpisodeRef, set[int] | None] = {}
+    unread: dict[MediaItemRef, set[int] | None] = {}
     for ref in covered(config, table, row):
         found = _heard_names(project, ref, row)
         if is_readable(project, config, ref):
@@ -269,8 +269,10 @@ def _hearing(
     return heard, heard_readable, held
 
 
-def held_episodes(project: Project, config: MediaConfig, table: Table, row: Row) -> tuple[str, ...]:
-    """The unread episodes the store holds the line hidden for (see ``_hearing``)."""
+def held_media_items(
+    project: Project, config: MediaConfig, table: Table, row: Row
+) -> tuple[str, ...]:
+    """The unread media items the store holds the line hidden for (see ``_hearing``)."""
     if project.read_up_to is None:
         return ()
     return _hearing(project, config, table, row)[2]
@@ -279,9 +281,9 @@ def held_episodes(project: Project, config: MediaConfig, table: Table, row: Row)
 def is_hidden(
     project: Project, config: MediaConfig, table: Table, row: Row, shown: set[str] | None
 ) -> bool:
-    """Hidden when no readable episode it covers names its speaker, when one of its names
-    (speaker or alias) is heard in the episodes it covers but in no readable one, when the
-    store still holds it for an unread episode whose cues are missing, when it is for a hidden
+    """Hidden when no readable media item it covers names its speaker, when one of its names
+    (speaker or alias) is heard in the media items it covers but in no readable one, when the
+    store still holds it for an unread media item whose cues are missing, when it is for a hidden
     volume, or when its voice is not one ``cast show`` would name. A name heard nowhere (a
     spelling typed by hand) decides nothing. Never without a boundary."""
     if project.read_up_to is None:
@@ -428,18 +430,18 @@ def _problems(table: Table) -> list[str]:
                 problems.append(
                     f"{row.id}: same_as names a line that is itself the same as another"
                 )
-        if row.episodes:
+        if row.media_items:
             try:
-                parse_ranges(row.episodes)
+                parse_ranges(row.media_items)
             except ScoutError:
-                problems.append(f"{row.id}: episodes are <source>:<first>-<last>, by commas")
-    general = [r for r in table.rows if not r.volume and r.episodes]
+                problems.append(f"{row.id}: media items are <source>:<first>-<last>, by commas")
+    general = [r for r in table.rows if not r.volume and r.media_items]
     for i, a in enumerate(general):
         for b in general[i + 1 :]:
             if a.dub == b.dub and same_speaker(a.speaker, b.speaker):
                 try:
-                    if _overlap(parse_ranges(a.episodes), parse_ranges(b.episodes)):
-                        problems.append(f"{a.id}, {b.id}: their episodes overlap")
+                    if _overlap(parse_ranges(a.media_items), parse_ranges(b.media_items)):
+                        problems.append(f"{a.id}, {b.id}: their media items overlap")
                 except ScoutError:
                     pass  # told above
     return problems
@@ -496,7 +498,7 @@ def save_table(project: Project, config: MediaConfig, table: Table, *, expect: s
                 hidden.setdefault(row.dub, {})[row.id] = kept
             lines.append(_cells(raw.get(row.id, row)))
         elif is_hidden(project, config, table, row, shown):
-            held[row.id] = held_episodes(project, config, table, row)
+            held[row.id] = held_media_items(project, config, table, row)
             hidden.setdefault(row.dub, {})[row.id] = row
             lines.append(_cells(_stub(row), public_only=True))
         else:

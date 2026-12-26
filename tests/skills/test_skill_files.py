@@ -209,7 +209,7 @@ STOPS = {
     "find-voices": {
         "where the media come from and the rights": r"rights to use.*recordings",
         "the dubbed track and the subtitles": r"`fullcast media tracks <source>`",
-        "which volume each episode covers": r"`fullcast media assign`",
+        "which volume each media item covers": r"`fullcast media assign`",
         "the voice of each main speaker": r"`media/speakers\.tsv`.*main",
         "timbre only for a main voice": r"timbre only.*main",
         "every reference of a main voice": r"`cast-voices` skill and its stops",

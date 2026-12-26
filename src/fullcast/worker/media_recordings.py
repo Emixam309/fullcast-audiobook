@@ -1,7 +1,7 @@
 """The media op ``media_recordings``: which parts of a source share a recording (the same
 room, microphone and mastering), without the GPU. Every value is the request's.
 
-Mode ``measure``, one episode: its voice track cut into ``parts`` equal parts (fewer when a
+Mode ``measure``, one media item: its voice track cut into ``parts`` equal parts (fewer when a
 part would last less than ``min_part_seconds``, one at least). Per part, from the power spectrum
 of its frames: the speech frames (over the 40th percentile of energy), their mean spectrum in
 third-octave bands from 80 Hz (``BAND_COUNT`` bands, to about 13 kHz) in dB, centred on its
@@ -12,7 +12,7 @@ energy, in dB under the median of the speech). A part with no sound has no measu
     {"format": 1, "track": digest, "cut": [parts, min_part_seconds],
      "parts": [{"start": s, "end": s, "bands": [dB|null...]|null, "floor": dB|null}]}
 
-Mode ``group``, one source: the parts of the measured episodes gathered by average linkage on
+Mode ``group``, one source: the parts of the measured media items gathered by average linkage on
 the mean absolute difference per band (dB; bands null in one part are left out for all, and
 each spectrum is centred again on those kept), the floor counting as one more band weighted
 ``floor_weight``, while under ``link_db``. The main recording is the group with the most
@@ -20,9 +20,9 @@ seconds; a part of another group joins it when its spectrum is within ``join_db`
 median spectrum and its floor within ``join_floor_db`` of its median floor. ``output``
 (``recordings.json``)::
 
-    {"format": 1, "inputs": digest, "episodes": {"<source>:<code>": track digest},
+    {"format": 1, "inputs": digest, "media_items": {"<source>:<code>": track digest},
      "recordings": [{"id": "r1", "seconds": s, "floor": dB, "distance": dB}],
-     "parts": [{"episode": "<source>:<code>", "start": s, "end": s, "recording": "r1"|"",
+     "parts": [{"media_item": "<source>:<code>", "start": s, "end": s, "recording": "r1"|"",
                 "distance": dB|null, "floor": dB|null}]}
 
 ``r1`` is the main recording, then by decreasing seconds; ``distance``: to the main's median
@@ -174,25 +174,25 @@ def _measure(ctx: Any, params: Any, item: Any, load: Loader) -> RecordingsDone:
 
 def _group(ctx: Any, params: Any, item: Any, load: Loader) -> RecordingsDone:
     parts, tracks = [], {}
-    for episode in item.episodes:
-        path = _existing(ctx, episode.spectrum)
+    for media_item in item.media_items:
+        path = _existing(ctx, media_item.spectrum)
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            tracks[episode.episode] = str(record["track"])
+            tracks[media_item.media_item] = str(record["track"])
             parts += [
-                {"episode": episode.episode, "start": float(p["start"]), "end": float(p["end"]),
-                 "bands": p["bands"], "floor": p["floor"]}
+                {"media_item": media_item.media_item, "start": float(p["start"]),
+                 "end": float(p["end"]), "bands": p["bands"], "floor": p["floor"]}
                 for p in record["parts"]
             ]  # fmt: skip
         except (ValueError, KeyError, TypeError) as exc:
-            raise _Missing("failed", f"cannot read {episode.spectrum}: {exc}") from exc
+            raise _Missing("failed", f"cannot read {media_item.spectrum}: {exc}") from exc
     recordings = group_parts(
         parts, link_db=params.link_db, floor_weight=params.floor_weight,
         join_db=params.join_db, join_floor_db=params.join_floor_db,
     )  # fmt: skip
     for part in parts:
         del part["bands"]
-    record = {"format": RECORDINGS_FORMAT, "inputs": item.digest, "episodes": tracks,
+    record = {"format": RECORDINGS_FORMAT, "inputs": item.digest, "media_items": tracks,
               "recordings": recordings, "parts": parts}  # fmt: skip
     _write_text(ctx.resolve(item.output), json.dumps(record) + "\n")
     return RecordingsDone(item.output, len(parts), len(recordings))
@@ -204,12 +204,12 @@ def _refusal(ctx: Any, item: Any) -> str:
         if not item.audio:
             return "a measure needs a voice track"
     elif item.mode == "group":
-        if not item.episodes:
-            return "a group needs measured episodes"
+        if not item.media_items:
+            return "a group needs measured media items"
     else:
         return f"mode {item.mode!r} is not served"
     paths = [item.output, *([item.audio] if item.audio else []),
-             *(e.spectrum for e in item.episodes)]  # fmt: skip
+             *(e.spectrum for e in item.media_items)]  # fmt: skip
     if not all(_inside(ctx, ctx.resolve(path)) for path in paths):
         return "files outside the project"
     return ""

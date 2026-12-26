@@ -1,4 +1,4 @@
-"""``state.json`` of an episode: the steps, their inputs, their slices; codes, never messages."""
+"""``state.json`` of a media item: the steps, their inputs, their slices; codes, never messages."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import re
 import pytest
 
 from fullcast.media import paths, state
-from fullcast.media.config import EpisodeRef
-from fullcast.media.state import EpisodeState, StepState
+from fullcast.media.config import MediaItemRef
+from fullcast.media.state import MediaItemState, StepState
 from media_builder import media_project
 
-REF = EpisodeRef("serie-s1", "e01")
+REF = MediaItemRef("serie-s1", "e01")
 
 
 def test_the_steps_are_named_in_their_order():
@@ -23,7 +23,7 @@ def test_the_steps_are_named_in_their_order():
 
 def test_a_state_goes_and_comes_back(tmp_path):
     project = media_project(tmp_path)
-    written = EpisodeState(
+    written = MediaItemState(
         fingerprint="12:abc",
         missing=False,
         steps={
@@ -37,21 +37,21 @@ def test_a_state_goes_and_comes_back(tmp_path):
     )
     state.write_state(project, REF, written)
     assert state.read_state(project, REF) == written
-    body = json.loads((paths.episode_dir(project, REF) / "state.json").read_text("utf-8"))
+    body = json.loads((paths.media_item_dir(project, REF) / "state.json").read_text("utf-8"))
     assert body["format"] == 1
 
 
 def test_no_state_is_an_empty_one(tmp_path):
     project = media_project(tmp_path)
-    assert state.read_state(project, REF) == EpisodeState()
-    path = paths.episode_dir(project, REF) / "state.json"
+    assert state.read_state(project, REF) == MediaItemState()
+    path = paths.media_item_dir(project, REF) / "state.json"
     path.parent.mkdir(parents=True)
     path.write_text("{not json", encoding="utf-8")
-    assert state.read_state(project, REF) == EpisodeState()
+    assert state.read_state(project, REF) == MediaItemState()
 
 
 def test_a_step_is_current_only_when_finished_with_the_same_inputs():
-    finished = EpisodeState(steps={
+    finished = MediaItemState(steps={
         "extract": StepState("done", "a"),
         "separate": StepState("suspect", "b"),
         "assemble": StepState("skipped", "c"),
@@ -78,9 +78,9 @@ def test_the_digest_of_inputs_changes_with_any_of_them():
 def test_a_failure_keeps_only_a_code(tmp_path):
     project = media_project(tmp_path)
     secret = "Cannot open D:/videos/The Hidden Duel.mkv"
-    failed = EpisodeState(steps={"extract": StepState("failed", "x", code=secret)})
+    failed = MediaItemState(steps={"extract": StepState("failed", "x", code=secret)})
     state.write_state(project, REF, failed)
-    text = (paths.episode_dir(project, REF) / "state.json").read_text("utf-8")
+    text = (paths.media_item_dir(project, REF) / "state.json").read_text("utf-8")
     assert "Hidden" not in text
     assert state.read_state(project, REF).steps["extract"].code == "failed"
 
@@ -88,6 +88,6 @@ def test_a_failure_keeps_only_a_code(tmp_path):
 def test_an_unknown_step_or_state_is_refused(tmp_path):
     project = media_project(tmp_path)
     with pytest.raises(ValueError):
-        state.write_state(project, REF, EpisodeState(steps={"cook": StepState("done")}))
+        state.write_state(project, REF, MediaItemState(steps={"cook": StepState("done")}))
     with pytest.raises(ValueError):
-        state.write_state(project, REF, EpisodeState(steps={"probe": StepState("great")}))
+        state.write_state(project, REF, MediaItemState(steps={"probe": StepState("great")}))

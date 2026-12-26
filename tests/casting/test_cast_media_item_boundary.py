@@ -1,10 +1,10 @@
-"""cast add and cast add-many take a clip of an episode only for a destination that admits it.
+"""cast add and cast add-many take a clip of a media item only for a destination that admits it.
 
 Where each criterion of the slice V2b (spec section 11, "Done when" and "Boundary, done when")
 is tested (Tasks 17 to 20):
 - the table of a proposal of three parts gives, through cast add-many, a reference whose record
   names each part: tests/scout/test_scout_end_to_end.py::
-  test_from_named_subtitles_to_the_table_of_a_voice (and its episode),
+  test_from_named_subtitles_to_the_table_of_a_voice (and its media item),
   test_cast_composite.py::test_three_parts_make_one_reference;
 - parts of 1 to 4 s pass, the last included: test_cast_parts.py::
   test_parts_of_one_to_four_seconds_pass;
@@ -35,21 +35,21 @@ from fake_reference_session import Sessions, spoken, write_recording
 
 from cast_builder import seg, write_annotation
 from fullcast import cli
-from fullcast.casting import episode_check, prepare
+from fullcast.casting import media_item_check, prepare
 from fullcast.casting.prepare import PrepareError, add_reference, reference_record
-from fullcast.media.config import EpisodeRef, config_path
+from fullcast.media.config import MediaItemRef, config_path
 from fullcast.scout.clips import CLIPS_NAME, clip_path
 from fullcast.scout.proposals import Proposal, save_proposal, store_proposals_dir
 from media_builder import add_source, media_project
 
 SOURCE, OTHER = "serie-s1", "other-s1"
 LONG = "One two three four five six seven eight nine ten eleven twelve."
-SECRET = "Zorvath"  # a word heard in a clip of a hidden episode: never on screen
+SECRET = "Zorvath"  # a word heard in a clip of a hidden media item: never on screen
 
 
 def clip(project, source, code, *, said=LONG, start=100):
-    """A clip of an episode, and its line in the episode's ``clips.tsv``."""
-    ref = EpisodeRef(source, code)
+    """A clip of a media item, and its line in the media item's ``clips.tsv``."""
+    ref = MediaItemRef(source, code)
     clip_id = f"{source}_{code}_{start:07d}"
     path = clip_path(project, clip_id)
     write_recording(path, **spoken(*[said] * 10))
@@ -58,14 +58,14 @@ def clip(project, source, code, *, said=LONG, start=100):
     old = tsv.read_text(encoding="utf-8") if tsv.is_file() else header
     line = f"{clip_id}\tu\t{path.stat().st_size}\t{prepare.file_sha(path)}\n"
     tsv.write_text(old + line, encoding="utf-8")
-    assert episode_check.episode_of(project, path) == ref
+    assert media_item_check.media_item_of(project, path) == ref
     return path
 
 
 @pytest.fixture
 def work(tmp_path):
     """Read up to vol01; e01 tied to vol01, e02 to vol02 (hidden), e03 to none; an "other"
-    source with one unattached episode."""
+    source with one unattached media item."""
     project = media_project(tmp_path, "vol01")
     add_source(project, SOURCE, codes=("e01", "e02", "e03"), volumes=("vol01", "vol02", None))
     add_source(project, OTHER, codes=("e01",), volumes=(None,), story="other")
@@ -74,9 +74,9 @@ def work(tmp_path):
 
 def admitted(project, path, volume):
     try:
-        episode_check.check_admitted(project, path, volume)
+        media_item_check.check_admitted(project, path, volume)
     except PrepareError as error:
-        assert error.codes == ["episode_past_volume"]
+        assert error.codes == ["media_item_past_volume"]
         return False
     return True
 
@@ -102,13 +102,15 @@ def test_a_copy_of_a_clip_is_known_by_its_content(work, tmp_path, monkeypatch):
     data = bytearray(hidden.read_bytes())
     data[-2] = ord("0") if data[-2] != ord("0") else ord("1")
     same_size.write_bytes(bytes(data))
-    assert episode_check.episode_of(work, same_size) is None and admitted(work, same_size, None)
+    assert media_item_check.media_item_of(work, same_size) is None and admitted(
+        work, same_size, None
+    )
     # another size: never hashed
     hashed = []
-    monkeypatch.setattr(episode_check, "file_sha", lambda p: hashed.append(p) or "x")
+    monkeypatch.setattr(media_item_check, "file_sha", lambda p: hashed.append(p) or "x")
     other = tmp_path / "other.wav"
     other.write_bytes(b"something else")
-    assert episode_check.episode_of(work, other) is None and hashed == []
+    assert media_item_check.media_item_of(work, other) is None and hashed == []
 
 
 def run(project, capsys, *words):
@@ -128,12 +130,12 @@ def test_cast_add_refuses_a_hidden_clip_without_a_name_or_a_text(work, capsys, m
     assert sessions.made == [] and not list((work.root / "voices").rglob("*.wav"))
 
 
-def test_the_same_clip_passes_for_its_volume_and_its_record_names_the_episode(work):
+def test_the_same_clip_passes_for_its_volume_and_its_record_names_the_media_item(work):
     hidden = clip(work, SOURCE, "e02")
     result = add_reference(work, "Ilse", "calm", hidden, volume="vol02", session=Sessions())
     record = reference_record(result.path)
     assert record["destination"] == "vol02"
-    assert record["episode"] == {"source": SOURCE, "code": "e02"}
+    assert record["media_item"] == {"source": SOURCE, "code": "e02"}
 
 
 def test_add_many_refuses_the_row_and_writes_nothing_for_it(work, tmp_path, capsys, monkeypatch):

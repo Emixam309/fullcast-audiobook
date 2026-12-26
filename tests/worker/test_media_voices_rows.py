@@ -91,7 +91,7 @@ def test_a_row_writes_its_table_and_its_centres(worker, tmp_path):
     assert rows["src_e01_0000000"][4] == "high" and float(rows["src_e01_0000000"][3]) > 1.0
     centre = json.loads((tmp_path / ROW / "centre.json").read_text(encoding="utf-8"))
     assert centre["format"] == 1 and centre["clips"] == 11 and centre["kept"] < 11
-    assert set(centre["episodes"]) == {"src:e01", "src:e02"}
+    assert set(centre["media_items"]) == {"src:e01", "src:e02"}
     assert not list(tmp_path.rglob("*.part"))
 
 

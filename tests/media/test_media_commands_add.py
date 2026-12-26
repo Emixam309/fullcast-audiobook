@@ -13,7 +13,7 @@ import fake_media_session
 from fullcast import cli
 from fullcast.media import files
 from fullcast.media.config import Selector, SubtitleTrack, load_config, save_config
-from media_builder import episode_description, media_project
+from media_builder import media_item_description, media_project
 
 SECRET = "Hidden Duel"
 
@@ -24,12 +24,12 @@ def track(index, kind, language="eng", title="", codec=None):
             "title": title, "channels": 2 if kind == "audio" else 0, "seconds": 60.0}  # fmt: skip
 
 
-def episodes_folder(tmp_path, names, tracks=None) -> Path:
-    """Episode files of invented names, outside the work."""
+def media_items_folder(tmp_path, names, tracks=None) -> Path:
+    """Media item files of invented names, outside the work."""
     folder = tmp_path / "videos" / "serie"
     folder.mkdir(parents=True, exist_ok=True)
     for number, name in enumerate(names, 1):
-        description = episode_description(f"x{number}", tracks=tracks)
+        description = media_item_description(f"x{number}", tracks=tracks)
         (folder / name).write_text(json.dumps(description), encoding="utf-8")
     return folder
 
@@ -49,21 +49,21 @@ def sessions(monkeypatch):
     return fake_media_session.install(monkeypatch)
 
 
-def test_media_add_writes_the_source_its_episodes_the_file_map_and_the_tracks(
+def test_media_add_writes_the_source_its_media_items_the_file_map_and_the_tracks(
     tmp_path, sessions, capsys
 ):
     project = media_project(tmp_path)
-    folder = episodes_folder(tmp_path, NAMES, TRACKS)
+    folder = media_items_folder(tmp_path, NAMES, TRACKS)
     code, out = run(
         project, capsys, "add", "serie-s1", str(folder), "--pattern", "*.mkv", "--language", "fr"
     )
     assert code == 0, out
     source = load_config(project).source("serie-s1")
     assert source.folder == folder.resolve() and source.pattern == "*.mkv"
-    assert [e.code for e in source.episodes] == ["s01e01", "s01e02"]
-    assert all(e.volume is None for e in source.episodes)
+    assert [e.code for e in source.media_items] == ["s01e01", "s01e02"]
+    assert all(e.volume is None for e in source.media_items)
     prints = [files.fingerprint(folder / name) for name in NAMES]
-    assert [e.fingerprint for e in source.episodes] == prints
+    assert [e.fingerprint for e in source.media_items] == prints
     # the selectors one reading of every file satisfies
     assert source.audio == Selector()
     assert source.subtitles == (SubtitleTrack("speakers", Selector()),)
@@ -84,7 +84,7 @@ def test_media_add_writes_the_source_its_episodes_the_file_map_and_the_tracks(
     # no file name in media.toml
     toml = (project.root / "media" / "media.toml").read_text(encoding="utf-8")
     assert "Arrival" not in toml and SECRET not in toml
-    assert "never put an episode's title" in out
+    assert "never put a media item's title" in out
     assert "proposed audio track" in out
     assert out.strip().splitlines()[-1].startswith("next: ")
     # no boundary: the file names are shown
@@ -93,7 +93,7 @@ def test_media_add_writes_the_source_its_episodes_the_file_map_and_the_tracks(
 
 def test_media_add_writes_the_options_as_given(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
-    folder = episodes_folder(tmp_path, ["a.mkv"], TRACKS)
+    folder = media_items_folder(tmp_path, ["a.mkv"], TRACKS)
     code, out = run(project, capsys, "add", "other-show", str(folder), "--story", "other",
                     "--no-separate", "--speaker", "Narrator of it", "--dub", "readings",
                     "--language", "fr")  # fmt: skip
@@ -106,7 +106,7 @@ def test_media_add_writes_the_options_as_given(tmp_path, sessions, capsys):
 def test_media_add_proposes_nothing_when_the_files_do_not_agree(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
     dual = [track(0, "video", ""), track(1, "audio", "jpn"), track(2, "audio", "fre")]
-    folder = episodes_folder(tmp_path, ["e1.mkv", "e2.mkv"], dual)
+    folder = media_items_folder(tmp_path, ["e1.mkv", "e2.mkv"], dual)
     code, out = run(project, capsys, "add", "serie-s1", str(folder))
     assert code == 0
     assert load_config(project).source("serie-s1").audio == Selector()
@@ -116,7 +116,7 @@ def test_media_add_proposes_nothing_when_the_files_do_not_agree(tmp_path, sessio
 def test_media_add_breaks_a_tie_by_the_language_of_the_source(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
     dual = [track(0, "video", ""), track(1, "audio", "jpn"), track(2, "audio", "fre")]
-    folder = episodes_folder(tmp_path, ["e1.mkv", "e2.mkv"], dual)
+    folder = media_items_folder(tmp_path, ["e1.mkv", "e2.mkv"], dual)
     code, out = run(project, capsys, "add", "serie-s1", str(folder), "--language", "fr")
     assert code == 0
     assert load_config(project).source("serie-s1").audio == Selector("fre")
@@ -125,7 +125,7 @@ def test_media_add_breaks_a_tie_by_the_language_of_the_source(tmp_path, sessions
 
 def test_media_add_refuses_a_name_taken_and_a_folder_missing(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
-    folder = episodes_folder(tmp_path, ["a.mkv"], TRACKS)
+    folder = media_items_folder(tmp_path, ["a.mkv"], TRACKS)
     assert run(project, capsys, "add", "serie-s1", str(folder))[0] == 0
     code, out = run(project, capsys, "add", "serie-s1", str(folder))
     assert code == 1 and "already in" in out
@@ -137,17 +137,17 @@ def test_media_add_refuses_a_name_taken_and_a_folder_missing(tmp_path, sessions,
 
 def test_media_assign_ties_a_range_then_unties_it(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
-    folder = episodes_folder(tmp_path, ["a 01.mkv", "a 02.mkv", "a 03.mkv"], TRACKS)
+    folder = media_items_folder(tmp_path, ["a 01.mkv", "a 02.mkv", "a 03.mkv"], TRACKS)
     run(project, capsys, "add", "serie-s1", str(folder))
     code, out = run(project, capsys, "assign", "serie-s1", "e01-e02", "vol01")
     assert code == 0
-    volumes = [e.volume for e in load_config(project).source("serie-s1").episodes]
+    volumes = [e.volume for e in load_config(project).source("serie-s1").media_items]
     assert volumes == ["vol01", "vol01", None]
     assert "tied to the last volume it covers" in out
     assert out.strip().splitlines()[-1].startswith("next: ")
     code, out = run(project, capsys, "assign", "serie-s1", "e02", "none")
     assert code == 0
-    volumes = [e.volume for e in load_config(project).source("serie-s1").episodes]
+    volumes = [e.volume for e in load_config(project).source("serie-s1").media_items]
     assert volumes == ["vol01", None, None]
     assert run(project, capsys, "assign", "serie-s1", "e09", "vol01")[0] == 1
     assert run(project, capsys, "assign", "serie-s1", "e01", "volume3")[0] == 1
@@ -155,10 +155,10 @@ def test_media_assign_ties_a_range_then_unties_it(tmp_path, sessions, capsys):
 
 def test_media_tracks_lists_the_tracks_and_what_the_selectors_choose(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
-    good = episodes_folder(tmp_path, ["a 01.mkv"], TRACKS)
+    good = media_items_folder(tmp_path, ["a 01.mkv"], TRACKS)
     two = [track(0, "video", ""), track(1, "audio", "fre", "Main"),
            track(2, "audio", "fre", "Commentary"), track(3, "subtitle", "fre")]  # fmt: skip
-    (good / "a 02.mkv").write_text(json.dumps(episode_description("x", tracks=two)), "utf-8")
+    (good / "a 02.mkv").write_text(json.dumps(media_item_description("x", tracks=two)), "utf-8")
     run(project, capsys, "add", "serie-s1", str(good))
     code, out = run(project, capsys, "tracks", "serie-s1")
     assert code == 0, out
@@ -168,15 +168,15 @@ def test_media_tracks_lists_the_tracks_and_what_the_selectors_choose(tmp_path, s
     assert "<- speakers" not in out  # no audio reading fit both files: nothing was proposed
     refused = next(line for line in lines if "refused:" in line)
     assert "audio_ambiguous" in refused
-    assert '#2 audio aac fre 2ch "Commentary"' in out  # the refused episode's tracks
+    assert '#2 audio aac fre 2ch "Commentary"' in out  # the refused media item's tracks
     assert out.strip().splitlines()[-1].startswith("next: fix the track choosers")
 
 
-def test_media_tracks_reads_again_the_tracks_of_an_episode_whose_probe_is_gone(
+def test_media_tracks_reads_again_the_tracks_of_an_media_item_whose_probe_is_gone(
     tmp_path, sessions, capsys
 ):
     project = media_project(tmp_path)
-    folder = episodes_folder(tmp_path, ["a 01.mkv", "a 02.mkv"], TRACKS)
+    folder = media_items_folder(tmp_path, ["a 01.mkv", "a 02.mkv"], TRACKS)
     run(project, capsys, "add", "serie-s1", str(folder))
     probe = project.build_dir / "media" / "sources" / "serie-s1" / "e02" / "probe.json"
     probe.unlink()
@@ -195,7 +195,7 @@ def test_media_tracks_reads_the_tracks_again_when_build_private_is_gone(tmp_path
     project = media_project(tmp_path)
     two = [track(0, "video", ""), track(1, "audio", "fre", "Main"),
            track(2, "audio", "fre", "Commentary")]  # fmt: skip
-    folder = episodes_folder(tmp_path, ["a 01.mkv"], two)
+    folder = media_items_folder(tmp_path, ["a 01.mkv"], two)
     run(project, capsys, "add", "serie-s1", str(folder))
     config = load_config(project)
     source = config.source("serie-s1")
@@ -229,12 +229,12 @@ def test_with_a_boundary_no_file_name_shows_in_any_output_or_file_outside_privat
 ):
     sessions = fake_media_session.install(monkeypatch, failing={NAMES[1]})
     project = media_project(tmp_path, read_up_to="vol02")
-    folder = episodes_folder(tmp_path, NAMES, TRACKS)
-    # a third episode whose file writes the secret in a track title and a language label
+    folder = media_items_folder(tmp_path, NAMES, TRACKS)
+    # a third media item whose file writes the secret in a track title and a language label
     labelled = [track(0, "video", ""), track(1, "audio", "fre", f"Commentary - {SECRET}"),
                 track(2, "subtitle", SECRET)]  # fmt: skip
     third = folder / "Serie S01E03.mkv"
-    third.write_text(json.dumps(episode_description("x3", tracks=labelled)), "utf-8")
+    third.write_text(json.dumps(media_item_description("x3", tracks=labelled)), "utf-8")
     outputs = []
     code, out = run(project, capsys, "add", "serie-s1", str(folder))
     outputs.append(out)
@@ -251,21 +251,21 @@ def test_with_a_boundary_no_file_name_shows_in_any_output_or_file_outside_privat
         assert SECRET not in text
     assert "#1 audio aac fre 2ch (title hidden)" in outputs[-1]
     assert "#2 subtitle ass und" in outputs[-1]
-    # the readable episode, once tied to a volume read, shows its file name
+    # the readable media item, once tied to a volume read, shows its file name
     assert NAMES[0] in outputs[-1]
     log = project.private_dir / "media" / "sources" / "serie-s1" / "s01e02" / "errors.log"
     assert SECRET in log.read_text(encoding="utf-8")
-    # once readable, the third episode shows its track title and its label
+    # once readable, the third media item shows its track title and its label
     run(project, capsys, "assign", "serie-s1", "s01e03", "vol02")
     out = run(project, capsys, "tracks", "serie-s1", "s01e03")[1]
     assert f'"Commentary - {SECRET}"' in out and f"subtitle ass {SECRET}" in out
 
 
-def test_a_fingerprint_that_fails_shows_only_its_code_the_source_and_the_episode(
+def test_a_fingerprint_that_fails_shows_only_its_code_the_source_and_the_media_item(
     tmp_path, sessions, capsys, monkeypatch
 ):
     project = media_project(tmp_path, read_up_to="vol02")
-    folder = episodes_folder(tmp_path, NAMES, TRACKS)
+    folder = media_items_folder(tmp_path, NAMES, TRACKS)
     real = files.fingerprint
 
     def failing(path):
@@ -287,7 +287,7 @@ def test_a_fingerprint_that_fails_shows_only_its_code_the_source_and_the_episode
 def test_a_worker_that_does_not_start_is_told_without_a_volume(tmp_path, monkeypatch, capsys):
     fake_media_session.install(monkeypatch, start_error=True)
     project = media_project(tmp_path, read_up_to="vol02")
-    folder = episodes_folder(tmp_path, ["Serie 01 - The Hidden Duel.mkv"], TRACKS)
+    folder = media_items_folder(tmp_path, ["Serie 01 - The Hidden Duel.mkv"], TRACKS)
     # the folder's own name is the owner's: the boundary test is on the file name, which the
     # worker's own words cite (the fake's details)
     code, out = run(project, capsys, "add", "serie-s1", str(folder))

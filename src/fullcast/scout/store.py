@@ -1,6 +1,6 @@
 """The hidden store, ``media-store/`` (docs/media.md, "The hidden store").
 
-What was decided on hidden episodes waits there, durable and out of the owner's sight, until the
+What was decided on hidden media items waits there, durable and out of the owner's sight, until the
 reading boundary moves past it. No file name in it comes from the work, and no command ever
 quotes its content: only paths, identifiers and counts.
 """
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 README_NAME = "README.txt"
 README_TEXT = (
-    "Do not open: fullcast keeps here what concerns episodes past read_up_to "
+    "Do not open: fullcast keeps here what concerns media items past read_up_to "
     '(docs/media.md, "The hidden store").\n'
 )
 COUNTERS_NAME = "counters.json"

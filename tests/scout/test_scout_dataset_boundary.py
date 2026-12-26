@@ -1,5 +1,5 @@
 """``fullcast scout dataset`` against the reading boundary: e01 is read (vol01), e02 tied to vol02
-(not read), e03 to no volume. A set takes only clips of episodes admitted for its destination,
+(not read), e03 to no volume. A set takes only clips of media items admitted for its destination,
 and says nothing of them on screen."""
 
 from __future__ import annotations
@@ -43,7 +43,9 @@ def written(folder) -> str:
     return "".join(p.read_text(encoding="utf-8") for p in sorted(folder.iterdir()))
 
 
-def test_the_common_set_holds_nothing_of_a_hidden_or_untied_episode(tmp_path, monkeypatch, capsys):
+def test_the_common_set_holds_nothing_of_a_hidden_or_untied_media_item(
+    tmp_path, monkeypatch, capsys
+):
     project = ready(tmp_path, monkeypatch, capsys)
     code, out = run(project, capsys, "scout", "dataset", "Ilse")
     assert code == 0, out

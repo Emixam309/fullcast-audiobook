@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from recognize_builder import PLANTED, project_with_episodes
+from recognize_builder import PLANTED, project_with_media_items
 
 from fullcast.music import paths
 from fullcast.music.recognize import (
@@ -24,7 +24,7 @@ def quiet(line: str) -> None:
 
 
 def test_the_tolerant_pass_reads_the_track_without_voices_and_marks_its_passages(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path)
     assert recognize(project, factory, "serie-s1", tolerant=True, out=quiet) == {"e01": 1, "e02": 1}
     asked = factory.requests("music_recognize")[-1]["params"]
@@ -35,8 +35,8 @@ def test_the_tolerant_pass_reads_the_track_without_voices_and_marks_its_passages
     assert usages(project, "serie-s1", "e01") == []  # a hint, not a use
 
 
-def test_the_full_mix_not_kept_skips_the_episode_with_the_command_to_run(tmp_path):
-    project = project_with_episodes(tmp_path)
+def test_the_full_mix_not_kept_skips_the_media_item_with_the_command_to_run(tmp_path):
+    project = project_with_media_items(tmp_path)
     said: list[str] = []
     counts = recognize(project, FakeSessions(tmp_path), "serie-s1", ["e01"], tolerant=True,
                        full_mix=True, out=said.append)  # fmt: skip
@@ -45,7 +45,7 @@ def test_the_full_mix_not_kept_skips_the_episode_with_the_command_to_run(tmp_pat
 
 
 def test_confirmations_by_ear_and_no_pass_loses_them(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path)
     recognize(project, factory, "serie-s1", out=quiet)
     recognize(project, factory, "serie-s1", tolerant=True, out=quiet)
@@ -53,7 +53,7 @@ def test_confirmations_by_ear_and_no_pass_loses_them(tmp_path):
 
     said: list[str] = []
     made = ask_confirmations(project, factory, "serie-s1", out=said.append)
-    assert len(made) == 2  # one request per episode
+    assert len(made) == 2  # one request per media item
     store = RequestStore(project)
     hidden = [r for r in made if store.load(r).volume == "vol02"]
     assert len(hidden) == 1 and store.load(hidden[0]).anonymous
@@ -67,10 +67,10 @@ def test_confirmations_by_ear_and_no_pass_loses_them(tmp_path):
         assert item.select == "none" and len(item.variants) == 2
         assert item.defects == ("not this track",)
         refuse = store.load(request_id).volume == "vol02"
-        episode = item.variants[0].media
+        media_item = item.variants[0].media
         answers[request_id] = refuse
         store.submit(request_id, {"items": {item.id: {
-            "defects": {episode: ["not this track"] if refuse else []}}}})  # fmt: skip
+            "defects": {media_item: ["not this track"] if refuse else []}}}})  # fmt: skip
     assert record_confirmations(project, out=quiet) == {"confirmed": 1, "refused": 1, "waiting": 0}
     assert all(store.load(r).closed_at for r in made)
     assert [c["pass"] for c in usages(project, "serie-s1", "e01")] == ["strict", "tolerant"]
@@ -98,7 +98,7 @@ def strict_cue(start: float, end: float) -> dict:
 
 
 def test_no_hint_where_the_strict_pass_found_something_and_the_counts_are_said(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path, "music-seconds=10,music-weak=3")
     # the fake worker's hint is 60-88 s: inside a strict passage in e01, away from it in e02
     write_cues(project, "serie-s1", "e01", [strict_cue(50.0, 100.0)])
@@ -116,7 +116,7 @@ def test_no_hint_where_the_strict_pass_found_something_and_the_counts_are_said(t
 
 
 def test_a_hint_that_half_overlaps_a_strict_passage_is_left_out_whole(tmp_path):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     write_cues(project, "serie-s1", "e01", [strict_cue(40.0, 70.0)])
     counts = recognize(project, FakeSessions(tmp_path), "serie-s1", ["e01"], tolerant=True,
                        out=quiet)  # fmt: skip

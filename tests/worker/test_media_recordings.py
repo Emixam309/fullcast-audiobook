@@ -12,7 +12,7 @@ from fullcast.worker.main import Channel, RequestContext, Worker
 from fullcast.worker.protocol import (
     OPS,
     MediaRecordingsParams,
-    RecordingEpisode,
+    RecordingMediaItem,
     RecordingsDone,
     RecordingsItem,
     from_dict,
@@ -48,18 +48,20 @@ def request(tmp_path, items, **values) -> list[dict]:
 SOUNDS: dict[str, np.ndarray] = {}
 
 
-def measure(tmp_path, code: str, sound: np.ndarray, **values) -> RecordingEpisode:
+def measure(tmp_path, code: str, sound: np.ndarray, **values) -> RecordingMediaItem:
     SOUNDS[f"{code}.flac"] = sound
     (tmp_path / f"{code}.flac").write_bytes(b"x")
     item = RecordingsItem(code, "measure", f"{code}.json", audio=f"{code}.flac",
                           digest=f"d-{code}")  # fmt: skip
     events = request(tmp_path, [item], **values)
     assert not [e for e in events if e["type"] == "item_error"], events
-    return RecordingEpisode(f"s:{code}", f"{code}.json")
+    return RecordingMediaItem(f"s:{code}", f"{code}.json")
 
 
-def group(tmp_path, episodes, **values) -> dict:
-    item = RecordingsItem("g", "group", "recordings.json", episodes=tuple(episodes), digest="all")
+def group(tmp_path, media_items, **values) -> dict:
+    item = RecordingsItem(
+        "g", "group", "recordings.json", media_items=tuple(media_items), digest="all"
+    )
     events = request(tmp_path, [item], **values)
     assert not [e for e in events if e["type"] == "item_error"], events
     return json.loads((tmp_path / "recordings.json").read_text(encoding="utf-8"))
@@ -79,14 +81,14 @@ def test_two_recordings_are_told_apart_and_the_longest_is_r1(tmp_path):
     main, other = record["recordings"]
     assert main["distance"] < 0.5 < other["distance"] and other["floor"] > main["floor"] + 6
     assert record["inputs"] == "all"
-    assert record["episodes"] == {"s:e01": "d-e01", "s:e02": "d-e02"}
+    assert record["media_items"] == {"s:e01": "d-e01", "s:e02": "d-e02"}
     first = record["parts"][0]
-    assert (first["episode"], first["start"], first["end"]) == ("s:e01", 0.0, 10.0)
+    assert (first["media_item"], first["start"], first["end"]) == ("s:e01", 0.0, 10.0)
     # given the other way round, the longest is still r1
     assert [r["seconds"] for r in group(tmp_path, [two, one])["recordings"]] == [40.0, 20.0]
 
 
-def test_a_change_in_the_middle_of_an_episode_is_seen(tmp_path):
+def test_a_change_in_the_middle_of_an_media_item_is_seen(tmp_path):
     sound = np.concatenate([noise(30, seed=1), noise(10, dull=True, floor=0.02, seed=2)])
     record = group(tmp_path, [measure(tmp_path, "e01", sound)])
     assert labels(record) == ["r1", "r1", "r1", "r2"]
@@ -110,33 +112,33 @@ def test_a_near_part_joins_the_main_one_unless_its_floor_differs(tmp_path):
 
 
 def test_bands_above_nyquist_are_null_and_left_out_for_all(tmp_path):
-    episode = measure(tmp_path, "e01", noise(20, seed=1))
-    spectrum = json.loads((tmp_path / episode.spectrum).read_text(encoding="utf-8"))
+    media_item = measure(tmp_path, "e01", noise(20, seed=1))
+    spectrum = json.loads((tmp_path / media_item.spectrum).read_text(encoding="utf-8"))
     bands = spectrum["parts"][0]["bands"]
     assert bands[0] is not None and bands[-1] is None
     assert spectrum["track"] == "d-e01" and spectrum["cut"] == [4, 5.0]
-    wider = json.loads((tmp_path / episode.spectrum).read_text(encoding="utf-8"))
-    for part in wider["parts"]:  # an episode measured on a wider track: the extra bands count not
+    wider = json.loads((tmp_path / media_item.spectrum).read_text(encoding="utf-8"))
+    for part in wider["parts"]:  # a media item measured on a wider track: the extra bands count not
         part["bands"] = [b if b is not None else 40.0 for b in part["bands"]]
     (tmp_path / "e02.json").write_text(json.dumps(wider), encoding="utf-8")
-    record = group(tmp_path, [episode, RecordingEpisode("s:e02", "e02.json")])
+    record = group(tmp_path, [media_item, RecordingMediaItem("s:e02", "e02.json")])
     assert set(labels(record)) == {"r1"}
 
 
 def test_silence_has_no_measure_and_stays_in_no_recording(tmp_path):
     sound = np.concatenate([noise(15, seed=1), np.zeros(5 * RATE)])
-    episode = measure(tmp_path, "e01", sound)
-    record = group(tmp_path, [episode])
+    media_item = measure(tmp_path, "e01", sound)
+    record = group(tmp_path, [media_item])
     assert labels(record) == ["r1", "r1", "r1", ""]
     assert record["parts"][3]["distance"] is None and record["parts"][3]["floor"] is None
     nothing = group(tmp_path, [measure(tmp_path, "e02", np.zeros(10 * RATE))])
     assert nothing["recordings"] == [] and set(labels(nothing)) == {""}
 
 
-def test_a_short_episode_has_fewer_parts(tmp_path):
+def test_a_short_media_item_has_fewer_parts(tmp_path):
     for seconds, count in ((3, 1), (11, 2), (100, 4)):
-        episode = measure(tmp_path, "e01", noise(seconds))
-        spectrum = json.loads((tmp_path / episode.spectrum).read_text(encoding="utf-8"))
+        media_item = measure(tmp_path, "e01", noise(seconds))
+        spectrum = json.loads((tmp_path / media_item.spectrum).read_text(encoding="utf-8"))
         assert len(spectrum["parts"]) == count, seconds
         assert spectrum["parts"][-1]["end"] == float(seconds)
 
@@ -145,7 +147,9 @@ def test_refusals_a_missing_file_and_a_file_outside_the_project(tmp_path):
     items = [
         RecordingsItem("a", "measure", "a.json", audio="nothing.flac", digest="d"),
         RecordingsItem("b", "measure", "../b.json", audio="nothing.flac", digest="d"),
-        RecordingsItem("c", "group", "c.json", episodes=(RecordingEpisode("s:e01", "no.json"),)),
+        RecordingsItem(
+            "c", "group", "c.json", media_items=(RecordingMediaItem("s:e01", "no.json"),)
+        ),
         RecordingsItem("d", "group", "d.json"),
         RecordingsItem("e", "other", "e.json"),
     ]
@@ -157,7 +161,9 @@ def test_refusals_a_missing_file_and_a_file_outside_the_project(tmp_path):
 
 def test_the_op_needs_no_gpu_and_its_params_cross_the_wire():
     assert not OPS["media_recordings"].gpu
-    item = RecordingsItem("g", "group", "o.json", episodes=(RecordingEpisode("s:e01", "a.json"),))
+    item = RecordingsItem(
+        "g", "group", "o.json", media_items=(RecordingMediaItem("s:e01", "a.json"),)
+    )
     params = MediaRecordingsParams((item,), 4, 60.0, 1.2, 0.2, 1.0, 6.0)
     assert from_dict(MediaRecordingsParams, json.loads(json.dumps(to_dict(params)))) == params
     done = RecordingsDone("o.json", 4, 2)

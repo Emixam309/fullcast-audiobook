@@ -1,12 +1,12 @@
 """``fullcast media add``, ``media tracks``, ``media assign``, ``media prepare``, ``media
-status`` and ``media clean``: declare a source of dubbed episodes, see the tracks its selectors
-choose, tie its episodes to volumes, prepare them (``fullcast.media.prepare``), see where they
-stand, and free the room of their heavy tracks. A source is a folder of dubbed episodes, or an
-audiobook (``--audiobook``): audio files, one episode for each chapter.
+status`` and ``media clean``: declare a source of dubbed media items, see the tracks its selectors
+choose, tie its media items to volumes, prepare them (``fullcast.media.prepare``), see where they
+stand, and free the room of their heavy tracks. A source is a folder of dubbed media items, or an
+audiobook (``--audiobook``): audio files, one media item for each chapter.
 
-An episode is shown by its source and its code; its file name only when it is readable
+A media item is shown by its source and its code; its file name only when it is readable
 (docs/media.md, "The reading boundary"). A message of the system or of the worker about an
-episode goes to its ``errors.log`` under ``build/private/`` (``fullcast.media.guard``).
+media item goes to its ``errors.log`` under ``build/private/`` (``fullcast.media.guard``).
 """
 
 from __future__ import annotations
@@ -23,14 +23,14 @@ from typing import Any
 from fullcast.casting import prepare
 from fullcast.media import access, files, guard, paths, state, tracks
 from fullcast.media import prepare as media_prepare
-from fullcast.media.api import episode_list as _episode_list
+from fullcast.media.api import media_item_list as _media_item_list
 from fullcast.media.boundary import is_readable
 from fullcast.media.config import (
     ACCESS,
     STORIES,
-    Episode,
-    EpisodeRef,
     MediaConfig,
+    MediaItem,
+    MediaItemRef,
     Selector,
     Source,
     SubtitleTrack,
@@ -45,15 +45,15 @@ from fullcast.spoilers import Label
 from fullcast.worker.protocol import MediaProbe
 
 PATTERN_NOTE = (
-    "note: the pattern is written in media/media.toml, which never names an episode's file: "
-    "never put an episode's title in it"
+    "note: the pattern is written in media/media.toml, which never names a media item's file: "
+    "never put a media item's title in it"
 )
 STRADDLE_RULE = (
-    "rule: an episode that covers the end of one volume and the start of the next is tied to "
+    "rule: a media item that covers the end of one volume and the start of the next is tied to "
     "the last volume it covers; tied to the earlier one, it would reveal the start of the next"
 )
 MOVE_ADVICE = (
-    "to avoid the copies, move the episodes to a local drive and set the source's folder "
+    "to avoid the copies, move the media items to a local drive and set the source's folder "
     "to their new place in media/media.toml"
 )
 MOUNT_ADVICE = (
@@ -80,7 +80,7 @@ def _reconcile(project: Project) -> None:
 
 def _identifier(value: str, what: str) -> str:
     try:
-        EpisodeRef(value, "e01")
+        MediaItemRef(value, "e01")
     except MediaError:
         raise MediaError(
             f"a {what} name is made of lowercase letters, digits and dashes, 24 at most",
@@ -94,17 +94,17 @@ def _probe(
     project: Project,
     config: MediaConfig,
     outside: list[Path],
-    wanted: dict[Path, list[EpisodeRef]],
+    wanted: dict[Path, list[MediaItemRef]],
     *,
     session: prepare.SessionFactory,
     keep: bool = True,
-) -> tuple[dict[EpisodeRef, MediaProbe], list[MediaError]]:
-    """Read the tracks of the files (each once, for every episode of it) in one session without
+) -> tuple[dict[MediaItemRef, MediaProbe], list[MediaError]]:
+    """Read the tracks of the files (each once, for every media item of it) in one session without
     the GPU, ``outside`` (the folder of the source, or nothing for a copy in the work) mounted
-    once; each result kept in the ``probe.json`` of its episodes (unless ``keep`` is false:
-    the file is read for its chapters), each failure as its episode's error. An error that names no
-    episode is raised by the batch rule."""
-    found: dict[EpisodeRef, MediaProbe] = {}
+    once; each result kept in the ``probe.json`` of its media items (unless ``keep`` is false:
+    the file is read for its chapters), each failure as its media item's error. An error that
+    names no media item is raised by the batch rule."""
+    found: dict[MediaItemRef, MediaProbe] = {}
     failures: list[MediaError] = []
     if not wanted:
         return found, failures
@@ -117,7 +117,7 @@ def _probe(
                         continue
                     probe = result.data
                     if keep:
-                        probe = tracks.of_window(probe, config.episode(ref))
+                        probe = tracks.of_window(probe, config.media_item(ref))
                         tracks.write_probe(project, ref, probe)
                     found[ref] = probe
     except WorkerError as exc:
@@ -163,7 +163,7 @@ def _run_add(args: argparse.Namespace) -> int:
     else:
         folder, found = _video_files(project, args.paths, args.pattern)
     # an audiobook's extensions hold digits (mp3, m4b) that number nothing
-    codes = files.episode_codes([p.stem if args.audiobook else p.name for p in found])
+    codes = files.media_item_codes([p.stem if args.audiobook else p.name for p in found])
     source = Source(
         name=name,
         folder=folder,
@@ -176,14 +176,14 @@ def _run_add(args: argparse.Namespace) -> int:
         speaker=args.speaker,
         audio=Selector(),
         subtitles=(),
-        episodes=tuple(Episode(code, "") for code in codes),
+        media_items=tuple(MediaItem(code, "") for code in codes),
         kind="audiobook" if args.audiobook else "video",
     )
     draft = config.with_source(source)
     entries: files.FileMap = {}
     owners: dict[str, str] = {}
     for path, code in zip(found, codes, strict=True):
-        ref = EpisodeRef(name, code)
+        ref = MediaItemRef(name, code)
         with guard.guarded(project, draft, ref, "fingerprint_failed"):
             print_ = files.fingerprint(path)
             size = path.stat().st_size
@@ -197,10 +197,10 @@ def _run_add(args: argparse.Namespace) -> int:
         entries[code] = files.FileEntry(path.name, size, print_)
     files.save_files(project, name, entries)
     source = dataclasses.replace(
-        source, episodes=tuple(Episode(code, entries[code].fingerprint) for code in codes)
+        source, media_items=tuple(MediaItem(code, entries[code].fingerprint) for code in codes)
     )
     draft = config.with_source(source)
-    refs = [EpisodeRef(name, code) for code in codes]
+    refs = [MediaItemRef(name, code) for code in codes]
     factory = prepare.default_session()
     access.clean_leftovers(project, name)
     before = tracks.read_probe(project, refs[0])  # a reading left by a former source
@@ -218,7 +218,7 @@ def _run_add(args: argparse.Namespace) -> int:
                 code="unreadable",
                 count=len(failures),
             )
-        source, entries, probes, chapters = _episodes_of_chapters(source, entries, refs, probes)
+        source, entries, probes, chapters = _media_items_of_chapters(source, entries, refs, probes)
         _forget_readings(project, [r for r in refs if r.code not in entries])
         files.save_files(project, name, entries)
         for ref, probe in probes.items():
@@ -243,12 +243,12 @@ def _run_add(args: argparse.Namespace) -> int:
     if args.audiobook:
         print(
             f"source {name}: {len(found)} file(s), {chapters} chapter(s): {len(refs)} "
-            "episode(s), tied to no volume yet"
+            "media item(s), tied to no volume yet"
         )
         _print_files(project, draft, refs, entries)
     else:
         print(
-            f"source {name}: {len(refs)} episode(s), tied to no volume yet; "
+            f"source {name}: {len(refs)} media item(s), tied to no volume yet; "
             f"tracks read in {len(probes)}"
         )
         for ref in refs:
@@ -259,8 +259,8 @@ def _run_add(args: argparse.Namespace) -> int:
     print(PATTERN_NOTE)
     _print_failures(failures)
     print(
-        f"next: check the tracks with `fullcast media tracks {name}`, then tie the episodes to "
-        f"volumes with `fullcast media assign {name} <episodes> <volume>`"
+        f"next: check the tracks with `fullcast media tracks {name}`, then tie the media items to "
+        f"volumes with `fullcast media assign {name} <media_items> <volume>`"
     )
     return 1 if failures else 0
 
@@ -275,9 +275,9 @@ def _scanned(project: Project, folder: Path, pattern: str | None, audio_only: bo
         ) from None
     if not found:
         raise MediaError(
-            "no episode file in {folder}",
+            "no media item file in {folder}",
             {"pattern": pattern} if pattern else None,
-            code="no_episode",
+            code="no_media_item",
             project=project,
             folder=folder,
         )
@@ -287,10 +287,10 @@ def _scanned(project: Project, folder: Path, pattern: str | None, audio_only: bo
 def _video_files(
     project: Project, given: list[str], pattern: str | None
 ) -> tuple[Path, list[Path]]:
-    """The folder of a source of episodes, and its files."""
+    """The folder of a source of media items, and its files."""
     if len(given) > 1 or Path(given[0]).is_file():
         raise MediaError(
-            "one folder of episodes is expected; to declare audio files, add --audiobook",
+            "one folder of media items is expected; to declare audio files, add --audiobook",
             code="no_folder",
         )
     folder = Path(given[0]).resolve()
@@ -309,7 +309,7 @@ def _audiobook_files(
     if not all(path.is_file() for path in paths_):
         raise MediaError(
             "an audiobook is one folder, or files of one folder: a path given is neither",
-            code="no_episode",
+            code="no_media_item",
         )
     if pattern:
         raise MediaError("--pattern narrows a folder, not files given one by one", code="pattern")
@@ -322,7 +322,7 @@ def _audiobook_files(
     if not all(files.is_audio(path) for path in paths_):
         raise MediaError(
             "a file given is not an audio file ({extensions})",
-            code="no_episode",
+            code="no_media_item",
             extensions=Label(", ".join(files.AUDIO_EXTENSIONS)),
         )
     return paths_[0].parent, sorted(set(paths_), key=lambda path: path.name)
@@ -332,11 +332,11 @@ def _probe_audiobook(
     project: Project,
     config: MediaConfig,
     found: list[Path],
-    refs: list[EpisodeRef],
+    refs: list[MediaItemRef],
     chosen: access.Access,
     factory: prepare.SessionFactory,
-) -> tuple[dict[EpisodeRef, MediaProbe], list[MediaError], access.Access]:
-    """Every file of an audiobook read, its chapters deciding its episodes: through the mount
+) -> tuple[dict[MediaItemRef, MediaProbe], list[MediaError], access.Access]:
+    """Every file of an audiobook read, its chapters deciding its media items: through the mount
     in one session, or each through a copy, one at a time, dropped once read."""
     if chosen.mode == "mount":
         wanted = {path: [ref] for path, ref in zip(found, refs, strict=True)}
@@ -360,50 +360,50 @@ def _probe_audiobook(
     return read, failures, chosen
 
 
-def _episodes_of_chapters(
+def _media_items_of_chapters(
     source: Source,
     entries: files.FileMap,
-    refs: list[EpisodeRef],
-    probes: dict[EpisodeRef, MediaProbe],
-) -> tuple[Source, files.FileMap, dict[EpisodeRef, MediaProbe], int]:
-    """The source of an audiobook with one episode per chapter of each file that has two or
+    refs: list[MediaItemRef],
+    probes: dict[MediaItemRef, MediaProbe],
+) -> tuple[Source, files.FileMap, dict[MediaItemRef, MediaProbe], int]:
+    """The source of an audiobook with one media item per chapter of each file that has two or
     more (``<file code>c<NN>``), a whole file otherwise; its file map, the probe of each
-    episode, and the number of chapter episodes."""
-    episodes: list[Episode] = []
+    media item, and the number of chapter media items."""
+    media_items: list[MediaItem] = []
     mapped: files.FileMap = {}
-    read: dict[EpisodeRef, MediaProbe] = {}
+    read: dict[MediaItemRef, MediaProbe] = {}
     chapters = 0
     for ref in refs:
         probe, entry = probes[ref], entries[ref.code]
         spans = [(start, min(end, probe.seconds)) for start, end in probe.chapters]
         spans = [(start, end) for start, end in spans if end > start]
         if len(spans) < 2:
-            made = [Episode(ref.code, entry.fingerprint)]
+            made = [MediaItem(ref.code, entry.fingerprint)]
         else:
             width = max(2, len(str(len(spans))))
             made = [
-                Episode(f"{ref.code}c{rank:0{width}d}", entry.fingerprint, start=start, end=end)
+                MediaItem(f"{ref.code}c{rank:0{width}d}", entry.fingerprint, start=start, end=end)
                 for rank, (start, end) in enumerate(spans, 1)
             ]
             chapters += len(made)
-        for episode in made:
-            episodes.append(episode)
-            mapped[episode.code] = entry
-            read[EpisodeRef(ref.source, episode.code)] = tracks.of_window(probe, episode)
-    return dataclasses.replace(source, episodes=tuple(episodes)), mapped, read, chapters
+        for media_item in made:
+            media_items.append(media_item)
+            mapped[media_item.code] = entry
+            read[MediaItemRef(ref.source, media_item.code)] = tracks.of_window(probe, media_item)
+    return dataclasses.replace(source, media_items=tuple(media_items)), mapped, read, chapters
 
 
-def _forget_readings(project: Project, refs: list[EpisodeRef]) -> None:
-    """Remove the reading of a file kept under a code no episode has."""
+def _forget_readings(project: Project, refs: list[MediaItemRef]) -> None:
+    """Remove the reading of a file kept under a code no media item has."""
     for ref in refs:
         tracks.drop_probe(project, ref)
 
 
 def _print_files(
-    project: Project, config: MediaConfig, refs: list[EpisodeRef], entries: files.FileMap
+    project: Project, config: MediaConfig, refs: list[MediaItemRef], entries: files.FileMap
 ) -> None:
-    """One line a file: its episodes, and its name when readable."""
-    by_file: dict[str, list[EpisodeRef]] = {}
+    """One line a file: its media items, and its name when readable."""
+    by_file: dict[str, list[MediaItemRef]] = {}
     for ref in refs:
         by_file.setdefault(entries[ref.code].fingerprint, []).append(ref)
     for group in by_file.values():
@@ -416,12 +416,12 @@ def _probe_source(
     project: Project,
     config: MediaConfig,
     found: list[Path],
-    refs: list[EpisodeRef],
+    refs: list[MediaItemRef],
     chosen: access.Access,
     factory: prepare.SessionFactory,
     *,
     read_now: bool,
-) -> tuple[dict[EpisodeRef, MediaProbe], list[MediaError], access.Access]:
+) -> tuple[dict[MediaItemRef, MediaProbe], list[MediaError], access.Access]:
     """The tracks ``media add`` reads: every file through the mount (but the first when the
     detection read it: ``read_now``); the first file only through a copy, removed once read,
     the rate of that copy kept when the detection measured none."""
@@ -458,7 +458,7 @@ def _duration(seconds: float) -> str:
 def _print_access(chosen: access.Access, found: list[Path], *, audiobook: bool) -> None:
     if chosen.mode == "mount":
         how = "set" if chosen.reason == "forced" else "read through a mount"
-        print(f"access: mount ({how}): the engine reads the episodes in their folder")
+        print(f"access: mount ({how}): the engine reads the media items in their folder")
         return
     if audiobook:
         print(
@@ -467,20 +467,20 @@ def _print_access(chosen: access.Access, found: list[Path], *, audiobook: bool) 
         )
     elif chosen.reason == "forced":
         print(
-            "access = copy: each episode is copied into the work while its tracks are read; "
-            "only the tracks of the first episode are read now"
+            "access = copy: each media item is copied into the work while its tracks are read; "
+            "only the tracks of the first media item are read now"
         )
     else:
         why = "a network drive" if chosen.reason == "network_path" else "it could not be mounted"
         print(
-            f"access: copy: the container cannot read this folder ({why}); each episode will "
+            f"access: copy: the container cannot read this folder ({why}); each media item will "
             "be copied into the work while its tracks are read, then the copy deleted; only "
-            "the tracks of the first episode are read now"
+            "the tracks of the first media item are read now"
         )
     largest, seconds = access.copy_cost(found, chosen)
     time_text = f"about {_duration(seconds)}" if seconds is not None else "an unmeasured time"
     room = f"{largest / _GB:.1f} GB" if largest >= _GB else f"{max(1, round(largest / _MB))} MB"
-    unit = "file" if audiobook else "episode"
+    unit = "file" if audiobook else "media item"
     print(f"cost: {room} free in addition during the preparation; {time_text} of copy per {unit}")
     print(f"advice: {MOVE_ADVICE if chosen.reason == 'network_path' else MOUNT_ADVICE}")
 
@@ -507,12 +507,12 @@ def _print_proposal(
 def _probe_through_copies(
     project: Project,
     config: MediaConfig,
-    wanted: dict[Path, list[EpisodeRef]],
+    wanted: dict[Path, list[MediaItemRef]],
     factory: prepare.SessionFactory,
-) -> tuple[dict[EpisodeRef, MediaProbe], list[MediaError]]:
+) -> tuple[dict[MediaItemRef, MediaProbe], list[MediaError]]:
     """``_probe`` for a source in copy mode: one file at a time, through a copy in the work
     with nothing mounted, the copy removed whatever happened."""
-    read: dict[EpisodeRef, MediaProbe] = {}
+    read: dict[MediaItemRef, MediaProbe] = {}
     failures: list[MediaError] = []
     for group in wanted.values():
         try:
@@ -526,7 +526,7 @@ def _probe_through_copies(
 
 
 def _track_line(track: Any, chosen: str | None, readable: bool) -> str:
-    """A track; for an episode that is not readable, its title is hidden and a language label
+    """A track; for a media item that is not readable, its title is hidden and a language label
     that is no code is shown as ``und``: both are free text the file writes."""
     text = f"    #{track.index} {track.kind} {track.codec}"
     if track.language:
@@ -547,10 +547,10 @@ def _run_tracks(args: argparse.Namespace) -> int:
     config = load_config(project)
     _reconcile(project)
     source = config.source(args.source)
-    refs = [EpisodeRef(source.name, code) for code in _episode_list(source, args.episodes)]
+    refs = [MediaItemRef(source.name, code) for code in _media_item_list(source, args.media_items)]
     probes = {ref: tracks.read_probe(project, ref) for ref in refs}
-    wanted: dict[Path, list[EpisodeRef]] = {}
-    absent: list[EpisodeRef] = []
+    wanted: dict[Path, list[MediaItemRef]] = {}
+    absent: list[MediaItemRef] = []
     for ref in refs:
         if probes[ref] is None:
             path = files.locate(project, config, ref)
@@ -568,16 +568,16 @@ def _run_tracks(args: argparse.Namespace) -> int:
     probes.update(read)
     refused = 0
     for ref in refs:
-        episode = config.episode(ref)
+        media_item = config.media_item(ref)
         readable = is_readable(project, config, ref)
         shown = guard.show_name(project, config, ref)
-        head = f"{ref} ({episode.volume or 'no volume'})"
+        head = f"{ref} ({media_item.volume or 'no volume'})"
         print(head + ("" if shown == str(ref) else f"  {shown}"))
         probe = probes[ref]
         if probe is None:
             print("    file not found in the folder" if ref in absent else "    tracks not read")
             continue
-        chosen = tracks.choose(source, episode, probe)
+        chosen = tracks.choose(source, media_item, probe)
         roles: dict[int, str] = {}
         for track, index in zip(source.subtitles, chosen.subtitles, strict=True):
             if index is not None:
@@ -592,19 +592,19 @@ def _run_tracks(args: argparse.Namespace) -> int:
             print(f"    refused: {', '.join(chosen.problems)}")
     _print_failures(failures)
     print(
-        f"{len(refs)} episode(s): {refused} refused, {len(absent)} file(s) not found, "
+        f"{len(refs)} media item(s): {refused} refused, {len(absent)} file(s) not found, "
         f"{len(failures)} not read"
     )
     if refused:
         print(
             "next: fix the track choosers in media/media.toml, or set audio_stream or "
-            "subtitle_streams on a refused episode, then run "
+            "subtitle_streams on a refused media item, then run "
             f"`fullcast media tracks {source.name}` again"
         )
     else:
         print(
-            "next: tie the episodes to volumes with "
-            f"`fullcast media assign {source.name} <episodes> <volume>`"
+            "next: tie the media items to volumes with "
+            f"`fullcast media assign {source.name} <media_items> <volume>`"
         )
     return 1 if failures or absent else 0
 
@@ -617,23 +617,25 @@ def _run_assign(args: argparse.Namespace) -> int:
     config = load_config(project)
     _reconcile(project)
     source = config.source(args.source)
-    codes = _episode_list(source, args.episodes)
+    codes = _media_item_list(source, args.media_items)
     volume = None if args.volume == "none" else args.volume
     if volume is not None and not _VOLUME.fullmatch(volume):
         raise MediaError(
-            "a volume is named like vol03, or none to tie the episodes to no volume",
+            "a volume is named like vol03, or none to tie the media items to no volume",
             {"volume": args.volume},
             code="volume",
         )
     for code in codes:
-        ref = EpisodeRef(source.name, code)
-        config = config.with_episode(ref, dataclasses.replace(config.episode(ref), volume=volume))
+        ref = MediaItemRef(source.name, code)
+        config = config.with_media_item(
+            ref, dataclasses.replace(config.media_item(ref), volume=volume)
+        )
     save_config(project, config)
     where = f"tied to {volume}" if volume else "tied to no volume"
-    print(f"{source.name}: {len(codes)} episode(s) {where}: {', '.join(codes)}")
+    print(f"{source.name}: {len(codes)} media item(s) {where}: {', '.join(codes)}")
     print(STRADDLE_RULE)
     print(
-        f"next: tie the other episodes of {source.name} the same way; "
+        f"next: tie the other media items of {source.name} the same way; "
         f"`fullcast media tracks {source.name}` shows the tracks each one uses"
     )
     return 0
@@ -647,7 +649,7 @@ def _run_prepare(args: argparse.Namespace) -> int:
     config = load_config(project)
     _reconcile(project)
     source = config.source(args.source)
-    codes = None if args.episodes is None else _episode_list(source, args.episodes)
+    codes = None if args.media_items is None else _media_item_list(source, args.media_items)
     steps = tuple(step.strip() for step in args.steps.split(",") if step.strip())
     outcome = media_prepare.prepare(
         project, source.name, codes, steps=steps, force=args.force,
@@ -655,12 +657,12 @@ def _run_prepare(args: argparse.Namespace) -> int:
     )  # fmt: skip
     if outcome.failed:
         print(
-            "next: the errors.log of each failed episode says why; fix the cause, then run "
+            "next: the errors.log of each failed media item says why; fix the cause, then run "
             f"`fullcast media prepare {source.name}` again: it resumes where it stopped"
         )
     elif outcome.alerts:
         print(
-            "next: listen to the voice.flac of the episodes in alert before using them; "
+            "next: listen to the voice.flac of the media items in alert before using them; "
             "an alert does not stop the work"
         )
     return 1 if outcome.failed else 0
@@ -690,10 +692,12 @@ def _access_line(project: Project, source: Source) -> str:
     return f"access: {kept.mode} ({kept.reason}{measured})"
 
 
-def _episode_status(project: Project, config: MediaConfig, ref: EpisodeRef, separator: str) -> str:
-    """One line of numbers, codes and identifiers only: it is shown for a hidden episode too."""
+def _media_item_status(
+    project: Project, config: MediaConfig, ref: MediaItemRef, separator: str
+) -> str:
+    """One line of numbers, codes and identifiers only: it is shown for a hidden media item too."""
     found = state.read_state(project, ref)
-    volume = config.episode(ref).volume or "none"
+    volume = config.media_item(ref).volume or "none"
     parts = []
     for name in STATUS_STEPS:
         step = found.step(name)
@@ -714,8 +718,8 @@ def _episode_status(project: Project, config: MediaConfig, ref: EpisodeRef, sepa
         line += f"; separator {found.separator}"
         if found.separator != separator:
             line += f" (media.toml asks {separator}: to prepare again)"
-    room = _folder_bytes(paths.episode_dir(project, ref))
-    room += _folder_bytes(paths.private_episode_dir(project, ref))
+    room = _folder_bytes(paths.media_item_dir(project, ref))
+    room += _folder_bytes(paths.private_media_item_dir(project, ref))
     return line + f"; {_megabytes(room)}"
 
 
@@ -731,15 +735,15 @@ def _run_status(args: argparse.Namespace) -> int:
     for source in sources:
         room = _folder_bytes(paths.source_dir(project, source.name))
         room += _folder_bytes(paths.private_source_dir(project, source.name))
-        print(f"{source.name}: {len(source.episodes)} episode(s), {_megabytes(room)}; "
+        print(f"{source.name}: {len(source.media_items)} media item(s), {_megabytes(room)}; "
               f"{_access_line(project, source)}")  # fmt: skip
-        for code in _episode_list(source, None):
-            print(_episode_status(project, config, EpisodeRef(source.name, code), separator))
+        for code in _media_item_list(source, None):
+            print(_media_item_status(project, config, MediaItemRef(source.name, code), separator))
     return 0
 
 
 def _run_clean(args: argparse.Namespace) -> int:
-    """Remove the heavy tracks of episodes; only files of their folders under ``build/media/``,
+    """Remove the heavy tracks of media items; only files of their folders under ``build/media/``,
     never ``clips/``, never ``media/`` nor ``media-store/``, never the source's folder."""
     project = _project(args)
     config = load_config(project)
@@ -751,8 +755,8 @@ def _run_clean(args: argparse.Namespace) -> int:
     if args.all:
         names.append(media_prepare.VOICE_NAME)
     removed = freed = 0
-    for code in _episode_list(source, args.episodes):
-        folder = paths.episode_dir(project, EpisodeRef(source.name, code))
+    for code in _media_item_list(source, args.media_items):
+        folder = paths.media_item_dir(project, MediaItemRef(source.name, code))
         for path in (folder / name for name in names):
             if path.is_file():
                 freed += path.stat().st_size
@@ -774,10 +778,12 @@ def _run_clean(args: argparse.Namespace) -> int:
 def register(subparsers: Any) -> None:
     """Register ``fullcast media``."""
     parser = subparsers.add_parser(
-        "media", help="declare dubbed episodes or audiobooks to find voices in"
+        "media", help="declare dubbed media items or audiobooks to find voices in"
     )
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
-    add = steps.add_parser("add", help="declare a folder of episodes (or an audiobook) as a source")
+    add = steps.add_parser(
+        "add", help="declare a folder of media items (or an audiobook) as a source"
+    )
     add.add_argument("name", help="the source's name: lowercase letters, digits and dashes")
     add.add_argument(
         "paths",
@@ -788,9 +794,9 @@ def register(subparsers: Any) -> None:
     add.add_argument(
         "--audiobook",
         action="store_true",
-        help="audio files a narrator reads: one episode a chapter, nothing separated",
+        help="audio files a narrator reads: one media item a chapter, nothing separated",
     )
-    add.add_argument("--pattern", help="which files are episodes (*.mkv); never put a title")
+    add.add_argument("--pattern", help="which files are media items (*.mkv); never put a title")
     add.add_argument("--dub", help="its dub group (one cast, one recording); default: its name")
     add.add_argument("--language", help="the language of its dub; default: the work's")
     add.add_argument(
@@ -809,20 +815,24 @@ def register(subparsers: Any) -> None:
         help="how the engine reads the folder: mount or copy (default: detected)",
     )
     add.set_defaults(handler=_run_add)
-    show = steps.add_parser("tracks", help="the tracks of each episode and what is chosen")
+    show = steps.add_parser("tracks", help="the tracks of each media item and what is chosen")
     show.add_argument("source", help="the source's name")
-    show.add_argument("episodes", nargs="?", help="episodes such as e01-e03,e05 (default: all)")
+    show.add_argument(
+        "media_items", nargs="?", help="media items such as e01-e03,e05 (default: all)"
+    )
     show.set_defaults(handler=_run_tracks)
-    assign = steps.add_parser("assign", help="tie episodes to a volume (or to none)")
+    assign = steps.add_parser("assign", help="tie media items to a volume (or to none)")
     assign.add_argument("source", help="the source's name")
-    assign.add_argument("episodes", help="episodes such as e01-e03,e05")
+    assign.add_argument("media_items", help="media items such as e01-e03,e05")
     assign.add_argument("volume", help="a volume such as vol03, or none")
     assign.set_defaults(handler=_run_assign)
     ready = steps.add_parser(
-        "prepare", help="extract, separate and transcribe the episodes, resumed where it stopped"
+        "prepare", help="extract, separate and transcribe the media items, resumed where it stopped"
     )
     ready.add_argument("source", help="the source's name")
-    ready.add_argument("episodes", nargs="?", help="episodes such as e01-e03,e05 (default: all)")
+    ready.add_argument(
+        "media_items", nargs="?", help="media items such as e01-e03,e05 (default: all)"
+    )
     ready.add_argument(
         "--steps",
         default=",".join(media_prepare.PREPARE_STEPS),
@@ -832,12 +842,14 @@ def register(subparsers: Any) -> None:
         "--force", action="store_true", help="make the steps again, even when they are current"
     )
     ready.set_defaults(handler=_run_prepare)
-    status = steps.add_parser("status", help="where the preparation of each episode stands")
+    status = steps.add_parser("status", help="where the preparation of each media item stands")
     status.add_argument("source", nargs="?", help="the source's name (default: every source)")
     status.set_defaults(handler=_run_status)
-    clean = steps.add_parser("clean", help="remove the heavy tracks of prepared episodes")
+    clean = steps.add_parser("clean", help="remove the heavy tracks of prepared media items")
     clean.add_argument("source", help="the source's name")
-    clean.add_argument("episodes", nargs="?", help="episodes such as e01-e03,e05 (default: all)")
+    clean.add_argument(
+        "media_items", nargs="?", help="media items such as e01-e03,e05 (default: all)"
+    )
     clean.add_argument("--rest", action="store_true", help="also remove rest.flac")
     clean.add_argument("--all", action="store_true", help="also remove rest.flac and voice.flac")
     clean.set_defaults(handler=_run_clean)

@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from fake_media_session import install, speech
 from fullcast import cli
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from fullcast.scout import units
 from fullcast.scout.clips import read_clips
 from fullcast.scout.speakers import load_table
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from scout_builder import write_cast
 
 SOURCE = "lecture"
@@ -29,9 +29,11 @@ def test_every_sentence_of_a_source_of_one_voice_is_cut_for_its_label(
     install(monkeypatch)
     project = media_project(tmp_path)
     write_cast(project, [VOICE])
-    episode = episode_description("e01", seconds=60.0, audio=speech(60.0, said="we ride at dawn."))
+    media_item = media_item_description(
+        "e01", seconds=60.0, audio=speech(60.0, said="we ride at dawn.")
+    )
     add_source(
-        project, SOURCE, codes=("e01",), volumes=("vol01",), episodes={"e01": episode},
+        project, SOURCE, codes=("e01",), volumes=("vol01",), media_items={"e01": media_item},
         speaker=LABEL,
     )  # fmt: skip
     assert run(project, capsys, "media", "prepare", SOURCE)[0] == 0
@@ -42,7 +44,7 @@ def test_every_sentence_of_a_source_of_one_voice_is_cut_for_its_label(
     assert named[0] == 0
     code, out = run(project, capsys, "scout", "clips", SOURCE, "--all")
     assert code == 0, out
-    ref = EpisodeRef(SOURCE, "e01")
+    ref = MediaItemRef(SOURCE, "e01")
     heard = units.read_units(project, ref)
     assert len(heard) > 1
     made = read_clips(project, ref)

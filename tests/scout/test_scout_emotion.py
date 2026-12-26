@@ -8,7 +8,7 @@ import pytest
 import fake_media_session
 from fullcast import cli
 from fullcast.media import paths
-from fullcast.media.config import EpisodeRef, load_config
+from fullcast.media.config import MediaItemRef, load_config
 from fullcast.media.errors import MediaError
 from fullcast.scout import clips
 from fullcast.scout.candidates import candidates
@@ -18,7 +18,7 @@ from scout_builder import SOURCE, clipped, scout_project, write_cast, write_row_
 
 A1, B1 = "serie-s1_e01_0000085", "serie-s1_e01_0000395"
 A2, B2 = "serie-s1_e02_0000085", "serie-s1_e02_0000395"
-E01, E02 = EpisodeRef(SOURCE, "e01"), EpisodeRef(SOURCE, "e02")
+E01, E02 = MediaItemRef(SOURCE, "e01"), MediaItemRef(SOURCE, "e02")
 NUMBERS = {
     A1: (0.5, "mid", ()),
     B1: (1.5, "high", ()),
@@ -117,7 +117,7 @@ def test_an_item_error_citing_a_file_is_kept_private(tmp_path, monkeypatch, caps
     code, out = run(project, capsys)
     assert code == 1 and "3 clip(s) scored, 1 error(s)" in out
     assert secret not in out and "failed: see errors.log in" in out
-    log = paths.private_episode_dir(project, E02) / "errors.log"
+    log = paths.private_media_item_dir(project, E02) / "errors.log"
     assert secret in log.read_text(encoding="utf-8")
 
 

@@ -8,7 +8,7 @@ import dataclasses
 import fake_media_session
 from fullcast import cli
 from fullcast.media import paths, subtitles
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from fullcast.media.state import read_state, write_state
 from fullcast.scout import clips, rows
 from fullcast.scout.speakers import load_table
@@ -16,7 +16,7 @@ from scout_builder import SOURCE, prepared, scout_project, write_cues
 
 PLANTED = "Zorvath"  # a speaker heard only in e02 (vol02, past read_up_to)
 SAID = "Quillon"  # a word of a line of e02, in its subtitle only
-E01, E02 = EpisodeRef(SOURCE, "e01"), EpisodeRef(SOURCE, "e02")
+E01, E02 = MediaItemRef(SOURCE, "e01"), MediaItemRef(SOURCE, "e02")
 WORDS = [[" we", 1.0, 1.3], [" ride", 1.35, 1.65], [" at", 4.1, 4.4], [" dawn", 4.45, 4.8]]
 
 
@@ -115,7 +115,7 @@ def test_a_failed_batch_is_told_by_its_code_and_cut_at_the_next_run(tmp_path, ca
     assert code == 1 and "1 error(s)" in out
     assert secret not in out and secret not in outside_private(project)
     assert "failed: see errors.log in" in out
-    log = paths.private_episode_dir(project, E02) / "errors.log"
+    log = paths.private_media_item_dir(project, E02) / "errors.log"
     assert secret in log.read_text(encoding="utf-8")
     sessions = fake_media_session.install(monkeypatch)
     code, out = run(project, capsys, "clips", SOURCE, "--all")
@@ -144,11 +144,11 @@ def test_a_hidden_line_by_its_id_and_an_unknown_speaker(tmp_path, capsys, monkey
     assert code == 1 and "Ilse" in out and PLANTED not in out
 
 
-def test_episodes_are_qualified_by_their_source(tmp_path, capsys, monkeypatch):
+def test_media_items_are_qualified_by_their_source(tmp_path, capsys, monkeypatch):
     project = setup(tmp_path, capsys)
     sessions = fake_media_session.install(monkeypatch)
-    code, _ = run(project, capsys, "clips", SOURCE, "--all", "--episodes", f"{SOURCE}:e02")
+    code, _ = run(project, capsys, "clips", SOURCE, "--all", "--media-items", f"{SOURCE}:e02")
     assert code == 0
     assert {b.prefix for b in sessions.items("media_clips")} == {"serie-s1_e02"}
-    code, out = run(project, capsys, "clips", SOURCE, "--all", "--episodes", "e02")
+    code, out = run(project, capsys, "clips", SOURCE, "--all", "--media-items", "e02")
     assert code == 1 and "serie-s1:e01-e12" in out

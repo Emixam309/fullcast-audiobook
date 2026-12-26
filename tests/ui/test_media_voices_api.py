@@ -34,14 +34,14 @@ def test_the_view_counts_a_dub_and_shows_its_groups(server, project):
     assert body["voices"] == list(SHOWN)
     [dub] = body["dubs"]
     assert dub["dub"] == SOURCE
-    assert dub["episodes"] == {"prepared": 2, "total": 3, "unprepared": [SOURCE]}
+    assert dub["media_items"] == {"prepared": 2, "total": 3, "unprepared": [SOURCE]}
     assert dub["alerts"] == 1
     assert dub["hidden"] == {"rows": 0, "groups": 1}
     assert dub["rows"] == {"matched": 0, "unmatched": 2}
     first = dub["groups"][0]
     assert (first["id"], first["label"], first["voice"], first["use"]) == ("group-0001", "", "",
                                                                           "yes")  # fmt: skip
-    assert (first["clips"], first["episodes"], first["seconds"]) == (3, 2, 3 * SECONDS)
+    assert (first["clips"], first["media_items"], first["seconds"]) == (3, 2, 3 * SECONDS)
     assert [s["seconds"] for s in first["sounds"]] == [SECONDS] * 3
     assert all(s["url"].startswith("/media/") for s in first["sounds"])
     assert call(server, first["sounds"][0]["url"]).status == 200

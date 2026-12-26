@@ -1,14 +1,14 @@
-"""Choosing the tracks of an episode: by language and title, never by rank.
+"""Choosing the tracks of a media item: by language and title, never by rank.
 
 A selector keeps the tracks of one kind whose language is its ``language`` (when given: the
 two-letter and three-letter forms of one language are the same, ``same_language``), whose
 title holds every text of ``title_includes`` and none of ``title_excludes`` (case ignored).
-An episode's own ``audio_stream`` and ``subtitle_streams`` come before the selectors.
+A media item's own ``audio_stream`` and ``subtitle_streams`` come before the selectors.
 
 The tracks read from a file are kept in ``build/media/sources/<source>/<code>/probe.json``:
 numbers, codecs and language codes only. A track title is free text the file writes (it may
-hold the episode's title), and so is a language label that is not a code: they are kept in the
-episode's private folder (``track_titles.json``, ``track_languages.json``), and ``read_probe``
+hold the media item's title), and so is a language label that is not a code: they are kept in the
+media item's private folder (``track_titles.json``, ``track_languages.json``), and ``read_probe``
 puts them back.
 """
 
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.media import paths
-from fullcast.media.config import Episode, EpisodeRef, Selector, Source, SubtitleTrack
+from fullcast.media.config import MediaItem, MediaItemRef, Selector, Source, SubtitleTrack
 from fullcast.spoilers import atomic_write_text
 from fullcast.worker.protocol import MediaProbe, MediaTrack
 
@@ -108,17 +108,17 @@ def _by_index(probe: MediaProbe, index: int, kind: str) -> MediaTrack | None:
     return next((t for t in probe.tracks if t.index == index and t.kind == kind), None)
 
 
-def choose(source: Source, episode: Episode, probe: MediaProbe) -> Chosen:
-    """The tracks the selectors (or the episode's own streams) choose in ``probe``. Codes:
+def choose(source: Source, media_item: MediaItem, probe: MediaProbe) -> Chosen:
+    """The tracks the selectors (or the media item's own streams) choose in ``probe``. Codes:
     ``audio_none``, ``audio_ambiguous``, ``subtitle_none``, ``subtitle_ambiguous``,
     ``subtitle_is_image``."""
     problems: list[str] = []
     audio: int | None = None
-    if episode.audio_stream is not None:
-        if _by_index(probe, episode.audio_stream, "audio") is None:
+    if media_item.audio_stream is not None:
+        if _by_index(probe, media_item.audio_stream, "audio") is None:
             problems.append("audio_none")
         else:
-            audio = episode.audio_stream
+            audio = media_item.audio_stream
     else:
         found = select(probe.tracks, "audio", source.audio)
         if len(found) == 1:
@@ -127,8 +127,8 @@ def choose(source: Source, episode: Episode, probe: MediaProbe) -> Chosen:
             problems.append("audio_none" if not found else "audio_ambiguous")
     subtitles: list[int | None] = []
     for number, track in enumerate(source.subtitles):
-        if number < len(episode.subtitle_streams):
-            fixed = _by_index(probe, episode.subtitle_streams[number], "subtitle")
+        if number < len(media_item.subtitle_streams):
+            fixed = _by_index(probe, media_item.subtitle_streams[number], "subtitle")
             found = [] if fixed is None else [fixed]
         else:
             found = select(probe.tracks, "subtitle", track.selector)
@@ -149,7 +149,7 @@ def choose(source: Source, episode: Episode, probe: MediaProbe) -> Chosen:
 def _candidates(probes: list[MediaProbe], kind: str) -> list[Selector]:
     """Selectors from the simplest: none, then each language code of the tracks. Never a
     track title nor a language label that is no code: a proposal is written in
-    ``media/media.toml``, which shows nothing of a hidden episode."""
+    ``media/media.toml``, which shows nothing of a hidden media item."""
     languages = {
         track.language
         for probe in probes
@@ -243,33 +243,35 @@ def propose(
     return audio, () if subtitle is None else (SubtitleTrack("speakers", subtitle),)
 
 
-def of_window(probe: MediaProbe, episode: Episode) -> MediaProbe:
-    """The probe of an episode: for a chapter of a file, its length is the chapter's."""
-    if episode.start is None or episode.end is None:
+def of_window(probe: MediaProbe, media_item: MediaItem) -> MediaProbe:
+    """The probe of a media item: for a chapter of a file, its length is the chapter's."""
+    if media_item.start is None or media_item.end is None:
         return probe
-    return dataclasses.replace(probe, seconds=round(episode.end - episode.start, 3), chapters=())
+    return dataclasses.replace(
+        probe, seconds=round(media_item.end - media_item.start, 3), chapters=()
+    )
 
 
 # -- probe.json -------------------------------------------------------------------------------
 
 
-def probe_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / PROBE_NAME
+def probe_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / PROBE_NAME
 
 
 def _shown_language(language: str) -> str:
     return language if not language or is_language_code(language) else UNDETERMINED
 
 
-def _private(project: Project, ref: EpisodeRef, name: str) -> Path:
-    return paths.private_episode_dir(project, ref) / name
+def _private(project: Project, ref: MediaItemRef, name: str) -> Path:
+    return paths.private_media_item_dir(project, ref) / name
 
 
-def _write_private(project: Project, ref: EpisodeRef, name: str, values: dict[str, str]) -> None:
+def _write_private(project: Project, ref: MediaItemRef, name: str, values: dict[str, str]) -> None:
     atomic_write_text(_private(project, ref, name), json.dumps(values, ensure_ascii=False))
 
 
-def _read_private(project: Project, ref: EpisodeRef, name: str) -> dict[str, str] | None:
+def _read_private(project: Project, ref: MediaItemRef, name: str) -> dict[str, str] | None:
     """The private values of the tracks; None when the file is missing or unreadable."""
     try:
         data = json.loads(_private(project, ref, name).read_text(encoding="utf-8"))
@@ -280,9 +282,9 @@ def _read_private(project: Project, ref: EpisodeRef, name: str) -> dict[str, str
     return {str(k): v for k, v in data.items()}
 
 
-def write_probe(project: Project, ref: EpisodeRef, probe: MediaProbe) -> None:
+def write_probe(project: Project, ref: MediaItemRef, probe: MediaProbe) -> None:
     """``probe.json`` without any free text; the track titles and the language labels that are
-    no code go to the episode's private folder, both files always written (``{}`` when empty)."""
+    no code go to the media item's private folder, both files always written (``{}`` when empty)."""
     titles = {str(t.index): t.title for t in probe.tracks if t.title}
     labels = {
         str(t.index): t.language for t in probe.tracks if _shown_language(t.language) != t.language
@@ -299,15 +301,15 @@ def write_probe(project: Project, ref: EpisodeRef, probe: MediaProbe) -> None:
     atomic_write_text(probe_path(project, ref), json.dumps(body, ensure_ascii=False, indent=2))
 
 
-def drop_probe(project: Project, ref: EpisodeRef) -> None:
+def drop_probe(project: Project, ref: MediaItemRef) -> None:
     """Remove what was kept of a reading (``probe.json`` and its private files)."""
     probe_path(project, ref).unlink(missing_ok=True)
     for name in (TITLES_NAME, LANGUAGES_NAME):
         _private(project, ref, name).unlink(missing_ok=True)
 
 
-def read_probe(project: Project, ref: EpisodeRef) -> MediaProbe | None:
-    """The tracks kept for the episode, their titles and language labels put back from the
+def read_probe(project: Project, ref: MediaItemRef) -> MediaProbe | None:
+    """The tracks kept for the media item, their titles and language labels put back from the
     private folder; None when ``probe.json`` or one of the two private files is missing or
     unreadable (a work copied without ``build/private/``): the tracks are then read again."""
     titles = _read_private(project, ref, TITLES_NAME)

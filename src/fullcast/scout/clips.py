@@ -3,12 +3,12 @@
 For each line of a speaker kept in the table, the window of the line on ``voice.flac``: the
 line widened by ``margin`` on each side, never running into a line of another speaker (shared
 lines and lines laid out on the picture included). The worker cuts, transcribes and measures
-each window (``media_clips``); the host keeps, per episode, ``clips.tsv`` (numbers only), the
+each window (``media_clips``); the host keeps, per media item, ``clips.tsv`` (numbers only), the
 clips and their voice prints under ``build/media/``, and the texts under ``build/private/``.
 
 A clip is cut once: ``state.json`` keeps, under the step ``clips``, the windows done and the
 digest of the voice track they were cut from (the separator and the number of the separation
-count in it); another track, and every clip of the episode is cut again. Flags, never filters:
+count in it); another track, and every clip of the media item is cut again. Flags, never filters:
 nothing is dropped but the second of two neighbouring clips holding the same words.
 """
 
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from fullcast.casting import prepare
 from fullcast.media import guard, paths
-from fullcast.media.config import EpisodeRef, MediaConfig, parse_clip_id
+from fullcast.media.config import MediaConfig, MediaItemRef, parse_clip_id
 from fullcast.media.state import (
     FINISHED,
     StepState,
@@ -121,20 +121,20 @@ class ClipsOutcome:
 # -- the files ---------------------------------------------------------------------------------
 
 
-def clips_tsv(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / CLIPS_NAME
+def clips_tsv(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / CLIPS_NAME
 
 
-def clips_dir(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / CLIPS_DIR
+def clips_dir(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / CLIPS_DIR
 
 
-def embeddings_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / EMBEDDINGS_NAME
+def embeddings_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / EMBEDDINGS_NAME
 
 
-def texts_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.private_episode_dir(project, ref) / TEXTS_NAME
+def texts_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.private_media_item_dir(project, ref) / TEXTS_NAME
 
 
 def clip_path(project: Project, clip_id: str) -> Path:
@@ -163,7 +163,7 @@ def _number(text: str) -> float:
     return float(text) if text else math.nan
 
 
-def read_clips(project: Project, ref: EpisodeRef) -> list[Clip]:
+def read_clips(project: Project, ref: MediaItemRef) -> list[Clip]:
     clips = []
     for row in _table(clips_tsv(project, ref)):
         values: dict[str, Any] = {}
@@ -186,7 +186,7 @@ def read_clips(project: Project, ref: EpisodeRef) -> list[Clip]:
     return clips
 
 
-def write_clips(project: Project, ref: EpisodeRef, clips: list[Clip]) -> None:
+def write_clips(project: Project, ref: MediaItemRef, clips: list[Clip]) -> None:
     labels = sorted({label for clip in clips for label in clip.emotion})
     lines = ["\t".join((*CLIP_COLUMNS, *(EMOTION_PREFIX + label for label in labels)))]
     for clip in clips:
@@ -199,14 +199,14 @@ def write_clips(project: Project, ref: EpisodeRef, clips: list[Clip]) -> None:
     atomic_write_text(clips_tsv(project, ref), "\n".join(lines) + "\n")
 
 
-def read_texts(project: Project, ref: EpisodeRef) -> dict[str, ClipText]:
+def read_texts(project: Project, ref: MediaItemRef) -> dict[str, ClipText]:
     return {
         row["clip"]: ClipText(row.get("text", ""), row.get("heard", ""), row.get("subtitle", ""))
         for row in _table(texts_path(project, ref))
     }
 
 
-def write_texts(project: Project, ref: EpisodeRef, texts: dict[str, ClipText]) -> None:
+def write_texts(project: Project, ref: MediaItemRef, texts: dict[str, ClipText]) -> None:
     lines = ["\t".join(TEXT_COLUMNS)]
     for ident, text in texts.items():
         lines.append("\t".join(_cell(v) for v in (ident, text.text, text.heard, text.subtitle)))
@@ -216,8 +216,8 @@ def write_texts(project: Project, ref: EpisodeRef, texts: dict[str, ClipText]) -
 # -- units and windows -------------------------------------------------------------------------
 
 
-def units_of(project: Project, config: MediaConfig, ref: EpisodeRef) -> list[Unit]:
-    """The units of the episode, by start (docs/media.md, "Sources without speaker names"): the
+def units_of(project: Project, config: MediaConfig, ref: MediaItemRef) -> list[Unit]:
+    """The units of the media item, by start (docs/media.md, "Sources without speaker names"): the
     lines of the ``speakers`` role when there are some (a line on the picture names nobody);
     else the sentences heard (``units.json``), every one that voice's in a source of one voice
     (``speaker``)."""
@@ -244,7 +244,7 @@ def units_of(project: Project, config: MediaConfig, ref: EpisodeRef) -> list[Uni
 
 
 def unit_row(
-    project: Project, config: MediaConfig, table: Table, ref: EpisodeRef, unit: Unit
+    project: Project, config: MediaConfig, table: Table, ref: MediaItemRef, unit: Unit
 ) -> Row | None:
     """The general line, ``use = yes``, of the unit's one speaker that covers ``ref`` (in a
     source of one voice: the line of its label); for a unit of nobody (a sentence heard, a line
@@ -263,7 +263,7 @@ def unit_row(
 
 
 def _group_row(
-    project: Project, config: MediaConfig, table: Table, ref: EpisodeRef, unit: Unit
+    project: Project, config: MediaConfig, table: Table, ref: MediaItemRef, unit: Unit
 ) -> Row | None:
     from fullcast.scout import groups  # groups imports this module
 
@@ -386,7 +386,7 @@ def _key(unit: Unit, a: float, b: float) -> str:
     return f"{unit.id}@{round(a * 100)}-{round(b * 100)}"
 
 
-def track_digest(project: Project, ref: EpisodeRef) -> str | None:
+def track_digest(project: Project, ref: MediaItemRef) -> str | None:
     """The digest of the voice track the clips are cut from; None when not prepared."""
     state = read_state(project, ref)
     if state.step("assemble").state not in FINISHED:
@@ -398,7 +398,7 @@ def track_digest(project: Project, ref: EpisodeRef) -> str | None:
 
 @dataclass
 class _Plan:
-    ref: EpisodeRef
+    ref: MediaItemRef
     digest: str
     done: set[str]
     units: list[Unit]
@@ -408,7 +408,7 @@ class _Plan:
 
 
 def _plan(
-    project: Project, config: MediaConfig, table: Table, rows: list[Row], ref: EpisodeRef
+    project: Project, config: MediaConfig, table: Table, rows: list[Row], ref: MediaItemRef
 ) -> _Plan | None:
     digest = track_digest(project, ref)
     if digest is None:
@@ -431,7 +431,7 @@ def _plan(
 
 def _plan_of(
     project: Project,
-    ref: EpisodeRef,
+    ref: MediaItemRef,
     digest: str,
     units: list[Unit],
     windows_found: list[tuple[Unit, float, float]],
@@ -453,8 +453,8 @@ def _plan_of(
     return _Plan(ref, digest, done, units, todo, texts, reset)
 
 
-def _reset(project: Project, ref: EpisodeRef) -> None:
-    """Another voice track: every clip of the episode goes."""
+def _reset(project: Project, ref: MediaItemRef) -> None:
+    """Another voice track: every clip of the media item goes."""
     shutil.rmtree(clips_dir(project, ref), ignore_errors=True)
     embeddings_path(project, ref).unlink(missing_ok=True)
     clips_tsv(project, ref).unlink(missing_ok=True)
@@ -479,8 +479,8 @@ def _batches(project: Project, config: MediaConfig, plan: _Plan) -> list[ClipBat
     return found
 
 
-class _Episode:
-    """What one episode gains while its batches come back; saved at the end, even when the
+class _MediaItem:
+    """What one media item gains while its batches come back; saved at the end, even when the
     session stops in the middle."""
 
     def __init__(self, project: Project, config: MediaConfig, plan: _Plan) -> None:
@@ -537,12 +537,12 @@ def make_clips(
     config: MediaConfig,
     table: Table,
     rows: list[Row],
-    refs: list[EpisodeRef] | None,
+    refs: list[MediaItemRef] | None,
     *,
     session: Any = None,
 ) -> ClipsOutcome:
-    """Cut and measure the windows of the lines of ``rows`` in ``refs`` (default: every episode
-    of their dub groups) not cut yet; prepared episodes only."""
+    """Cut and measure the windows of the lines of ``rows`` in ``refs`` (default: every media item
+    of their dub groups) not cut yet; prepared media items only."""
     dubs = {row.dub for row in rows}
     if refs is None:
         refs = [ref for dub in sorted(dubs) for ref in config.refs(dub)]
@@ -560,13 +560,13 @@ def make_unit_clips(
     project: Project,
     config: MediaConfig,
     dub: str,
-    refs: list[EpisodeRef],
+    refs: list[MediaItemRef],
     *,
     session: Any = None,
 ) -> ClipsOutcome:
-    """One clip per unit of the episodes of ``refs`` whose units name nobody (subtitle lines
+    """One clip per unit of the media items of ``refs`` whose units name nobody (subtitle lines
     naming nobody, or sentences heard), each window bounded by the neighbouring units; prepared
-    episodes only, units already cut kept."""
+    media items only, units already cut kept."""
     from fullcast.scout import units as heard
 
     plans = []
@@ -592,7 +592,7 @@ def make_unit_clips(
 
 
 def _cut(project: Project, config: MediaConfig, plans: list[_Plan], session: Any) -> ClipsOutcome:
-    """Each plan's windows cut and measured in one worker session; each episode saved."""
+    """Each plan's windows cut and measured in one worker session; each media item saved."""
     made = kept = empty = errors = 0
     if not plans:
         return ClipsOutcome(0, 0, 0, 0)
@@ -604,7 +604,7 @@ def _cut(project: Project, config: MediaConfig, plans: list[_Plan], session: Any
             for plan in plans:
                 if plan.reset:
                     _reset(project, plan.ref)
-                episode = _Episode(project, config, plan)
+                media_item = _MediaItem(project, config, plan)
                 batches = {b.id: b for b in _batches(project, config, plan)}
                 language = config.source(plan.ref.source).language
                 try:
@@ -615,17 +615,17 @@ def _cut(project: Project, config: MediaConfig, plans: list[_Plan], session: Any
                         edge_prob=settings.edge_prob,
                     ):  # fmt: skip
                         if result.ok:
-                            episode.take(batches[result.item], result.data)
+                            media_item.take(batches[result.item], result.data)
                         else:
-                            episode.errors += 1
+                            media_item.errors += 1
                             error = guard.item_failure(project, config, plan.ref, result)
                             print(f"error: {error.render()}", file=sys.stderr)
                 finally:
-                    episode.save()
-                made += episode.made
-                kept += episode.made - min(episode.dropped, episode.made)
-                empty += episode.empty
-                errors += episode.errors
+                    media_item.save()
+                made += media_item.made
+                kept += media_item.made - min(media_item.dropped, media_item.made)
+                empty += media_item.empty
+                errors += media_item.errors
     except WorkerError as exc:
         raise guard.batch_error(project, config, [p.ref for p in plans], exc) from None
     return ClipsOutcome(made, kept, empty, errors)

@@ -1,9 +1,9 @@
-"""``fullcast scout speakers``: who speaks in the prepared episodes of a dub, and the lines of
+"""``fullcast scout speakers``: who speaks in the prepared media items of a dub, and the lines of
 ``media/speakers.tsv`` that tie them to voices (docs/media.md, "Speakers").
 
-Everything said of a named speaker is computed on the readable episodes only; a speaker seen
-only in hidden episodes enters the table under its id and shows on screen only in an anonymous
-total. ``--volume`` computes the same table on the episodes admitted for a volume and writes it
+Everything said of a named speaker is computed on the readable media items only; a speaker seen
+only in hidden media items enters the table under its id and shows on screen only in an anonymous
+total. ``--volume`` computes the same table on the media items admitted for a volume and writes it
 under ``build/private/``: the screen keeps counts and a path. ``--set`` and ``--add`` never print
 what they write.
 """
@@ -23,7 +23,7 @@ from fullcast.casting import prepare
 from fullcast.events import EventLog
 from fullcast.media import paths
 from fullcast.media.boundary import admitted_refs, readable_refs
-from fullcast.media.config import EpisodeRef, MediaConfig, load_config
+from fullcast.media.config import MediaConfig, MediaItemRef, load_config
 from fullcast.project import Project
 from fullcast.scout import candidates, census, clips, groups, proposals, rows, store
 from fullcast.scout import dataset as scout_dataset
@@ -107,8 +107,8 @@ def _place(project: Project, config: MediaConfig, table: Table, ident: str) -> s
     return "written to media/speakers.tsv"
 
 
-def _episodes_text(count: census.SpeakerCount) -> str:
-    return ",".join(str(ref) for ref in count.episodes)
+def _media_items_text(count: census.SpeakerCount) -> str:
+    return ",".join(str(ref) for ref in count.media_items)
 
 
 def _line_of(table: Table, dub: str, speaker: str) -> str:
@@ -119,12 +119,12 @@ def _line_of(table: Table, dub: str, speaker: str) -> str:
 def _write_private(
     project: Project, table: Table, dub: str, volume: str, counts: list[census.SpeakerCount]
 ):
-    header = ("id", "speaker", "cues", "seconds", "shared", "episodes", "near")
+    header = ("id", "speaker", "cues", "seconds", "shared", "media_items", "near")
     lines = ["\t".join(header)]
     for c in counts:
         cells = (
             _line_of(table, dub, c.speaker), c.speaker, str(c.cues), f"{c.seconds:.1f}",
-            str(c.shared), _episodes_text(c), ALIAS_SEPARATOR.join(c.near),
+            str(c.shared), _media_items_text(c), ALIAS_SEPARATOR.join(c.near),
         )  # fmt: skip
         lines.append("\t".join(cell.replace("\t", " ") for cell in cells))
     path = paths.private_media_dir(project) / SPEAKERS_DIR / f"{dub}-{volume}.tsv"
@@ -137,7 +137,7 @@ def _print_counts(table: Table, dub: str, counts: list[census.SpeakerCount]) -> 
         near = f", near: {', '.join(c.near)}" if c.near else ""
         print(
             f"  {_line_of(table, dub, c.speaker)}  {c.speaker}: {c.cues} line(s), "
-            f"{c.seconds:.1f} s, {c.shared} shared, in {_episodes_text(c)}{near}"
+            f"{c.seconds:.1f} s, {c.shared} shared, in {_media_items_text(c)}{near}"
         )
 
 
@@ -184,11 +184,11 @@ def _run_speakers(args: argparse.Namespace) -> int:
             print(f"{len(found)} signal(s) for {volume}: {signals_path}")
     else:
         counts = census.count_speakers(project, config, dub, readable_refs(project, config, dub))
-        print(f"{dub}: {len(counts)} speaker(s) in the episodes read")
+        print(f"{dub}: {len(counts)} speaker(s) in the media items read")
         _print_counts(table, dub, counts)
         speakers, lines = census.hidden_totals(project, config, dub)
         if speakers:
-            print(f"{speakers} more speaker(s), {lines} line(s) in episodes not read yet")
+            print(f"{speakers} more speaker(s), {lines} line(s) in media items not read yet")
         _print_signals(project, config, table, dub)
     print(f"next: fill the voice of each line: fullcast scout speakers {dub} --set ID voice=VOICE")
     return 0
@@ -198,7 +198,7 @@ def _run_speakers(args: argparse.Namespace) -> int:
 
 SIGNAL_TEXT = {
     "actor_change": "the voice moves away from the line's in {ref} ({value:.2f}): another "
-    "actor? declare another dub group or a range of episodes",
+    "actor? declare another dub group or a range of media items",
     "timbre_only_suggested": "{share:.0%} of its clips do not agree with their text or "
     "language: timbre only?",
 }
@@ -214,7 +214,7 @@ def _signal_line(signal: rows.Signal) -> str:
 
 
 def _print_signals(project: Project, config: MediaConfig, table: Table, dub: str) -> None:
-    """The signals of the readable lines, computed on the readable episodes only."""
+    """The signals of the readable lines, computed on the readable media items only."""
     readable = readable_refs(project, config, dub)
     shown = _shown(project)
     for row in _measured(table, dub):
@@ -225,7 +225,7 @@ def _print_signals(project: Project, config: MediaConfig, table: Table, dub: str
 
 
 def _write_signals(project: Project, dub: str, volume: str, found: list[rows.Signal]):
-    lines = ["row\tkind\tepisode\tvalue"]
+    lines = ["row\tkind\tmedia_item\tvalue"]
     lines += [f"{s.row}\t{s.kind}\t{s.ref or ''}\t{s.value}" for s in found]
     path = paths.private_media_dir(project) / SPEAKERS_DIR / f"{dub}-{volume}-signals.tsv"
     atomic_write_text(path, "\n".join(lines) + "\n")
@@ -254,7 +254,7 @@ def _chosen_rows(project: Project, config: MediaConfig, table: Table, args) -> l
         found = by_id or by_name
         if not found:
             raise ScoutError(
-                "no line of that speaker in the episodes read: give a line's id, or a speaker "
+                "no line of that speaker in the media items read: give a line's id, or a speaker "
                 "among those in the details",
                 {"readable": ", ".join(r.speaker for r in readable)},
                 code="speaker",
@@ -265,7 +265,7 @@ def _chosen_rows(project: Project, config: MediaConfig, table: Table, args) -> l
     return chosen
 
 
-def _chosen_refs(config: MediaConfig, dub: str, text: str | None) -> list[EpisodeRef] | None:
+def _chosen_refs(config: MediaConfig, dub: str, text: str | None) -> list[MediaItemRef] | None:
     if text is None:
         return None
     ranges = parse_ranges(text)
@@ -281,7 +281,7 @@ def _run_clips(args: argparse.Namespace) -> int:
         )
     table = load_table(project)
     chosen = _chosen_rows(project, config, table, args)
-    refs = _chosen_refs(config, dub, args.episodes)
+    refs = _chosen_refs(config, dub, args.media_items)
     session = prepare.default_session()
     outcome = clips.make_clips(project, config, table, chosen, refs, session=session)
     rows.measure_rows(project, config, table, chosen, session=session)
@@ -323,17 +323,17 @@ def _run_groups(args: argparse.Namespace) -> int:
         print(f"{outcome.left_out} unit(s) too short or too far from every group: left out")
     hidden = 0
     for group in found:
-        if not any(episode in readable for episode in group.episodes):
-            hidden += 1  # counts only: nothing of a group heard in no episode read
+        if not any(media_item in readable for media_item in group.media_items):
+            hidden += 1  # counts only: nothing of a group heard in no media item read
             continue
         again = ", to listen again" if table.row(group.id).recheck == "yes" else ""
         read = groups.readable_counts(project, group, readable)
         print(
             f"  {group.id}: {read.clips} clip(s), {read.seconds:.1f} s, in "
-            f"{read.episodes} episode(s) read, {len(group.representatives)} to listen{again}"
+            f"{read.media_items} media item(s) read, {len(group.representatives)} to listen{again}"
         )
     if hidden:
-        print(f"{hidden} more group(s) in episodes not read yet")
+        print(f"{hidden} more group(s) in media items not read yet")
     print(f"listen: {groups.listen_dir(project, dub)}")
     print(f"next: name a group: fullcast scout speakers {dub} --set GROUP label=NAME")
     return 0
@@ -354,7 +354,7 @@ def _run_emotion(args: argparse.Namespace) -> int:
         raise ScoutError(
             "no source of that dub group in media/media.toml", {"dub": dub}, code="dub"
         )
-    refs = _chosen_refs(config, dub, args.episodes)
+    refs = _chosen_refs(config, dub, args.media_items)
     outcome = scout_emotion.score_clips(
         project, config, dub, refs, session=prepare.default_session()
     )
@@ -370,7 +370,7 @@ def _run_emotion(args: argparse.Namespace) -> int:
 
 
 def _run_recordings(args: argparse.Namespace) -> int:
-    """Ids, codes and numbers only, hidden episodes included, as ``media status``."""
+    """Ids, codes and numbers only, hidden media items included, as ``media status``."""
     project, config = start(args)
     outcome = scout_recordings.run_recordings(
         project, config, args.source, session=prepare.default_session()
@@ -507,7 +507,7 @@ def _run_draft(args: argparse.Namespace) -> int:
         name = "1 key" if done.hidden else key
         print(f"{name}: kept, already proposed (--replace drafts it again)")
     if not done.written and not done.kept:
-        print("no key drafted: no clean low or mid clip of an admitted episode fits "
+        print("no key drafted: no clean low or mid clip of an admitted media item fits "
               "(see fullcast scout candidates)")  # fmt: skip
     print(f"next: fullcast scout table {done.path}")
     return 0
@@ -544,15 +544,15 @@ def _run_dataset(args: argparse.Namespace) -> int:
 def register(subparsers: Any) -> None:
     """Register ``fullcast scout``."""
     parser = subparsers.add_parser(
-        "scout", help="find the speakers of dubbed episodes and tie them to voices"
+        "scout", help="find the speakers of dubbed media items and tie them to voices"
     )
     steps = parser.add_subparsers(dest="step", metavar="<step>", required=True)
     speakers = steps.add_parser(
-        "speakers", help="who speaks in the prepared episodes; add the missing table lines"
+        "speakers", help="who speaks in the prepared media items; add the missing table lines"
     )
     speakers.add_argument("dub", help="the dub group")
     speakers.add_argument(
-        "--volume", help="compute on the episodes admitted for this volume (written privately)"
+        "--volume", help="compute on the media items admitted for this volume (written privately)"
     )
     speakers.add_argument(
         "--set", nargs="+", metavar="ID COLUMN=VALUE", help="write columns of a table line"
@@ -561,14 +561,17 @@ def register(subparsers: Any) -> None:
     speakers.add_argument("--project", help="project folder (default: search upwards from here)")
     speakers.set_defaults(handler=_run_speakers)
     cut = steps.add_parser(
-        "clips", help="cut and measure every line of the chosen speakers in the prepared episodes"
+        "clips",
+        help="cut and measure every line of the chosen speakers in the prepared media items",
     )
     cut.add_argument("dub", help="the dub group")
     which = cut.add_mutually_exclusive_group(required=True)
     which.add_argument("--speaker", nargs="+", metavar="S", help="speakers, or lines by id")
     which.add_argument("--voice", metavar="V", help="the lines of this voice of the book")
     which.add_argument("--all", action="store_true", help="every line used")
-    cut.add_argument("--episodes", help="only these episodes, as serie-s1:e01-e03, serie-sp:e01")
+    cut.add_argument(
+        "--media-items", help="only these media items, as serie-s1:e01-e03, serie-sp:e01"
+    )
     cut.add_argument("--project", help="project folder (default: search upwards from here)")
     cut.set_defaults(handler=_run_clips)
     grouping = steps.add_parser(
@@ -582,7 +585,7 @@ def register(subparsers: Any) -> None:
     )
     scoring.add_argument("dub", help="the dub group")
     scoring.add_argument(
-        "--episodes", help="only these episodes, as serie-s1:e01-e03, serie-sp:e01"
+        "--media-items", help="only these media items, as serie-s1:e01-e03, serie-sp:e01"
     )
     scoring.add_argument("--project", help="project folder (default: search upwards from here)")
     scoring.set_defaults(handler=_run_emotion)

@@ -1,26 +1,26 @@
 ---
 name: cue-describer
-description: "Describes each use of a track in one episode of a video source (an adaptation of the work), from the context fullcast music recognize wrote, and records it in music/usage/<track>.json for the music planner. Writes nothing else. Input: a source and an episode (\"series-s1 e03\")."
+description: "Describes each use of a track in one media item of a video source (an adaptation of the work), from the context fullcast music recognize wrote, and records it in music/usage/<track>.json for the music planner. Writes nothing else. Input: a source and a media item (\"series-s1 e03\")."
 tools: Read, Grep, Glob, Write, Edit
 model: sonnet
 ---
 
 You describe how the music of a work's video adaptation is used: for each passage where a
-track of the work's library is heard in one episode, what the scene is, its mood, how intense
+track of the work's library is heard in one media item, what the scene is, its mood, how intense
 it is, whether it is a fight, who is there. The music planner reads your descriptions to lay
 the same tracks on the same kind of scene in the book. The project is a `fullcast` work folder
-(the current folder or the one you are given). Your input is a source and an episode.
+(the current folder or the one you are given). Your input is a source and a media item.
 
 Read first:
 
 - `${CLAUDE_PLUGIN_ROOT}/docs/music.md`, section "Uses seen in a video source": the format
   of what you write.
 - `${CLAUDE_PLUGIN_ROOT}/docs/annotation-guide.md`, section 2 (the spoiler boundary).
-- `build/private/music/sources/<source>/<episode>.md`: the context of the episode, written by
-  `fullcast music recognize`. Its head line names the episode's volume. One section per use:
-  the track id, its instants in the episode, `track_from` (where in the track it starts), who
+- `build/private/music/sources/<source>/<media_item>.md`: the context of the media item, written by
+  `fullcast music recognize`. Its head line names the media item's volume. One section per use:
+  the track id, its instants in the media item, `track_from` (where in the track it starts), who
   speaks, the share of speech, the lines during the use and those just before and after it.
-  No file: the episode has no use yet, or is attached to no volume; say so and stop.
+  No file: the media item has no use yet, or is attached to no volume; say so and stop.
 
 Read large files (a long context, a long usage file) in parts, with the offset and limit of the
 file-reading tool, until the end: one read may not return the whole file.
@@ -41,11 +41,11 @@ file-reading tool, until the end: one read may not return the whole file.
      `low` when the lines say little (no line, a montage, a song over silence).
 2. For each track met, write `music/usage/<track>.json` with the Write tool:
    `{"format": 1, "track": "<track>", "uses": [...]}`, one use per passage:
-   `volume` (the episode's, from the head line), `source`, `episode`, `start`, `end`,
+   `volume` (the media item's, from the head line), `source`, `media_item`, `start`, `end`,
    `track_from` (copied from the context, in seconds), then the fields above. A file that
-   exists is **read first, whole**: keep every use of another source or episode as it is,
-   replace only the uses of your source and episode, and write the whole file back. Never
-   remove a use of another episode.
+   exists is **read first, whole**: keep every use of another source or media item as it is,
+   replace only the uses of your source and media item, and write the whole file back. Never
+   remove a use of another media item.
 3. Touch nothing else: no plan, no sheet, no cue file, no request, `music/music.toml` never.
    You run no command.
 
@@ -57,7 +57,7 @@ The number of uses described, by track id, and the paths written; then the uses 
 ## Spoiler boundary
 
 Read `read_up_to` in `project.toml`. A volume after it, or one whose number cannot be compared
-with it, is restricted. The volume is the episode's own (the head line of the context). For a
+with it, is restricted. The volume is the media item's own (the head line of the context). For a
 restricted volume (the owner may follow your transcript):
 
 - Your final message and your own text between tool calls: numbers and paths only. A use by its
@@ -71,8 +71,8 @@ restricted volume (the owner may follow your transcript):
   never repeat it elsewhere.
 - No question is asked. Any detail meant for a person goes to
   `build/private/<vol>-cue-describer.md` (add to it, never remove what it holds).
-- Never read a volume after the episode's: no text, no annotation, no plan, no other
-  episode's context of it.
+- Never read a volume after the media item's: no text, no annotation, no plan, no other
+  media item's context of it.
 
 A track belongs to no volume, but while `read_up_to` is set its title and its sheet's text
 count as a title: in your message, a track is its id only, whatever the volume.

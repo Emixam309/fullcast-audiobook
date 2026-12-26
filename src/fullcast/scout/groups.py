@@ -1,7 +1,7 @@
 """``fullcast scout groups``: the voices nobody is named for (docs/media.md, "Voices without
 names").
 
-Each unit of the episodes whose units name nobody is cut once (``clips.make_unit_clips``);
+Each unit of the media items whose units name nobody is cut once (``clips.make_unit_clips``);
 the worker groups their clips by likeness (``media_voices``, mode ``groups``); a unit too short
 to found a group, or of a group too small, is attached to a group or left out: counted, never
 listed, and given no line. A group keeps its
@@ -13,7 +13,7 @@ here, and a name the owner gave is never moved. A named group whose identity is 
 ``recheck = yes`` (its line and its label stay) and gives no clips until the owner confirms.
 
 The centres of the groups whose line carries a decision are kept, numbers only, in
-``media/groups/<dub>.json``; those of a group with no readable episode wait in the hidden store
+``media/groups/<dub>.json``; those of a group with no readable media item wait in the hidden store
 (``media-store/groups/<dub>.json``). With ``build/`` deleted, the grouping made again finds
 them back by these centres.
 """
@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from fullcast.casting import prepare
 from fullcast.media import guard, paths
 from fullcast.media.boundary import readable_refs
-from fullcast.media.config import EpisodeRef, parse_clip_id
+from fullcast.media.config import MediaItemRef, parse_clip_id
 from fullcast.scout import store
 from fullcast.scout.clips import (
     clip_path,
@@ -63,7 +63,7 @@ class Group:
     id: str
     centre: tuple[float, ...]
     clips: tuple[str, ...]
-    episodes: dict[str, int]
+    media_items: dict[str, int]
     seconds: float
     representatives: tuple[str, ...]
 
@@ -102,7 +102,7 @@ def read_groups(project: Project, dub: str) -> list[Group]:
             id=str(g["id"]),
             centre=tuple(float(v) for v in g["centre"]),
             clips=tuple(str(c) for c in g["clips"]),
-            episodes={str(k): int(v) for k, v in g["episodes"].items()},
+            media_items={str(k): int(v) for k, v in g["media_items"].items()},
             seconds=float(g["seconds"]),
             representatives=tuple(str(c) for c in g["representatives"]),
         )
@@ -118,7 +118,7 @@ def write_groups(project: Project, dub: str, groups: list[Group]) -> None:
                 "id": g.id,
                 "centre": list(g.centre),
                 "clips": list(g.clips),
-                "episodes": g.episodes,
+                "media_items": g.media_items,
                 "seconds": round(g.seconds, 3),
                 "representatives": list(g.representatives),
             }  # fmt: skip
@@ -139,7 +139,7 @@ def _stamp(path: Path) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
-def unit_groups(project: Project, config: MediaConfig, ref: EpisodeRef) -> dict[str, str]:
+def unit_groups(project: Project, config: MediaConfig, ref: MediaItemRef) -> dict[str, str]:
     """By unit id of ``ref``, the group of its clip in ``groups.json``."""
     from fullcast.scout.clips import clips_tsv
 
@@ -211,7 +211,7 @@ def save_centres(
     project: Project, config: MediaConfig, table: Table, dub: str, groups: list[Group]
 ) -> None:
     """The centre of each group whose line carries a decision: in ``media/groups/<dub>.json``
-    when the group has a readable episode, else in the hidden store. Numbers and ids only; the
+    when the group has a readable media item, else in the hidden store. Numbers and ids only; the
     new place written first, the old one cleared after."""
     decided = {row.id for row in table.of_dub(dub) if row.id.startswith(PREFIX) and _decided(row)}
     readable = _readable_set(project, config, dub)
@@ -220,7 +220,7 @@ def save_centres(
     for group in groups:
         if group.id not in decided:
             continue
-        if any(episode in readable for episode in group.episodes):
+        if any(media_item in readable for media_item in group.media_items):
             shown[group.id] = group.centre
             hidden.pop(group.id, None)
         else:
@@ -233,7 +233,7 @@ def save_centres(
 
 
 def reveal_centres(project: Project) -> int:
-    """Each stored centre of a group that now has a readable episode goes to ``media/groups/``:
+    """Each stored centre of a group that now has a readable media item goes to ``media/groups/``:
     the target written first, the store's entry removed after. The count moved."""
     folder = paths.store_dir(project) / CENTRES_DIR
     if not folder.is_dir():
@@ -246,8 +246,10 @@ def reveal_centres(project: Project) -> int:
         dub = path.stem
         hidden = _read_centres(path)
         readable = _readable_set(project, config, dub)
-        episodes = {g.id: g.episodes for g in read_groups(project, dub)}
-        leaving = [ident for ident in hidden if any(e in readable for e in episodes.get(ident, {}))]
+        media_items = {g.id: g.media_items for g in read_groups(project, dub)}
+        leaving = [
+            ident for ident in hidden if any(e in readable for e in media_items.get(ident, {}))
+        ]
         if not leaving:
             continue
         shown = _read_centres(readable_centres_path(project, dub))
@@ -262,11 +264,11 @@ def reveal_centres(project: Project) -> int:
 class Counts:
     clips: int
     seconds: float
-    episodes: int
+    media_items: int
 
 
 def readable_counts(project: Project, group: Group, readable: set[str]) -> Counts:
-    """The clips, seconds and episodes of ``group`` in the readable episodes only."""
+    """The clips, seconds and media items of ``group`` in the readable media items only."""
     members = [c for c in group.clips if str(parse_clip_id(c)[0]) in readable]
     refs = {parse_clip_id(c)[0] for c in members}
     seconds = {c.id: c.seconds for ref in refs for c in read_clips(project, ref)}
@@ -327,8 +329,8 @@ def identify(
 
 
 def representatives(cluster: dict, readable: set[str], count: int) -> tuple[str, ...]:
-    """The ids of the clips closest to the centre, one per episode first, drawn from the
-    readable episodes only."""
+    """The ids of the clips closest to the centre, one per media item first, drawn from the
+    readable media items only."""
     ranked = sorted(
         (float(d), clip)
         for clip, d in zip(cluster.get("clips", ()), cluster.get("distances", ()), strict=False)
@@ -337,9 +339,9 @@ def representatives(cluster: dict, readable: set[str], count: int) -> tuple[str,
     chosen: list[str] = []
     seen: set[str] = set()
     for _, clip in ranked:
-        episode = str(parse_clip_id(clip)[0])
-        if episode not in seen:
-            seen.add(episode)
+        media_item = str(parse_clip_id(clip)[0])
+        if media_item not in seen:
+            seen.add(media_item)
             chosen.append(clip)
     chosen += [clip for _, clip in ranked if clip not in chosen]
     return tuple(chosen[:count])
@@ -348,7 +350,7 @@ def representatives(cluster: dict, readable: set[str], count: int) -> tuple[str,
 # -- the run -----------------------------------------------------------------------------------
 
 
-def _unnamed_refs(project: Project, config: MediaConfig, dub: str) -> list[EpisodeRef]:
+def _unnamed_refs(project: Project, config: MediaConfig, dub: str) -> list[MediaItemRef]:
     from fullcast.media.subtitles import read_cues
     from fullcast.scout import units as heard
 
@@ -364,7 +366,7 @@ def _unnamed_refs(project: Project, config: MediaConfig, dub: str) -> list[Episo
 
 
 def _voice_clips(
-    project: Project, config: MediaConfig, refs: list[EpisodeRef]
+    project: Project, config: MediaConfig, refs: list[MediaItemRef]
 ) -> tuple[list[VoiceClip], list[VoiceClip], dict[str, float]]:
     """One clip per unit (its first): long enough to be grouped, or loose; their seconds."""
     grouped, loose, seconds = [], [], {}
@@ -388,7 +390,7 @@ def _ask(
 ) -> dict[str, list[dict]]:
     """``media_voices`` in mode groups; by item id, the clusters found. A failed item stops
     the run: its text (it may cite a file) only in the details, without a volume as soon as a
-    hidden episode is in the batch."""
+    hidden media item is in the batch."""
     settings = config.clips
     outputs = {item.id: Path(item.output) for item in items}
     found = {}
@@ -402,7 +404,7 @@ def _ask(
                 f"{code}: the worker could not group the voices (see the details)",
                 result.error or "",
                 code="groups",
-                volume=None if hidden else guard.NO_EPISODE_VOLUME,
+                volume=None if hidden else guard.NO_MEDIA_ITEM_VOLUME,
                 project=project,
             )
         data = json.loads(outputs[result.item].read_text(encoding="utf-8"))
@@ -417,15 +419,15 @@ def _write_known(path: Path, known: dict[str, tuple[float, ...]]) -> str:
 
 def _group(ident: str, cluster: dict, seconds: dict[str, float], readable: set[str], count: int):
     members = [*cluster.get("clips", ()), *cluster.get("loose", ())]
-    episodes: dict[str, int] = {}
+    media_items: dict[str, int] = {}
     for clip in members:
-        episode = str(parse_clip_id(clip)[0])
-        episodes[episode] = episodes.get(episode, 0) + 1
+        media_item = str(parse_clip_id(clip)[0])
+        media_items[media_item] = media_items.get(media_item, 0) + 1
     return Group(
         id=ident,
         centre=tuple(float(v) for v in cluster["centre"]),
         clips=tuple(members),
-        episodes=episodes,
+        media_items=media_items,
         seconds=round(sum(seconds.get(c, 0.0) for c in members), 3),
         representatives=representatives(cluster, readable, count),
     )
@@ -470,7 +472,7 @@ def run_groups(
     if not grouped:
         return GroupsOutcome(0, 0, 0, 0, 0, len(loose))
     readable = _readable_set(project, config, dub)
-    hidden = any(c.episode not in readable for c in (*grouped, *loose))
+    hidden = any(c.media_item not in readable for c in (*grouped, *loose))
     previous = read_groups(project, dub)
     known = {**{g.id: g.centre for g in previous}, **kept_centres(project, dub)}
     rows = {row.id: row for row in table.of_dub(dub)}

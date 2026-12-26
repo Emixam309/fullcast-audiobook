@@ -11,9 +11,9 @@ import fake_media_session
 from fake_media_session import speech
 from fullcast import cli
 from fullcast.media import guard, paths, state
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack, load_config
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack, load_config
 from fullcast.session import WorkerCrashed, WorkerRequestError
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 SECRET = "Hidden Duel"
@@ -45,7 +45,7 @@ def test_a_request_the_image_cannot_run_is_told_with_the_workers_line(tmp_path):
 def test_batch_error_gives_the_two_refusals_to_engine_refusal_whatever_the_batch(tmp_path):
     project = media_project(tmp_path, read_up_to="vol01")
     config = add_source(project, volumes=("vol01", "vol05"))
-    refs = [EpisodeRef("serie-s1", "e01"), EpisodeRef("serie-s1", "e02")]
+    refs = [MediaItemRef("serie-s1", "e01"), MediaItemRef("serie-s1", "e02")]
     for code in ("not_implemented", "model_unavailable"):
         exc = WorkerRequestError("refused", code=code, details="the registry's line")
         error = guard.batch_error(project, config, refs, exc)
@@ -57,7 +57,7 @@ def test_batch_error_gives_the_two_refusals_to_engine_refusal_whatever_the_batch
 def test_batch_error_keeps_its_volume_rule_for_any_other_code(tmp_path, hidden):
     project = media_project(tmp_path, read_up_to="vol01")
     config = add_source(project, volumes=("vol01", "vol05" if hidden else "vol01"))
-    refs = [EpisodeRef("serie-s1", "e01"), EpisodeRef("serie-s1", "e02")]
+    refs = [MediaItemRef("serie-s1", "e01"), MediaItemRef("serie-s1", "e02")]
     for exc in (
         WorkerRequestError("refused", code="failed", details=ITEM_TEXT),
         WorkerCrashed("the worker crashed", details=ITEM_TEXT),
@@ -72,12 +72,12 @@ def test_batch_error_keeps_its_volume_rule_for_any_other_code(tmp_path, hidden):
 
 def make_source(project) -> None:
     described = {
-        code: episode_description(
+        code: media_item_description(
             code, seconds=150.0, audio=speech(150.0, said=SAID), subtitles={2: SUBTITLES}
         )
         for code in ("e01", "e02")
     }
-    add_source(project, volumes=("vol01", "vol05"), episodes=described,
+    add_source(project, volumes=("vol01", "vol05"), media_items=described,
                subtitles=(SubtitleTrack("speakers", Selector()),))  # fmt: skip
     folder = load_config(project).source("serie-s1").folder
     (folder / "e02.mkv").rename(folder / FILE_NAME)
@@ -125,7 +125,9 @@ SCENARIOS = {
 
 
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
-def test_nothing_of_a_hidden_episode_is_shown_on_any_path(tmp_path, monkeypatch, capsys, scenario):
+def test_nothing_of_a_hidden_media_item_is_shown_on_any_path(
+    tmp_path, monkeypatch, capsys, scenario
+):
     fake_media_session.install(monkeypatch, **SCENARIOS[scenario])
     project = media_project(tmp_path, read_up_to="vol01")
     make_source(project)
@@ -136,16 +138,16 @@ def test_nothing_of_a_hidden_episode_is_shown_on_any_path(tmp_path, monkeypatch,
     assert SECRET not in events and "duel" not in events
     if scenario.endswith("_e01") or scenario.endswith("_e02"):
         name = scenario.rsplit("_", 1)[1]
-        # the item's text is in the episode's private log only; the screen has a code
-        log = paths.private_episode_dir(project, EpisodeRef("serie-s1", name)) / "errors.log"
+        # the item's text is in the media item's private log only; the screen has a code
+        log = paths.private_media_item_dir(project, MediaItemRef("serie-s1", name)) / "errors.log"
         assert FILE_NAME in log.read_text(encoding="utf-8")
         assert error_lines(out) == [
             f"error: failed: see errors.log in build/private/media/sources/serie-s1/{name}"
         ]
-        found = state.read_state(project, EpisodeRef("serie-s1", name))
+        found = state.read_state(project, MediaItemRef("serie-s1", name))
         assert [s.code for s in found.steps.values() if s.state == "failed"] == ["failed"]
     if scenario == "worker_crash":
-        # a whole request refused for another reason: hidden in a batch with a hidden episode
+        # a whole request refused for another reason: hidden in a batch with a hidden media item
         (line,) = error_lines(out)
         assert line.startswith("error: the worker could not run separate (failed) [details: ")
         assert "build/private/" in line
@@ -155,21 +157,21 @@ def test_nothing_of_a_hidden_episode_is_shown_on_any_path(tmp_path, monkeypatch,
     assert code == 0, out
     assert_nothing_leaks(project, out)
     for name in ("e01", "e02"):
-        found = state.read_state(project, EpisodeRef("serie-s1", name))
+        found = state.read_state(project, MediaItemRef("serie-s1", name))
         assert found.step("transcribe").state == "done"
     words = (project.build_dir / "private" / "media" / "sources" / "serie-s1" / "e02"
              / "words.json").read_text(encoding="utf-8")  # fmt: skip
     assert "duel" in words  # the words are there, under build/private/ only
-    cues = json.loads((paths.private_episode_dir(project, EpisodeRef("serie-s1", "e02"))
+    cues = json.loads((paths.private_media_item_dir(project, MediaItemRef("serie-s1", "e02"))
                        / "cues.json").read_text(encoding="utf-8"))  # fmt: skip
     assert SECRET in cues["cues"][0]["text"]
 
 
-def test_an_item_stopped_too_often_fails_its_episode_until_the_next_launch(
+def test_an_item_stopped_too_often_fails_its_media_item_until_the_next_launch(
     tmp_path, monkeypatch, capsys
 ):
     """Items a request gave up after two restarts of its engine fail with a fixed message:
-    their episode is failed in this launch, its slices made are kept, and the next launch
+    their media item is failed in this launch, its slices made are kept, and the next launch
     resumes it."""
     too_often = "the separator stopped too often in this request"
     errors = {("separate", f"e01-{sid}"): ("failed", too_often) for sid in ("0005800", "0011600")}
@@ -178,13 +180,13 @@ def test_an_item_stopped_too_often_fails_its_episode_until_the_next_launch(
     make_source(project)
     code, out = run(project, capsys, "serie-s1")
     assert code == 1
-    found = state.read_state(project, EpisodeRef("serie-s1", "e01"))
+    found = state.read_state(project, MediaItemRef("serie-s1", "e01"))
     assert found.step("separate").state == "failed"
     assert found.step("separate").slices == ("0000000",)
-    assert state.read_state(project, EpisodeRef("serie-s1", "e02")).step("transcribe").state == (
+    assert state.read_state(project, MediaItemRef("serie-s1", "e02")).step("transcribe").state == (
         "done"
     )
     again = fake_media_session.install(monkeypatch)
     assert run(project, capsys, "serie-s1")[0] == 0
     assert [i.id for i in again.items("separate")] == ["e01-0005800", "e01-0011600"]
-    assert state.read_state(project, EpisodeRef("serie-s1", "e01")).separation == 1
+    assert state.read_state(project, MediaItemRef("serie-s1", "e01")).separation == 1

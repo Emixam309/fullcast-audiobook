@@ -2,7 +2,7 @@
 
 A part is not a window of ``cast add``: the rules of a whole window (five seconds at least,
 a sentence start, silence at the opening, a text ended by punctuation) would refuse almost
-every line of an episode. A part is the words heard in its window, first to last, cut on
+every line of a media item. A part is the words heard in its window, first to last, cut on
 silence; only the last part ends as a reference ends (its last word a cut point of
 ``cast add``), and the length is judged on the joined file. The thresholds come from
 ``ReferenceSettings`` (``media/media.toml``, table ``[reference]``), never from here.

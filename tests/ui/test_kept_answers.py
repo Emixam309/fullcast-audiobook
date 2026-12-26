@@ -137,8 +137,8 @@ def test_a_boundary_lowered_hides_the_groups_of_the_media(open_page, project):
     [before] = get(server, "/api/media/voices")["dubs"]
     lower(project, "vol01")
     [after] = get(server, "/api/media/voices")["dubs"]
-    count = sum(g["episodes"] for g in before["groups"])
-    assert sum(g["episodes"] for g in after["groups"]) < count
+    count = sum(g["media_items"] for g in before["groups"])
+    assert sum(g["media_items"] for g in after["groups"]) < count
 
 
 def test_the_slow_routes_write_nothing(open_page, tmp_path):

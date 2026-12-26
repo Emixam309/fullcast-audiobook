@@ -1,7 +1,7 @@
-"""From a source of invented episodes with named subtitles to the table of a voice's references,
+"""From a source of invented media items with named subtitles to the table of a voice's references,
 by the commands alone: media prepare, scout speakers, scout clips, scout candidates, a proposal of
 three parts written by hand, scout table, and the cast add-many its last line names, which
-writes the reference (the boundary of V2b: tests/casting/test_cast_episode_boundary.py).
+writes the reference (the boundary of V2b: tests/casting/test_cast_media_item_boundary.py).
 
 Where each criterion of the slice V2 (spec section 11, "Done when" and "Boundary, done when")
 is tested:
@@ -10,11 +10,11 @@ is tested:
 - two dub groups are refused:
   test_scout_table.py::test_a_proposal_whose_keys_were_made_on_another_dub_is_refused;
 - two sources of one dub that each have an e01 do not mix:
-  test_scout_clips_command.py::test_episodes_are_qualified_by_their_source;
+  test_scout_clips_command.py::test_media_items_are_qualified_by_their_source;
 - one speaker over two ranges has two centres:
-  test_scout_speakers_table.py::test_a_general_line_without_range_leaves_the_episodes_of_another;
-- a speaker of hidden episodes only is named nowhere outside the store and build/private/:
-  test_scout_store.py::test_a_speaker_of_a_hidden_episode_leaves_media_and_comes_back;
+  test_scout_speakers_table.py::test_a_general_line_without_range_leaves_the_media_items_of_another;
+- a speaker of hidden media items only is named nowhere outside the store and build/private/:
+  test_scout_store.py::test_a_speaker_of_a_hidden_media_item_leaves_media_and_comes_back;
 - flags, the relative register and the actor change signal: test_scout_clips_windows.py
   (test_flags_follow_the_settings), test_scout_candidates.py
   (test_the_key_sorts_and_the_level_keeps_one_register), test_scout_signals.py;
@@ -22,8 +22,8 @@ is tested:
 - parts of a proposal against the boundary: test_scout_table.py::
   test_a_part_past_the_destination_is_refused_and_passes_for_its_own_volume (a part of a source
   of another story is admitted everywhere by boundary.is_admitted: test_media_boundary.py);
-- speakers: test_scout_speakers_command.py::test_the_listing_speaks_of_the_read_episodes_only,
-  test_scout_store.py::test_a_speaker_of_a_hidden_episode_leaves_media_and_comes_back;
+- speakers: test_scout_speakers_command.py::test_the_listing_speaks_of_the_read_media_items_only,
+  test_scout_store.py::test_a_speaker_of_a_hidden_media_item_leaves_media_and_comes_back;
 - a hidden voice on a readable speaker: test_scout_candidates_boundary.py::
   test_a_hidden_voice_on_a_read_speaker_lists_for_its_volume_only,
   test_scout_store.py::test_a_media_command_hides_a_line_and_shows_only_a_count;
@@ -41,11 +41,11 @@ from pathlib import Path
 from fake_media_session import install, speech
 from fullcast import cli
 from fullcast.casting.prepare import reference_record
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack
 from fullcast.scout.clips import clip_path, read_clips
 from fullcast.scout.proposals import Part, Proposal, RefProposal, save_proposal, window_of
 from fullcast.scout.speakers import load_table
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from scout_builder import write_cast
 from subtitle_builder import ass_text
 
@@ -78,11 +78,11 @@ def test_from_named_subtitles_to_the_table_of_a_voice(tmp_path, monkeypatch, cap
     install(monkeypatch)
     project = media_project(tmp_path)
     write_cast(project, ["Ilse"])
-    episode = episode_description(
+    media_item = media_item_description(
         "e01", seconds=60.0, audio=sound(), subtitles={2: ass_text(LINES)}
     )
     add_source(
-        project, codes=("e01",), volumes=("vol01",), episodes={"e01": episode},
+        project, codes=("e01",), volumes=("vol01",), media_items={"e01": media_item},
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
     assert run(project, capsys, "media", "prepare", SOURCE)[0] == 0
@@ -91,7 +91,7 @@ def test_from_named_subtitles_to_the_table_of_a_voice(tmp_path, monkeypatch, cap
     assert run(project, capsys, "scout", "speakers", SOURCE, "--set", ilse.id, "voice=Ilse")[0] == 0
     code, out = run(project, capsys, "scout", "clips", SOURCE, "--all")
     assert code == 0, out
-    clips = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e01"))]
+    clips = [c.id for c in read_clips(project, MediaItemRef(SOURCE, "e01"))]
     code, out = run(project, capsys, "scout", "candidates", "Ilse")
     assert code == 0 and all(c in out for c in clips[:3]), out
     parts = tuple(Part(c, window_of(project, c)) for c in clips[:3])
@@ -113,7 +113,7 @@ def test_from_named_subtitles_to_the_table_of_a_voice(tmp_path, monkeypatch, cap
     record = reference_record(reference)
     assert reference.is_file() and record["destination"] is None
     assert [p["rank"] for p in record["parts"]] == [1, 2, 3]
-    assert all(p["episode"] == {"source": SOURCE, "code": "e01"} for p in record["parts"])
+    assert all(p["media_item"] == {"source": SOURCE, "code": "e01"} for p in record["parts"])
 
 
 def next_command(out: str):
@@ -131,18 +131,18 @@ def table_rows(table: Path) -> list[dict[str, str]]:
 
 
 def test_a_hidden_part_put_back_by_hand_is_refused_by_add_many(tmp_path, monkeypatch, capsys):
-    """The table edited by hand so that a part is a clip of a hidden episode (vol02, read up to
+    """The table edited by hand so that a part is a clip of a hidden media item (vol02, read up to
     vol01): cast add-many refuses the reference before any work, and writes nothing."""
     install(monkeypatch)
     project = media_project(tmp_path, "vol01")
     write_cast(project, ["Ilse"])
-    episodes = {
-        code: episode_description(code, seconds=60.0, audio=sound(),
+    media_items = {
+        code: media_item_description(code, seconds=60.0, audio=sound(),
                                   subtitles={2: ass_text(LINES)})
         for code in ("e01", "e02")
     }  # fmt: skip
     add_source(
-        project, codes=("e01", "e02"), volumes=("vol01", "vol02"), episodes=episodes,
+        project, codes=("e01", "e02"), volumes=("vol01", "vol02"), media_items=media_items,
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
     assert run(project, capsys, "media", "prepare", SOURCE)[0] == 0
@@ -150,8 +150,8 @@ def test_a_hidden_part_put_back_by_hand_is_refused_by_add_many(tmp_path, monkeyp
     ilse = load_table(project).find(SOURCE, "Ilse")[0]
     assert run(project, capsys, "scout", "speakers", SOURCE, "--set", ilse.id, "voice=Ilse")[0] == 0
     assert run(project, capsys, "scout", "clips", SOURCE, "--all")[0] == 0
-    clips = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e01"))]
-    hidden = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e02"))]
+    clips = [c.id for c in read_clips(project, MediaItemRef(SOURCE, "e01"))]
+    hidden = [c.id for c in read_clips(project, MediaItemRef(SOURCE, "e02"))]
     assert hidden
     parts = tuple(Part(c, window_of(project, c)) for c in clips[:3])
     path = project.root / "media" / "proposals" / "ilse.json"

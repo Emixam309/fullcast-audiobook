@@ -1,15 +1,15 @@
 """The one stand-in worker session of the media commands and their end-to-end tests.
 
 ``FakeMediaSession`` extends the session of ``cast add`` (``cut_audio``, ``transcribe``,
-``embed``) with the media ops. An episode file is the JSON description of the episode
-(``media_builder.episode_description``, ``audiobook_description`` with its ``chapters``); a
+``embed``) with the media ops. A media item file is the JSON description of the media item
+(``media_builder.media_item_description``, ``audiobook_description`` with its ``chapters``); a
 track extracted with a window is that part of the sound, on its own clock. A sound is the JSON
 description of ``fake_cast_session.write_recording``. Each later task adds its methods here, and
 nowhere else.
 
 ``install(monkeypatch, **options)`` puts a ``MediaSessions`` factory in place of
 ``fullcast.casting.prepare.default_session`` and makes entering a real ``WorkerSession`` fail
-the test. Options: ``failing``, names of episode files whose tracks cannot be read (the error
+the test. Options: ``failing``, names of media item files whose tracks cannot be read (the error
 cites the file's path, as the real worker's would); ``start_error``, the worker does not start;
 ``unmountable``, folders the container cannot mount: a session given a path under one of them
 does not start; ``stop_after=N``, ``StopRequested`` once N items of the media ops have been
@@ -381,15 +381,15 @@ class FakeMediaSession(FakeSession):
                 yield ItemResult(item.id, item, data=RecordingsDone(item.output, count))
                 continue
             found, tracks = [], {}
-            for episode in item.episodes:
-                record = json.loads(self._path(episode.spectrum).read_text(encoding="utf-8"))
-                tracks[episode.episode] = record["track"]
-                found += [{"episode": episode.episode, **p} for p in record["parts"]]
+            for media_item in item.media_items:
+                record = json.loads(self._path(media_item.spectrum).read_text(encoding="utf-8"))
+                tracks[media_item.media_item] = record["track"]
+                found += [{"media_item": media_item.media_item, **p} for p in record["parts"]]
             recordings = group_parts(found, link_db=link_db, floor_weight=floor_weight,
                                      join_db=join_db, join_floor_db=join_floor_db)  # fmt: skip
             for part in found:
                 del part["bands"]
-            self._write(item.output, {"format": 1, "inputs": item.digest, "episodes": tracks,
+            self._write(item.output, {"format": 1, "inputs": item.digest, "media_items": tracks,
                                       "recordings": recordings, "parts": found})  # fmt: skip
             done = RecordingsDone(item.output, len(found), len(recordings))
             yield ItemResult(item.id, item, data=done)
@@ -516,14 +516,14 @@ class FakeMediaSession(FakeSession):
         for first, found in members:
             vectors = [v for _, v in found]
             centre = [sum(v[i] for v in vectors) / len(vectors) for i in range(len(first))]
-            episodes: dict[str, int] = {}
+            media_items: dict[str, int] = {}
             for clip, _ in found:
-                episodes[clip.episode] = episodes.get(clip.episode, 0) + 1
+                media_items[clip.media_item] = media_items.get(clip.media_item, 0) + 1
             near = sorted((_cosine_distance(centre, c), k) for k, c in known.items())[:2]
             clusters.append({
                 "centre": centre, "clips": [c.id for c, _ in found],
                 "distances": [_cosine_distance(v, centre) for v in vectors], "loose": [],
-                "episodes": episodes, "nearest": [[k, d] for d, k in near],
+                "media_items": media_items, "nearest": [[k, d] for d, k in near],
             })  # fmt: skip
         for clip in (*item.loose, *dissolved):
             vector = self._vector(clip)
@@ -555,13 +555,13 @@ class FakeMediaSession(FakeSession):
                          if distance > limit]  # fmt: skip
                 lines.append(f"{clip.id}\t{distance:.3f}\t{distance:.3f}\t0.00\tmid\t"
                              f"{','.join(flags)}")  # fmt: skip
-            episodes: dict[str, list] = {}
+            media_items: dict[str, list] = {}
             for clip, vector in zip(item.clips, vectors, strict=True):
-                episodes.setdefault(clip.episode, []).append(vector)
+                media_items.setdefault(clip.media_item, []).append(vector)
             record = {
                 "format": 1, "centre": centre,
-                "episodes": {k: [sum(c) / len(v) for c in zip(*v, strict=True)]
-                             for k, v in episodes.items()},
+                "media_items": {k: [sum(c) / len(v) for c in zip(*v, strict=True)]
+                             for k, v in media_items.items()},
                 "clips": len(vectors), "kept": len(vectors),
             }  # fmt: skip
             self._write(item.output, "\n".join(lines) + "\n")

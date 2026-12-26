@@ -1,24 +1,24 @@
-"""The music of a source's episodes, found by fingerprints (docs/music.md, "Recognize").
+"""The music of a source's media items, found by fingerprints (docs/music.md, "Recognize").
 
 First the fingerprints of the catalogue's tracks that have none
 (``build/music/fingerprints/<id>.npy``, ``music_fingerprint``: it may read original files
 outside the project, hence a session factory and passing copies, as ``music add`` does). Then,
-for each episode asked, the worker's ``music_recognize`` searches its track without voices
+for each media item asked, the worker's ``music_recognize`` searches its track without voices
 (``media_source.rest_track``) for those tracks and writes the passages it hears to
-``build/music/sources/<source>/<episode>.cues.json``. An episode with no up-to-date track
+``build/music/sources/<source>/<media_item>.cues.json``. A media item with no up-to-date track
 without voices is skipped and named, with the command that prepares it.
 
-What is printed holds numbers, codes and identifiers only (episode codes, track ids): never a
+What is printed holds numbers, codes and identifiers only (media item codes, track ids): never a
 title, a file name or a worker's error text (it may hold a path), so it may be printed for an
-episode past the reading boundary.
+media item past the reading boundary.
 
 Two passes. The strict pass (the default) keeps, in each window, the track that stands out:
 its passages are uses. The tolerant pass (``tolerant``) keeps every track that holds two
 windows at one offset, for a track kept low under the dialogue or covered by another; a passage
-of it with too few votes, or on a moment a strict passage of the episode covers, is left out; on the
-episode's whole track (``full_mix``) it also hears sung tracks that the removal of the voices
-wipes out. Its passages are hints only: ``ask_confirmations`` has the owner hear each one
-(the episode's passage and the track's), ``record_confirmations`` files the answers, and only
+of it with too few votes, or on a moment a strict passage of the media item covers, is left out;
+on the media item's whole track (``full_mix``) it also hears sung tracks that the removal of the
+voices wipes out. Its passages are hints only: ``ask_confirmations`` has the owner hear each one
+(the media item's passage and the track's), ``record_confirmations`` files the answers, and only
 the strict passages and the confirmed tolerant ones are uses (``usages``).
 
 No pass loses an answer: a pass replaces only its own passages (the tolerant pass, those of
@@ -28,9 +28,9 @@ answered (``confirmed`` true or false) or asked (``request`` set, its answer per
 not filed yet) and not found again is kept as it is. Requests and their answers are never
 removed.
 
-After each pass, and after the answers are filed, each episode attached to a volume gets its
+After each pass, and after the answers are filed, each media item attached to a volume gets its
 context for the ``cue-describer`` agent (``write_context``):
-``build/private/music/sources/<source>/<episode>.md``, every use with the subtitle lines
+``build/private/music/sources/<source>/<media_item>.md``, every use with the subtitle lines
 around it. It holds the text of the work, hence ``build/private/``; it is never printed.
 """
 
@@ -52,7 +52,7 @@ from fullcast.music.staging import each_batch, mode_of
 from fullcast.project import Project
 from fullcast.spoilers import atomic_write_text
 
-BANDS = ("rest", "full_mix")  # what an episode is searched on: without its voices, or whole
+BANDS = ("rest", "full_mix")  # what a media item is searched on: without its voices, or whole
 SAME_OFFSET_S = 1.0  # a passage found again: same track, offset within this, overlapping
 NOT_THIS_TRACK = "not this track"
 QUESTION = "Is this track playing here?"
@@ -68,13 +68,13 @@ def chroma_path(project: Project, track: str) -> Path:
     return project.root / paths.BUILD_DIR / "fingerprints" / f"{track}.chroma.npy"
 
 
-def cues_path(project: Project, source: str, episode: str) -> Path:
-    return paths.sources_dir(project) / source / f"{episode}.cues.json"
+def cues_path(project: Project, source: str, media_item: str) -> Path:
+    return paths.sources_dir(project) / source / f"{media_item}.cues.json"
 
 
-def load_cues(project: Project, source: str, episode: str) -> list[dict]:
-    """The passages found in an episode; empty when it was never searched."""
-    path = cues_path(project, source, episode)
+def load_cues(project: Project, source: str, media_item: str) -> list[dict]:
+    """The passages found in a media item; empty when it was never searched."""
+    path = cues_path(project, source, media_item)
     if not path.is_file():
         return []
     return list(json.loads(path.read_text(encoding="utf-8")).get("cues", []))
@@ -122,7 +122,7 @@ def _same_passage(a: dict, b: dict) -> bool:
 
 
 def merge_cues(old: list[dict], new: list[dict], pass_: str, band: str) -> list[dict]:
-    """The cues of an episode after a pass (module docstring): ``new`` replaces the passages
+    """The cues of a media item after a pass (module docstring): ``new`` replaces the passages
     of ``old`` of the same pass (and band), keeping the answers."""
     mine = [c for c in old if c.get("pass") == pass_ and _band_of(c) == band]
     others = [c for c in old if not (c.get("pass") == pass_ and _band_of(c) == band)]
@@ -143,9 +143,9 @@ def merge_cues(old: list[dict], new: list[dict], pass_: str, band: str) -> list[
     return sorted(others + merged + kept, key=lambda c: (float(c["start"]), c["track"]))
 
 
-def write_cues(project: Project, source: str, episode: str, cues: list[dict]) -> None:
-    document = {"format": 1, "source": source, "episode": episode, "cues": cues}
-    path = cues_path(project, source, episode)
+def write_cues(project: Project, source: str, media_item: str, cues: list[dict]) -> None:
+    document = {"format": 1, "source": source, "media_item": media_item, "cues": cues}
+    path = cues_path(project, source, media_item)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(document, indent=1) + "\n")
 
@@ -154,15 +154,15 @@ def recognize(
     project: Project,
     open_session: SessionFactory,
     source: str,
-    episodes: Sequence[str] | None = None,
+    media_items: Sequence[str] | None = None,
     *,
     tolerant: bool = False,
     full_mix: bool = False,
     out: Callable[[str], Any],
 ) -> dict[str, int]:
-    """Search the episodes of ``source`` (all, or the codes in ``episodes``) for the tracks of
-    the catalogue, by the strict pass or the ``tolerant`` one (on the episode's whole track
-    with ``full_mix``); return the number of passages found by episode searched."""
+    """Search the media items of ``source`` (all, or the codes in ``media_items``) for the tracks of
+    the catalogue, by the strict pass or the ``tolerant`` one (on the media item's whole track
+    with ``full_mix``); return the number of passages found by media item searched."""
     from fullcast.worker.protocol import MusicKnown, MusicRecognizeItem
 
     paths.require_music(project)
@@ -170,21 +170,21 @@ def recognize(
         raise MusicError("--full-mix is for the tolerant pass: add --tolerant")
     band = "full_mix" if full_mix else "rest"
     pass_ = "tolerant" if tolerant else "strict"
-    found = media_source.episodes(project, source)
-    if episodes:
-        chosen = set(media_source.episode_codes(project, source, episodes))
+    found = media_source.media_items(project, source)
+    if media_items:
+        chosen = set(media_source.media_item_codes(project, source, media_items))
         found = [e for e in found if e.code in chosen]
     prints = _fingerprint_missing(project, open_session, out)
     if not prints:
         raise MusicError("no track to look for: add tracks first (fullcast music add)")
     items, skipped = [], []
-    for episode in found:
-        track = band_track(project, episode, band)
+    for media_item in found:
+        track = band_track(project, media_item, band)
         if track is None:
-            skipped.append(episode.code)
+            skipped.append(media_item.code)
             continue
-        output = _fresh_path(project, source, episode.code)
-        items.append(MusicRecognizeItem(episode.code, str(track), str(output)))
+        output = _fresh_path(project, source, media_item.code)
+        items.append(MusicRecognizeItem(media_item.code, str(track), str(output)))
     if skipped:
         what = "whole track kept" if full_mix else "up-to-date track without voices"
         out(f"skipped, no {what}: {', '.join(skipped)}; "
@@ -231,29 +231,29 @@ def _off_strict(new: list[dict], cues: list[dict]) -> list[dict]:
     return [c for c in new if not covered(c)]
 
 
-def _fresh_path(project: Project, source: str, episode: str) -> Path:
-    """Where the worker writes a pass's cues, before they are merged into the episode's."""
-    return cues_path(project, source, episode).with_name(f"{episode}.cues.new.json")
+def _fresh_path(project: Project, source: str, media_item: str) -> Path:
+    """Where the worker writes a pass's cues, before they are merged into the media item's."""
+    return cues_path(project, source, media_item).with_name(f"{media_item}.cues.new.json")
 
 
-def band_track(project: Project, episode: media_source.Episode, band: str) -> Path | None:
+def band_track(project: Project, media_item: media_source.MediaItem, band: str) -> Path | None:
     if band == "full_mix":
-        return media_source.full_mix(project, episode)
-    return media_source.rest_track(project, episode)
+        return media_source.full_mix(project, media_item)
+    return media_source.rest_track(project, media_item)
 
 
-def usages(project: Project, source: str, episode: str) -> list[dict]:
-    """The passages of an episode that are uses: the strict ones and the tolerant ones the
+def usages(project: Project, source: str, media_item: str) -> list[dict]:
+    """The passages of a media item that are uses: the strict ones and the tolerant ones the
     owner confirmed. A tolerant passage not confirmed is a hint, never a use."""
-    return [c for c in load_cues(project, source, episode)
+    return [c for c in load_cues(project, source, media_item)
             if c.get("pass") == "strict" or c.get("confirmed") is True]  # fmt: skip
 
 
 # -- the context of each use, for the cue-describer agent ---------------------------------------
 
 
-def context_path(project: Project, source: str, episode: str) -> Path:
-    return project.root / "build" / "private" / "music" / "sources" / source / f"{episode}.md"
+def context_path(project: Project, source: str, media_item: str) -> Path:
+    return project.root / "build" / "private" / "music" / "sources" / source / f"{media_item}.md"
 
 
 def _line(line: media_source.Line, marked: bool) -> str:
@@ -262,24 +262,24 @@ def _line(line: media_source.Line, marked: bool) -> str:
     return f"  - {_clock(line.start)}{role} {who}: {line.text}"
 
 
-def write_context(project: Project, source: str, episode: str,
+def write_context(project: Project, source: str, media_item: str,
                   volume: str | None = None) -> Path | None:  # fmt: skip
-    """Write the context of the uses of ``episode`` for work on ``volume`` (default: the
-    episode's own volume); return its path, or None when the episode has no volume or is not
+    """Write the context of the uses of ``media_item`` for work on ``volume`` (default: the
+    media item's own volume); return its path, or None when the media item has no volume or is not
     admitted for ``volume`` (then nothing is written)."""
-    (found,) = [e for e in media_source.episodes(project, source) if e.code == episode]
+    (found,) = [e for e in media_source.media_items(project, source) if e.code == media_item]
     volume = volume or found.volume
     if volume is None or found.volume is None or not media_source.admitted(project, found, volume):
         return None
     lines = media_source.lines(project, found, for_volume=volume)
     marked = len({line.role for line in lines}) > 1
     spoken = [x for x in lines if x.role == "dub_text"] or lines
-    text = [f"# Uses of the tracks in {source} {episode}", "",
-            f"Episode of {found.volume}; lines within {CONTEXT_MARGIN_S:g} s before and after "
+    text = [f"# Uses of the tracks in {source} {media_item}", "",
+            f"Media item of {found.volume}; lines within {CONTEXT_MARGIN_S:g} s before and after "
             "each use. A `speakers` line names who speaks; its text may be that of another "
             "version. A `dub_text` line is what is said in the language of the book.",
             ""]  # fmt: skip
-    uses = usages(project, source, episode)
+    uses = usages(project, source, media_item)
     for cue in uses:
         a, b = float(cue["start"]), float(cue["end"])
         during = [x for x in lines if x.end > a and x.start < b]
@@ -300,8 +300,8 @@ def write_context(project: Project, source: str, episode: str,
                  "- before and after:",
                  *([_line(x, marked) for x in around] or ["  - no line"]), ""]  # fmt: skip
     if not uses:
-        text.append("No use in this episode.")
-    path = context_path(project, source, episode)
+        text.append("No use in this media item.")
+    path = context_path(project, source, media_item)
     atomic_write_text(path, "\n".join(text) + "\n")
     return path
 
@@ -321,10 +321,10 @@ def _clock(seconds: float) -> str:
 def ask_confirmations(
     project: Project, open_session: SessionFactory, source: str, *, out: Callable[[str], Any]
 ) -> list[str]:
-    """One ``listen`` request per episode of ``source`` whose tolerant passages wait for the
-    owner, outside any request still open: per passage the episode's passage and the track's,
+    """One ``listen`` request per media item of ``source`` whose tolerant passages wait for the
+    owner, outside any request still open: per passage the media item's passage and the track's,
     to be answered with no choice, the defect ``not this track`` if it is not. Returns the ids
-    of the requests made. A request of an episode past the reading boundary is anonymous."""
+    of the requests made. A request of a media item past the reading boundary is anonymous."""
     from fullcast.music.decoding import ensure_decoded
     from fullcast.review.requests import RequestStore
     from fullcast.worker.protocol import MusicExcerptItem
@@ -332,14 +332,14 @@ def ask_confirmations(
     paths.require_music(project)
     store = RequestStore(project)
     open_ids = {r for r in store.ids() if store.state(store.load(r)) != "closed"}
-    wanted: dict[str, tuple[media_source.Episode, list[int]]] = {}
-    for episode in media_source.episodes(project, source):
-        cues = load_cues(project, source, episode.code)
+    wanted: dict[str, tuple[media_source.MediaItem, list[int]]] = {}
+    for media_item in media_source.media_items(project, source):
+        cues = load_cues(project, source, media_item.code)
         waiting = [n for n, c in enumerate(cues)
                    if c.get("pass") == "tolerant" and c.get("confirmed") is None
                    and c.get("request") not in open_ids]  # fmt: skip
         if waiting:
-            wanted[episode.code] = (episode, waiting)
+            wanted[media_item.code] = (media_item, waiting)
     if not wanted:
         out("nothing to confirm: no tolerant passage waits outside an open request")
         return []
@@ -348,11 +348,11 @@ def ask_confirmations(
     decoded = ensure_decoded(project, open_session, sorted(tracks), out=out)
     items, sounds = [], {}
     folder = _listen_dir(project, source)
-    for code, (episode, ns) in wanted.items():
+    for code, (media_item, ns) in wanted.items():
         cues = load_cues(project, source, code)
         for n in ns:
             cue = cues[n]
-            band = band_track(project, episode, _band_of(cue))
+            band = band_track(project, media_item, _band_of(cue))
             if band is None or cue["track"] not in decoded:
                 out(f"{code}: passage at {_clock(float(cue['start']))} not asked (no sound)")
                 continue
@@ -360,7 +360,7 @@ def ask_confirmations(
             length = float(cue["end"]) - float(cue["start"])
             begin = float(cue["track_offset"])
             end = min(begin + length, d.samples / d.rate)
-            here, there = folder / f"{code}-{n}-episode.flac", folder / f"{code}-{n}-track.flac"
+            here, there = folder / f"{code}-{n}-media_item.flac", folder / f"{code}-{n}-track.flac"
             items.append(MusicExcerptItem(f"{code}-{n}-e", str(band), str(here),
                                           float(cue["start"]), float(cue["end"])))  # fmt: skip
             items.append(MusicExcerptItem(f"{code}-{n}-t",
@@ -376,7 +376,7 @@ def ask_confirmations(
                 else:
                     out(f"{result.item}: no sound made ({result.error_code})")
     requests = []
-    for code, (episode, ns) in wanted.items():
+    for code, (media_item, ns) in wanted.items():
         asked = [n for n in ns if f"{code}-{n}-e" in made and f"{code}-{n}-t" in made]
         if not asked:
             continue
@@ -387,20 +387,20 @@ def ask_confirmations(
             here, there = sounds[(code, n)]
             request_items.append({
                 "id": f"p{k}", "question": QUESTION, "select": "none",
-                "facts": [{"label": "episode", "value": f"{code} at {_clock(float(cue['start']))}"},
+                "facts": [{"label": "media", "value": f"{code} at {_clock(float(cue['start']))}"},
                           {"label": "track", "value": f"{cue['track']} at "
                                                       f"{_clock(float(cue['track_offset']))}"},
                           {"label": "heard on", "value": _band_of(cue)},
                           {"label": "votes", "value": str(cue.get("votes", ""))}],
-                "variants": [{"label": "episode", "audio": here.as_posix()},
+                "variants": [{"label": "media", "audio": here.as_posix()},
                              {"label": "track", "audio": there.as_posix()}],
                 "defects": [NOT_THIS_TRACK],
             })  # fmt: skip
         spec: dict[str, Any] = {"kind": "listen", "title": f"Tracks heard in {code}",
-                                "anonymous": spoilers.is_hidden(project, episode.volume),
+                                "anonymous": spoilers.is_hidden(project, media_item.volume),
                                 "items": request_items}  # fmt: skip
-        if episode.volume is not None:
-            spec["volume"] = episode.volume
+        if media_item.volume is not None:
+            spec["volume"] = media_item.volume
         request_id = store.create(spec)
         requests.append(request_id)
         for k, n in enumerate(asked, 1):
@@ -426,8 +426,8 @@ def record_confirmations(project: Project, *, out: Callable[[str], Any]) -> dict
     filed: set[str] = set()
     root = paths.sources_dir(project)
     for path in sorted(root.glob("*/*.cues.json")) if root.is_dir() else []:
-        source, episode = path.parent.name, path.name[: -len(".cues.json")]
-        cues = load_cues(project, source, episode)
+        source, media_item = path.parent.name, path.name[: -len(".cues.json")]
+        cues = load_cues(project, source, media_item)
         changed = False
         for n, cue in enumerate(cues):
             request_id = cue.get("request")
@@ -451,8 +451,8 @@ def record_confirmations(project: Project, *, out: Callable[[str], Any]) -> dict
             counts["refused" if refused else "confirmed"] += 1
             changed = True
         if changed:
-            write_cues(project, source, episode, cues)
-            write_context(project, source, episode)
+            write_cues(project, source, media_item, cues)
+            write_context(project, source, media_item)
     for request_id in sorted(filed):
         store.close(request_id)
     if any(counts.values()):
@@ -473,7 +473,7 @@ SAME_EDIT_S = 1.0  # two edits of one track whose points are this close are the 
 
 def _playings(cues: list[dict], same: Callable[[str], str]) -> list[dict]:
     """The uses joined into continuous playings: one track whose offset goes on with the
-    episode's time (``same`` gives the one id of a group of the same recording)."""
+    media item's time (``same`` gives the one id of a group of the same recording)."""
     playings: list[dict] = []
     for start, end, track, offset in sorted(
         (float(c["start"]), float(c["end"]), same(str(c["track"])), float(c["track_offset"]))
@@ -492,14 +492,14 @@ def _playings(cues: list[dict], same: Callable[[str], str]) -> list[dict]:
     return playings
 
 
-def source_edits(project: Project, source: str, episode: str,
+def source_edits(project: Project, source: str, media_item: str,
                  same: Callable[[str], str] | None = None) -> list[dict]:  # fmt: skip
-    """The edits an episode makes with a track, from its uses: ``{"track", "kind", "at_s",
+    """The edits a media item makes with a track, from its uses: ``{"track", "kind", "at_s",
     "until_s", "from", "to"}`` (seconds, at the windows' resolution). ``loop`` or ``jump``: the
     same track goes on elsewhere (back or forward) right after; ``entry``: a track starts
     elsewhere than at its start. Never a cross: two tracks in a row are not an edit of one."""
     same = same or (lambda track: track)
-    playings = _playings(usages(project, source, episode), same)
+    playings = _playings(usages(project, source, media_item), same)
     edits: list[dict] = []
     follows: set[tuple[str, float]] = set()
     for a, b in zip(playings, playings[1:], strict=False):
@@ -541,10 +541,10 @@ def confirmed_edits(
     out: Callable[[str], Any],
     said: set[str] | None = None,
 ) -> dict[str, list[Any]]:
-    """The edits the episodes of ``source`` make with ``tracks`` (or a track of their group),
-    measured by ``music_align`` on the episodes' tracks without voices; by track, the
+    """The edits the media items of ``source`` make with ``tracks`` (or a track of their group),
+    measured by ``music_align`` on the media items' tracks without voices; by track, the
     candidates the worker kept (``candidates.to_registry``), one per edit seen in several
-    episodes. A track without a decoding or an analysis is skipped and named; an episode
+    media items. A track without a decoding or an analysis is skipped and named; a media item
     without its track without voices is counted, as is a confirmed edit the rules leave out.
     ``said``: the tracks already named as without an analysis, not named again (added to).
     Lines carry codes, ids and numbers only."""
@@ -571,21 +571,21 @@ def confirmed_edits(
     items: list[MusicAlignItem] = []
     of_item: dict[str, str] = {}
     unready: list[str] = []
-    for episode in media_source.episodes(project, source):
-        rest = media_source.rest_track(project, episode)
+    for media_item in media_source.media_items(project, source):
+        rest = media_source.rest_track(project, media_item)
         if rest is None:
-            unready.append(episode.code)
+            unready.append(media_item.code)
             continue
-        for k, edit in enumerate(source_edits(project, source, episode.code, one)):
+        for k, edit in enumerate(source_edits(project, source, media_item.code, one)):
             if edit["track"] not in specs:
                 continue
-            key = f"{episode.code}:{k}"
+            key = f"{media_item.code}:{k}"
             spec = {**edit, "track": specs[edit["track"]],
-                    "episode": paths.relative(project, rest)}  # fmt: skip
+                    "media_item": paths.relative(project, rest)}  # fmt: skip
             items.append(MusicAlignItem(key, json.dumps(spec)))
             of_item[key] = edit["track"]
     if unready:
-        out(f"{source}: {len(unready)} episode(s) without their track without voices "
+        out(f"{source}: {len(unready)} media item(s) without their track without voices "
             f"({', '.join(unready)})")  # fmt: skip
     found: dict[str, list[tuple[float, Any]]] = {track: [] for track in specs}
     failed: Counter[str] = Counter()

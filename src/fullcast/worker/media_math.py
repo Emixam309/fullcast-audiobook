@@ -353,7 +353,7 @@ def average_linkage(distances: np.ndarray, link: float) -> np.ndarray:
 
 
 def merge_across(centres: np.ndarray, link: float) -> np.ndarray:
-    """The rule of ``agglomerate`` on the centres of the groups of each episode: groups with
+    """The rule of ``agglomerate`` on the centres of the groups of each media item: groups with
     the same label are taken for one voice. ``link`` is one for centres, tighter than the one
     for clips: centres are closer than clips are."""
     return agglomerate(centres, link)

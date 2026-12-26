@@ -1,4 +1,4 @@
-"""The heard units of an episode (docs/media.md, "Sources without speaker names").
+"""The heard units of a media item (docs/media.md, "Sources without speaker names").
 
 When no subtitle line says who speaks, the unit is the sentence heard on ``voice.flac``: the
 words of ``words.json`` cut after a word that ends a sentence (the language's own rules) or
@@ -24,7 +24,7 @@ from fullcast.scout.clips import Unit
 from fullcast.spoilers import atomic_write_text
 
 if TYPE_CHECKING:
-    from fullcast.media.config import EpisodeRef, GroupSettings, MediaConfig, Source
+    from fullcast.media.config import GroupSettings, MediaConfig, MediaItemRef, Source
     from fullcast.media.subtitles import Cue
     from fullcast.project import Project
 
@@ -49,8 +49,8 @@ def source_mode(source: Source, cues: list[Cue]) -> str:
 # -- the words, the sentences ------------------------------------------------------------------
 
 
-def read_words(project: Project, ref: EpisodeRef) -> list[Word]:
-    """The words of ``words.json``; empty when the episode is not transcribed."""
+def read_words(project: Project, ref: MediaItemRef) -> list[Word]:
+    """The words of ``words.json``; empty when the media item is not transcribed."""
     path = paths.words_path(project, ref)
     if not path.is_file():
         return []
@@ -113,11 +113,11 @@ def heard_units(words: list[Word], language: Language | str, settings: GroupSett
 # -- units.json --------------------------------------------------------------------------------
 
 
-def units_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.private_episode_dir(project, ref) / UNITS_NAME
+def units_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.private_media_item_dir(project, ref) / UNITS_NAME
 
 
-def read_units(project: Project, ref: EpisodeRef) -> list[Unit]:
+def read_units(project: Project, ref: MediaItemRef) -> list[Unit]:
     path = units_path(project, ref)
     if not path.is_file():
         return []
@@ -128,7 +128,7 @@ def read_units(project: Project, ref: EpisodeRef) -> list[Unit]:
     ]
 
 
-def write_units(project: Project, ref: EpisodeRef, units: list[Unit]) -> None:
+def write_units(project: Project, ref: MediaItemRef, units: list[Unit]) -> None:
     body = {
         "format": UNITS_FORMAT,
         "units": [{"id": u.id, "start": u.start, "end": u.end, "text": u.text} for u in units],
@@ -136,9 +136,9 @@ def write_units(project: Project, ref: EpisodeRef, units: list[Unit]) -> None:
     atomic_write_text(units_path(project, ref), json.dumps(body, ensure_ascii=False) + "\n")
 
 
-def ensure_units(project: Project, config: MediaConfig, ref: EpisodeRef) -> list[Unit]:
+def ensure_units(project: Project, config: MediaConfig, ref: MediaItemRef) -> list[Unit]:
     """The heard units of ``ref``: written once from ``words.json``, read back after; empty
-    (and nothing written) while the episode is not transcribed."""
+    (and nothing written) while the media item is not transcribed."""
     if units_path(project, ref).is_file():
         return read_units(project, ref)
     words = read_words(project, ref)

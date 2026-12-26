@@ -17,12 +17,12 @@ from music_builder import FakeSessions, write_settings
 PLANTED = "Wolfsbane"
 
 
-def project_with_episodes(tmp_path):
-    """Episodes e01 (vol01, read), e02 (vol02, hidden) prepared, e03 (vol02) not prepared;
+def project_with_media_items(tmp_path):
+    """Media items e01 (vol01, read), e02 (vol02, hidden) prepared, e03 (vol02) not prepared;
     two tracks whose titles and file names hold the planted word."""
     project = media_project(tmp_path, read_up_to="vol01")
     add_source(project, codes=("e01", "e02", "e03"), volumes=("vol01", "vol02", "vol02"))
-    folder = project.root.parent / "media-episodes" / "serie-s1"
+    folder = project.root.parent / "media-media_items" / "serie-s1"
     (folder / "e02.mkv").rename(folder / f"e02 {PLANTED}.mkv")
     with pytest.MonkeyPatch.context() as patch:
         fake_media_session.install(patch)
@@ -47,8 +47,8 @@ def project_with_episodes(tmp_path):
     return project
 
 
-def test_fingerprints_first_then_each_prepared_episode_on_its_track_without_voices(tmp_path):
-    project = project_with_episodes(tmp_path)
+def test_fingerprints_first_then_each_prepared_media_item_on_its_track_without_voices(tmp_path):
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path)
     said = []
     counts = recognize(project, factory, "serie-s1", out=said.append)
@@ -71,7 +71,7 @@ def test_fingerprints_first_then_each_prepared_episode_on_its_track_without_voic
 
 
 def test_the_command_prints_numbers_and_ids_only(tmp_path, monkeypatch, capsys):
-    project = project_with_episodes(tmp_path)
+    project = project_with_media_items(tmp_path)
     capsys.readouterr()
     monkeypatch.setattr(sessions, "default_session", lambda: FakeSessions(tmp_path))
     code = cli.main(["music", "recognize", "serie-s1", "--project", str(project.root)])
@@ -81,11 +81,11 @@ def test_the_command_prints_numbers_and_ids_only(tmp_path, monkeypatch, capsys):
     for text in (shown.out, shown.err, *written):
         assert PLANTED not in text
     assert "e02: 1 passage(s)" in shown.out
-    assert "2 episode(s) searched, 2 passage(s) found" in shown.out
+    assert "2 media item(s) searched, 2 passage(s) found" in shown.out
 
 
-def test_episodes_are_named_as_the_media_commands_name_them(tmp_path):
-    project = project_with_episodes(tmp_path)
+def test_media_items_are_named_as_the_media_commands_name_them(tmp_path):
+    project = project_with_media_items(tmp_path)
     factory = FakeSessions(tmp_path)
     recognize(project, factory, "serie-s1", ["e01-e02"], out=lambda line: None)
     asked = factory.requests("music_recognize")[-1]["params"]

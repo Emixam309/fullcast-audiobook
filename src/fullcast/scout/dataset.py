@@ -1,5 +1,5 @@
 """The training set of a voice (docs/media.md, "Training set"): the clean clips of its lines,
-of one dub group, from the episodes admitted for the destination only, with their text.
+of one dub group, from the media items admitted for the destination only, with their text.
 
 Written under ``voices/<voice>/lora/dataset/`` (``voices/<voice>/volNN/lora/dataset/`` for a
 volume): ``train.jsonl`` and ``val.jsonl``, one object per line (``audio``, a path from the
@@ -119,7 +119,7 @@ def build_dataset(
     recording: str | None = None,
 ) -> DatasetInfo:
     """The clean clips with a text of the voice's lines, of one dub group (the proposal's for
-    this destination) and one recording (``recordings.select``), from the episodes admitted for
+    this destination) and one recording (``recordings.select``), from the media items admitted for
     ``volume`` (None: the common part)."""
     settings = config.lora
     lines = [r for r in table.of_voice(voice, volume) if r.use == "yes"]
@@ -174,7 +174,7 @@ def build_dataset(
             if kept_to
             else None,
             code="dataset_too_small",
-            volume=guard.NO_EPISODE_VOLUME if kept_to else None,
+            volume=guard.NO_MEDIA_ITEM_VOLUME if kept_to else None,
             project=project if kept_to else None,
             count=len(items),
             seconds=round(seconds, 1),

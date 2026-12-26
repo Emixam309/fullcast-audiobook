@@ -53,7 +53,7 @@ def test_a_named_group_two_groups_take_is_doubtful_the_closer_keeps_it():
     ]
 
 
-def test_representatives_come_from_readable_episodes_only_one_per_episode_first():
+def test_representatives_come_from_readable_media_items_only_one_per_media_item_first():
     found = {
         "clips": ["s_e01_0000100", "s_e01_0000200", "s_e02_0000100", "s_e03_0000100"],
         "distances": [0.1, 0.05, 0.2, 0.01],

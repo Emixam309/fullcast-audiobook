@@ -1,5 +1,5 @@
 """``fullcast scout draft`` against the reading boundary: e01 is read (vol01), e02 tied to vol02
-(not read), e03 to no volume. A draft takes only clips of episodes admitted for its destination;
+(not read), e03 to no volume. A draft takes only clips of media items admitted for its destination;
 a draft for a hidden volume goes to the hidden store and says nothing of itself on screen."""
 
 from __future__ import annotations
@@ -43,15 +43,15 @@ def ready(tmp_path, monkeypatch, capsys, voice):
     return project
 
 
-def episodes(path) -> list[str]:
+def media_items(path) -> list[str]:
     return [p.clip.split("_")[1] for p in load_proposal(path).refs["calm"].parts]
 
 
-def test_the_common_part_takes_the_read_episodes_only(tmp_path, monkeypatch, capsys):
+def test_the_common_part_takes_the_read_media_items_only(tmp_path, monkeypatch, capsys):
     project = ready(tmp_path, monkeypatch, capsys, "Ilse")
     code, out = run(project, capsys, "scout", "draft", "Ilse")
     assert code == 0, out
-    assert episodes(project.root / "media" / "proposals" / "ilse.json") == ["e01"]
+    assert media_items(project.root / "media" / "proposals" / "ilse.json") == ["e01"]
 
 
 def test_a_hidden_volume_is_drafted_in_the_store_and_comes_out_when_read(
@@ -64,7 +64,7 @@ def test_a_hidden_volume_is_drafted_in_the_store_and_comes_out_when_read(
     assert out.strip().splitlines()[-1] == f"next: fullcast scout table {stored}"
     assert WORD not in out and WORD.lower() not in out
     assert all(s not in out for s in SENTENCE.values()) and "calm" not in out
-    assert episodes(stored) == ["e01", "e02"]  # e03 is tied to no volume
+    assert media_items(stored) == ["e01", "e02"]  # e03 is tied to no volume
     assert not (project.root / "media" / "proposals").exists()
     placed = project.root / "media" / "proposals" / f"{WORD.lower()}.vol02.json"
     placed.parent.mkdir(parents=True)
@@ -76,4 +76,4 @@ def test_a_hidden_volume_is_drafted_in_the_store_and_comes_out_when_read(
     project = move_boundary(project, "vol02")
     code, out = run(project, capsys, "scout", "draft", WORD, "--volume", "vol02")
     assert code == 0 and "calm: kept" in out
-    assert not stored.exists() and episodes(placed) == ["e01", "e02"]
+    assert not stored.exists() and media_items(placed) == ["e01", "e02"]

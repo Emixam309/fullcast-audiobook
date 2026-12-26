@@ -8,10 +8,10 @@ import os
 import pytest
 
 from fullcast.media import files
-from fullcast.media.config import EpisodeRef, load_config
+from fullcast.media.config import MediaItemRef, load_config
 from fullcast.media.errors import MediaError
 from fullcast.media.files import FileEntry
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 
 
 def test_the_fingerprint_ignores_the_date_and_sees_a_changed_first_byte(tmp_path):
@@ -46,22 +46,22 @@ def test_the_fingerprint_of_a_small_file_is_its_size_and_its_hash(tmp_path):
     ],
     ids=["season-episode", "one-varying-number", "no-number"],
 )
-def test_episode_codes(names, codes):
-    assert files.episode_codes(names) == codes
+def test_media_item_codes(names, codes):
+    assert files.media_item_codes(names) == codes
 
 
 def test_codes_fall_back_to_the_order_when_a_name_has_two_season_numbers():
     names = ["S01E01 S01E02.mkv", "S01E03.mkv"]
-    assert files.episode_codes(names) == ["e01", "e02"]
+    assert files.media_item_codes(names) == ["e01", "e02"]
 
 
-def test_the_episode_files_of_the_builder_have_distinct_fingerprints_and_scan_finds_only_them(
+def test_the_media_item_files_of_the_builder_have_distinct_fingerprints_and_scan_finds_only_them(
     tmp_path,
 ):
     project = media_project(tmp_path)
     config = add_source(project, codes=("e01", "e02", "e03"), volumes=(None, None, None))
     source = config.source("serie-s1")
-    prints = [episode.fingerprint for episode in source.episodes]
+    prints = [media_item.fingerprint for media_item in source.media_items]
     assert len(set(prints)) == 3
     found = files.scan(source.folder, None)
     assert [path.name for path in found] == ["e01.mkv", "e02.mkv", "e03.mkv"]
@@ -94,7 +94,7 @@ def test_locate_finds_a_renamed_file_by_its_fingerprint(tmp_path):
     project = media_project(tmp_path)
     config = add_source(project, codes=("e01", "e02"), volumes=(None, None))
     source = config.source("serie-s1")
-    ref = EpisodeRef("serie-s1", "e02")
+    ref = MediaItemRef("serie-s1", "e02")
     files.save_files(project, "serie-s1", {})
     assert files.locate(project, config, ref) == source.folder / "e02.mkv"
     (source.folder / "e02.mkv").rename(source.folder / "renamed.mkv")
@@ -104,18 +104,18 @@ def test_locate_finds_a_renamed_file_by_its_fingerprint(tmp_path):
     assert files.locate(project, config, ref) is None
 
 
-def test_refresh_finds_a_new_file_and_keeps_the_episode_of_a_file_gone(tmp_path):
+def test_refresh_finds_a_new_file_and_keeps_the_media_item_of_a_file_gone(tmp_path):
     project = media_project(tmp_path)
     config = add_source(project, codes=("e01", "e02"), volumes=("vol01", None))
     folder = config.source("serie-s1").folder
-    (folder / "e03.mkv").write_text(json.dumps(episode_description("e03")), encoding="utf-8")
+    (folder / "e03.mkv").write_text(json.dumps(media_item_description("e03")), encoding="utf-8")
     (folder / "e01.mkv").unlink()
     refreshed, new, gone = files.refresh(project, config, "serie-s1")
     assert new == ["e03"] and gone == ["e01"]
-    codes = [e.code for e in refreshed.source("serie-s1").episodes]
+    codes = [e.code for e in refreshed.source("serie-s1").media_items]
     assert codes == ["e01", "e02", "e03"]
-    assert refreshed.episode(EpisodeRef("serie-s1", "e01")).volume == "vol01"
-    assert refreshed.episode(EpisodeRef("serie-s1", "e03")).volume is None
+    assert refreshed.media_item(MediaItemRef("serie-s1", "e01")).volume == "vol01"
+    assert refreshed.media_item(MediaItemRef("serie-s1", "e03")).volume is None
     assert sorted(files.load_files(project, "serie-s1")) == ["e02", "e03"]
     assert load_config(project) != refreshed  # the caller saves the config
 
@@ -125,7 +125,7 @@ def test_refresh_gives_a_free_code_when_the_name_gives_a_code_already_taken(tmp_
     config = add_source(project, codes=("e01",), volumes=(None,))
     folder = config.source("serie-s1").folder
     (folder / "e01.mkv").rename(folder / "e01 old.mkv")
-    (folder / "e01.mkv").write_text(json.dumps(episode_description("x")), encoding="utf-8")
+    (folder / "e01.mkv").write_text(json.dumps(media_item_description("x")), encoding="utf-8")
     refreshed, new, gone = files.refresh(project, config, "serie-s1")
     assert new == ["e02"] and gone == []
 
@@ -135,7 +135,7 @@ def test_a_fingerprint_that_fails_in_refresh_is_told_by_code_only(tmp_path, monk
     config = add_source(project, codes=("e01",), volumes=(None,))
     folder = config.source("serie-s1").folder
     secret = "e02 The Hidden Duel.mkv"
-    (folder / secret).write_text(json.dumps(episode_description("e02")), encoding="utf-8")
+    (folder / secret).write_text(json.dumps(media_item_description("e02")), encoding="utf-8")
     real = files.fingerprint
 
     def failing(path):

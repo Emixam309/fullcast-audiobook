@@ -1,6 +1,6 @@
 """The media op ``separate``: a voice and a rest for bounded windows of a recording.
 
-Each item is one window (a slice of an episode, or any sound): it is read at
+Each item is one window (a slice of a media item, or any sound): it is read at
 ``SEPARATOR_RATE`` in two channels (decoded by ffmpeg, which alone resamples, so that both
 separators get the same samples), split by the separator, and written as two FLAC files at
 ``SEPARATOR_RATE``: the voice in one channel (the two averaged), the rest in two. A window of

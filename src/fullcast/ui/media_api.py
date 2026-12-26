@@ -1,15 +1,15 @@
 """The routes of the voices found in media (Voices tab, docs/ui.md): the groups of a dub that
 nobody named, to listen to and to name, merge, flag as mixed, discard or confirm.
 
-- ``GET /api/media/voices``: by dub, its episodes prepared, its lines matched to a voice or
+- ``GET /api/media/voices``: by dub, its media items prepared, its lines matched to a voice or
   not, its alerts, what is hidden (counts only) and its groups (``voices_view``);
 - ``POST /api/media/voices/<dub>/groups/<group>``: one gesture on a group, written in
   ``media/speakers.tsv`` as ``scout speakers --set`` writes it (the table read again first,
   refused when it changed since ``stamp``), then the group's centre kept at once.
 
-**The reading boundary, episode by episode.** These routes are not tied to a volume: every
-number of a group is counted on its readable episodes only, and a sound is registered only for
-a clip of a readable episode. A group with no readable episode, and a hidden line, are only
+**The reading boundary, media item by media item.** These routes are not tied to a volume: every
+number of a group is counted on its readable media items only, and a sound is registered only for
+a clip of a readable media item. A group with no readable media item, and a hidden line, are only
 counted in ``hidden``. The values shown of a line are those of ``media/speakers.tsv`` itself,
 never those of the hidden store: while a line that became readable still waits in the store
 (``pending_reveal``), it is shown by its id alone and no gesture is written; the page asks to
@@ -72,7 +72,7 @@ def _stored_ids(project: Project, dub: str) -> set[str]:
 
 class _Dub:
     """What one dub's view and gestures read: the table, the rows as ``media/speakers.tsv``
-    holds them, the readable episodes, the groups, the hidden lines."""
+    holds them, the readable media items, the groups, the hidden lines."""
 
     def __init__(
         self,
@@ -96,7 +96,7 @@ class _Dub:
             if row.id in stored and row.id not in self.hidden_rows
         }
         self.unread_groups = {
-            g.id for g in self.groups if not any(e in self.readable for e in g.episodes)
+            g.id for g in self.groups if not any(e in self.readable for e in g.media_items)
         }
         rows = {row.id for row in table.of_dub(dub)}
         self.shown_groups = [
@@ -148,7 +148,7 @@ class _Dub:
             "recheck": row.recheck,
             "clips": len(clips),
             "seconds": round(sum(self.seconds(c) for c in clips), 3),
-            "episodes": sum(1 for e in group.episodes if e in self.readable),
+            "media_items": sum(1 for e in group.media_items if e in self.readable),
             "sounds": sounds,
         }
 
@@ -164,7 +164,7 @@ class _Dub:
         group_ids = {g.id for g in self.groups}
         return {
             "dub": self.dub,
-            "episodes": {
+            "media_items": {
                 "prepared": sum(s.step(PREPARED_STEP).state in FINISHED for s in states),
                 "total": len(refs),
                 # the sources to prepare: what ``fullcast media prepare`` takes

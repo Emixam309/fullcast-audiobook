@@ -2,7 +2,7 @@
 the room and the mastering change, and the clips of a reference or of a training set come from
 one recording, never mixed.
 
-``fullcast scout recordings`` has the worker measure each prepared episode by parts
+``fullcast scout recordings`` has the worker measure each prepared media item by parts
 (``spectrum.json``) and group the parts of the source (``recordings.json``). A clip's recording,
 ``<source>:rN``, is looked up there, never stored: that of the part holding the middle of the
 clip. ``select`` is the one rule by which ``scout candidates``, ``draft`` and ``dataset`` keep
@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING, Any
 
 from fullcast.casting import prepare
 from fullcast.media import guard, paths
-from fullcast.media.config import EpisodeRef, MediaConfig
+from fullcast.media.config import MediaConfig, MediaItemRef
 from fullcast.media.state import inputs_digest
 from fullcast.scout.clips import track_digest
 from fullcast.scout.errors import ScoutError
 from fullcast.session import WorkerError
-from fullcast.worker.protocol import RecordingEpisode, RecordingsItem
+from fullcast.worker.protocol import RecordingMediaItem, RecordingsItem
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,8 +37,8 @@ RECORDINGS_NAME = "recordings.json"
 ALL = "all"
 
 
-def spectrum_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / SPECTRUM_NAME
+def spectrum_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / SPECTRUM_NAME
 
 
 def recordings_path(project: Project, source: str) -> Path:
@@ -62,26 +62,26 @@ class Lookup:
     def __init__(self, project: Project, config: MediaConfig) -> None:
         self.project, self.config = project, config
         self._records: dict[str, dict[str, Any] | None] = {}
-        self._tracks: dict[EpisodeRef, str | None] = {}
+        self._tracks: dict[MediaItemRef, str | None] = {}
 
     def _record(self, source: str) -> dict[str, Any] | None:
         if source not in self._records:
             self._records[source] = _read(recordings_path(self.project, source))
         return self._records[source]
 
-    def of(self, ref: EpisodeRef, clip: Any) -> str:
+    def of(self, ref: MediaItemRef, clip: Any) -> str:
         """``<source>:rN`` of the part holding the middle of ``clip``; empty when the source is
-        not measured, or when the episode's voice track changed since."""
+        not measured, or when the media item's voice track changed since."""
         record = self._record(ref.source)
         if record is None:
             return ""
         if ref not in self._tracks:
             self._tracks[ref] = track_digest(self.project, ref)
-        if self._tracks[ref] is None or record["episodes"].get(str(ref)) != self._tracks[ref]:
+        if self._tracks[ref] is None or record["media_items"].get(str(ref)) != self._tracks[ref]:
             return ""
         middle = clip.start + clip.seconds / 2
         for part in record["parts"]:
-            if part["episode"] == str(ref) and part["start"] <= middle <= part["end"]:
+            if part["media_item"] == str(ref) and part["start"] <= middle <= part["end"]:
                 return f"{ref.source}:{part['recording']}" if part["recording"] else ""
         return ""
 
@@ -102,7 +102,7 @@ class Lookup:
                 "scout recordings SOURCE measures a source)",
                 {"ids": ", ".join(known) or "none"},
                 code="unknown_recording",
-                volume=guard.NO_EPISODE_VOLUME,
+                volume=guard.NO_MEDIA_ITEM_VOLUME,
                 project=self.project,
             )
 
@@ -148,7 +148,7 @@ class Selection:
             "seconds of each (--recording SOURCE:rN takes another); nothing written",
             {"recording": self.recording, "holds": holds(self.seconds)},
             code="nothing_in_recording",
-            volume=guard.NO_EPISODE_VOLUME,
+            volume=guard.NO_MEDIA_ITEM_VOLUME,
             project=project,
         )
 
@@ -209,9 +209,9 @@ def _measured(path: Path, track: str, cut: list[float]) -> bool:
 def run_recordings(
     project: Project, config: MediaConfig, source: str, *, session: Any = None
 ) -> Outcome:
-    """Measure the prepared episodes of ``source`` whose voice track is new or changed, then
+    """Measure the prepared media items of ``source`` whose voice track is new or changed, then
     group; no worker session when nothing changed, settings included."""
-    refs = [EpisodeRef(source, e.code) for e in config.source(source).episodes]
+    refs = [MediaItemRef(source, e.code) for e in config.source(source).media_items]
     tracks = {ref: track_digest(project, ref) for ref in sorted(refs, key=str)}
     unprepared = sum(track is None for track in tracks.values())
     tracks = {ref: track for ref, track in tracks.items() if track is not None}
@@ -228,7 +228,7 @@ def run_recordings(
         "join_floor_db": settings.join_floor_db,
     }
 
-    def inputs(found: list[EpisodeRef]) -> str:
+    def inputs(found: list[MediaItemRef]) -> str:
         return inputs_digest("recordings", [(str(r), tracks[r]) for r in found], values)
 
     todo = [r for r in tracks if not _measured(spectrum_path(project, r), tracks[r], cut)]
@@ -236,7 +236,7 @@ def run_recordings(
     record = _read(output)
     if not todo and record is not None and record.get("inputs") == inputs(list(tracks)):
         return Outcome(record, unprepared, 0)
-    failed: set[EpisodeRef] = set()
+    failed: set[MediaItemRef] = set()
     factory = session or prepare.default_session()
     try:
         with factory(project, prepare.NO_VOLUME, outside=()) as worker:
@@ -264,12 +264,12 @@ def run_recordings(
                     "group",
                     str(output),
                     digest=inputs(done),
-                    episodes=tuple(
-                        RecordingEpisode(str(r), str(spectrum_path(project, r))) for r in done
+                    media_items=tuple(
+                        RecordingMediaItem(str(r), str(spectrum_path(project, r))) for r in done
                     ),
                 )
                 for result in worker.media_recordings([item], **values):
-                    if not result.ok:  # it names no episode: the rule of a whole batch
+                    if not result.ok:  # it names no media item: the rule of a whole batch
                         exc = WorkerError("the grouping of the recordings failed",
                                           details=result.error)  # fmt: skip
                         raise guard.batch_error(project, config, done, exc)
@@ -280,14 +280,14 @@ def run_recordings(
 
 
 def render(source: str, outcome: Outcome) -> list[str]:
-    """The recordings found and the map of each episode: ids, codes and numbers only."""
+    """The recordings found and the map of each media item: ids, codes and numbers only."""
     record = outcome.record
     lines = []
     if record is not None:
         parts = record["parts"]
-        episodes = list(dict.fromkeys(p["episode"] for p in parts))
+        media_items = list(dict.fromkeys(p["media_item"] for p in parts))
         lines.append(
-            f"{source}: {len(episodes)} episode(s) measured, "
+            f"{source}: {len(media_items)} media item(s) measured, "
             f"{len(record['recordings'])} recording(s)"
         )
         for found in record["recordings"]:
@@ -295,16 +295,16 @@ def render(source: str, outcome: Outcome) -> list[str]:
             main = " (main)" if found["id"] == "r1" else ""
             lines.append(
                 f"  {source}:{found['id']}{main}: {len(own)} part(s) in "
-                f"{len({p['episode'] for p in own})} episode(s), {found['seconds']:.1f} s, "
+                f"{len({p['media_item'] for p in own})} media item(s), {found['seconds']:.1f} s, "
                 f"distance {found['distance']:.2f} dB, floor {found['floor']:.1f} dB"
             )
-        lines.append("one id per part of each episode (-: no sound):")
-        for episode in episodes:
-            ids = " ".join(p["recording"] or "-" for p in parts if p["episode"] == episode)
-            lines.append(f"  {episode}  {ids}")
+        lines.append("one id per part of each media item (-: no sound):")
+        for media_item in media_items:
+            ids = " ".join(p["recording"] or "-" for p in parts if p["media_item"] == media_item)
+            lines.append(f"  {media_item}  {ids}")
     if outcome.unprepared:
         lines.append(
-            f"{outcome.unprepared} episode(s) not prepared (fullcast media prepare {source})"
+            f"{outcome.unprepared} media item(s) not prepared (fullcast media prepare {source})"
         )
     if record is not None:
         lines.append(

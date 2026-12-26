@@ -92,7 +92,7 @@ def reference_findings(
                     add("warning", item.get("code", "warning"),
                         f"part {part.get('rank')}: {item.get('message', '')}")  # fmt: skip
         if record is not None:  # the reading boundary, judged again today
-            from fullcast.casting.episode_check import past_volume_findings
+            from fullcast.casting.media_item_check import past_volume_findings
 
             for finding in past_volume_findings(project, record, cast.volume):
                 add("warning", finding.code, finding.message)

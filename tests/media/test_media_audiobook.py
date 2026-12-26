@@ -11,13 +11,13 @@ import pytest
 import fake_media_session
 from fullcast import cli
 from fullcast.media import access, files, paths
-from fullcast.media.config import EpisodeRef, load_config, save_config
+from fullcast.media.config import MediaItemRef, load_config, save_config
 from fullcast.media.errors import MediaError
 from fullcast.media.state import inputs_digest, read_state
 from fullcast.scout import units
 from fullcast.scout.clips import read_clips
 from fullcast.scout.speakers import load_table
-from media_builder import add_source, audiobook_description, episode_description, media_project
+from media_builder import add_source, audiobook_description, media_item_description, media_project
 from scout_builder import write_cast
 
 SOURCE = "reading"
@@ -66,8 +66,8 @@ def add(project, capsys, *paths_, extra=()):
     return run(project, capsys, *words)
 
 
-def episodes(project):
-    return load_config(project).source(SOURCE).episodes
+def media_items(project):
+    return load_config(project).source(SOURCE).media_items
 
 
 def toml(project) -> str:
@@ -75,7 +75,7 @@ def toml(project) -> str:
 
 
 def seconds_of(project, code: str) -> float:
-    return read_state(project, EpisodeRef(SOURCE, code)).step("extract").seconds
+    return read_state(project, MediaItemRef(SOURCE, code)).step("extract").seconds
 
 
 # -- declaring --------------------------------------------------------------------------------
@@ -91,8 +91,8 @@ def test_a_folder_gives_its_audio_files_only(tmp_path, sessions, capsys):
     assert code == 0, out
     source = load_config(project).source(SOURCE)
     assert (source.kind, source.separate, source.subtitles) == ("audiobook", False, ())
-    assert [e.code for e in source.episodes] == ["e01", "e02"]
-    assert all(e.start is None and e.end is None for e in source.episodes)
+    assert [e.code for e in source.media_items] == ["e01", "e02"]
+    assert all(e.start is None and e.end is None for e in source.media_items)
     assert 'kind = "audiobook"' in toml(project) and "start" not in toml(project)
     assert "2 file(s), 0 chapter(s)" in out
     assert out.strip().splitlines()[-1].startswith("next: ")
@@ -114,7 +114,7 @@ def test_files_of_one_folder_may_be_given(tmp_path, sessions, capsys):
     book(tmp_path, "three.wav")
     code, out = add(project, capsys, one, two)
     assert code == 0, out
-    assert len(episodes(project)) == 2
+    assert len(media_items(project)) == 2
     assert load_config(project).source(SOURCE).folder == one.parent.resolve()
 
 
@@ -162,20 +162,24 @@ def test_a_file_that_cannot_be_read_refuses_the_whole_add(tmp_path, monkeypatch,
 CHAPTERS = ((0.0, 20.0), (20.0, 20.0), (20.0, 45.0), (45.0, 61.0))
 
 
-def test_each_chapter_is_an_episode_with_its_window(tmp_path, sessions, capsys):
+def test_each_chapter_is_an_media_item_with_its_window(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
     one = book(tmp_path, "one.m4b", chapters=CHAPTERS)
     two = book(tmp_path, "two.m4b", chapters=((0.0, 60.0),))
     code, out = add(project, capsys, one, two)
     assert code == 0, out
-    found = {e.code: (e.start, e.end) for e in episodes(project)}
+    found = {e.code: (e.start, e.end) for e in media_items(project)}
     # the empty chapter is left out, the last one stops at the end of the file
     assert found == {"e01c01": (0.0, 20.0), "e01c02": (20.0, 45.0), "e01c03": (45.0, 60.0),
                      "e02": (None, None)}  # fmt: skip
-    assert len({e.fingerprint for e in episodes(project) if e.code.startswith("e01")}) == 1
-    assert "2 file(s), 3 chapter(s): 4 episode(s)" in out
+    assert len({e.fingerprint for e in media_items(project) if e.code.startswith("e01")}) == 1
+    assert "2 file(s), 3 chapter(s): 4 media item(s)" in out
     assert "start = 20.0" in toml(project) and "end = 45.0" in toml(project)
-    assert not paths.episode_dir(project, EpisodeRef(SOURCE, "e01")).joinpath("probe.json").exists()
+    assert (
+        not paths.media_item_dir(project, MediaItemRef(SOURCE, "e01"))
+        .joinpath("probe.json")
+        .exists()
+    )
     assert run(project, capsys, "media", "tracks", SOURCE)[0] == 0
 
 
@@ -189,7 +193,7 @@ def test_each_chapter_is_extracted_on_its_own_clock(tmp_path, sessions, capsys):
         (0.0, 20.0), (20.0, 45.0), (45.0, 60.0)]  # fmt: skip
     assert [seconds_of(project, c) for c in ("e01c01", "e01c02", "e01c03")] == [20.0, 25.0, 15.0]
     for code_ in ("e01c01", "e01c02", "e01c03"):
-        words = units.read_words(project, EpisodeRef(SOURCE, code_))
+        words = units.read_words(project, MediaItemRef(SOURCE, code_))
         assert words and words[0].start < 1.0 and words[-1].end <= 25.0
 
 
@@ -239,7 +243,7 @@ def test_through_copies_one_file_is_copied_once_for_its_chapters(
     code, out = add(project, capsys, one, two, extra=("--access", "copy"))
     assert code == 0, out
     assert len(copies) == 2  # every file read for its chapters
-    assert len(episodes(project)) == 4
+    assert len(media_items(project)) == 4
     copies.clear()
     code, out = run(project, capsys, "media", "prepare", SOURCE)
     assert code == 0 and "4 prepared" in out, out
@@ -256,7 +260,7 @@ def test_a_new_file_of_the_folder_is_counted_not_added(tmp_path, sessions, capsy
     code, out = run(project, capsys, "media", "prepare", SOURCE)
     assert code == 0, out
     assert "1 other audio file(s)" in out and "--audiobook" in out and "Secret" not in out
-    assert [e.code for e in episodes(project)] == ["e01"]
+    assert [e.code for e in media_items(project)] == ["e01"]
     # declared in a source of its own, it is no longer counted
     assert run(project, capsys, "media", "add", "more", str(one.parent / "Secret Ending.mp3"),
                "--audiobook")[0] == 0  # fmt: skip
@@ -295,8 +299,8 @@ def test_a_wrong_kind_or_window_is_refused(tmp_path, sessions, capsys, old, new)
 
 def test_a_video_source_keeps_its_settings_and_its_digests(tmp_path, sessions, capsys):
     project = media_project(tmp_path)
-    episode = episode_description("e01", seconds=60.0, audio=sound())
-    add_source(project, codes=("e01",), volumes=("vol01",), episodes={"e01": episode})
+    media_item = media_item_description("e01", seconds=60.0, audio=sound())
+    add_source(project, codes=("e01",), volumes=("vol01",), media_items={"e01": media_item})
     before = (project.root / "media" / "media.toml").read_bytes()
     save_config(project, load_config(project))
     assert (project.root / "media" / "media.toml").read_bytes() == before
@@ -304,8 +308,8 @@ def test_a_video_source_keeps_its_settings_and_its_digests(tmp_path, sessions, c
     assert run(project, capsys, "media", "prepare", "serie-s1", "--steps", "probe,extract")[0] == 0
     [item] = sessions.items("media_extract")
     assert item.start is None and item.end is None
-    fingerprint = load_config(project).source("serie-s1").episodes[0].fingerprint
-    state = read_state(project, EpisodeRef("serie-s1", "e01"))
+    fingerprint = load_config(project).source("serie-s1").media_items[0].fingerprint
+    state = read_state(project, MediaItemRef("serie-s1", "e01"))
     assert state.step("extract").inputs == inputs_digest("extract", fingerprint, 1, [])
 
 
@@ -329,7 +333,7 @@ def test_from_an_audiobook_to_the_draft_of_a_voice(tmp_path, sessions, capsys):
     assert named[0] == 0, named[1]
     code, out = run(project, capsys, "scout", "clips", SOURCE, "--voice", "Reader")
     assert code == 0, out
-    clips = [c.id for c in read_clips(project, EpisodeRef(SOURCE, "e01c01"))]
+    clips = [c.id for c in read_clips(project, MediaItemRef(SOURCE, "e01c01"))]
     code, out = run(project, capsys, "scout", "candidates", "Reader")
     assert code == 0 and any(clip in out for clip in clips), out
     code, out = run(project, capsys, "scout", "draft", "Reader")

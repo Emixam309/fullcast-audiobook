@@ -1,4 +1,4 @@
-"""The heard units: sentences cut from the words of an episode, and the mode of a source."""
+"""The heard units: sentences cut from the words of a media item, and the mode of a source."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import dataclasses
 import json
 
 from fullcast.media import paths
-from fullcast.media.config import EpisodeRef, GroupSettings, load_config
+from fullcast.media.config import GroupSettings, MediaItemRef, load_config
 from fullcast.media.subtitles import Cue
 from fullcast.quality.transcript import Word
 from fullcast.scout import units
@@ -52,7 +52,7 @@ def test_a_short_sentence_is_kept_only_above_the_setting():
 
 def test_units_are_written_once_under_private(tmp_path):
     project = scout_project(tmp_path)
-    ref = EpisodeRef(SOURCE, "e01")
+    ref = MediaItemRef(SOURCE, "e01")
     path = paths.words_path(project, ref)
     path.parent.mkdir(parents=True, exist_ok=True)
     words = [{"text": " We", "start": 1.0, "end": 1.3, "probability": 0.9},

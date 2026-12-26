@@ -236,7 +236,7 @@ def test_the_column_says_what_waits_and_the_state_of_each_volume_on_every_view(t
     seen = run_page(tmp_path / "page", COLUMN, work_answers())
     rows = {row["to"]: row for row in seen["home"]}
     assert [row["label"] for row in seen["home"]] == [
-        "Home", "Requests", "Guard", "Journal", "Tracks", "Episode voices",
+        "Home", "Requests", "Guard", "Journal", "Tracks", "Media voices",
         "Volume 1", "Volume 2", "Volume 5"]  # fmt: skip
     assert rows["#/requests"]["badge"] == "2" and rows["#/music"]["badge"] == "9"
     assert rows["#/guard"]["status"] == "pausing"

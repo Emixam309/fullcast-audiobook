@@ -1,5 +1,5 @@
 /* The Voices view of a volume: a card per voice, the one open in a panel at their right; then
-   the voices of the episodes. */
+   the voices of the media items. */
 
 .voices-cast-message {
   white-space: pre-wrap;
@@ -225,7 +225,7 @@
   }
 }
 
-/* -- the voices found in the episodes: a folder per dub, one per group in it -------------- */
+/* -- the voices found in the media items: a folder per dub, one per group in it ----------- */
 
 .media-dub-facts,
 .media-group-facts {

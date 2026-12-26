@@ -16,8 +16,8 @@ one line per finding, a total, exit code 1 when there is an error.
 ``render`` mixes the chapters of a volume that have a plan (``fullcast.music.render``), under
 the volume lock of ``produce``: it is refused while a ``produce`` of the volume runs.
 
-``recognize`` finds the tracks heard in the episodes of a media source
-(``fullcast.music.recognize``): one line of numbers per episode; ``--tolerant`` for hints,
+``recognize`` finds the tracks heard in the media items of a media source
+(``fullcast.music.recognize``): one line of numbers per media item; ``--tolerant`` for hints,
 ``--confirm`` to have them heard.
 
 ``analyze`` writes the form of tracks to ``music/analysis/`` (``fullcast.music.analysis``), and
@@ -524,9 +524,9 @@ def _run_recognize(args: argparse.Namespace) -> int:
         made = ask_confirmations(project, sessions.default_session(), args.source, out=print)
         print(f"{len(made)} request(s) made")
         return 0
-    counts = recognize(project, sessions.default_session(), args.source, args.episodes or None,
+    counts = recognize(project, sessions.default_session(), args.source, args.media_items or None,
                        tolerant=args.tolerant, full_mix=args.full_mix, out=print)  # fmt: skip
-    print(f"{len(counts)} episode(s) searched, {sum(counts.values())} passage(s) found")
+    print(f"{len(counts)} media item(s) searched, {sum(counts.values())} passage(s) found")
     return 0
 
 
@@ -937,13 +937,15 @@ def register(subparsers: Any) -> None:
     render.add_argument("volume", help="the volume, e.g. vol03")
     render.add_argument("chapters", nargs="*", help="only these chapters, e.g. 07 08")
     render.set_defaults(handler=_run_render)
-    recognize = steps.add_parser("recognize", help="find the tracks heard in a source's episodes")
+    recognize = steps.add_parser(
+        "recognize", help="find the tracks heard in a source's media items"
+    )
     recognize.add_argument("source", help="the media source, as named in media/media.toml")
-    recognize.add_argument("episodes", nargs="*", help="only these episodes, e.g. e01 e02")
+    recognize.add_argument("media_items", nargs="*", help="only these media items, e.g. e01 e02")
     recognize.add_argument("--tolerant", action="store_true",
                            help="the tolerant pass: hints to confirm by ear")  # fmt: skip
     recognize.add_argument("--full-mix", action="store_true",
-                           help="with --tolerant: on the episodes' whole track")  # fmt: skip
+                           help="with --tolerant: on the media items' whole track")  # fmt: skip
     recognize.add_argument("--confirm", action="store_true",
                            help="file the answers, ask to hear tolerant passages")  # fmt: skip
     recognize.set_defaults(handler=_run_recognize)

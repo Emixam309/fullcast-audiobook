@@ -1,4 +1,4 @@
-"""Edits a video source makes with a track, confirmed on the episode, offered as candidates."""
+"""Edits a video source makes with a track, confirmed on the media item, offered as candidates."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from fullcast.music.registry import Registry, load_registry, update_registry
 from music_builder import FakeSessions, with_tracks, write_settings
 
 S = 48000
-EPISODE = media_source.Episode("serie-s1", "e07", "vol09", "en")  # past the last volume read
+MEDIA_ITEM = media_source.MediaItem("serie-s1", "e07", "vol09", "en")  # past the last volume read
 
 
 def music(project, *words, capsys) -> tuple[int, str]:
@@ -36,7 +36,7 @@ def cue(start, end, offset, track="t0001"):
 
 
 def with_cues(project, *cues):
-    path = recognize.cues_path(project, EPISODE.source, EPISODE.code)
+    path = recognize.cues_path(project, MEDIA_ITEM.source, MEDIA_ITEM.code)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"format": 1, "cues": list(cues)}), "utf-8")
 
@@ -53,8 +53,8 @@ def work(project, tmp_path, monkeypatch):
     rest = project.root / "build" / "media" / "serie-s1" / "e07.rest.flac"
     rest.parent.mkdir(parents=True)
     rest.write_bytes(b"fLaC")
-    monkeypatch.setattr(media_source, "episodes", lambda project, source=None: [EPISODE])
-    monkeypatch.setattr(media_source, "rest_track", lambda project, episode: rest)
+    monkeypatch.setattr(media_source, "media_items", lambda project, source=None: [MEDIA_ITEM])
+    monkeypatch.setattr(media_source, "rest_track", lambda project, media_item: rest)
     monkeypatch.setattr(media_source, "available", lambda project: True)
     return project
 
@@ -69,12 +69,12 @@ def analysed(work, tmp_path, monkeypatch, capsys):
 
 def test_a_jump_of_the_offset_is_a_loop_or_a_jump_and_two_tracks_are_no_edit(project):
     with_cues(project, cue(10, 30, 0), cue(30.5, 50, 2), cue(50.5, 60, 0, "t0002"))
-    (loop,) = recognize.source_edits(project, EPISODE.source, EPISODE.code)
+    (loop,) = recognize.source_edits(project, MEDIA_ITEM.source, MEDIA_ITEM.code)
     assert loop == {"track": "t0001", "kind": "loop", "at_s": 30.5, "until_s": 30.0,
                     "from": 20.0, "to": 2.0}  # fmt: skip
     with_cues(project, cue(10, 30, 0), cue(30.5, 50, 40), cue(80, 90, 12))
-    kinds = [(e["kind"], e["from"], e["to"])
-             for e in recognize.source_edits(project, EPISODE.source, EPISODE.code)]  # fmt: skip
+    edits = recognize.source_edits(project, MEDIA_ITEM.source, MEDIA_ITEM.code)
+    kinds = [(e["kind"], e["from"], e["to"]) for e in edits]
     assert kinds == [("jump", 20.0, 40.0), ("entry", None, 12.0)]
 
 
@@ -88,7 +88,7 @@ def test_a_confirmed_edit_enters_the_register_as_proposed_from_the_source(
     assert [r["op"] for r in fake.requests()] == ["music_candidates", "music_align"]
     (item,) = fake.requests()[1]["params"]["items"]
     spec = json.loads(item["spec"])
-    assert spec["episode"] == "build/media/serie-s1/e07.rest.flac"
+    assert spec["media_item"] == "build/media/serie-s1/e07.rest.flac"
     assert spec["track"]["pcm_sha256"] and spec["track"]["analysis"]
     (entry,) = [e for e in load_registry(analysed).entries if e.origin == "source"]
     assert (entry.kind, entry.state, entry.from_, entry.to) == ("loop", "proposed", 20 * S, 5 * S)
@@ -117,10 +117,10 @@ def test_a_confirmed_edit_left_out_by_the_rules_is_counted(analysed, tmp_path, m
 
 def test_a_track_without_an_analysis_is_said_once_whatever_the_sources(work, tmp_path, monkeypatch,
                                                                       capsys):  # fmt: skip
-    other = replace(EPISODE, source="serie-s2")
+    other = replace(MEDIA_ITEM, source="serie-s2")
     monkeypatch.setattr(
-        media_source, "episodes",
-        lambda project, source=None: [e for e in (EPISODE, other) if source in (None, e.source)],
+        media_source, "media_items",
+        lambda project, source=None: [e for e in (MEDIA_ITEM, other) if source in (None, e.source)],
     )  # fmt: skip
     use(monkeypatch, tmp_path)
     code, said = music(work, "candidates", "t0001", capsys=capsys)

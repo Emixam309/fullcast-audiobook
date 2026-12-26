@@ -306,7 +306,7 @@ def fake_music_handlers(scenario: dict[str, str], state: Path, launch: int | Non
             if getattr(current.get("params"), "tolerant", False):
                 cue |= {"start": 60.0, "end": 88.0, "pass": "tolerant"}
             document = {"format": 1, "source": Path(item.output).parent.name,
-                        "episode": item.id, "cues": [cue]}  # fmt: skip
+                        "media_item": item.id, "cues": [cue]}  # fmt: skip
             if cue["pass"] == "tolerant":
                 document["left_out_votes"] = int(scenario.get("music-weak", "0"))
             path.write_text(json.dumps(document), encoding="utf-8")

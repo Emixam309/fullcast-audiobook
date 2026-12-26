@@ -4,7 +4,7 @@
 A subtitle file is text of the work: it is extracted under ``build/private/`` in its own
 format (``subtitle_path``), and its cues are kept there too (``cues.json``). A malformed file
 raises ``ValueError`` saying where (a line number and a field), never what: wrapped by
-``guard.guarded``, it becomes the episode's error without any text of the work.
+``guard.guarded``, it becomes the media item's error without any text of the work.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.media import paths
-from fullcast.media.config import ROLES, EpisodeRef, SubtitleTrack
+from fullcast.media.config import ROLES, MediaItemRef, SubtitleTrack
 from fullcast.spoilers import atomic_write_text
 
 if TYPE_CHECKING:
@@ -285,23 +285,23 @@ def parse_file(path: Path, track: SubtitleTrack, rank: int) -> list[Cue]:
 # -- files -------------------------------------------------------------------------------------
 
 
-def subtitle_path(project: Project, ref: EpisodeRef, role: str, rank: int, codec: str) -> Path:
+def subtitle_path(project: Project, ref: MediaItemRef, role: str, rank: int, codec: str) -> Path:
     """Where the subtitle track of rank ``rank`` is extracted, in its own format."""
     extension = EXTENSIONS.get(codec)
     if extension is None:
         raise ValueError("subtitle_format")
     if role not in ROLES:
         raise ValueError("subtitle_role")
-    folder = paths.private_episode_dir(project, ref) / SUBTITLES_DIR
+    folder = paths.private_media_item_dir(project, ref) / SUBTITLES_DIR
     return folder / f"{role}-{int(rank)}.{extension}"
 
 
-def cues_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.private_episode_dir(project, ref) / CUES_NAME
+def cues_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.private_media_item_dir(project, ref) / CUES_NAME
 
 
-def write_cues(project: Project, ref: EpisodeRef, cues: list[Cue]) -> None:
-    """``cues.json`` of the episode, under ``build/private/``."""
+def write_cues(project: Project, ref: MediaItemRef, cues: list[Cue]) -> None:
+    """``cues.json`` of the media item, under ``build/private/``."""
     rows = [{**asdict(cue), "speakers": list(cue.speakers)} for cue in cues]
     body = {"format": CUES_FORMAT, "cues": rows}
     atomic_write_text(cues_path(project, ref), json.dumps(body, ensure_ascii=False, indent=2))
@@ -313,8 +313,8 @@ def _flag(value: object) -> bool:
     return value
 
 
-def read_cues(project: Project, ref: EpisodeRef) -> list[Cue]:
-    """The cues kept for the episode; an empty list when ``cues.json`` is missing. A file
+def read_cues(project: Project, ref: MediaItemRef) -> list[Cue]:
+    """The cues kept for the media item; an empty list when ``cues.json`` is missing. A file
     that cannot be read raises ``ValueError`` naming only the file's kind."""
     path = cues_path(project, ref)
     if not path.exists():

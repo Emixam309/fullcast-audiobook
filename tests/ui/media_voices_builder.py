@@ -12,8 +12,8 @@ import math
 import struct
 import wave
 
-from fullcast.media.config import EpisodeRef, load_config
-from fullcast.media.state import EpisodeState, StepState, write_state
+from fullcast.media.config import MediaItemRef, load_config
+from fullcast.media.state import MediaItemState, StepState, write_state
 from fullcast.project import Project
 from fullcast.scout import groups
 from fullcast.scout.clips import Clip, clip_path, write_clips
@@ -60,18 +60,18 @@ def _clip(ident: str, start: float) -> Clip:
 
 def media_voices_project(project: Project) -> Project:
     """The source, its clips and their sounds, ``groups.json``, one line per group, the cast
-    and the state of the episodes."""
+    and the state of the media items."""
     add_source(project, SOURCE, codes=("e01", "e02", "e03"), volumes=("vol01", "vol02", "vol05"))
     write_cast(project, (*SHOWN, NOT_SHOWN), heard=SHOWN)
-    by_episode: dict[str, list[Clip]] = {}
+    by_media_item: dict[str, list[Clip]] = {}
     for members in GROUPS.values():
         for code, starts in members.items():
             for start in starts:
                 ident = clip_name(code, start)
-                by_episode.setdefault(code, []).append(_clip(ident, float(start)))
+                by_media_item.setdefault(code, []).append(_clip(ident, float(start)))
                 _wav(clip_path(project, ident))
-    for code, clips in by_episode.items():
-        write_clips(project, EpisodeRef(SOURCE, code), sorted(clips, key=lambda c: c.start))
+    for code, clips in by_media_item.items():
+        write_clips(project, MediaItemRef(SOURCE, code), sorted(clips, key=lambda c: c.start))
     found = []
     for rank, (ident, members) in enumerate(GROUPS.items()):
         clips = tuple(clip_name(code, s) for code, starts in members.items() for s in starts)
@@ -80,7 +80,7 @@ def media_voices_project(project: Project) -> Project:
                 id=ident,
                 centre=(float(rank), 1.0, 0.0),
                 clips=clips,
-                episodes={f"{SOURCE}:{code}": len(s) for code, s in members.items()},
+                media_items={f"{SOURCE}:{code}": len(s) for code, s in members.items()},
                 seconds=SECONDS * len(clips),
                 representatives=clips,  # e03's too: the boundary may have moved since
             )
@@ -92,6 +92,6 @@ def media_voices_project(project: Project) -> Project:
         table = table.with_row(Row(id=ident, dub=SOURCE, speaker=ident))
     save_table(project, config, table, expect=table.stamp)
     done = {"transcribe": StepState(state="done")}
-    write_state(project, EpisodeRef(SOURCE, "e01"), EpisodeState(steps=done, alerts=("loud",)))
-    write_state(project, EpisodeRef(SOURCE, "e02"), EpisodeState(steps=done))
+    write_state(project, MediaItemRef(SOURCE, "e01"), MediaItemState(steps=done, alerts=("loud",)))
+    write_state(project, MediaItemRef(SOURCE, "e02"), MediaItemState(steps=done))
     return project

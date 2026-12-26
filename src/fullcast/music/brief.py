@@ -201,7 +201,7 @@ def _uses(project: Project, volume: str) -> dict[str, list[Any]]:
 
 
 def _use_line(use: Any) -> str:
-    return (f"  - {use.volume} {use.source} {use.episode} {_clock(use.start)}-{_clock(use.end)}"
+    return (f"  - {use.volume} {use.source} {use.media_item} {_clock(use.start)}-{_clock(use.end)}"
             f" (track from {use.track_from:.1f} s): {use.scene_kind}; mood {use.mood}; "
             f"intensity {use.intensity}; fight {'yes' if use.fight else 'no'}; "
             f"who {', '.join(use.who) or 'nobody named'}; {use.summary} "
@@ -229,7 +229,7 @@ def _scenes(project: Project, volume: str) -> dict[str, list[dict]]:
     return found
 
 
-_SCENE_KEYS = ("chapter", "from_segment", "to_segment", "source", "episode", "start", "end",
+_SCENE_KEYS = ("chapter", "from_segment", "to_segment", "source", "media_item", "start", "end",
                "track_from", "confidence")  # fmt: skip
 
 
@@ -237,7 +237,7 @@ def _scene_line(scene: dict) -> str:
     anchors = "; ".join(f"{float(a['track_s']):.1f} s ~ segment {a['segment']}"
                         for a in scene.get("anchors") or ())  # fmt: skip
     return (f"  - chapter {scene['chapter']}, segments {scene['from_segment']}-"
-            f"{scene['to_segment']}: {scene['source']} {scene['episode']} "
+            f"{scene['to_segment']}: {scene['source']} {scene['media_item']} "
             f"{_clock(float(scene['start']))}-{_clock(float(scene['end']))} (track from "
             f"{float(scene['track_from']):.1f} s, likeness {float(scene['confidence']):.2f}); "
             f"proposed anchors: {anchors or 'none'}")  # fmt: skip

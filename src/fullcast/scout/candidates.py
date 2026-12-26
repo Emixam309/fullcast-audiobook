@@ -1,7 +1,7 @@
 """The candidate clips of a voice (docs/media.md, "Candidates"): the clips of the lines tied to
 the voice, with their numbers, flags and texts, for choosing a reference.
 
-The boundary is judged clip by clip: only the clips of episodes admitted for the volume worked
+The boundary is judged clip by clip: only the clips of media items admitted for the volume worked
 on (the common part without one) enter the listing and its counts. For a hidden volume the
 listing goes under ``build/private/`` and the screen keeps counts and a path.
 """
@@ -32,7 +32,7 @@ LEVELS = ("low", "mid", "high")
 QUIET_KEYS = ("calm", "neutral")
 CANDIDATES_DIR = "candidates"
 COLUMNS = (
-    "clip", "source", "episode", "volume", "seconds", "level", "intensity", "distance",
+    "clip", "source", "media_item", "volume", "seconds", "level", "intensity", "distance",
     "worst_window", "agreement", "flags", "recording", "start", "end", "path",
 )  # fmt: skip
 TEXT_COLUMNS = ("text_source", "text", "heard", "subtitle")
@@ -42,7 +42,7 @@ TEXT_COLUMNS = ("text_source", "text", "heard", "subtitle")
 class Candidate:
     clip: str
     source: str
-    episode: str
+    media_item: str
     volume: str
     seconds: float
     level: str
@@ -89,7 +89,7 @@ def voice_is_timbre_only(project: Project, voice: str, volume: str | None) -> bo
 def clips_of_row(project: Project, config: MediaConfig, table: Table, row: Row) -> list[RowClip]:
     """The clips of the line; a line ``same_as`` another has those of that one; a line for a
     volume without numbers of its own has those of its speaker's general lines, in the
-    episodes it covers."""
+    media items it covers."""
     if row.same_as:
         row = table.row(row.same_as)
     found = row_clips(project, config, table, row)
@@ -107,7 +107,7 @@ def _candidate(
     return Candidate(
         clip=clip.id,
         source=found.ref.source,
-        episode=found.ref.code,
+        media_item=found.ref.code,
         volume=redaction_volume(project, config, found.ref) or "",
         seconds=clip.seconds,
         level=found.level,
@@ -166,7 +166,7 @@ def candidates(
     recording: str | None = None,
 ) -> Listing:
     """The clips of the lines of ``voice`` (its general lines, and its lines for ``volume``)
-    whose episode is admitted for ``volume``, of one recording (``recordings.select``); the
+    whose media item is admitted for ``volume``, of one recording (``recordings.select``); the
     clean ones unless ``show_all``."""
     lines = [r for r in table.of_voice(voice, volume) if r.use == "yes"]
     if not lines:

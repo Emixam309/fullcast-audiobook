@@ -12,31 +12,38 @@ import pytest
 import fake_media_session
 from fullcast.media import access, files, tracks
 from fullcast.media.access import Access
-from fullcast.media.config import Episode, EpisodeRef, Selector, Source, load_config, save_config
+from fullcast.media.config import (
+    MediaItem,
+    MediaItemRef,
+    Selector,
+    Source,
+    load_config,
+    save_config,
+)
 from fullcast.media.errors import MediaError
 from fullcast.session import ItemResult, WorkerStartError
-from media_builder import episode_description, media_project
+from media_builder import media_item_description, media_project
 
 SECRET = "Hidden Duel"
 NAMES = [f"Serie 01 - The {SECRET}.mkv", "Serie 02 - Arrival.mkv"]
-FIRST = EpisodeRef("serie-s1", "e01")
+FIRST = MediaItemRef("serie-s1", "e01")
 DRIVE_FIXED, DRIVE_REMOTE = 3, 4
 
 
 def declare(project, *, access_mode="auto", volumes=(None, None), subfolder=True):
-    """A source of two episodes in a folder outside the work, whose first file name carries
+    """A source of two media items in a folder outside the work, whose first file name carries
     the secret; ``subfolder``: the folder also holds a sub-folder whose name carries it."""
     folder = project.root.parent / "videos" / "serie"
     folder.mkdir(parents=True, exist_ok=True)
     if subfolder:
         (folder / f"Extras - {SECRET}").mkdir(exist_ok=True)
-    episodes, entries = [], {}
+    media_items, entries = [], {}
     for number, (name, volume) in enumerate(zip(NAMES, volumes, strict=True), 1):
         path = folder / name
-        path.write_text(json.dumps(episode_description(f"x{number}")), encoding="utf-8")
+        path.write_text(json.dumps(media_item_description(f"x{number}")), encoding="utf-8")
         code = f"e{number:02d}"
         print_ = files.fingerprint(path)
-        episodes.append(Episode(code, print_, volume))
+        media_items.append(MediaItem(code, print_, volume))
         entries[code] = files.FileEntry(name, path.stat().st_size, print_)
     source = Source(
         name="serie-s1",
@@ -50,7 +57,7 @@ def declare(project, *, access_mode="auto", volumes=(None, None), subfolder=True
         speaker=None,
         audio=Selector(),
         subtitles=(),
-        episodes=tuple(episodes),
+        media_items=tuple(media_items),
     )
     config = load_config(project).with_source(source)
     save_config(project, config)
@@ -58,7 +65,7 @@ def declare(project, *, access_mode="auto", volumes=(None, None), subfolder=True
     return config, source
 
 
-def episode_dir(project, ref=FIRST) -> Path:
+def media_item_dir(project, ref=FIRST) -> Path:
     return project.build_dir / "media" / "sources" / ref.source / ref.code
 
 
@@ -229,7 +236,7 @@ def test_a_file_not_found_through_the_mount_is_read_through_a_copy(tmp_path, mon
     assert SECRET in errors_log(project)
 
 
-def test_unreadable_both_ways_is_the_episode_error(tmp_path, monkeypatch):
+def test_unreadable_both_ways_is_the_media_item_error(tmp_path, monkeypatch):
     sessions = fake_media_session.install(
         monkeypatch, unmountable=[tmp_path / "videos"], failing={"source.mkv"}
     )
@@ -266,7 +273,7 @@ def test_a_worker_that_starts_neither_way_is_the_batch_error_and_copies_nothing(
     with pytest.raises(MediaError) as caught:
         access.detect(project, config, source, FIRST)
     error = caught.value
-    assert error.volume is None  # an unattached episode: hidden behind the boundary
+    assert error.volume is None  # an unattached media item: hidden behind the boundary
     assert "the worker exited while starting" in str(error)
     assert SECRET not in error.render()
     assert [s.outside for s in sessions.made] == [[source.folder], []]
@@ -303,7 +310,7 @@ def test_a_mount_that_fails_once_is_tried_again_and_kept(tmp_path, monkeypatch):
     found = access.detect(project, config, source, FIRST, session=flaky)
     assert (found.mode, found.reason) == ("mount", "probe_ok")
     assert [s.outside for s in flaky.made] == [[source.folder], [], [source.folder]]
-    assert media_files(project) == [episode_dir(project) / "probe.json"]
+    assert media_files(project) == [media_item_dir(project) / "probe.json"]
 
 
 def test_a_mount_that_fails_twice_around_a_start_without_it_is_a_copy(tmp_path, monkeypatch):
@@ -357,13 +364,13 @@ def test_copy_in_copies_by_blocks_under_an_opaque_name(tmp_path):
         steps.append((done, total))
 
     copy = access.copy_in(project, config, FIRST, progress=progress, chunk=7)
-    assert copy == episode_dir(project) / "source.mkv"
+    assert copy == media_item_dir(project) / "source.mkv"
     original = source.folder / NAMES[0]
     assert copy.read_bytes() == original.read_bytes()
-    assert files.fingerprint(copy) == config.episode(FIRST).fingerprint
+    assert files.fingerprint(copy) == config.media_item(FIRST).fingerprint
     size = original.stat().st_size
     assert steps[-1] == (size, size) and len(steps) == -(-size // 7)
-    assert [p.name for p in episode_dir(project).iterdir()] == ["source.mkv"]
+    assert [p.name for p in media_item_dir(project).iterdir()] == ["source.mkv"]
     access.drop_copy(project, FIRST)
     assert leftovers(project) == []
 
@@ -423,7 +430,7 @@ def test_clean_leftovers_removes_what_a_killed_run_left(tmp_path):
     assert access.clean_leftovers(project, "serie-s1") == 0
 
 
-def test_a_copy_that_fails_shows_only_its_code_the_source_and_the_episode(tmp_path, monkeypatch):
+def test_a_copy_that_fails_shows_only_its_code_the_source_and_the_media_item(tmp_path, monkeypatch):
     project = media_project(tmp_path, read_up_to="vol02")
     config, source = declare(project)
     real_open = Path.open
@@ -480,7 +487,7 @@ def test_reader_mounts_the_folder_or_reads_the_copy(tmp_path):
     access.drop_copy(project, FIRST)
 
 
-def test_copy_cost_gives_the_largest_file_and_the_time_per_episode(tmp_path):
+def test_copy_cost_gives_the_largest_file_and_the_time_per_media_item(tmp_path):
     folder = tmp_path / "videos"
     folder.mkdir()
     small, large = folder / "a.mkv", folder / "b.mkv"

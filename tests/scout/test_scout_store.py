@@ -50,7 +50,7 @@ HIDDEN = Row(
 )
 
 
-def test_a_speaker_of_a_hidden_episode_leaves_media_and_comes_back(tmp_path, capsys):
+def test_a_speaker_of_a_hidden_media_item_leaves_media_and_comes_back(tmp_path, capsys):
     project = setup(tmp_path)
     for_volume = Row("spk-0003", "serie-s1", "Ilse", volume="vol02", voice="Ilse")
     unshown = Row("spk-0004", "serie-s1", "Guard", voice=HIDDEN_VOICE)
@@ -155,7 +155,7 @@ def test_an_empty_table_writes_nothing(tmp_path):
     assert len(COLUMNS) == 13 and Table((), "").rows == ()
 
 
-def test_a_line_whose_alias_is_heard_only_in_a_hidden_episode_is_hidden(tmp_path, capsys):
+def test_a_line_whose_alias_is_heard_only_in_a_hidden_media_item_is_hidden(tmp_path, capsys):
     project = setup(tmp_path)  # Ilse said in e01 (read); the alias said only in e02 (vol02)
     write_cues(project, "e02", [(1.0, 2.0, "Lady Quenwyth", "Hold the gate")])
     typed = "Ilsie"  # a spelling heard nowhere decides nothing
@@ -174,8 +174,8 @@ def test_a_line_whose_alias_is_heard_only_in_a_hidden_episode_is_hidden(tmp_path
     assert read_rows(table_path(moved))[0][0].aliases == ("Lady Quenwyth",)
 
 
-def test_the_store_keeps_a_line_hidden_while_the_cues_of_its_unread_episode_are_gone(tmp_path):
-    from fullcast.media.config import EpisodeRef
+def test_the_store_keeps_a_line_hidden_while_the_cues_of_its_unread_media_item_are_gone(tmp_path):
+    from fullcast.media.config import MediaItemRef
     from fullcast.media.subtitles import cues_path
 
     project = setup(tmp_path)  # Ilse said in e01 (read); the alias said only in e02 (vol02)
@@ -185,7 +185,7 @@ def test_the_store_keeps_a_line_hidden_while_the_cues_of_its_unread_episode_are_
     store.reconcile(project)
     assert "Lady Quenwyth" not in media_text(project)
 
-    cues_path(project, EpisodeRef("serie-s1", "e02")).unlink()  # build/ removed, e02 not redone
+    cues_path(project, MediaItemRef("serie-s1", "e02")).unlink()  # build/ removed, e02 not redone
     done = store.reconcile(project)
     assert "Lady Quenwyth" not in media_text(project) + "\n".join(store.report(done))
     assert read_rows(table_path(project))[0][0] == Row("spk-0001", "serie-s1", "spk-0001")
@@ -196,7 +196,7 @@ def test_the_store_keeps_a_line_hidden_while_the_cues_of_its_unread_episode_are_
     assert not store.store_speakers_path(moved, "serie-s1").exists()
 
 
-def test_a_typed_alias_does_not_hide_a_line_when_unread_episodes_have_no_cues(tmp_path):
+def test_a_typed_alias_does_not_hide_a_line_when_unread_media_items_have_no_cues(tmp_path):
     project = scout_project(tmp_path)
     write_cues(project, "e01", [(1.0, 2.0, "Ilse", "We ride at dawn")])  # e02, e03: no cues
     line = Row("spk-0001", "serie-s1", "Ilse", aliases=("Ilsie",))
@@ -206,7 +206,7 @@ def test_a_typed_alias_does_not_hide_a_line_when_unread_episodes_have_no_cues(tm
     assert read_rows(table_path(project))[0] == [line]
 
 
-def test_the_cues_of_an_episode_are_read_once_for_every_line_and_again_once_changed(
+def test_the_cues_of_an_media_item_are_read_once_for_every_line_and_again_once_changed(
     tmp_path, monkeypatch
 ):
     from fullcast.scout import speakers
@@ -230,5 +230,5 @@ def test_the_cues_of_an_episode_are_read_once_for_every_line_and_again_once_chan
     assert sorted(read) == ["e01", "e02"]
 
     write_cues(project, "e01", [(1.0, 2.0, "Ilse", "We ride at dawn, all of us")])
-    assert hidden() == [False, True]  # no readable episode names Guard any more
+    assert hidden() == [False, True]  # no readable media item names Guard any more
     assert sorted(read) == ["e01", "e01", "e02"]

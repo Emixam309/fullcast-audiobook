@@ -1,4 +1,4 @@
-"""Pure computations of mode groups: clustering, merging across episodes, nearest, attaching."""
+"""Pure computations of mode groups: clustering, merging across media items, nearest, attaching."""
 
 import numpy as np
 
@@ -19,12 +19,12 @@ def around(base: np.ndarray, count: int, seed: int) -> np.ndarray:
     return base + 0.05 * rng.normal(size=(count, len(base)))
 
 
-def test_three_voices_over_two_episodes_give_three_groups():
+def test_three_voices_over_two_media_items_give_three_groups():
     bases = voices(3)
-    episodes = [np.concatenate([around(b, 4, 10 * e + k) for k, b in enumerate(bases)])
+    media_items = [np.concatenate([around(b, 4, 10 * e + k) for k, b in enumerate(bases)])
                 for e in range(2)]  # fmt: skip
     centres = []
-    for rows in episodes:
+    for rows in media_items:
         labels = media_math.agglomerate(rows, LINK)
         assert labels.tolist() == [0] * 4 + [1] * 4 + [2] * 4
         found = media_math.centres_by(rows, labels.tolist())

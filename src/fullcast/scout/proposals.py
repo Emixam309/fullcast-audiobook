@@ -213,7 +213,7 @@ def new_proposal_path(project: Project, voice: str, volume: str | None, *, hidde
 
 
 def window_of(project: Project, clip_id: str) -> tuple[float, float]:
-    """The start and end of the clip in its episode, from ``clips.tsv``."""
+    """The start and end of the clip in its media item, from ``clips.tsv``."""
     ref, _ = parse_clip_id(clip_id)
     for clip in read_clips(project, ref):
         if clip.id == clip_id:

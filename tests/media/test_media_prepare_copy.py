@@ -1,4 +1,4 @@
-"""fullcast media prepare on a source the engine reads through a copy of each episode."""
+"""fullcast media prepare on a source the engine reads through a copy of each media item."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from fake_media_session import speech
 from fullcast import cli
 from fullcast.media import access, paths, state
 from fullcast.media import prepare as media_prepare
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack, load_config
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack, load_config
 from fullcast.media.errors import MediaError
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn")])
@@ -21,13 +21,13 @@ SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn")])
 
 def make_source(project, codes=("e01", "e02")):
     described = {
-        code: episode_description(
+        code: media_item_description(
             code, seconds=150.0, audio=speech(150.0), subtitles={2: SUBTITLES}
         )
         for code in codes
     }
     return add_source(
-        project, codes=codes, volumes=tuple("vol01" for _ in codes), episodes=described,
+        project, codes=codes, volumes=tuple("vol01" for _ in codes), media_items=described,
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
 
@@ -52,7 +52,7 @@ def copies(project) -> list[str]:
 
 
 def watch_copies(monkeypatch, project) -> list[str]:
-    """Every copy made, by episode; none may exist when the next one starts."""
+    """Every copy made, by media item; none may exist when the next one starts."""
     made = []
     real = access.copy_in
 
@@ -70,7 +70,7 @@ def test_a_source_read_through_copies_goes_to_the_end(tmp_path, monkeypatch, cap
     project = media_project(tmp_path)
     make_source(project)
     folder = keep_access(project, "copy")
-    leftover = paths.episode_dir(project, EpisodeRef("serie-s1", "e02")) / access.PART_NAME
+    leftover = paths.media_item_dir(project, MediaItemRef("serie-s1", "e02")) / access.PART_NAME
     leftover.parent.mkdir(parents=True)
     leftover.write_text("cut", encoding="utf-8")
     made = watch_copies(monkeypatch, project)
@@ -78,7 +78,7 @@ def test_a_source_read_through_copies_goes_to_the_end(tmp_path, monkeypatch, cap
     assert code == 0, out
     assert made == ["e01", "e02"] and copies(project) == []
     for name in ("e01", "e02"):
-        found = state.read_state(project, EpisodeRef("serie-s1", name))
+        found = state.read_state(project, MediaItemRef("serie-s1", name))
         assert found.step("copy").state == "done"
         assert found.step("transcribe").state == "done"
     # nothing of the source's folder is given to a session
@@ -98,10 +98,10 @@ def test_the_copy_is_removed_after_a_failed_extraction(tmp_path, monkeypatch, ca
     code, out = run(project, capsys)
     assert code == 1
     assert made == ["e01", "e02"] and copies(project) == []
-    assert state.read_state(project, EpisodeRef("serie-s1", "e01")).step("extract").state == (
+    assert state.read_state(project, MediaItemRef("serie-s1", "e01")).step("extract").state == (
         "failed"
     )
-    assert state.read_state(project, EpisodeRef("serie-s1", "e02")).step("transcribe").state == (
+    assert state.read_state(project, MediaItemRef("serie-s1", "e02")).step("transcribe").state == (
         "done"
     )
 
@@ -131,7 +131,7 @@ def test_the_room_counts_the_largest_file_in_copy_mode(tmp_path, monkeypatch):
     with pytest.raises(MediaError) as caught:
         media_prepare.prepare(project, "serie-s1", None, free_bytes=lambda: 5 * 10**6)
     assert caught.value.code == "disk_full"
-    assert "about 76 MB needed to prepare 2 episode(s), 1 MB of it for the copy" in str(
+    assert "about 76 MB needed to prepare 2 media item(s), 1 MB of it for the copy" in str(
         caught.value
     )
     assert copies(project) == []
@@ -149,7 +149,7 @@ def test_the_room_checked_after_a_copy_does_not_count_the_copy_twice(tmp_path, m
     margin = media_prepare.largest_file(config.source("serie-s1")) // 2
     assert margin > 0
     media_prepare.prepare(project, "serie-s1", None, free_bytes=lambda: work + margin)
-    assert state.read_state(project, EpisodeRef("serie-s1", "e01")).step("extract").state == (
+    assert state.read_state(project, MediaItemRef("serie-s1", "e01")).step("extract").state == (
         "done"
     )
     other = media_project(tmp_path / "other")

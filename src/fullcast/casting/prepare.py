@@ -770,9 +770,9 @@ def add_reference(
     goal = prepare_target(project, voice, key, volume=volume, target=target, start=start,
                           end=end, text=text)  # fmt: skip
     goal, voice_change = timbre_rule(project, goal, timbre)
-    from fullcast.casting.episode_check import check_admitted, episode_entry
+    from fullcast.casting.media_item_check import check_admitted, media_item_entry
 
-    episode = episode_entry(check_admitted(project, audio, volume))  # the reading boundary
+    media_item = media_item_entry(check_admitted(project, audio, volume))  # the reading boundary
     timbre_only, language, owner_text = goal.timbre_only, goal.language, goal.text
     final = goal.final
     work = root / TMP_DIR / uuid.uuid4().hex[:12]
@@ -891,8 +891,8 @@ def add_reference(
             "warnings": [{"code": w.code, "message": w.message} for w in warnings],
             "destination": volume,
         }
-        if episode is not None:
-            record["episode"] = episode
+        if media_item is not None:
+            record["media_item"] = media_item
         if text is not None:
             # given and verified against the words heard, or heard: cast check compares the
             # digest with the .txt (edited by hand since?)
@@ -1356,10 +1356,10 @@ def add_composite(
     for row in rows:
         _check_window(row.start, row.end)
     goal, voice_change = timbre_rule(project, goal, reference.timbre_only)
-    from fullcast.casting.episode_check import check_admitted, episode_entry
+    from fullcast.casting.media_item_check import check_admitted, media_item_entry
 
-    episodes = [  # the reading boundary, part by part
-        episode_entry(check_admitted(project, row.recording, volume, rank=rank, line=row.line))
+    media_items = [  # the reading boundary, part by part
+        media_item_entry(check_admitted(project, row.recording, volume, rank=rank, line=row.line))
         for rank, row in enumerate(rows, 1)
     ]
     language, timbre_only = goal.language, goal.timbre_only
@@ -1457,8 +1457,8 @@ def add_composite(
                          "sha256": None if part_text is None else transcript_sha(part_text)},
                 "warnings": [{"code": f.code, "message": f.message} for f in found],
             })  # fmt: skip
-            if episodes[rank - 1] is not None:
-                records[-1]["episode"] = episodes[rank - 1]
+            if media_items[rank - 1] is not None:
+                records[-1]["media_item"] = media_items[rank - 1]
         gaps = [record["gap"] for record in records]
         joined_file = work / "reference.wav"
         try:
@@ -1785,10 +1785,10 @@ def add_references(
 
         settings = load_config(project).reference
     else:
-        from fullcast.casting.episode_check import episode_of
+        from fullcast.casting.media_item_check import media_item_of
 
-        if any(r.recording.is_file() and episode_of(project, r.recording) for r in rows):
-            # a clip of an episode is judged against media.toml: one that cannot be read
+        if any(r.recording.is_file() and media_item_of(project, r.recording) for r in rows):
+            # a clip of a media item is judged against media.toml: one that cannot be read
             # writes nothing, before any work
             from fullcast.media.config import load_config
 

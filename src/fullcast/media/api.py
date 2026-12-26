@@ -2,18 +2,18 @@
 fullcast"). They call this module only: never the folders of ``build/media/`` directly, never
 the video.
 
-- ``sources``, ``episodes``: the sources and their episodes, with code, volume, dub group and
+- ``sources``, ``media_items``: the sources and their media items, with code, volume, dub group and
   the state of each step;
-- ``audio``: the path of an episode's ``voice``, ``rest`` (the track without voice: two
+- ``audio``: the path of a media item's ``voice``, ``rest`` (the track without voice: two
   channels at 44 100 Hz) or ``mix``, whether it is current and which separator made it;
-- ``is_readable``, ``is_admitted``, ``episode_volume``: the reading boundary of an episode;
-- ``cues``, ``words``: the subtitle lines and the timed words of an episode, only for a volume
-  the episode is admitted for (``MediaError`` of code ``episode_not_admitted`` otherwise);
+- ``is_readable``, ``is_admitted``, ``media_item_volume``: the reading boundary of a media item;
+- ``cues``, ``words``: the subtitle lines and the timed words of a media item, only for a volume
+  the media item is admitted for (``MediaError`` of code ``media_item_not_admitted`` otherwise);
 - ``container_can_read``, ``passing_copy``: whether the engine can read a path, and a copy of
   a file under ``build/media/tmp/`` for as long as the work on it lasts.
 
 Everything but ``cues`` and ``words`` gives numbers, codes, identifiers and paths only: it may
-be called on a hidden episode. The session operations ``media_probe``, ``media_extract``,
+be called on a hidden media item. The session operations ``media_probe``, ``media_extract``,
 ``separate``, ``media_assemble`` and ``media_transcribe`` are methods of the worker session
 (``fullcast.session``); ``separate`` takes ``separator=load_config(project).prepare.separator``.
 """
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fullcast.media import boundary, files, paths
-from fullcast.media.config import EpisodeRef, Source, load_config
+from fullcast.media.config import MediaItemRef, Source, load_config
 from fullcast.media.errors import MediaError
 from fullcast.media.state import FINISHED, STEPS, inputs_digest, is_current, read_state
 from fullcast.media.subtitles import Cue, read_cues
@@ -43,11 +43,11 @@ TMP_DIR = "tmp"
 
 
 @dataclass(frozen=True)
-class EpisodeInfo:
-    """An episode: ``steps`` maps each step of ``state.STEPS`` to its state ("" when not
+class MediaItemInfo:
+    """A media item: ``steps`` maps each step of ``state.STEPS`` to its state ("" when not
     made); ``alerts`` are codes."""
 
-    ref: EpisodeRef
+    ref: MediaItemRef
     volume: str | None
     dub: str
     language: str
@@ -57,13 +57,13 @@ class EpisodeInfo:
 
 @dataclass(frozen=True)
 class AudioFile:
-    """A track of an episode. ``current``: the steps that made it finished on the inputs the
+    """A track of a media item. ``current``: the steps that made it finished on the inputs the
     settings ask now (false after a change of separator, of ``separate_slice_seconds`` or of
-    ``separate_overlap_seconds``, until the episode is prepared again); ``separator``: the one
+    ``separate_overlap_seconds``, until the media item is prepared again); ``separator``: the one
     that made the track, empty for ``mix`` and for a voice that was not separated.
 
     ``current`` compares the digests kept in ``state.json``, starting from the one the
-    extraction recorded: it does not see what only a new probe would (an episode file replaced
+    extraction recorded: it does not see what only a new probe would (a media item file replaced
     in its folder, another choice of track by the selectors). ``media prepare`` sees both."""
 
     path: Path
@@ -75,18 +75,18 @@ def sources(project: Project) -> list[Source]:
     return list(load_config(project).sources)
 
 
-def episodes(project: Project, source: str | None = None) -> list[EpisodeInfo]:
+def media_items(project: Project, source: str | None = None) -> list[MediaItemInfo]:
     config = load_config(project)
     chosen = [config.source(source)] if source is not None else list(config.sources)
     found = []
     for src in chosen:
-        for episode in src.episodes:
-            ref = EpisodeRef(src.name, episode.code)
+        for media_item in src.media_items:
+            ref = MediaItemRef(src.name, media_item.code)
             state = read_state(project, ref)
             found.append(
-                EpisodeInfo(
+                MediaItemInfo(
                     ref=ref,
-                    volume=episode.volume,
+                    volume=media_item.volume,
                     dub=src.dub,
                     language=src.language,
                     steps={name: state.step(name).state for name in STEPS},
@@ -96,10 +96,10 @@ def episodes(project: Project, source: str | None = None) -> list[EpisodeInfo]:
     return found
 
 
-def episode_list(source: Source, text: str | None) -> list[str]:
+def media_item_list(source: Source, text: str | None) -> list[str]:
     """The codes ``text`` names in ``source`` (``e01-e03, e05``), in the source's order; every
     code when ``text`` is None."""
-    ordered = sorted((e.code for e in source.episodes), key=files.natural_order)
+    ordered = sorted((e.code for e in source.media_items), key=files.natural_order)
     if text is None:
         return ordered
     chosen: set[str] = set()
@@ -108,24 +108,28 @@ def episode_list(source: Source, text: str | None) -> list[str]:
         last = last or first
         if first not in ordered or last not in ordered:
             raise MediaError(
-                "no episode of that code in the source", {"episodes": text}, code="unknown_episode"
+                "no media item of that code in the source",
+                {"media_items": text},
+                code="unknown_media_item",
             )
         start, end = ordered.index(first), ordered.index(last)
         if start > end:
             raise MediaError(
-                "a range of episodes goes from the first to the last", {"episodes": text}
+                "a range of media items goes from the first to the last", {"media_items": text}
             )
         chosen.update(ordered[start : end + 1])
     return [code for code in ordered if code in chosen]
 
 
-def audio(project: Project, ref: EpisodeRef, kind: str) -> AudioFile | None:
+def audio(project: Project, ref: MediaItemRef, kind: str) -> AudioFile | None:
     """``kind`` among ``voice``, ``rest``, ``mix``; None when its file is not there."""
     if kind not in AUDIO_KINDS:
-        raise MediaError("a track of an episode is voice, rest or mix", {"kind": kind}, code="ref")
+        raise MediaError(
+            "a track of a media item is voice, rest or mix", {"kind": kind}, code="ref"
+        )
     config = load_config(project)
     source = config.source(ref.source)
-    config.episode(ref)  # an unknown episode is an error, not an absent file
+    config.media_item(ref)  # an unknown media item is an error, not an absent file
     path = {
         "voice": paths.voice_path,
         "rest": paths.rest_path,
@@ -159,37 +163,37 @@ def audio(project: Project, ref: EpisodeRef, kind: str) -> AudioFile | None:
     return AudioFile(path, current, "")
 
 
-def is_readable(project: Project, ref: EpisodeRef) -> bool:
+def is_readable(project: Project, ref: MediaItemRef) -> bool:
     return boundary.is_readable(project, load_config(project), ref)
 
 
-def is_admitted(project: Project, ref: EpisodeRef, volume: str | None) -> bool:
-    """Whether the episode may serve work on ``volume`` (None: the common part)."""
+def is_admitted(project: Project, ref: MediaItemRef, volume: str | None) -> bool:
+    """Whether the media item may serve work on ``volume`` (None: the common part)."""
     return boundary.is_admitted(project, load_config(project), ref, volume)
 
 
-def episode_volume(project: Project, ref: EpisodeRef) -> str | None:
-    return boundary.episode_volume(load_config(project), ref)
+def media_item_volume(project: Project, ref: MediaItemRef) -> str | None:
+    return boundary.media_item_volume(load_config(project), ref)
 
 
-def _admitted_or_raise(project: Project, ref: EpisodeRef, volume: str | None) -> None:
+def _admitted_or_raise(project: Project, ref: MediaItemRef, volume: str | None) -> None:
     if not is_admitted(project, ref, volume):
         raise MediaError(
-            "this episode is not admitted for the volume asked: its text stays hidden",
-            {"episode": str(ref), "volume": volume or "common part"},
-            code="episode_not_admitted",
+            "this media item is not admitted for the volume asked: its text stays hidden",
+            {"media_item": str(ref), "volume": volume or "common part"},
+            code="media_item_not_admitted",
         )
 
 
-def cues(project: Project, ref: EpisodeRef, *, for_volume: str | None) -> list[Cue]:
-    """The subtitle lines of the episode, for work on ``for_volume`` (None: the common part)."""
+def cues(project: Project, ref: MediaItemRef, *, for_volume: str | None) -> list[Cue]:
+    """The subtitle lines of the media item, for work on ``for_volume`` (None: the common part)."""
     _admitted_or_raise(project, ref, for_volume)
     return read_cues(project, ref)
 
 
-def words(project: Project, ref: EpisodeRef, *, for_volume: str | None) -> list[Word]:
+def words(project: Project, ref: MediaItemRef, *, for_volume: str | None) -> list[Word]:
     """The words heard on ``voice.flac``, for work on ``for_volume`` (None: the common part);
-    empty when the episode is not transcribed."""
+    empty when the media item is not transcribed."""
     _admitted_or_raise(project, ref, for_volume)
     path = paths.words_path(project, ref)
     if not path.is_file():

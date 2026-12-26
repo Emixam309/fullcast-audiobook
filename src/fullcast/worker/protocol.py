@@ -680,9 +680,9 @@ class MusicFingerprinted:
 
 @dataclass(frozen=True)
 class MusicRecognizeItem:
-    """An episode's sound to search for tracks: ``id`` is the episode, ``source`` its sound
+    """A media item's sound to search for tracks: ``id`` is the media item, ``source`` its sound
     (best without its voices), ``output`` the cues file to write
-    (``build/music/sources/<source>/<episode>.cues.json``)."""
+    (``build/music/sources/<source>/<media_item>.cues.json``)."""
 
     id: str
     source: str
@@ -1421,12 +1421,12 @@ OPS.update({"media_clips": OpSpec("media_clips", MediaClipsParams, ClipsMade, "i
 @dataclass(frozen=True)
 class VoiceClip:
     """One clip of a row: its voice prints are ``<id>`` and ``<id>#w`` in ``embeddings``
-    (``.npz``); ``episode`` is ``<source>:<code>``; ``db``, ``f0`` (0: nothing voiced) and
+    (``.npz``); ``media_item`` is ``<source>:<code>``; ``db``, ``f0`` (0: nothing voiced) and
     ``centroid`` are its measures from ``media_clips``."""
 
     id: str
     embeddings: str
-    episode: str
+    media_item: str
     db: float
     f0: float
     centroid: float
@@ -1480,19 +1480,19 @@ OPS.update({"media_voices": _VOICES})
 
 
 @dataclass(frozen=True)
-class RecordingEpisode:
-    """One measured episode: ``episode`` is ``<source>:<code>``, ``spectrum`` its
+class RecordingMediaItem:
+    """One measured media item: ``media_item`` is ``<source>:<code>``, ``spectrum`` its
     ``spectrum.json``."""
 
-    episode: str
+    media_item: str
     spectrum: str
 
 
 @dataclass(frozen=True)
 class RecordingsItem:
-    """Mode ``measure``: the voice track ``audio`` of one episode measured into ``output``
+    """Mode ``measure``: the voice track ``audio`` of one media item measured into ``output``
     (``spectrum.json``), ``digest`` naming that track. Mode ``group``: the measured
-    ``episodes`` of one source grouped into ``output`` (``recordings.json``), ``digest`` naming
+    ``media_items`` of one source grouped into ``output`` (``recordings.json``), ``digest`` naming
     what the grouping was made from."""
 
     id: str
@@ -1500,7 +1500,7 @@ class RecordingsItem:
     output: str
     audio: str = ""
     digest: str = ""
-    episodes: tuple[RecordingEpisode, ...] = ()
+    media_items: tuple[RecordingMediaItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1562,9 +1562,9 @@ OPS.update({"media_join": _JOIN})
 
 @dataclass(frozen=True)
 class MusicAlignItem:
-    """An edit a source seems to make with a track, to be measured on the episode: ``spec`` is
-    the text of a JSON object ``{track, episode, kind, at_s, until_s, from, to}`` (``track``
-    the object of ``candidates.track_spec``; ``episode`` the episode's track without voices,
+    """An edit a source seems to make with a track, to be measured on the media item: ``spec`` is
+    the text of a JSON object ``{track, media_item, kind, at_s, until_s, from, to}`` (``track``
+    the object of ``candidates.track_spec``; ``media_item`` the media item's track without voices,
     relative to the project root; times in seconds, ``from`` None for an entry)."""
 
     id: str
@@ -1578,8 +1578,8 @@ class MusicAlignParams:
 
 @dataclass(frozen=True)
 class MusicAligned:
-    """The edit measured on the episode: ``confirmed`` when the episode proves it; ``score_a``
-    and ``score_b`` how much more the episode sounds like the measured points than like the
+    """The edit measured on the media item: ``confirmed`` when the media item proves it; ``score_a``
+    and ``score_b`` how much more the media item sounds like the measured points than like the
     track going on, before and after the change; ``quality`` the worse likeness of the two
     sides; ``ambiguous`` when the sides align but the proof fails (a repeated section taken
     for a jump); the points in samples of the decoding (``from_sample`` None for an entry);

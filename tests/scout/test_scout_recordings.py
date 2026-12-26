@@ -9,7 +9,7 @@ from fake_cast_session import spoken
 from fake_media_session import install
 from fullcast import cli
 from fullcast.media import paths
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from fullcast.scout.proposals import load_proposal, save_proposal
 from fullcast.scout.speakers import load_table
 from scout_builder import SOURCE, prepared, scout_project, write_cast, write_cues
@@ -35,10 +35,10 @@ def run(project, capsys, *words):
 
 
 def say(project, code, recording, *, separation=1):
-    """A prepared episode whose sound is of ``recording``."""
+    """A prepared media item whose sound is of ``recording``."""
     sound = spoken(*SENTENCES[code], lead=1.0, pause=2.0)
     prepared(project, code, sound["words"], seconds=sound["seconds"], separation=separation)
-    path = paths.voice_path(project, EpisodeRef(SOURCE, code))
+    path = paths.voice_path(project, MediaItemRef(SOURCE, code))
     found = json.loads(path.read_text(encoding="utf-8"))
     found["recordings"] = [[0.0, sound["seconds"], recording]]
     path.write_text(json.dumps(found), encoding="utf-8")
@@ -74,8 +74,8 @@ def listing(out: str) -> list[dict[str, str]]:
     return [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
 
 
-def episodes_of(rows) -> set[str]:
-    return {row["episode"] for row in rows}
+def media_items_of(rows) -> set[str]:
+    return {row["media_item"] for row in rows}
 
 
 def drafted(project, key="calm") -> set[str]:
@@ -86,8 +86,8 @@ def drafted(project, key="calm") -> set[str]:
 def test_the_command_gives_ids_codes_and_numbers(tmp_path, monkeypatch, capsys):
     project, sessions = ready(tmp_path, monkeypatch, capsys, read_up_to="vol01")
     out = measured(project, capsys)
-    assert f"{SOURCE}: 3 episode(s) measured, 3 recording(s)" in out
-    assert f"{MAIN} (main): 1 part(s) in 1 episode(s)" in out and f"{SOURCE}:r3:" in out
+    assert f"{SOURCE}: 3 media item(s) measured, 3 recording(s)" in out
+    assert f"{MAIN} (main): 1 part(s) in 1 media item(s)" in out and f"{SOURCE}:r3:" in out
     assert f"{SOURCE}:e01  r1" in out and f"{SOURCE}:e02  r2" in out and "may change" in out
     assert "not prepared" not in out
     assert not any(s in out for sentences in SENTENCES.values() for s in sentences)
@@ -95,19 +95,19 @@ def test_the_command_gives_ids_codes_and_numbers(tmp_path, monkeypatch, capsys):
     record = json.loads(
         (paths.source_dir(project, SOURCE) / "recordings.json").read_text(encoding="utf-8")
     )
-    assert set(record["episodes"]) == {f"{SOURCE}:e0{n}" for n in (1, 2, 3)}
+    assert set(record["media_items"]) == {f"{SOURCE}:e0{n}" for n in (1, 2, 3)}
 
 
 def test_measured_once_and_again_after_another_voice_track(tmp_path, monkeypatch, capsys):
     project, sessions = ready(tmp_path, monkeypatch, capsys)
     measured(project, capsys)
     made = len(sessions.made)
-    assert len(sessions.items("media_recordings")) == 4  # three episodes, one group
+    assert len(sessions.items("media_recordings")) == 4  # three media items, one group
     measured(project, capsys)
     assert len(sessions.made) == made  # nothing changed: no session
     say(project, "e02", "A", separation=2)
     rows = listing(run(project, capsys, "scout", "candidates", "Ilse", "--recording", "all")[1])
-    assert {r["recording"] for r in rows if r["episode"] == "e02"} == {""}  # its track changed
+    assert {r["recording"] for r in rows if r["media_item"] == "e02"} == {""}  # its track changed
     out = measured(project, capsys)
     modes = [i.mode for i in sessions.items("media_recordings")[4:]]
     assert modes == ["measure", "group"] and "2 recording(s)" in out
@@ -118,11 +118,11 @@ def test_measured_once_and_again_after_another_voice_track(tmp_path, monkeypatch
     assert [i.mode for i in sessions.items("media_recordings")[6:]] == ["group"]
 
 
-def test_an_unprepared_episode_is_counted_and_an_unknown_source_refused(
+def test_an_unprepared_media_item_is_counted_and_an_unknown_source_refused(
     tmp_path, monkeypatch, capsys
 ):
     project, _ = ready(tmp_path, monkeypatch, capsys, {"e01": "A"})
-    assert "2 episode(s) not prepared" in measured(project, capsys)
+    assert "2 media item(s) not prepared" in measured(project, capsys)
     code, out = run(project, capsys, "scout", "recordings", "nowhere")
     assert code == 1 and "nowhere" not in out.split("\n")[0]
 
@@ -134,12 +134,12 @@ def test_candidates_keep_to_the_main_recording(tmp_path, monkeypatch, capsys):
     measured(project, capsys)
     code, out = run(project, capsys, "scout", "candidates", "Ilse")
     rows = listing(out)
-    assert code == 0 and episodes_of(rows) == {"e01"}
+    assert code == 0 and media_items_of(rows) == {"e01"}
     assert {r["recording"] for r in rows} == {MAIN}
     assert "4 of 7 clip(s)" in out and f"set aside, seconds of other recordings: {OTHER} " in out
     assert "--recording" in out
     out = run(project, capsys, "scout", "candidates", "Ilse", "--recording", OTHER)[1]
-    assert episodes_of(listing(out)) == {"e02"} and f"recording {OTHER}; set aside" in out
+    assert media_items_of(listing(out)) == {"e02"} and f"recording {OTHER}; set aside" in out
     out = run(project, capsys, "scout", "candidates", "Ilse", "--recording", "all")[1]
     assert len(listing(out)) == 7 and "set aside" not in out
     code, out = run(project, capsys, "scout", "candidates", "Ilse", "--recording", "x:r9")
@@ -167,7 +167,7 @@ def test_a_draft_never_mixes_two_recordings(tmp_path, monkeypatch, capsys):
 def _clips(project, code) -> list[str]:
     from fullcast.scout.clips import read_clips
 
-    return [c.id for c in read_clips(project, EpisodeRef(SOURCE, code))]
+    return [c.id for c in read_clips(project, MediaItemRef(SOURCE, code))]
 
 
 def test_nothing_in_the_main_one_is_said_and_writes_nothing(tmp_path, monkeypatch, capsys):

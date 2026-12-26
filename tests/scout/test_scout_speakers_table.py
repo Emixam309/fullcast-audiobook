@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from fullcast.media.config import EpisodeRef, load_config
+from fullcast.media.config import MediaItemRef, load_config
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import Row, Table, covered, load_table, save_table, table_path
 from scout_builder import scout_project
@@ -12,7 +12,7 @@ from scout_builder import scout_project
 
 def full_row(**fields) -> Row:
     values = dict(
-        id="spk-0001", dub="serie-s1", speaker="Ilse", episodes="serie-s1:e01-e02",
+        id="spk-0001", dub="serie-s1", speaker="Ilse", media_items="serie-s1:e01-e02",
         volume="", voice="Ilse", label="the captain", use="yes", same_as="", split="",
         recheck="", aliases=("Ilsa", "Captain Ilse"), note="speaks fast",
     )  # fmt: skip
@@ -43,15 +43,15 @@ def test_a_subtitle_name_and_its_variants_find_the_same_line(tmp_path):
     assert table.find("serie-s2", "Ilse") == []
 
 
-def test_a_general_line_without_range_leaves_the_episodes_of_another(tmp_path):
+def test_a_general_line_without_range_leaves_the_media_items_of_another(tmp_path):
     project = scout_project(tmp_path, read_up_to=None)
     config = load_config(project)
-    young = Row("spk-0001", "serie-s1", "Ilse", episodes="serie-s1:e01-e02")
+    young = Row("spk-0001", "serie-s1", "Ilse", media_items="serie-s1:e01-e02")
     rest = Row("spk-0002", "serie-s1", "ilse")
     own = Row("spk-0003", "serie-s1", "Ilse", volume="vol02")
     table = Table((young, rest, own), stamp="")
     assert [r.code for r in covered(config, table, young)] == ["e01", "e02"]
-    assert covered(config, table, rest) == [EpisodeRef("serie-s1", "e03")]
+    assert covered(config, table, rest) == [MediaItemRef("serie-s1", "e03")]
     assert len(covered(config, table, own)) == 3  # a line for a volume may cover a general one
 
 
@@ -72,8 +72,8 @@ def test_of_voice_with_and_without_a_volume():
 def test_a_bad_table_is_refused_whole(tmp_path):
     project = scout_project(tmp_path, read_up_to=None)
     rows = (
-        Row("spk-0001", "serie-s1", "Ilse", episodes="serie-s1:e01-e02", same_as="spk-0002"),
-        Row("spk-0002", "serie-s1", "Ilse", episodes="serie-s1:e02-e03", same_as="spk-0003"),
+        Row("spk-0001", "serie-s1", "Ilse", media_items="serie-s1:e01-e02", same_as="spk-0002"),
+        Row("spk-0002", "serie-s1", "Ilse", media_items="serie-s1:e02-e03", same_as="spk-0003"),
         Row("spk-0003", "serie-s1", "Brann", use="maybe", volume="volume2"),
     )
     with pytest.raises(ScoutError) as caught:

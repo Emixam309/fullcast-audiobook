@@ -1,6 +1,6 @@
 """Where the media files of a work live (docs/media.md). Nothing here creates a folder.
 
-``media/`` is the owner's; ``media-store/`` holds what was decided on hidden episodes;
+``media/`` is the owner's; ``media-store/`` holds what was decided on hidden media items;
 ``build/media/`` holds numbers and sounds under opaque names; ``build/private/media/`` holds
 everything that is text of the work.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from fullcast.media.config import EpisodeRef
+    from fullcast.media.config import MediaItemRef
     from fullcast.project import Project
 
 MIX_NAME = "mix.flac"
@@ -32,7 +32,7 @@ def source_dir(project: Project, source: str) -> Path:
     return project.build_dir / "media" / "sources" / source
 
 
-def episode_dir(project: Project, ref: EpisodeRef) -> Path:
+def media_item_dir(project: Project, ref: MediaItemRef) -> Path:
     return source_dir(project, ref.source) / ref.code
 
 
@@ -44,7 +44,7 @@ def private_source_dir(project: Project, source: str) -> Path:
     return private_media_dir(project) / "sources" / source
 
 
-def private_episode_dir(project: Project, ref: EpisodeRef) -> Path:
+def private_media_item_dir(project: Project, ref: MediaItemRef) -> Path:
     return private_source_dir(project, ref.source) / ref.code
 
 
@@ -56,22 +56,22 @@ def private_dub_dir(project: Project, dub: str) -> Path:
     return private_media_dir(project) / "dubs" / dub
 
 
-# -- the tracks and words of a prepared episode ------------------------------------------------
+# -- the tracks and words of a prepared media item ------------------------------------------------
 
 
-def mix_path(project: Project, ref: EpisodeRef) -> Path:
-    return episode_dir(project, ref) / MIX_NAME
+def mix_path(project: Project, ref: MediaItemRef) -> Path:
+    return media_item_dir(project, ref) / MIX_NAME
 
 
-def voice_path(project: Project, ref: EpisodeRef) -> Path:
-    return episode_dir(project, ref) / VOICE_NAME
+def voice_path(project: Project, ref: MediaItemRef) -> Path:
+    return media_item_dir(project, ref) / VOICE_NAME
 
 
-def rest_path(project: Project, ref: EpisodeRef) -> Path:
-    return episode_dir(project, ref) / REST_NAME
+def rest_path(project: Project, ref: MediaItemRef) -> Path:
+    return media_item_dir(project, ref) / REST_NAME
 
 
-def words_path(project: Project, ref: EpisodeRef) -> Path:
+def words_path(project: Project, ref: MediaItemRef) -> Path:
     """``words.json`` (private): ``{"format": 1, "words": [{"text", "start", "end",
     "probability"}]}``, the words heard on ``voice.flac``."""
-    return private_episode_dir(project, ref) / WORDS_NAME
+    return private_media_item_dir(project, ref) / WORDS_NAME

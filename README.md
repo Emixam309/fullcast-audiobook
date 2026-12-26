@@ -144,9 +144,9 @@ that the agents read before each chapter: see [vault](docs/vault.md).
 The skills check the `fullcast` command and the engine as
 [setup](docs/setup.md) says, and ask before installing anything.
 
-The `find-voices` skill leads the way from a folder of dubbed episodes to proposed references,
+The `find-voices` skill leads the way from a folder of dubbed media items to proposed references,
 and the `voice-scout` agent proposes the references of one voice from the clips of those
-episodes, as [media](docs/media.md#choosing-clips) says.
+media items, as [media](docs/media.md#choosing-clips) says.
 
 The `prepare-music` skill prepares the music laid under the narration: the owner describes
 each track and hears the transitions of the tracks a plan needs, as [music](docs/music.md)
@@ -170,7 +170,7 @@ the plans of its chapters, batch after batch, as the [music guide](docs/music-gu
 | [vault](docs/vault.md) | the vault of a work: what each chapter establishes, dated, its folders, its settings, and the view to open in Obsidian |
 | [music](docs/music.md) | the music under the narration: its `music/` folder, its settings, `fullcast music init` |
 | [music guide](docs/music-guide.md) | how the `music-planner` agent chooses, places and ends the music of a chapter, and writes its plan |
-| [media](docs/media.md) | dubbed episodes as a source of voices: the settings file, the reading boundary, the values not measured yet |
+| [media](docs/media.md) | dubbed media items as a source of voices: the settings file, the reading boundary, the values not measured yet |
 
 ## License
 

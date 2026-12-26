@@ -9,8 +9,8 @@ from fake_media_session import speech
 from fullcast import cli
 from fullcast.media import access, paths
 from fullcast.media import prepare as media_prepare
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack, load_config, save_config
-from media_builder import add_source, episode_description, media_project
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack, load_config, save_config
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 SUBTITLES = ass_text([(1.0, 2.4, "Ilse", "We ride at dawn")])
@@ -21,13 +21,13 @@ def prepared(tmp_path, monkeypatch):
     project = media_project(tmp_path)
     codes = ("e01", "e02")
     described = {
-        code: episode_description(
+        code: media_item_description(
             code, seconds=150.0, audio=speech(150.0), subtitles={2: SUBTITLES}
         )
         for code in codes
     }
     add_source(
-        project, codes=codes, volumes=("vol01", "vol01"), episodes=described,
+        project, codes=codes, volumes=("vol01", "vol01"), media_items=described,
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
     config = load_config(project)
@@ -66,15 +66,15 @@ def test_clean_removes_what_it_says_and_nothing_of_the_owner(tmp_path, monkeypat
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("keep", encoding="utf-8")
     before = {path: path.read_bytes() for path in witnesses}
-    ref = EpisodeRef("serie-s1", "e01")
-    clips = paths.episode_dir(project, ref) / "clips" / "a.flac"
+    ref = MediaItemRef("serie-s1", "e01")
+    clips = paths.media_item_dir(project, ref) / "clips" / "a.flac"
     clips.parent.mkdir()
     clips.write_text("{}", encoding="utf-8")
     out = run(project, capsys, "clean", "serie-s1", "e01")
     assert "1 file(s) removed (mix.flac)" in out
     assert not media_prepare.mix_path(project, ref).exists()
     assert media_prepare.rest_path(project, ref).exists()
-    assert media_prepare.mix_path(project, EpisodeRef("serie-s1", "e02")).exists()
+    assert media_prepare.mix_path(project, MediaItemRef("serie-s1", "e02")).exists()
     run(project, capsys, "clean", "serie-s1", "--all")
     assert not media_prepare.voice_path(project, ref).exists()
     assert not media_prepare.rest_path(project, ref).exists()

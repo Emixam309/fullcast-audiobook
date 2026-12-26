@@ -6,19 +6,19 @@ import pytest
 
 from fullcast.media.boundary import (
     admitted_refs,
-    episode_volume,
     is_admitted,
     is_readable,
+    media_item_volume,
     readable_refs,
     redaction_volume,
 )
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from media_builder import add_source, media_project
 
-READ = EpisodeRef("serie-s1", "e01")  # vol01
-LATER = EpisodeRef("serie-s1", "e02")  # vol03
-LOOSE = EpisodeRef("serie-s1", "e03")  # no volume
-OTHER = EpisodeRef("other-show", "e01")  # story = "other", no volume
+READ = MediaItemRef("serie-s1", "e01")  # vol01
+LATER = MediaItemRef("serie-s1", "e02")  # vol03
+LOOSE = MediaItemRef("serie-s1", "e03")  # no volume
+OTHER = MediaItemRef("other-show", "e01")  # story = "other", no volume
 
 
 def setup(tmp_path, read_up_to):
@@ -39,9 +39,9 @@ def test_without_a_boundary_everything_is_readable_and_admitted(tmp_path):
     assert readable_refs(project, config) == [READ, LATER, LOOSE, OTHER]
 
 
-def test_an_episode_of_a_volume_read_is_readable(tmp_path):
+def test_an_media_item_of_a_volume_read_is_readable(tmp_path):
     project, config = setup(tmp_path, "vol02")
-    assert episode_volume(config, READ) == "vol01"
+    assert media_item_volume(config, READ) == "vol01"
     assert is_readable(project, config, READ)
     assert is_admitted(project, config, READ, None)
     assert is_admitted(project, config, READ, "vol01")
@@ -54,7 +54,7 @@ def test_the_volume_read_up_to_is_readable(tmp_path):
     assert is_readable(project, config, LATER)
 
 
-def test_an_episode_past_the_boundary_is_hidden_and_admitted_from_its_volume_on(tmp_path):
+def test_an_media_item_past_the_boundary_is_hidden_and_admitted_from_its_volume_on(tmp_path):
     project, config = setup(tmp_path, "vol02")
     assert not is_readable(project, config, LATER)
     assert is_admitted(project, config, LATER, "vol03")
@@ -65,9 +65,9 @@ def test_an_episode_past_the_boundary_is_hidden_and_admitted_from_its_volume_on(
     assert redaction_volume(project, config, LATER) == "vol03"
 
 
-def test_an_unattached_episode_of_a_book_source_is_hidden_and_admitted_nowhere(tmp_path):
+def test_an_unattached_media_item_of_a_book_source_is_hidden_and_admitted_nowhere(tmp_path):
     project, config = setup(tmp_path, "vol02")
-    assert episode_volume(config, LOOSE) is None
+    assert media_item_volume(config, LOOSE) is None
     assert not is_readable(project, config, LOOSE)
     for volume in (None, "vol01", "vol03", "vol99"):
         assert not is_admitted(project, config, LOOSE, volume)

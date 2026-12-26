@@ -1,4 +1,4 @@
-"""The ``music_align`` op: an edit a source seems to make with a track, measured on the episode
+"""The ``music_align`` op: an edit a source seems to make with a track, measured on the media item
 (no GPU).
 
 The recognition finds each edit at the resolution of its windows: a jump of the offset of one
@@ -7,18 +7,18 @@ than at its start (an entry). A port of the owner's scripts, settings kept as th
 
 - both sounds become log-mel spectra at 16 kHz, frames of 20 ms, each frame centred and of
   unit norm; two frames are alike by their cosine;
-- refine: on each side, the offset from the episode to the track that makes the episode most
+- refine: on each side, the offset from the media item to the track that makes the media item most
   like the track, within 2 s of the recognised one, frame by frame;
-- the instant of the change is the one that explains the episode best (before it, the track at
+- the instant of the change is the one that explains the media item best (before it, the track at
   the first offset; after it, at the second, or nothing for an entry);
 - each point is moved to the nearest beat of the track when one is within 0.15 s;
-- proof: after the change the episode sounds clearly more like the track at its arrival than
+- proof: after the change the media item sounds clearly more like the track at its arrival than
   like the track going on, and the other way round before (0.5 to 6 s on each side); for an
   entry, the track is there after and not before. Confirmed from ``MARGIN`` of proof and
   ``QUALITY_MIN`` of likeness.
 
 A confirmation says the edit exists in the source; it does not say the splice sounds right
-outside the episode: the candidate is proposed and heard as any other (docs/music.md).
+outside the media item: the candidate is proposed and heard as any other (docs/music.md).
 """
 
 from __future__ import annotations
@@ -75,31 +75,31 @@ def spectrum(mono: np.ndarray) -> np.ndarray:
     return out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-9)
 
 
-def likeness(episode: np.ndarray, track: np.ndarray, t0: float, t1: float,
+def likeness(media_item: np.ndarray, track: np.ndarray, t0: float, t1: float,
              offset: float) -> np.ndarray:  # fmt: skip
-    """Frame by frame, the cosine of the episode over ``[t0, t1]`` (s) with the track moved by
+    """Frame by frame, the cosine of the media item over ``[t0, t1]`` (s) with the track moved by
     ``offset`` (s); 0 where either is outside its sound."""
     i = np.arange(int(t0 * FRAMES_PER_S), int(t1 * FRAMES_PER_S))
     j = i + int(round(offset * FRAMES_PER_S))
-    ok = (i >= 0) & (i < len(episode)) & (j >= 0) & (j < len(track))
+    ok = (i >= 0) & (i < len(media_item)) & (j >= 0) & (j < len(track))
     found = np.zeros(len(i))
-    found[ok] = np.sum(episode[i[ok]] * track[j[ok]], axis=1)
+    found[ok] = np.sum(media_item[i[ok]] * track[j[ok]], axis=1)
     return found
 
 
-def refine(episode: np.ndarray, track: np.ndarray, t0: float, t1: float,
+def refine(media_item: np.ndarray, track: np.ndarray, t0: float, t1: float,
            offset: float) -> tuple[float, float]:  # fmt: skip
-    """The offset within ``SEARCH_S`` of ``offset`` where the episode over ``[t0, t1]`` is most
+    """The offset within ``SEARCH_S`` of ``offset`` where the media item over ``[t0, t1]`` is most
     like the track, and that likeness."""
     tried = offset + np.arange(-SEARCH_S, SEARCH_S + 0.001, 1.0 / FRAMES_PER_S)
-    scores = [likeness(episode, track, t0, t1, o).mean() for o in tried]
+    scores = [likeness(media_item, track, t0, t1, o).mean() for o in tried]
     best = int(np.argmax(scores))
     return float(tried[best]), float(scores[best])
 
 
 def switch(before: np.ndarray, after: np.ndarray) -> int:
     """The frame where passing from the model ``before`` to ``after`` is most like the
-    episode."""
+    media item."""
     head = np.concatenate([[0], np.cumsum(before)])
     tail = np.concatenate([[0], np.cumsum(after[::-1])])[::-1]
     return int(np.argmax(head + tail))
@@ -126,45 +126,45 @@ class Measured:
     at_s: float
 
 
-def _versus(episode: np.ndarray, track: np.ndarray, t0: float, t1: float, here: float,
+def _versus(media_item: np.ndarray, track: np.ndarray, t0: float, t1: float, here: float,
             other: float) -> float:  # fmt: skip
-    """How much more the episode over ``[t0, t1]`` is like the track at offset ``here`` than
+    """How much more the media item over ``[t0, t1]`` is like the track at offset ``here`` than
     at ``other``."""
-    return float(likeness(episode, track, t0, t1, here).mean()
-                 - likeness(episode, track, t0, t1, other).mean())  # fmt: skip
+    return float(likeness(media_item, track, t0, t1, here).mean()
+                 - likeness(media_item, track, t0, t1, other).mean())  # fmt: skip
 
 
-def align_edit(episode: np.ndarray, track: np.ndarray, beats: np.ndarray, kind: str,
+def align_edit(media_item: np.ndarray, track: np.ndarray, beats: np.ndarray, kind: str,
                at_s: float, until_s: float, from_s: float | None,
                to_s: float) -> Measured:  # fmt: skip
-    """Measure an edit on the spectra of the episode and of the track (``spectrum``):
-    ``at_s`` where the episode plays the arrival, ``until_s`` where it last played the
+    """Measure an edit on the spectra of the media item and of the track (``spectrum``):
+    ``at_s`` where the media item plays the arrival, ``until_s`` where it last played the
     departure (``at_s`` for an entry), ``from_s`` and ``to_s`` the points recognised in the
     track; ``beats`` the track's beats in seconds."""
     t = at_s
     if kind in SPLICES and from_s is not None:
-        off_a, quality_a = refine(episode, track, until_s - SIDE_FAR_S, until_s - SIDE_NEAR_S,
+        off_a, quality_a = refine(media_item, track, until_s - SIDE_FAR_S, until_s - SIDE_NEAR_S,
                                   from_s - until_s)  # fmt: skip
-        off_b, quality_b = refine(episode, track, t + SIDE_NEAR_S, t + SIDE_FAR_S, to_s - t)
+        off_b, quality_b = refine(media_item, track, t + SIDE_NEAR_S, t + SIDE_FAR_S, to_s - t)
         w0, w1 = min(until_s, t) - SWITCH_S, max(until_s, t) + SWITCH_S
-        k = switch(likeness(episode, track, w0, w1, off_a),
-                   likeness(episode, track, w0, w1, off_b))  # fmt: skip
+        k = switch(likeness(media_item, track, w0, w1, off_a),
+                   likeness(media_item, track, w0, w1, off_b))  # fmt: skip
         tau = round(w0 + k / FRAMES_PER_S, 2)
         depart, arrive = snap(tau + off_a, beats), snap(tau + off_b, beats)
         o_a, o_b = depart - tau, arrive - tau
-        after = _versus(episode, track, tau + PROOF_NEAR_S, tau + PROOF_FAR_S, o_b, o_a)
-        before = _versus(episode, track, tau - PROOF_FAR_S, tau - PROOF_NEAR_S, o_a, o_b)
+        after = _versus(media_item, track, tau + PROOF_NEAR_S, tau + PROOF_FAR_S, o_b, o_a)
+        before = _versus(media_item, track, tau - PROOF_FAR_S, tau - PROOF_NEAR_S, o_a, o_b)
         quality = min(quality_a, quality_b)
     else:
-        off_b, quality = refine(episode, track, t + SIDE_NEAR_S, t + SIDE_FAR_S, to_s - t)
+        off_b, quality = refine(media_item, track, t + SIDE_NEAR_S, t + SIDE_FAR_S, to_s - t)
         w0, w1 = t - SWITCH_S, t + SWITCH_S
-        s = likeness(episode, track, w0, w1, off_b)
+        s = likeness(media_item, track, w0, w1, off_b)
         k = switch(np.full(len(s), np.median(s) * ENTRY_BACKGROUND), s)
         tau = round(w0 + k / FRAMES_PER_S, 2)
         depart, arrive = None, snap(tau + off_b, beats)
         o = arrive - tau
-        after = float(likeness(episode, track, tau + PROOF_NEAR_S, tau + PROOF_FAR_S, o).mean()
-                      - likeness(episode, track, tau - PROOF_FAR_S, tau - PROOF_NEAR_S,
+        after = float(likeness(media_item, track, tau + PROOF_NEAR_S, tau + PROOF_FAR_S, o).mean()
+                      - likeness(media_item, track, tau - PROOF_FAR_S, tau - PROOF_NEAR_S,
                                  o).mean())  # fmt: skip
         before = after
     proof = min(after, before)
@@ -196,7 +196,7 @@ def music_align(
             spec = json.loads(item.spec)
             track = spec["track"]
             source = confined(ctx, track["decoded"])
-            episode = confined(ctx, spec["episode"])
+            media_item = confined(ctx, spec["media_item"])
             kind = spec["kind"]
             if kind not in KINDS:
                 raise ValueError(kind)
@@ -206,7 +206,7 @@ def music_align(
         except (ValueError, KeyError, TypeError):
             ctx.item_error(item.id, "bad_request", f"{item.id}: the spec cannot be read")
             continue
-        if not source.is_file() or not episode.is_file():
+        if not source.is_file() or not media_item.is_file():
             ctx.item_error(item.id, "missing_file", f"{item.id}: a sound is missing")
             continue
         try:
@@ -219,9 +219,9 @@ def music_align(
                 continue
             if key not in spectra:  # both sounds through the same resampler
                 spectra[key] = spectrum(read(source, MEL_RATE))
-            heard = str(episode)
+            heard = str(media_item)
             if heard not in spectra:
-                spectra[heard] = spectrum(read(episode, MEL_RATE))
+                spectra[heard] = spectrum(read(media_item, MEL_RATE))
             analysis = track["analysis"]
             beats = np.asarray(analysis.get("beats", []), dtype=np.float64) / RATE
             measured = align_edit(spectra[heard], spectra[key], beats, kind,

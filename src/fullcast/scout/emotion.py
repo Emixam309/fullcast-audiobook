@@ -1,7 +1,7 @@
 """The scores of the emotion model for the clips (docs/media.md, "Emotion scores").
 
 Each clip without scores is sent to the worker (``media_emotion``); its scores become the
-``emo_<label>`` columns of its episode's ``clips.tsv``. They are a sorting key of
+``emo_<label>`` columns of its media item's ``clips.tsv``. They are a sorting key of
 ``scout candidates --key`` and nothing else: no clip is hidden, dropped or chosen for them. The
 relative register (``intensity``) stays the key without them. An engine image without the model
 refuses the request ``not_implemented``: nothing is written and the outcome says so, it is no
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from fullcast.casting import prepare
 from fullcast.media import guard
-from fullcast.media.config import EpisodeRef, MediaConfig
+from fullcast.media.config import MediaConfig, MediaItemRef
 from fullcast.scout.clips import Clip, clip_path, read_clips, write_clips
 from fullcast.session import WorkerError, WorkerRequestError
 from fullcast.worker.protocol import EmotionItem
@@ -41,8 +41,8 @@ def unscored(clip: Clip) -> bool:
     return not clip.emotion or any(math.isnan(value) for value in clip.emotion.values())
 
 
-def _save(project: Project, ref: EpisodeRef, found: dict[str, dict[str, float]]) -> None:
-    """The scores found written into the episode's clips, read again just before."""
+def _save(project: Project, ref: MediaItemRef, found: dict[str, dict[str, float]]) -> None:
+    """The scores found written into the media item's clips, read again just before."""
     clips = [
         dataclasses.replace(clip, emotion=found[clip.id]) if clip.id in found else clip
         for clip in read_clips(project, ref)
@@ -54,14 +54,14 @@ def score_clips(
     project: Project,
     config: MediaConfig,
     dub: str,
-    refs: list[EpisodeRef] | None,
+    refs: list[MediaItemRef] | None,
     *,
     session: Any = None,
 ) -> EmotionOutcome:
-    """Score the clips of ``refs`` (default: every episode of ``dub``) that have no scores."""
+    """Score the clips of ``refs`` (default: every media item of ``dub``) that have no scores."""
     if refs is None:
         refs = config.refs(dub)
-    todo: dict[EpisodeRef, list[Clip]] = {}
+    todo: dict[MediaItemRef, list[Clip]] = {}
     for ref in refs:
         if config.source(ref.source).dub != dub:
             continue

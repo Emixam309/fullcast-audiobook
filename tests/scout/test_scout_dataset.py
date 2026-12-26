@@ -10,7 +10,7 @@ import pytest
 from fake_cast_session import spoken
 from fake_media_session import install
 from fullcast import cli
-from fullcast.media.config import EpisodeRef, load_config
+from fullcast.media.config import MediaItemRef, load_config
 from fullcast.scout.clips import ClipText, clip_path, read_texts, texts_path, write_texts
 from fullcast.scout.dataset import build_dataset, read_dataset, verify_dataset
 from fullcast.scout.errors import ScoutError
@@ -108,7 +108,7 @@ def test_the_digest_follows_the_text_and_verify_names_a_changed_clip(tmp_path, m
     project = ready(tmp_path, monkeypatch, capsys)
     config, table = load_config(project), load_table(project)
     first = build_dataset(project, config, table, "Ilse")
-    ref = EpisodeRef(SOURCE, "e01")
+    ref = MediaItemRef(SOURCE, "e01")
     texts = read_texts(project, ref)
     ident = sorted(texts)[0]
     texts[ident] = ClipText("We ride at dusk today.", "", "")

@@ -1201,7 +1201,7 @@ class WorkerSession:
         known: Iterable[MusicKnown],
         tolerant: bool = False,
     ) -> Iterator[ItemResult]:
-        """The passages of the ``known`` tracks heard in each episode's sound, written as a cues
+        """The passages of the ``known`` tracks heard in each media item's sound, written as a cues
         file inside the project (results carry ``MusicRecognized``), without the GPU."""
         converted, sources = [], {}
         for item in items:
@@ -1256,7 +1256,7 @@ class WorkerSession:
             yield from self._run("music_candidates", MusicCandidatesParams(tuple(items)), sources)
 
     def music_align(self, items: Iterable[media_protocol.MusicAlignItem]) -> Iterator[ItemResult]:
-        """Edits of a source measured on its episodes (results carry ``MusicAligned``), without
+        """Edits of a source measured on its media items (results carry ``MusicAligned``), without
         the GPU. The worker finds each spec's paths itself, under the project root; nothing is
         written."""
         items = list(items)
@@ -1548,21 +1548,21 @@ class WorkerSession:
         join_db: float,
         join_floor_db: float,
     ) -> Iterator[ItemResult]:
-        """Voice tracks measured by parts, or the measured episodes of a source grouped by
+        """Voice tracks measured by parts, or the measured media items of a source grouped by
         recording (results carry ``RecordingsDone``), without the GPU. Every file is inside the
         project."""
         converted, sources = [], {}
         for item in items:
             sources[item.id] = item
-            episodes = tuple(
+            media_items = tuple(
                 dataclasses.replace(e, spectrum=self._path_for_worker(e.spectrum, writable=True))
-                for e in item.episodes
+                for e in item.media_items
             )
             converted.append(dataclasses.replace(
                 item,
                 output=self._path_for_worker(item.output, writable=True),
                 audio=self._path_for_worker(item.audio, writable=True) if item.audio else "",
-                episodes=episodes,
+                media_items=media_items,
             ))  # fmt: skip
         if converted:
             params = media_protocol.MediaRecordingsParams(

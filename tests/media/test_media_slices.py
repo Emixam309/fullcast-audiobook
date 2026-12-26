@@ -1,5 +1,5 @@
-"""Bounded slices of an episode: fixed ones for the separation, cut in silences for the
-transcription, and the two alerts of a prepared episode."""
+"""Bounded slices of a media item: fixed ones for the separation, cut in silences for the
+transcription, and the two alerts of a prepared media item."""
 
 import pytest
 

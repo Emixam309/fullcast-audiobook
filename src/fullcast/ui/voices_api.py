@@ -86,7 +86,7 @@ REF_CODES = (
     "last_word_changed", "two_voices", "nothing_heard", "text_mismatch", "no_start", "no_end",
     "part_too_short", "part_nothing_heard", "part_tight_edge", "part_text_mismatch",
     "part_other_voice", "timbre_only_mismatch",
-    "episode_past_volume", "reference_past_volume",
+    "media_item_past_volume", "reference_past_volume",
 )  # fmt: skip
 FINDING_CODES = (*NEED_KINDS, *REF_CODES, "unknown")
 # the restricted views' own field names (``volume_view(fields=...)``)
@@ -381,7 +381,7 @@ def _played_stamps(project: Project, volume: str) -> dict[Path, tuple[int, ...] 
 def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
     """What ``analyse`` reads before it knows the references: the project's settings (as
     given: ``project`` may be older than its file), the casting files, the lexicon (a line it
-    leaves nothing to say needs no voice), the episodes' boundary, the record of auditions, the
+    leaves nothing to say needs no voice), the media items' boundary, the record of auditions, the
     volume's chapters and annotations."""
     root = Path(project.root)
     files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE,

@@ -1,8 +1,8 @@
-"""Builders for the media tests: a project, invented episodes and a source of them.
+"""Builders for the media tests: a project, invented media items and a source of them.
 
-An episode file of the tests is the JSON description of the episode (its tracks, the sound of
+A media item file of the tests is the JSON description of the media item (its tracks, the sound of
 each audio track, the text of each subtitle track): every file has its own content, so its own
-fingerprint, and the folder of a source holds nothing but its episodes.
+fingerprint, and the folder of a source holds nothing but its media items.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from fullcast.media.config import Episode, MediaConfig, Selector, Source, load_config, save_config
+from fullcast.media.config import MediaConfig, MediaItem, Selector, Source, load_config, save_config
 from fullcast.media.files import fingerprint
 from fullcast.project import Project, write_new_project
 
@@ -45,7 +45,7 @@ def _track(index: int, kind: str, codec: str, language: str | None, channels: in
     }
 
 
-def episode_description(
+def media_item_description(
     code: str,
     *,
     seconds: float = 60.0,
@@ -53,7 +53,7 @@ def episode_description(
     subtitles: Mapping[int, str] | None = None,
     tracks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The JSON description of an episode.
+    """The JSON description of a media item.
 
     ``audio``: the sound of its audio track (default: silence, no words); ``subtitles``: the
     text of each subtitle track by its index; ``tracks``: default one video track, one audio
@@ -70,7 +70,7 @@ def episode_description(
         ]
     audio_index = next((t["index"] for t in tracks if t["kind"] == "audio"), 1)
     return {
-        "episode": code,
+        "media_item": code,
         "seconds": seconds,
         "tracks": tracks,
         "audio": {str(audio_index): sound},
@@ -87,7 +87,7 @@ def audiobook_description(
         _track(0, "video", "mjpeg", None, 0, seconds),
         _track(1, "audio", "aac", LANGUAGE, 1, seconds),
     ]
-    description = episode_description(name, seconds=seconds, audio=sound, tracks=tracks)
+    description = media_item_description(name, seconds=seconds, audio=sound, tracks=tracks)
     return {**description, "chapters": [list(chapter) for chapter in chapters]}
 
 
@@ -96,22 +96,22 @@ def add_source(
     name: str = "serie-s1",
     codes: tuple[str, ...] = ("e01", "e02"),
     volumes: tuple[str | None, ...] = ("vol01", None),
-    episodes: Mapping[str, Mapping[str, Any]] | None = None,
+    media_items: Mapping[str, Mapping[str, Any]] | None = None,
     **fields: Any,
 ) -> MediaConfig:
-    """Write one episode file per code in a folder outside the project, and the source in
-    ``media/media.toml``; return the config saved. ``episodes``: a description by code (default
-    ``episode_description(code)``); ``fields``: any other field of ``Source``."""
+    """Write one media item file per code in a folder outside the project, and the source in
+    ``media/media.toml``; return the config saved. ``media_items``: a description by code (default
+    ``media_item_description(code)``); ``fields``: any other field of ``Source``."""
     if len(volumes) != len(codes):
         raise ValueError("one volume (or None) per code")
-    folder = project.root.parent / "media-episodes" / name
+    folder = project.root.parent / "media-media_items" / name
     folder.mkdir(parents=True, exist_ok=True)
     made = []
     for code, volume in zip(codes, volumes, strict=True):
-        description = (episodes or {}).get(code) or episode_description(code)
+        description = (media_items or {}).get(code) or media_item_description(code)
         path = folder / f"{code}.mkv"
         path.write_text(json.dumps(description), encoding="utf-8")
-        made.append(Episode(code=code, fingerprint=fingerprint(path), volume=volume))
+        made.append(MediaItem(code=code, fingerprint=fingerprint(path), volume=volume))
     values: dict[str, Any] = {
         "name": name,
         "folder": folder,
@@ -124,7 +124,7 @@ def add_source(
         "speaker": None,
         "audio": Selector(),
         "subtitles": (),
-        "episodes": tuple(made),
+        "media_items": tuple(made),
     }
     values.update(fields)
     config = load_config(project).with_source(Source(**values))

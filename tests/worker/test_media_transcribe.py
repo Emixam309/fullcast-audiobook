@@ -76,7 +76,7 @@ def test_the_payloads_round_trip():
     assert OPS["media_transcribe"].key(params.items[0]) == "a"
 
 
-def test_words_are_put_on_the_episode_clock_and_written_where_asked(worker, tmp_path):
+def test_words_are_put_on_the_media_item_clock_and_written_where_asked(worker, tmp_path):
     write_wav(tmp_path / "build/media/voice.wav", 3.0)
     params = MediaTranscribeParams((piece("t0", 0.0, 1.0), piece("t1", 1.0, 2.5)), "fr")
     messages = run(worker, params, words)

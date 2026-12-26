@@ -3,18 +3,18 @@
 Criteria of slice V1 (spec section 11) and the tests that cover them:
 
 Done when:
-- a made-up source of two episodes goes to the end:
-  test_media_prepare.py::test_a_source_of_two_episodes_goes_to_the_end
-- a cut in the middle of an episode resumes at its last slice:
+- a made-up source of two media items goes to the end:
+  test_media_prepare.py::test_a_source_of_two_media_items_goes_to_the_end
+- a cut in the middle of a media item resumes at its last slice:
   test_media_prepare.py::test_a_stop_in_the_separation_resumes_at_its_first_slice_not_made,
   test_media_prepare.py::test_a_stop_between_a_slice_and_the_state_makes_that_slice_again
-- an ambiguous episode is refused with its tracks:
-  test_media_prepare.py::test_an_ambiguous_episode_fails_and_the_other_goes_on,
+- an ambiguous media item is refused with its tracks:
+  test_media_prepare.py::test_an_ambiguous_media_item_fails_and_the_other_goes_on,
   test_media_tracks.py::test_zero_or_two_tracks_name_the_problem
-- a hidden episode shows numbers only, a failed extraction does not show its file:
-  test_media_prepare_boundary.py::test_nothing_of_a_hidden_episode_leaves_but_codes_and_numbers
+- a hidden media item shows numbers only, a failed extraction does not show its file:
+  test_media_prepare_boundary.py::test_nothing_of_a_hidden_media_item_leaves_but_codes_and_numbers
 - media.toml holds no file name:
-  test_media_config.py::test_no_file_name_key_is_allowed_for_an_episode
+  test_media_config.py::test_no_file_name_key_is_allowed_for_an_media_item
 - a source the fake launcher cannot mount is prepared through copies, none of its paths is
   mounted, the copy is gone after the extraction and after a failure, room and time are told:
   test_media_prepare_copy.py::test_a_source_read_through_copies_goes_to_the_end,
@@ -26,20 +26,20 @@ Boundary, done when:
 - a made-up file name never shows for media add and media tracks:
   test_media_commands_add.py::test_with_a_boundary_no_file_name_shows_in_any_output_or_file_outside_private
 - nor for media status (and prepare, clean):
-  test_media_prepare_boundary.py::test_nothing_of_a_hidden_episode_leaves_but_codes_and_numbers
+  test_media_prepare_boundary.py::test_nothing_of_a_hidden_media_item_leaves_but_codes_and_numbers
 - nor for a failed access detection:
-  test_media_commands_access.py::test_a_folder_unreadable_both_ways_shows_only_the_code_and_the_episode
+  test_media_commands_access.py::test_a_folder_unreadable_both_ways_shows_only_the_code_and_the_media_item
 - nor for a failed copy:
-  test_media_access.py::test_a_copy_that_fails_shows_only_its_code_the_source_and_the_episode
+  test_media_access.py::test_a_copy_that_fails_shows_only_its_code_the_source_and_the_media_item
 - nor for a failed fingerprint:
-  test_media_commands_add.py::test_a_fingerprint_that_fails_shows_only_its_code_the_source_and_the_episode
+  test_media_commands_add.py::test_a_fingerprint_that_fails_shows_only_its_code_the_source_and_the_media_item
 - nor for a faulty subtitle:
-  test_media_subtitles.py::test_an_unreadable_hour_of_a_hidden_episode_shows_nothing_of_the_work
+  test_media_subtitles.py::test_an_unreadable_hour_of_a_hidden_media_item_shows_nothing_of_the_work
 - no text file outside build/private/:
-  test_media_prepare_boundary.py::test_nothing_of_a_hidden_episode_leaves_but_codes_and_numbers
+  test_media_prepare_boundary.py::test_nothing_of_a_hidden_media_item_leaves_but_codes_and_numbers
 - state.json keeps only an error code: test_media_state.py::test_a_failure_keeps_only_a_code
-- the ordinary functions of this module give no text of a hidden episode:
-  test_ordinary_functions_give_no_text_of_a_hidden_episode (this file)
+- the ordinary functions of this module give no text of a hidden media item:
+  test_ordinary_functions_give_no_text_of_a_hidden_media_item (this file)
 """
 
 from __future__ import annotations
@@ -56,21 +56,21 @@ import fullcast.media
 from fake_media_session import speech
 from fullcast import cli
 from fullcast.media import access, api
-from fullcast.media.config import EpisodeRef, Selector, SubtitleTrack, load_config, save_config
+from fullcast.media.config import MediaItemRef, Selector, SubtitleTrack, load_config, save_config
 from fullcast.media.errors import MediaError
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 PLANTED = "Wolfsbane"
-E01 = EpisodeRef("serie-s1", "e01")
-E02 = EpisodeRef("serie-s1", "e02")
+E01 = MediaItemRef("serie-s1", "e01")
+E02 = MediaItemRef("serie-s1", "e02")
 
 
 def prepared(tmp_path, monkeypatch, read_up_to=None, volumes=("vol01", "vol01")):
     fake_media_session.install(monkeypatch)
     project = media_project(tmp_path, read_up_to=read_up_to)
     described = {
-        code: episode_description(
+        code: media_item_description(
             code,
             seconds=150.0,
             audio=speech(150.0, said=f"we ride {PLANTED}"),
@@ -79,7 +79,7 @@ def prepared(tmp_path, monkeypatch, read_up_to=None, volumes=("vol01", "vol01"))
         for code in ("e01", "e02")
     }
     add_source(
-        project, codes=("e01", "e02"), volumes=volumes, episodes=described,
+        project, codes=("e01", "e02"), volumes=volumes, media_items=described,
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
     config = load_config(project)
@@ -89,16 +89,16 @@ def prepared(tmp_path, monkeypatch, read_up_to=None, volumes=("vol01", "vol01"))
     return project
 
 
-def test_sources_and_episodes_give_code_volume_dub_and_steps(tmp_path, monkeypatch):
+def test_sources_and_media_items_give_code_volume_dub_and_steps(tmp_path, monkeypatch):
     project = prepared(tmp_path, monkeypatch)
     assert [s.name for s in fullcast.media.sources(project)] == ["serie-s1"]
-    found = fullcast.media.episodes(project, "serie-s1")
+    found = fullcast.media.media_items(project, "serie-s1")
     assert [e.ref for e in found] == [E01, E02]
     first = found[0]
     assert (first.volume, first.dub, first.language) == ("vol01", "serie-s1", project.language)
     assert first.steps["separate"] == "done" and first.steps["transcribe"] == "done"
     assert first.alerts == ()
-    assert fullcast.media.episodes(project) == found
+    assert fullcast.media.media_items(project) == found
 
 
 def test_audio_gives_each_track_and_the_separator_that_made_it(tmp_path, monkeypatch):
@@ -132,7 +132,7 @@ def test_audio_is_no_longer_current_after_a_change_of_slice_size(tmp_path, monke
 
 
 def test_the_package_gives_the_types_other_parts_use():
-    assert fullcast.media.EpisodeRef("serie-s1", "e01") == E01
+    assert fullcast.media.MediaItemRef("serie-s1", "e01") == E01
     assert fullcast.media.MediaError is MediaError
     assert fullcast.media.Cue.__name__ == "Cue" and fullcast.media.Word.__name__ == "Word"
 
@@ -160,27 +160,27 @@ def test_a_track_not_made_or_cleaned_is_absent(tmp_path, monkeypatch):
     assert fullcast.media.audio(fresh, E01, "rest") is None
 
 
-def test_ordinary_functions_give_no_text_of_a_hidden_episode(tmp_path, monkeypatch):
+def test_ordinary_functions_give_no_text_of_a_hidden_media_item(tmp_path, monkeypatch):
     project = prepared(tmp_path, monkeypatch, read_up_to="vol01", volumes=("vol01", "vol05"))
-    shown = [fullcast.media.sources(project), fullcast.media.episodes(project)]
+    shown = [fullcast.media.sources(project), fullcast.media.media_items(project)]
     for ref in (E01, E02):
         shown += [fullcast.media.audio(project, ref, kind) for kind in ("voice", "rest", "mix")]
         shown += [fullcast.media.is_readable(project, ref),
                   fullcast.media.is_admitted(project, ref, None),
                   fullcast.media.is_admitted(project, ref, "vol05"),
-                  fullcast.media.episode_volume(project, ref)]  # fmt: skip
+                  fullcast.media.media_item_volume(project, ref)]  # fmt: skip
     assert PLANTED not in repr(shown)
     assert fullcast.media.is_readable(project, E01) and not fullcast.media.is_readable(project, E02)
-    assert fullcast.media.episode_volume(project, E02) == "vol05"
+    assert fullcast.media.media_item_volume(project, E02) == "vol05"
 
 
-def test_cues_and_words_of_a_hidden_episode_only_for_its_own_volume(tmp_path, monkeypatch):
+def test_cues_and_words_of_a_hidden_media_item_only_for_its_own_volume(tmp_path, monkeypatch):
     project = prepared(tmp_path, monkeypatch, read_up_to="vol01", volumes=("vol01", "vol05"))
     for read in (fullcast.media.cues, fullcast.media.words):
         for volume in (None, "vol01"):
             with pytest.raises(MediaError) as raised:
                 read(project, E02, for_volume=volume)
-            assert raised.value.code == "episode_not_admitted"
+            assert raised.value.code == "media_item_not_admitted"
             assert PLANTED not in str(raised.value)
     cues = fullcast.media.cues(project, E02, for_volume="vol05")
     assert cues and PLANTED in cues[0].text and cues[0].speakers == ("Ilse",)

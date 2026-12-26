@@ -14,7 +14,7 @@ from fullcast.music.scenes import LINK_MIN, link, load_scenes, scenes_path, simi
 from media_builder import add_source, media_project
 from music_builder import write_settings, write_tracks
 
-HIDDEN = "Quillmarrow"  # said in e02, an episode of vol02 (past the boundary)
+HIDDEN = "Quillmarrow"  # said in e02, a media item of vol02 (past the boundary)
 SCENE = {  # paragraph -> its text; the scene is told in paragraphs 42 to 50
     42: "Under the lantern burning over the frozen harbour, Ann waited for the boats.",
     44: "The bell of the old tower rang thrice across the water.",
@@ -49,10 +49,10 @@ def chapter(project, volume="vol01", number="03"):
                                                   segments)), encoding="utf-8")  # fmt: skip
 
 
-def fake_lines(project, episode, *, for_volume):
-    assert media_source.admitted(project, episode, for_volume)
+def fake_lines(project, media_item, *, for_volume):
+    assert media_source.admitted(project, media_item, for_volume)
     line = media_source.Line
-    texts = [HIDDEN] * len(SAID) if episode.code == "e02" else SAID
+    texts = [HIDDEN] * len(SAID) if media_item.code == "e02" else SAID
     return [line(100.0 + 10 * n, 104.0 + 10 * n, ("Ann",), t, "dub_text")
             for n, t in enumerate(texts)] + [
         line(100.0, 104.0, ("Ann",), "Words of another version", "speakers")]  # fmt: skip
@@ -80,25 +80,25 @@ def test_similarity_is_the_share_of_the_words_of_the_first_text():
 
 def test_spoken_text_prefers_the_dub_text_then_the_timed_words(tmp_path, monkeypatch):
     project = work(tmp_path, monkeypatch)
-    (episode,) = [e for e in media_source.episodes(project, "serie-s1") if e.code == "e01"]
-    assert [t for _, _, t in spoken_text(project, episode, for_volume="vol01")] == SAID
+    (media_item,) = [e for e in media_source.media_items(project, "serie-s1") if e.code == "e01"]
+    assert [t for _, _, t in spoken_text(project, media_item, for_volume="vol01")] == SAID
     speakers = [media_source.Line(1.0, 2.0, ("Ann",), "Another version", "speakers")]
     monkeypatch.setattr(media_source, "lines", lambda *a, **k: speakers)
     word = media_source.Word
     heard = [word("Hold", 1.0, 1.2), word("on.", 1.3, 1.5), word("Run", 1.6, 1.8),
              word("now", 3.5, 3.8)]  # fmt: skip
     monkeypatch.setattr(media_source, "words", lambda *a, **k: heard)
-    assert spoken_text(project, episode, for_volume="vol01") == [
+    assert spoken_text(project, media_item, for_volume="vol01") == [
         (1.0, 1.5, "Hold on."), (1.6, 1.8, "Run"), (3.5, 3.8, "now")]  # fmt: skip
     monkeypatch.setattr(media_source, "words", lambda *a, **k: [])
-    assert spoken_text(project, episode, for_volume="vol01") == []
+    assert spoken_text(project, media_item, for_volume="vol01") == []
 
 
 def test_a_use_is_linked_to_its_segments_with_proposed_anchors(tmp_path, monkeypatch):
     project = work(tmp_path, monkeypatch)
     assert link(project, "vol01") == 1  # e02 not admitted, serie-other in another language
     (scene,) = load_scenes(project)
-    assert (scene["source"], scene["episode"], scene["chapter"]) == ("serie-s1", "e01", "03")
+    assert (scene["source"], scene["media_item"], scene["chapter"]) == ("serie-s1", "e01", "03")
     assert (scene["from_segment"], scene["to_segment"]) == ("0042", "0050")
     assert scene["confidence"] >= LINK_MIN
     first = scene["anchors"][0]
@@ -108,8 +108,8 @@ def test_a_use_is_linked_to_its_segments_with_proposed_anchors(tmp_path, monkeyp
 
 def test_relinking_doubles_nothing_and_keeps_others_and_the_owners(tmp_path, monkeypatch):
     project = work(tmp_path, monkeypatch)
-    other = {"source": "serie-s1", "episode": "e09", "start": 1.0, "volume": "vol05"}
-    owned = {**other, "volume": "vol01", "start": 98.0, "episode": "e01", "track": "t0001",
+    other = {"source": "serie-s1", "media_item": "e09", "start": 1.0, "volume": "vol05"}
+    owned = {**other, "volume": "vol01", "start": 98.0, "media_item": "e01", "track": "t0001",
              "keep": True}  # fmt: skip
     scenes_path(project).parent.mkdir(parents=True, exist_ok=True)
     scenes_path(project).write_text(json.dumps({"format": 1, "scenes": [other, owned]}), "utf-8")
@@ -119,7 +119,7 @@ def test_relinking_doubles_nothing_and_keeps_others_and_the_owners(tmp_path, mon
 
 
 def test_nothing_is_linked_under_link_min(tmp_path, monkeypatch):
-    def unlike(project, episode, *, for_volume):
+    def unlike(project, media_item, *, for_volume):
         return [media_source.Line(100.0, 104.0, ("Ann",), "Lantern pickles marmalade "
                                   "trombone saxophone clarinet", "dub_text")]  # fmt: skip
 
@@ -130,7 +130,7 @@ def test_nothing_is_linked_under_link_min(tmp_path, monkeypatch):
 
 def owners_scene(project, **fields):
     """The owner's table holds one scene of the use of e01 (98-150, t0001), with other times."""
-    entry = {"source": "serie-s1", "episode": "e01", "start": 140.0, "end": 170.0,
+    entry = {"source": "serie-s1", "media_item": "e01", "start": 140.0, "end": 170.0,
              "track": "t0001", "volume": "vol01", "keep": True, **fields}  # fmt: skip
     scenes_path(project).parent.mkdir(parents=True, exist_ok=True)
     scenes_path(project).write_text(json.dumps({"format": 1, "scenes": [entry]}), "utf-8")
@@ -177,7 +177,7 @@ def test_an_owners_scene_of_another_copy_of_the_recording_stands_for_it(
         {"start": 10.0, "end": 98.0},
         {"end": None},
         {"track": None},
-        {"episode": "e02"},
+        {"media_item": "e02"},
         {"source": "serie-other"},
     ],
 )
@@ -193,7 +193,7 @@ def test_a_use_an_owners_scene_does_not_cover_is_proposed(tmp_path, monkeypatch,
 
 
 def saying(text):
-    def lines(project, episode, *, for_volume):
+    def lines(project, media_item, *, for_volume):
         return [media_source.Line(100.0, 104.0, ("Ann",), text, "dub_text")] if text else []
 
     return lines

@@ -6,7 +6,7 @@ fullcast music add [PATH ...] [--project FOLDER]
 fullcast music status [--project FOLDER]
 fullcast music check [--volume VOLUME] [--project FOLDER]
 fullcast music render VOLUME [CHAPTER ...] [--project FOLDER]
-fullcast music recognize SOURCE [EPISODE ...] [--tolerant [--full-mix]] [--confirm] [--project FOLDER]
+fullcast music recognize SOURCE [MEDIA_ITEM ...] [--tolerant [--full-mix]] [--confirm] [--project FOLDER]
 fullcast music brief VOLUME [CHAPTER ...] [--project FOLDER]
 fullcast music pin --volume VOLUME --chapter CHAPTER --segment SEGMENT --track TRACK [--note TEXT] [--project FOLDER]
 fullcast music import TABLE [--dry-run] [--project FOLDER]
@@ -874,18 +874,18 @@ the **last chapter of the text**, whether that chapter has a plan of its own or 
 ## `fullcast music recognize`
 
 `fullcast music recognize series-s1` finds which tracks of the catalogue are heard in the
-episodes of the media source `series-s1` (see [media](media.md)), and when; with episode codes
+media items of the media source `series-s1` (see [media](media.md)), and when; with media item codes
 (`fullcast music recognize series-s1 e03 e04`), those only. In order:
 
 1. The tracks of the catalogue that have no fingerprint yet are fingerprinted, by passing
    copies where needed (as by `fullcast music add`): `build/music/fingerprints/t0012.npy`. A
    track fingerprinted once is not fingerprinted again.
-2. Each episode's track without voices (music and effects, made by `fullcast media prepare`) is
+2. Each media item's track without voices (music and effects, made by `fullcast media prepare`) is
    searched for those fingerprints, by sliding windows; the windows of one track at one offset
-   that follow each other make one passage. An episode whose track without voices is missing
+   that follow each other make one passage. A media item whose track without voices is missing
    or out of date is skipped, and the command to prepare it is printed.
 
-It prints one line per episode: its code, the number of passages and their minutes. Nothing
+It prints one line per media item: its code, the number of passages and their minutes. Nothing
 else, past the reading boundary or not: no title, no file name, no worker's error text (an
 error shows its code only).
 
@@ -899,21 +899,21 @@ A track kept low under the dialogue, or covered by another, gets lost in it.
 hashes or more, each at its best offset; a passage is kept only when the same track comes
 back at the same offset (within a second) in the windows that follow, two windows at least,
 since chance does not keep one offset from a window to the next. `--tolerant --full-mix`
-searches the episode's whole track (voices and effects included) instead of the track
-without voices, for sung tracks that the removal of the voices wipes out; an episode whose
+searches the media item's whole track (voices and effects included) instead of the track
+without voices, for sung tracks that the removal of the voices wipes out; a media item whose
 whole track was not kept by `fullcast media prepare` is skipped, with the command to run.
 
-A tolerant passage that overlaps in time a strict passage already found in the episode, even
+A tolerant passage that overlaps in time a strict passage already found in the media item, even
 partly, is left out whatever its track, so run the strict pass first. One with fewer than 10
-votes is left out too, and the line of each episode says how many went for each reason.
+votes is left out too, and the line of each media item says how many went for each reason.
 
 A tolerant passage is a **hint, never a use**: two tracks that share a few chords can agree by
 chance. `fullcast music recognize series-s1 --confirm` first files the answers already given,
-then makes one `listen` request per episode (see [the page](ui.md)) whose tolerant
-passages wait: per passage, two sounds to hear, the episode's passage and the track's at its
+then makes one `listen` request per media item (see [the page](ui.md)) whose tolerant
+passages wait: per passage, two sounds to hear, the media item's passage and the track's at its
 offset, a few facts (codes, ids, times, votes) and one defect to tick, `not this track`. A
 passage answered without it is confirmed, with it refused; a skipped one is asked again by the
-next `--confirm`. A request of an episode past the reading boundary is anonymous. The sounds
+next `--confirm`. A request of a media item past the reading boundary is anonymous. The sounds
 are cut under `build/music/sources/<source>/listen/` and removed once copied under their
 request. Only the strict passages and the confirmed tolerant ones are uses.
 
@@ -921,39 +921,39 @@ No pass loses your answers: a pass replaces only its own passages (the tolerant 
 the same track it read); a passage found again keeps its answer, and a passage you answered
 that is no longer found is kept as it is. Requests and their answers are never removed.
 
-### The cues of an episode
+### The cues of a media item
 
 `build/music/sources/series-s1/e03.cues.json`:
 
 | Key | Holds |
 |---|---|
 | `format` | `1` |
-| `source`, `episode` | `series-s1`, `e03` |
-| `cues` | per passage: `start` and `end` in seconds of the episode, `track` (its id), `track_offset` (where in the track the passage starts, in seconds), `votes` (how many hashes agree), `pass` (`strict` or `tolerant`), `band` (`rest`: the track without voices, or `full_mix`), `confirmed` (`null`: not heard by you yet, `true` or `false` once you answered), and for a passage asked, its `request` and `item` |
+| `source`, `media_item` | `series-s1`, `e03` |
+| `cues` | per passage: `start` and `end` in seconds of the media item, `track` (its id), `track_offset` (where in the track the passage starts, in seconds), `votes` (how many hashes agree), `pass` (`strict` or `tolerant`), `band` (`rest`: the track without voices, or `full_mix`), `confirmed` (`null`: not heard by you yet, `true` or `false` once you answered), and for a passage asked, its `request` and `item` |
 
-No text and no title: it is written for a hidden episode as for any other.
+No text and no title: it is written for a hidden media item as for any other.
 
 ### Uses seen in a video source
 
 A use is a passage of the strict pass, or a tolerant one you confirmed by ear; a tolerant
 passage not confirmed is never one. After each pass, and after `--confirm` files your answers,
-each episode attached to a volume gets its **context**:
-`build/private/music/sources/series-s1/e03.md`, every use of the episode (track id, instants,
+each media item attached to a volume gets its **context**:
+`build/private/music/sources/series-s1/e03.md`, every use of the media item (track id, instants,
 where in the track it starts, `track_from`) with the subtitle lines said during it and in the
 5 seconds before and after it, who speaks, the share of speech, the exclamations and the
 questions. It holds the text of the work, hence `build/private/`; nothing prints it. The
 loudness of the passage is not measured: the agent judges the intensity from the lines. An
-episode attached to no volume gets no context.
+media item attached to no volume gets no context.
 
-The `cue-describer` agent of the plugin reads the context of one episode and writes, for each
+The `cue-describer` agent of the plugin reads the context of one media item and writes, for each
 track met, `music/usage/t0012.json`; no command writes it. An existing file is read and only
-the uses of that episode are replaced.
+the uses of that media item are replaced.
 
 | Key | Holds |
 |---|---|
 | `format` | `1` |
 | `track` | the track's id, as in the file's name |
-| `uses` | per use: `volume` (its episode's), `source`, `episode`, `start` and `end` (seconds of the episode), `track_from` (seconds of the track), `scene_kind`, `mood`, `intensity` (`low`, `medium`, `high`), `fight` (`true` or `false`), `who` (a list of names), `summary`, `confidence` (`high`, `medium`, `low`) |
+| `uses` | per use: `volume` (its media item's), `source`, `media_item`, `start` and `end` (seconds of the media item), `track_from` (seconds of the track), `scene_kind`, `mood`, `intensity` (`low`, `medium`, `high`), `fight` (`true` or `false`), `who` (a list of names), `summary`, `confidence` (`high`, `medium`, `low`) |
 
 An unknown key or a missing one is refused, named by its place, never by its value. These
 files hold the story, of volumes not read too: they stay in `music/` like the annotations, and
@@ -964,14 +964,14 @@ never a later one, as `[source] follow` of `music/music.toml` says: `never` none
 
 ### Scenes of a source linked to the text
 
-When the project has a media base (an episode with an up-to-date track without voices),
-`fullcast music brief <vol>` first links each use of an episode admitted for `<vol>` to the
+When the project has a media base (a media item with an up-to-date track without voices),
+`fullcast music brief <vol>` first links each use of a media item admitted for `<vol>` to the
 text of `<vol>` and writes `music/scenes.json`. The link is a **proposal**, a candidate found
 by the likeness of words, never a finding. It reads what is **said in the language of the
 book** around the use: the subtitle lines of role `dub_text` when the source has them, else
 the timed words heard on the dub, gathered in phrases (a sentence end or a silence of a
 second ends one). A subtitle track of role `speakers` alone is never read for its text: it
-may be another version's. An episode whose language is not the project's is not linked, nor
+may be another version's. A media item whose language is not the project's is not linked, nor
 one not admitted for the volume.
 
 Words are compared lowercased, letters only, of three letters or more, without the short
@@ -984,7 +984,7 @@ of the last. Its `confidence` is the share of all the words said that those para
 no scene is kept under `LINK_MIN` = 0.5, a provisional value to measure on a real work.
 Nor is a use linked when fewer than `WORDS_MIN` = 6 distinct compared words are said around it
 (none at all included): on a handful of words the likeness is high by chance. This value is
-provisional too: on one real episode, 11 of the 21 uses that reached 0.5 were compared on 1 to 3
+provisional too: on one real media item, 11 of the 21 uses that reached 0.5 were compared on 1 to 3
 words, and the chapters found were scattered over the volume. The brief prints how many uses were
 left without a scene for that reason.
 Then, as the tool this one replaces did, each line gets the closest paragraph among the
@@ -995,15 +995,15 @@ paragraph.
 | Key | Holds |
 |---|---|
 | `format` | `1` |
-| `scenes` | per scene: `source`, `episode`, `start` and `end` (seconds of the episode), `track`, `track_from` (seconds of the track), `volume`, `chapter`, `from_segment`, `to_segment`, `confidence` (0 to 1), `anchors` (each `track_s`, `segment`, `score`) |
+| `scenes` | per scene: `source`, `media_item`, `start` and `end` (seconds of the media item), `track`, `track_from` (seconds of the track), `volume`, `chapter`, `from_segment`, `to_segment`, `confidence` (0 to 1), `anchors` (each `track_s`, `segment`, `score`) |
 
 Linking again replaces the tool's scenes of that volume only: a scene of another volume is
 never removed, and an entry holding a key the tool does not write (yours: a note, a choice)
 is kept as it is. Such a scene of yours, whatever its volume, stands for every use of the same
-`source` and `episode` whose time span overlaps its own (`start` to `end`) and whose track is
+`source` and `media_item` whose time span overlaps its own (`start` to `end`) and whose track is
 its `track` or another copy of the same recording (`same_as`, the sheets included): no scene is
 proposed for such a use. An entry of yours without `start`, `end` or `track` stands only for the
-use of the same source, episode, start, track and volume. The digest `tracks.md` cites the scenes of `<vol>`
+use of the same source, media item, start, track and volume. The digest `tracks.md` cites the scenes of `<vol>`
 under their track, as `[source] follow` says: `never` none, `key_scenes` those of a
 `confidence` of 0.75 or more (provisional too), `always` all; never a later volume's. No
 command prints the file's content (the brief prints how many scenes were linked, and how many
@@ -1536,9 +1536,9 @@ lists.
 
 #### Edits of a source
 
-When the project has a video source with episodes prepared (see Uses seen in a video source),
+When the project has a video source with media items prepared (see Uses seen in a video source),
 `fullcast music candidates` also offers, for the tracks named, the edits the adaptation makes
-with them, origin `source`. They are read from the uses of each episode (the strict passages
+with them, origin `source`. They are read from the uses of each media item (the strict passages
 and the tolerant ones confirmed by ear, `recognize.usages`), the tracks of one recording
 (`same_as`, a sheet's `same_as`) taken as one:
 
@@ -1548,11 +1548,11 @@ and the tolerant ones confirmed by ear, `recognize.usages`), the tracks of one r
 
 Two different tracks in a row are never an edit (crossings are proposed by hand), and an early
 stop is not offered (a fade is not a real end: the owner refused them). Each edit is measured
-in the worker (`music_align`, without the GPU) on the episode's track without voices: log-mel
+in the worker (`music_align`, without the GPU) on the media item's track without voices: log-mel
 spectra at 16 kHz, frames of 20 ms; the offset of each side refined within 2 s; the instant of
-the change taken where it explains the episode best; each point moved to the nearest beat
+the change taken where it explains the media item best; each point moved to the nearest beat
 within 0.15 s. The edit is confirmed when both sides align (a likeness of 0.5 or more) and the
-episode proves it: after the change it sounds more like the track at its arrival than like the
+media item proves it: after the change it sounds more like the track at its arrival than like the
 track going on, by 0.08 at least, and the other way round before (an entry: the track there
 after, not before). Aligned but not proven is reported `ambiguous` (a repeated section taken
 for a jump). A confirmed edit is written as the other candidates are (5 ms cut, arrival 12 ms
@@ -1561,12 +1561,12 @@ that protect the register and your choices (forbidden arrivals, a track that onl
 kept loops, what the register already holds), not the rules of the form: it is proposed as the
 source made it, and whether its points fall on an articulation is a fact shown when you listen.
 A confirmed edit those rules leave out is counted on the source's line. One edit seen in several
-episodes, its points within 1 s, is offered once. Nothing is kept between runs: every edit is
+media items, its points within 1 s, is offered once. Nothing is kept between runs: every edit is
 measured again, and the register leaves out what it holds.
 
 What a confirmation is worth: the source does play the track up to about the departure, then
 from about the arrival; the edit exists in the source, it is not a false match of the
-fingerprints. It does not say that the splice sounds right outside the episode (a line, a
+fingerprints. It does not say that the splice sounds right outside the media item (a line, a
 noise or a fade of the source may cover it); the points are known to 20 ms, then set on a beat
 and the attack; the fade is ours; and the track's file may not be the source's edition. It is
 not a proof by ear: the candidate enters the register as `proposed` and the owner hears it as
@@ -1574,7 +1574,7 @@ any other, keeps it or refuses it; a refusal never comes back. On a key scene of
 the music of the source, in its order, in one piece, with its course, is what the owner wants:
 these candidates serve there, and none is laid before the owner heard it.
 
-Lines carry episode codes, track ids and numbers only: the episodes without their track
+Lines carry media item codes, track ids and numbers only: the media items without their track
 without voices, the edits found, confirmed and ambiguous, one count per worker error code.
 
 ### `music/transitions.json`

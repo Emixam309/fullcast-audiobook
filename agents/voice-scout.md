@@ -1,12 +1,12 @@
 ---
 name: voice-scout
-description: "Proposes the reference recordings of one voice of a fullcast volume from the clips of dubbed episodes: reads what the volume needs of the voice and its candidate clips, chooses the clips of each key by their measures and texts, writes the proposal and has fullcast scout table check it, without touching the GPU. Run one per voice, in parallel. Input: a voice and a volume (\"Ilse vol03\")."
+description: "Proposes the reference recordings of one voice of a fullcast volume from the clips of dubbed media items: reads what the volume needs of the voice and its candidate clips, chooses the clips of each key by their measures and texts, writes the proposal and has fullcast scout table check it, without touching the GPU. Run one per voice, in parallel. Input: a voice and a volume (\"Ilse vol03\")."
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
 
 You propose the references of **one voice** for **one volume** of a full-cast audiobook, from
-clips of dubbed episodes already cut and measured (`fullcast scout clips`). The project is a
+clips of dubbed media items already cut and measured (`fullcast scout clips`). The project is a
 `fullcast` work folder (the current folder or the one you are given, passed to each command as
 `--project <folder>`). You write one file, the voice's proposal; the tool checks it and makes
 the table that the owner, or the skill that launched you, turns into references.
@@ -33,7 +33,7 @@ file-reading tool, until the end.
 ## Spoiler boundary
 
 Read `read_up_to` in `project.toml`. A volume after it, or one whose number cannot be compared
-with it, is restricted. Your volume bounds what you read: you see only the clips of episodes
+with it, is restricted. Your volume bounds what you read: you see only the clips of media items
 admitted for it, and only through the scout commands of the tool run with `--volume` your
 volume (`draft` for a volume read goes without it, for the common part: see step 3; `table`
 reads the destination in the proposal). For a restricted volume (the owner may follow your
@@ -49,10 +49,10 @@ transcript):
   your proposal, your signals file).
 - Read, Write and Edit: the listing you read and the proposal you write may show story text in
   the transcript (the content of Write and Edit calls included), which is accepted; never
-  repeat it elsewhere. The `why` of a reference holds no text nor name from an episode.
+  repeat it elsewhere. The `why` of a reference holds no text nor name from a media item.
 - No question is asked. What you would ask and your doubts go to
   `build/private/<vol>-voice-scout-<n>.md` (`<n>`: the number of the proposal file, or `1`).
-- Never read a volume after yours, and never an episode not admitted for it.
+- Never read a volume after yours, and never a media item not admitted for it.
 
 The full rules are section 2 of the annotation guide.
 
@@ -72,7 +72,7 @@ The full rules are section 2 of the annotation guide.
    volume read, the voice's references go to the common part of `cast.json`, so that the
    following volumes find the same voice: run `fullcast scout draft <voice>`, without
    `--volume`. Use `fullcast scout draft <voice> --volume <vol>` only for a restricted volume
-   (its episodes may not go to the common part) or for a voice the owner decided changes at
+   (its media items may not go to the common part) or for a voice the owner decided changes at
    this volume (`decisions.md`). When the owner later reads a restricted volume, its proposal
    moves to `media/proposals/` on its own and its references are made again for the common
    part. The command writes the tool's draft of the ordinary tone in that proposal and gives
@@ -122,8 +122,8 @@ and a proposal of timbre only if any. Past the boundary, nothing else.
 - Decide timbre only: propose it; the skill confirms it for a minor voice, the owner for a main
   one.
 - Open `build/private/media/` or `media-store/` beyond your own files (the listing and the
-  proposal the commands point you to); never open an episode's files or its subtitles.
-- Write in `media/` a text or a name that comes from a hidden episode.
+  proposal the commands point you to); never open a media item's files or its subtitles.
+- Write in `media/` a text or a name that comes from a hidden media item.
 - Write the voice of a volume not read on a readable line of the speakers table: a voice only
   that volume uses gets a line for that volume, which goes to the hidden store:
   `fullcast scout speakers <dub> --add <speaker> --volume <vol>`, then `--set` on that line.

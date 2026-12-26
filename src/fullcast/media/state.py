@@ -1,14 +1,14 @@
-"""``state.json`` of an episode: where each step of its preparation stands (docs/media.md,
-"Preparing episodes").
+"""``state.json`` of a media item: where each step of its preparation stands (docs/media.md,
+"Preparing media items").
 
 Each step keeps its state (``done``, ``failed``, ``suspect``, ``skipped``, or nothing yet), the
 digest of its inputs, the slices it has finished, a code when it failed, the seconds of audio
 it made or covered, and for the separation the number of its slices where a track went over
-full scale. The episode keeps the separator that made its voice and rest, and the number of
+full scale. The media item keeps the separator that made its voice and rest, and the number of
 its separation (one more each time the separation starts again from its first slice).
 
 The file is under ``build/media/``: it holds codes and numbers only, never a message (a
-message may cite the episode's file: it goes to ``errors.log`` under ``build/private/``). A code
+message may cite the media item's file: it goes to ``errors.log`` under ``build/private/``). A code
 that is not a short lowercase token is written ``failed``. Written atomically.
 """
 
@@ -24,7 +24,7 @@ from fullcast.media import paths
 from fullcast.spoilers import atomic_write_text, is_label
 
 if TYPE_CHECKING:
-    from fullcast.media.config import EpisodeRef
+    from fullcast.media.config import MediaItemRef
     from fullcast.project import Project
 
 STATE_FORMAT = 1
@@ -51,7 +51,7 @@ class StepState:
 
 
 @dataclass(frozen=True)
-class EpisodeState:
+class MediaItemState:
     fingerprint: str = ""
     missing: bool = False
     steps: dict[str, StepState] = field(default_factory=dict)
@@ -63,8 +63,8 @@ class EpisodeState:
         return self.steps.get(name, StepState())
 
 
-def state_path(project: Project, ref: EpisodeRef) -> Path:
-    return paths.episode_dir(project, ref) / STATE_NAME
+def state_path(project: Project, ref: MediaItemRef) -> Path:
+    return paths.media_item_dir(project, ref) / STATE_NAME
 
 
 def inputs_digest(*parts: Any) -> str:
@@ -73,7 +73,7 @@ def inputs_digest(*parts: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:_DIGEST_DIGITS]
 
 
-def is_current(state: EpisodeState, step: str, inputs: str) -> bool:
+def is_current(state: MediaItemState, step: str, inputs: str) -> bool:
     """Whether ``step`` finished on these very inputs."""
     found = state.step(step)
     return found.state in FINISHED and found.inputs == inputs
@@ -100,7 +100,7 @@ def _step_body(name: str, step: StepState) -> dict[str, Any]:
     }
 
 
-def write_state(project: Project, ref: EpisodeRef, state: EpisodeState) -> None:
+def write_state(project: Project, ref: MediaItemRef, state: MediaItemState) -> None:
     """Write ``state.json`` atomically; a code that is not a token is written ``failed``."""
     for name in state.steps:
         if name not in STEPS:
@@ -118,16 +118,16 @@ def write_state(project: Project, ref: EpisodeRef, state: EpisodeState) -> None:
     atomic_write_text(state_path(project, ref), json.dumps(body, indent=2) + "\n")
 
 
-def read_state(project: Project, ref: EpisodeRef) -> EpisodeState:
-    """The state kept for the episode; an empty one when missing or not understood."""
+def read_state(project: Project, ref: MediaItemRef) -> MediaItemState:
+    """The state kept for the media item; an empty one when missing or not understood."""
     try:
         data = json.loads(state_path(project, ref).read_text(encoding="utf-8"))
         if data["format"] != STATE_FORMAT:
-            return EpisodeState()
+            return MediaItemState()
         steps = {}
         for name, body in data["steps"].items():
             if name not in STEPS or body["state"] not in STATES:
-                return EpisodeState()
+                return MediaItemState()
             steps[name] = StepState(
                 state=str(body["state"]),
                 inputs=str(body["inputs"]),
@@ -136,7 +136,7 @@ def read_state(project: Project, ref: EpisodeRef) -> EpisodeState:
                 seconds=float(body["seconds"]),
                 limited=int(body["limited"]),
             )
-        return EpisodeState(
+        return MediaItemState(
             fingerprint=str(data["fingerprint"]),
             missing=bool(data["missing"]),
             steps=steps,
@@ -145,4 +145,4 @@ def read_state(project: Project, ref: EpisodeRef) -> EpisodeState:
             separation=int(data["separation"]),
         )
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return EpisodeState()
+        return MediaItemState()

@@ -1,4 +1,4 @@
-"""Builders for the scout tests: a project with one source of three episodes, a cast, cues."""
+"""Builders for the scout tests: a project with one source of three media items, a cast, cues."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cast_builder import seg, setup_cast, write_annotation
 from fullcast.media import subtitles
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from fullcast.project import Project
 from fullcast.scout.speakers import Row, _cells, _render, table_path
 from media_builder import add_source, media_project
@@ -44,10 +44,10 @@ def write_cast(project: Project, voices: Iterable[str], heard: Iterable[str] | N
         write_annotation(project, "vol01", "01", *segments)
 
 
-def write_cues(project: Project, ref: EpisodeRef | str, lines: Iterable[tuple]) -> None:
-    """``cues.json`` of an episode from ``(start, end, subtitle name, text)``, the name read
+def write_cues(project: Project, ref: MediaItemRef | str, lines: Iterable[tuple]) -> None:
+    """``cues.json`` of a media item from ``(start, end, subtitle name, text)``, the name read
     as the media commands read it (``Ilse / Brann`` shared, a final parenthesis a note)."""
-    ref = EpisodeRef(SOURCE, ref) if isinstance(ref, str) else ref
+    ref = MediaItemRef(SOURCE, ref) if isinstance(ref, str) else ref
     cues = []
     for rank, (start, end, who, text) in enumerate(lines):
         names, note = subtitles.speaker_names(who, ("/",))
@@ -57,7 +57,7 @@ def write_cues(project: Project, ref: EpisodeRef | str, lines: Iterable[tuple]) 
 
 
 def prepared(project: Project, code: str, words: list, *, seconds: float = 30.0, separation=1):
-    """A prepared episode of ``SOURCE``: its ``voice.flac`` (a sound description saying
+    """A prepared media item of ``SOURCE``: its ``voice.flac`` (a sound description saying
     ``words``, ``[text, start, end]``, in voice A) and a ``state.json`` whose separation and
     assembly are done (``separation``: the number of the separation)."""
     import dataclasses
@@ -66,7 +66,7 @@ def prepared(project: Project, code: str, words: list, *, seconds: float = 30.0,
     from fullcast.media import paths
     from fullcast.media.state import StepState, inputs_digest, read_state, write_state
 
-    ref = EpisodeRef(SOURCE, code)
+    ref = MediaItemRef(SOURCE, code)
     path = paths.voice_path(project, ref)
     path.parent.mkdir(parents=True, exist_ok=True)
     sound = {"seconds": seconds, "words": words, "loud": [], "voices": [[0.0, seconds, "A"]]}
@@ -88,7 +88,7 @@ CLIP_WORDS = [[" we", 1.0, 1.3], [" ride", 1.35, 1.65], [" at", 4.1, 4.4], [" da
 
 
 def clipped(project: Project, monkeypatch, cues: dict[str, list[tuple]]) -> None:
-    """Each episode of ``cues`` prepared (saying ``CLIP_WORDS``) with those cues, the table
+    """Each media item of ``cues`` prepared (saying ``CLIP_WORDS``) with those cues, the table
     lines added, and every line cut and measured by the fake session."""
     import fake_media_session
     from fullcast import cli
@@ -112,10 +112,10 @@ def write_row_numbers(project: Project, row: Row, numbers: dict[str, tuple]) -> 
     (row_dir(project, row) / "row.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def heard_episode(
+def heard_media_item(
     project: Project, code: str, voices: list[str], *, said: str = "we ride at dawn."
 ):
-    """A prepared episode of ``SOURCE`` with no subtitle line: one sentence of ``said`` every
+    """A prepared media item of ``SOURCE`` with no subtitle line: one sentence of ``said`` every
     four seconds, spoken by each voice of ``voices`` in turn (a voice of the fake sessions),
     and its ``words.json``."""
     import json

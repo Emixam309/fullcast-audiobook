@@ -1,6 +1,6 @@
 """The ``music_excerpt`` op: a passage of a sound, as a FLAC file to hear (no GPU).
 
-The passage ``start``-``end`` (seconds) of any sound ffmpeg reads (an episode's track, a
+The passage ``start``-``end`` (seconds) of any sound ffmpeg reads (a media item's track, a
 track's decoding), written at its own rate and channels, 16-bit, beside its output then
 renamed: no half file is left.
 """

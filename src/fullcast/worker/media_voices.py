@@ -10,13 +10,14 @@ speaker who always shouts is ``mid``). Two files, each through a ``.part`` renam
   ``flags`` (comma-separated: ``other_voice`` when the worst window is over the request's
   ``other_voice``, ``far_from_centre`` when the whole clip is over ``far_from_centre``);
 - ``centre`` (``centre.json``):
-  ``{"format": 1, "centre": [...], "episodes": {"<source>:<code>": [...]}, "clips": n, "kept": m}``.
+  ``{"format": 1, "centre": [...], "media_items": {"<source>:<code>": [...]}, "clips": n,
+  "kept": m}``.
 
 Flags only: no clip is dropped. The result carries numbers and the output's path. A missing
 prints file fails its item alone.
 
-Mode ``groups`` (voices nobody is named for): the clips of each episode clustered by
-likeness (``media_math.agglomerate`` under ``link``), the groups of all episodes brought
+Mode ``groups`` (voices nobody is named for): the clips of each media item clustered by
+likeness (``media_math.agglomerate`` under ``link``), the groups of all media items brought
 together by their centres (``media_math.merge_across`` under ``centre_link``), the groups of
 fewer than ``min_group_units`` clips dissolved, each ``loose`` clip and each clip of a
 dissolved group attached to the closest group under ``loose_link`` or left out (no group
@@ -25,7 +26,7 @@ left: an empty list), and each group's ``NEAREST_KEPT`` closest centres of ``kno
 nothing is named here. ``output`` (``groups.json``)::
 
     {"format": 1, "clusters": [{"centre": [...], "clips": [id...], "distances": [d...],
-     "loose": [id...], "episodes": {"<source>:<code>": n}, "nearest": [[id, d]...]}]}
+     "loose": [id...], "media_items": {"<source>:<code>": n}, "nearest": [[id, d]...]}]}
 
 ``distances``: of each of ``clips`` to the group's centre, in the same order. Groups by
 decreasing size; clips in their order in the request.
@@ -127,11 +128,11 @@ def _row(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
         shown = f"{value:.2f}" if np.isfinite(value) else ""
         lines.append(f"{clip.id}\t{distances[rank]:.3f}\t{worst[rank]:.3f}\t{shown}\t"
                      f"{levels[rank]}\t{','.join(flags)}")  # fmt: skip
-    episodes = media_math.centres_by(vectors, [c.episode for c in item.clips])
+    media_items = media_math.centres_by(vectors, [c.media_item for c in item.clips])
     record = {
         "format": CENTRE_FORMAT,
         "centre": [round(float(v), 6) for v in centre],
-        "episodes": {k: [round(float(v), 6) for v in c] for k, c in episodes.items()},
+        "media_items": {k: [round(float(v), 6) for v in c] for k, c in media_items.items()},
         "clips": len(item.clips),
         "kept": int(kept.sum()),
     }
@@ -164,11 +165,11 @@ def _groups(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
     files: dict[str, dict] = {}
     vectors = np.stack(_prints(ctx, item.clips, load, files)[0])
     short = _prints(ctx, item.loose, load, files)[0]
-    episodes = [clip.episode for clip in item.clips]
-    local = np.empty(len(item.clips), dtype=int)  # each clip's group among all episodes' groups
+    media_items = [clip.media_item for clip in item.clips]
+    local = np.empty(len(item.clips), dtype=int)  # each clip's group among all media items' groups
     centres = []
-    for episode in dict.fromkeys(episodes):
-        rows = np.flatnonzero(np.asarray(episodes) == episode)
+    for media_item in dict.fromkeys(media_items):
+        rows = np.flatnonzero(np.asarray(media_items) == media_item)
         labels = media_math.agglomerate(vectors[rows], item.link)
         found = media_math.centres_by(vectors[rows], labels.tolist())
         for label in sorted(found):
@@ -195,13 +196,13 @@ def _groups(ctx: Any, params: Any, item: Any, load: Loader) -> VoicesDone:
         distances = media_math.cosine_distances(vectors[rows], centre)
         counts: dict[str, int] = {}
         for row in rows:
-            counts[episodes[row]] = counts.get(episodes[row], 0) + 1
+            counts[media_items[row]] = counts.get(media_items[row], 0) + 1
         clusters.append({
             "centre": [round(float(v), 6) for v in centre],
             "clips": [item.clips[row].id for row in rows],
             "distances": [round(float(d), 6) for d in distances],
             "loose": [c.id for c, g in zip(loose_clips, attached, strict=True) if g == rank],
-            "episodes": counts,
+            "media_items": counts,
             "nearest": [[name, round(d, 6)]
                         for name, d in media_math.nearest(centre, known, NEAREST_KEPT)],
         })  # fmt: skip

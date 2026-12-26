@@ -1,4 +1,4 @@
-"""Choosing the tracks of an episode by language and title, and proposing selectors."""
+"""Choosing the tracks of a media item by language and title, and proposing selectors."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from fullcast.media import tracks
-from fullcast.media.config import Episode, EpisodeRef, Selector, Source, SubtitleTrack
+from fullcast.media.config import MediaItem, MediaItemRef, Selector, Source, SubtitleTrack
 from fullcast.worker.protocol import MediaProbe, MediaTrack
 from media_builder import media_project
 
@@ -25,7 +25,7 @@ def probe(*items):
 def source(audio=None, subtitles=()):
     return Source(
         name="serie-s1",
-        folder=Path("/episodes"),
+        folder=Path("/media_items"),
         pattern=None,
         access="auto",
         dub="serie-s1",
@@ -35,11 +35,11 @@ def source(audio=None, subtitles=()):
         speaker=None,
         audio=audio or Selector(),
         subtitles=subtitles,
-        episodes=(),
+        media_items=(),
     )
 
 
-EPISODE = Episode("e01", "1:x")
+MEDIA_ITEM = MediaItem("e01", "1:x")
 TWO_ENGLISH = probe(
     track(0, "video", ""),
     track(1, "audio", title="Main"),
@@ -50,7 +50,7 @@ TWO_ENGLISH = probe(
 
 def test_two_audio_tracks_of_one_language_are_told_apart_by_title_excludes():
     chosen = tracks.choose(
-        source(Selector("eng", title_excludes=("commentary",))), EPISODE, TWO_ENGLISH
+        source(Selector("eng", title_excludes=("commentary",))), MEDIA_ITEM, TWO_ENGLISH
     )
     assert chosen.audio == 1 and chosen.problems == ()
 
@@ -61,17 +61,17 @@ def test_the_language_is_compared_without_case_and_never_the_rank():
 
 
 def test_zero_or_two_tracks_name_the_problem():
-    assert tracks.choose(source(Selector("eng")), EPISODE, TWO_ENGLISH).problems == (
+    assert tracks.choose(source(Selector("eng")), MEDIA_ITEM, TWO_ENGLISH).problems == (
         "audio_ambiguous",
     )
-    none = tracks.choose(source(Selector("fre")), EPISODE, TWO_ENGLISH)
+    none = tracks.choose(source(Selector("fre")), MEDIA_ITEM, TWO_ENGLISH)
     assert none.audio is None and none.problems == ("audio_none",)
     subtitles = (
         SubtitleTrack("speakers", Selector("fre")),
         SubtitleTrack("dub_text", Selector()),
     )
     many = probe(track(1, "audio"), track(2, "subtitle"), track(3, "subtitle"))
-    chosen = tracks.choose(source(subtitles=subtitles), EPISODE, many)
+    chosen = tracks.choose(source(subtitles=subtitles), MEDIA_ITEM, many)
     assert chosen.subtitles == (None, None)
     assert chosen.problems == ("subtitle_none", "subtitle_ambiguous")
 
@@ -80,17 +80,17 @@ def test_a_picture_subtitle_is_not_read():
     for codec in ("hdmv_pgs_subtitle", "dvd_subtitle"):
         found = probe(track(1, "audio"), track(2, "subtitle", codec=codec))
         chosen = tracks.choose(
-            source(subtitles=(SubtitleTrack("speakers", Selector()),)), EPISODE, found
+            source(subtitles=(SubtitleTrack("speakers", Selector()),)), MEDIA_ITEM, found
         )
         assert chosen.subtitles == (None,) and chosen.problems == ("subtitle_is_image",)
 
 
-def test_the_streams_of_the_episode_come_before_the_selectors():
-    fixed = Episode("e01", "1:x", audio_stream=2, subtitle_streams=(3,))
+def test_the_streams_of_the_media_item_come_before_the_selectors():
+    fixed = MediaItem("e01", "1:x", audio_stream=2, subtitle_streams=(3,))
     subtitles = (SubtitleTrack("speakers", Selector("fre")),)
     chosen = tracks.choose(source(Selector("eng"), subtitles), fixed, TWO_ENGLISH)
     assert chosen == tracks.Chosen(2, (3,), ())
-    wrong = Episode("e01", "1:x", audio_stream=3)
+    wrong = MediaItem("e01", "1:x", audio_stream=3)
     assert tracks.choose(source(), wrong, TWO_ENGLISH).problems == ("audio_none",)
 
 
@@ -118,9 +118,9 @@ def test_propose_picks_the_language_that_fits_every_file():
     assert audio == Selector("fre") and subtitles == ()
 
 
-def test_probe_json_round_trips_with_no_title_of_the_episode(tmp_path):
+def test_probe_json_round_trips_with_no_title_of_the_media_item(tmp_path):
     project = media_project(tmp_path)
-    ref = EpisodeRef("serie-s1", "e01")
+    ref = MediaItemRef("serie-s1", "e01")
     assert tracks.read_probe(project, ref) is None
     tracks.write_probe(project, ref, TWO_ENGLISH)
     path = project.build_dir / "media" / "sources" / "serie-s1" / "e01" / "probe.json"
@@ -162,7 +162,7 @@ def test_a_selector_written_on_two_letters_keeps_the_tracks_of_three():
     found = tracks.select(TWO_ENGLISH.tracks, "audio", Selector("en", title_excludes=("director",)))
     assert [t.index for t in found] == [1]
     french = probe(track(1, "audio", "fra"), track(2, "audio", "jpn"))
-    assert tracks.choose(source(Selector("fr")), EPISODE, french).audio == 1
+    assert tracks.choose(source(Selector("fr")), MEDIA_ITEM, french).audio == 1
 
 
 ORIGIN_AND_DUB = probe(track(1, "audio", "jpn"), track(2, "audio", "fre"))
@@ -201,7 +201,7 @@ def test_propose_never_writes_a_title_nor_a_language_label():
 
 def test_probe_json_holds_no_title_and_no_language_label(tmp_path):
     project = media_project(tmp_path)
-    ref = EpisodeRef("serie-s1", "e01")
+    ref = MediaItemRef("serie-s1", "e01")
     labelled = probe(
         track(1, "audio", "fre", "Commentary of the Secret Night"),
         track(2, "subtitle", "Secret Night signs"),
@@ -226,7 +226,7 @@ def test_probe_json_holds_no_title_and_no_language_label(tmp_path):
 
 def test_read_probe_gives_none_when_a_private_file_is_missing(tmp_path):
     project = media_project(tmp_path)
-    ref = EpisodeRef("serie-s1", "e01")
+    ref = MediaItemRef("serie-s1", "e01")
     bare = probe(
         track(1, "audio", "fre")
     )  # no title, no label: the private files are still written

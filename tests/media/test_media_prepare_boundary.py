@@ -7,7 +7,7 @@ from fake_media_session import speech
 from fullcast import cli
 from fullcast.media import access, paths
 from fullcast.media.config import Selector, SubtitleTrack, load_config
-from media_builder import add_source, episode_description, media_project
+from media_builder import add_source, media_item_description, media_project
 from subtitle_builder import ass_text
 
 PLANTED = "Wolfsbane"
@@ -20,17 +20,17 @@ def run(project, capsys, *words) -> str:
     return out.out + out.err
 
 
-def test_nothing_of_a_hidden_episode_leaves_but_codes_and_numbers(tmp_path, monkeypatch, capsys):
+def test_nothing_of_a_hidden_media_item_leaves_but_codes_and_numbers(tmp_path, monkeypatch, capsys):
     project = media_project(tmp_path, read_up_to="vol01")
     codes = ("e01", "e02", "e03")
     described = {
-        code: episode_description(
+        code: media_item_description(
             code, seconds=150.0, audio=speech(150.0), subtitles={2: SUBTITLES}
         )
         for code in codes
     }
     add_source(
-        project, codes=codes, volumes=("vol01", "vol05", None), episodes=described,
+        project, codes=codes, volumes=("vol01", "vol05", None), media_items=described,
         subtitles=(SubtitleTrack("speakers", Selector()),),
     )  # fmt: skip
     folder = load_config(project).source("serie-s1").folder
@@ -47,7 +47,7 @@ def test_nothing_of_a_hidden_episode_leaves_but_codes_and_numbers(tmp_path, monk
     out += run(project, capsys, "clean", "serie-s1", "--all")
     assert PLANTED not in out
     assert "serie-s1:e02 extract: failed" in out
-    log = paths.private_episode_dir(project, load_config(project).refs()[1]) / "errors.log"
+    log = paths.private_media_item_dir(project, load_config(project).refs()[1]) / "errors.log"
     assert PLANTED in log.read_text(encoding="utf-8")
     private = project.private_dir.resolve()
     for path in project.root.rglob("*"):

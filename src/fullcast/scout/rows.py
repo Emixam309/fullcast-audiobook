@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from fullcast.casting import prepare
 from fullcast.media import guard, paths
-from fullcast.media.config import EpisodeRef, MediaConfig, parse_clip_id, parse_ref
+from fullcast.media.config import MediaConfig, MediaItemRef, parse_clip_id, parse_ref
 from fullcast.media.state import inputs_digest, read_state
 from fullcast.scout.clips import (
     STEP,
@@ -48,7 +48,7 @@ _UNSURE = ("text_unsure", "language")
 @dataclass(frozen=True)
 class RowClip:
     clip: Clip
-    ref: EpisodeRef
+    ref: MediaItemRef
     distance: float
     worst_window: float
     intensity: float
@@ -60,7 +60,7 @@ class RowClip:
 class Signal:
     kind: str
     row: str
-    ref: EpisodeRef | None
+    ref: MediaItemRef | None
     value: float
 
 
@@ -74,8 +74,8 @@ def _members(table: Table, row: Row) -> list[Row]:
 
 def _clips_of(
     project: Project, config: MediaConfig, table: Table, row: Row
-) -> list[tuple[EpisodeRef, Clip]]:
-    """The clips whose line belongs to ``row`` or to a line ``same_as`` it, by episode."""
+) -> list[tuple[MediaItemRef, Clip]]:
+    """The clips whose line belongs to ``row`` or to a line ``same_as`` it, by media item."""
     members = _members(table, row)
     ids = {m.id for m in members}
     refs = list(dict.fromkeys(ref for m in members for ref in covered(config, table, m)))
@@ -161,7 +161,7 @@ def measure_rows(
                 error = ScoutError(
                     f"{code}: see {ERRORS_LOG} in {{folder}}",
                     code="row",
-                    volume=guard.NO_EPISODE_VOLUME,
+                    volume=guard.NO_MEDIA_ITEM_VOLUME,
                     project=project,
                     folder=folder,
                 )
@@ -182,14 +182,14 @@ def row_clips(project: Project, config: MediaConfig, table: Table, row: Row) -> 
     except FileNotFoundError:
         return []
     header = lines[0].split("\t") if lines else []
-    episodes: dict[EpisodeRef, dict[str, Clip]] = {}
+    media_items: dict[MediaItemRef, dict[str, Clip]] = {}
     found = []
     for line in lines[1:]:
         cells = dict(zip(header, line.split("\t"), strict=False))
         ref, _ = parse_clip_id(cells["clip"])
-        if ref not in episodes:
-            episodes[ref] = {c.id: c for c in read_clips(project, ref)}
-        clip = episodes[ref].get(cells["clip"])
+        if ref not in media_items:
+            media_items[ref] = {c.id: c for c in read_clips(project, ref)}
+        clip = media_items[ref].get(cells["clip"])
         if clip is None:
             continue  # cut again since
         own = tuple(f for f in cells.get("flags", "").split(",") if f)
@@ -214,9 +214,9 @@ def _distance(a: list[float], b: list[float]) -> float:
 
 
 def signals(
-    project: Project, config: MediaConfig, table: Table, row: Row, refs: list[EpisodeRef]
+    project: Project, config: MediaConfig, table: Table, row: Row, refs: list[MediaItemRef]
 ) -> list[Signal]:
-    """``actor_change`` for an episode of ``refs`` whose centre is further than
+    """``actor_change`` for a media item of ``refs`` whose centre is further than
     ``actor_change`` from the line's; ``timbre_only_suggested`` when the share of the line's
     clips of ``refs`` flagged ``text_unsure`` or ``language`` reaches ``timbre_only_share``."""
     settings = config.clips
@@ -226,7 +226,7 @@ def signals(
     except (FileNotFoundError, ValueError):
         return []
     centre = record.get("centre") or []
-    for key, vector in record.get("episodes", {}).items():
+    for key, vector in record.get("media_items", {}).items():
         ref = parse_ref(key)
         if ref not in refs:
             continue

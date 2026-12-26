@@ -5,7 +5,7 @@
 
    This file: the theme, the base, the three zones and the head of a page. components.css: what
    every view is made of. Then a file per view (home.css holds Home and a volume's
-   Summary; voices.css the voices of the episodes too; music.css the tracks and a splice;
+   Summary; voices.css the voices of the media items too; music.css the tracks and a splice;
    the others are named after theirs), for its own layout only. */
 
 :root {

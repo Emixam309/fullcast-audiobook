@@ -124,11 +124,11 @@ def propose_from_sources(
     said: set[str] | None = None,
 ) -> dict[str, int]:
     """The edits the video sources of the project make with ``tracks``, confirmed on their
-    episodes, added to the register as ``proposed``, origin ``source``; the number added by
+    media items, added to the register as ``proposed``, origin ``source``; the number added by
     track. One edit is one candidate across sources (points within ``SAME_EDIT_S``), and an
     edit within ``SAME_EDIT_S`` of an entry of the register for the track's group, whatever
     its state, is left out: another measure of a refused edit never comes back. Without an
-    episode ready (``media_source.available``), nothing changes. ``said``: the tracks already
+    media item ready (``media_source.available``), nothing changes. ``said``: the tracks already
     named as without an analysis."""
     from fullcast.music import media_source
     from fullcast.music.library import group, load_library
@@ -140,7 +140,7 @@ def propose_from_sources(
         return {}
     found: dict[str, list[Any]] = {}
     said = set() if said is None else said
-    for source in dict.fromkeys(e.source for e in media_source.episodes(project)):
+    for source in dict.fromkeys(e.source for e in media_source.media_items(project)):
         with open_session(project, NO_VOLUME) as session:
             measured = confirmed_edits(project, session, source, tracks, out=out, said=said)
         for track, candidates in measured.items():

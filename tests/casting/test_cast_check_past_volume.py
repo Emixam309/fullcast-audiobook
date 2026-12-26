@@ -12,7 +12,7 @@ from cast_builder import seg, write_annotation
 from fullcast import cli
 from fullcast.casting import prepare
 from fullcast.casting.prepare import add_reference
-from fullcast.media.config import EpisodeRef
+from fullcast.media.config import MediaItemRef
 from fullcast.scout.clips import CLIPS_NAME, clip_path
 from media_builder import add_source, media_project
 from scout_builder import move_boundary
@@ -28,7 +28,7 @@ def clip(project, code, count):
     write_recording(path, **spoken(*[LONG] * count))
     line = f"{clip_id}\tu\t{path.stat().st_size}\t{prepare.file_sha(path)}\n"
     (path.parent.parent / CLIPS_NAME).write_text("id\tunit\tbytes\tsha256\n" + line, "utf-8")
-    assert clip_path(project, clip_id) == path and EpisodeRef(SOURCE, code)
+    assert clip_path(project, clip_id) == path and MediaItemRef(SOURCE, code)
     return path
 
 
@@ -49,7 +49,7 @@ def checked(project, capsys, volume="vol01"):
     return code, capsys.readouterr().out
 
 
-def test_a_shared_voice_made_on_read_episodes_plays_everywhere(work, capsys):
+def test_a_shared_voice_made_on_read_media_items_plays_everywhere(work, capsys):
     add_reference(work, "Ilse", "calm", clip(work, "e02", 10), session=Sessions())
     for volume in ("vol01", "vol02"):
         code, out = checked(work, capsys, volume)
@@ -65,7 +65,7 @@ def test_the_boundary_moved_back_is_a_warning(work, capsys):
     assert "e02" not in out
 
 
-def test_an_episode_tied_further_is_a_warning(work, capsys):
+def test_an_media_item_tied_further_is_a_warning(work, capsys):
     add_reference(work, "Ilse", "calm", clip(work, "e02", 10), session=Sessions())
     root = ["--project", str(work.root)]
     assert cli.main(["media", "assign", SOURCE, "e02", "vol03", *root]) == 0

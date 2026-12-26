@@ -118,7 +118,7 @@ export function describe(event, t, format) {
 
 const BAD = new Set(["take_failed", "music_plan_refused", "worker_crash", "worker_hang"]);
 const BAD_IF = {
-  media_episode: (fields) => fields.state === "failed",
+  media_item: (fields) => fields.state === "failed",
 };
 const WARN = new Set(["guard_blind", "guard_settings_unreadable", "guard_project_keys",
   "worker_cuda_leak", "worker_close_failed"]);
@@ -126,7 +126,7 @@ const WARN_IF = {
   produce_end: (fields) => fields.ok === false,
   generate_end: (fields) => fields.errors > 0,
   take_kept: (fields) => fields.accepted === false,
-  media_episode: (fields) => fields.state === "suspect",
+  media_item: (fields) => fields.state === "suspect",
   music_analyzed: (fields) => fields.degraded > 0,
   music_chapter_done: (fields) => fields.warnings > 0,
   scout_clips: (fields) => fields.errors > 0,

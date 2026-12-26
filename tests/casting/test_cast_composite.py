@@ -154,7 +154,7 @@ def test_a_joined_reference_under_five_seconds_is_refused(project, tmp_path):
 
 
 class Failing(FakeMediaSession):
-    """The worker fails the cut of part 2, its text citing an episode's file."""
+    """The worker fails the cut of part 2, its text citing a media item's file."""
 
     def cut_audio(self, items):
         for item in items:

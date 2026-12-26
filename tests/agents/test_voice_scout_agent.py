@@ -1,4 +1,4 @@
-"""The ``voice-scout`` agent: its steps in order, the episodes read only through the scout
+"""The ``voice-scout`` agent: its steps in order, the media items read only through the scout
 commands bound to its volume, and what it must never do."""
 
 import re
@@ -31,7 +31,7 @@ def test_the_steps_check_list_draft_then_table_in_that_order():
     assert firsts == sorted(firsts)
 
 
-def test_scout_commands_that_read_episodes_are_bound_to_the_volume_and_table_is_not():
+def test_scout_commands_that_read_media_items_are_bound_to_the_volume_and_table_is_not():
     drafts = []
     for words in commands_in(section("Steps")):
         if words[:2] in (["scout", "speakers"], ["scout", "candidates"]):
@@ -50,7 +50,7 @@ def test_what_the_agent_never_does():
     assert "GPU" in never
     assert "fallback" in never
     assert "`build/private/media/`" in never and "`media-store/`" in never
-    assert re.search(r"in `media/` a text or a name that comes from a hidden episode", never)
+    assert re.search(r"in `media/` a text or a name that comes from a hidden media item", never)
     speakers = [w for w in commands_in(never) if w[:2] == ["scout", "speakers"]]
     assert speakers and all("--add" in w and "--volume" in w for w in speakers)
     assert re.search(r"[Dd]ecide timbre only: propose it", never)
