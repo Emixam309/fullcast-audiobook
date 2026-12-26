@@ -621,7 +621,10 @@ takes of the current plan, in order; a volume with a chapter missing is never en
 - **Tags**: `title` (`book_title` of `chapters.toml`, or `<title> - vol03` from
   `project.toml`), `album` (the work's title), `artist` and `album_artist` (its author),
   `genre` (`Audiobook`), `track` (the volume number), and the audio track's language (ISO
-  639-2, `fra` for `fr`).
+  639-2, `fra` for `fr`). A work of more than one volume also has `grouping`,
+  `<title> #<number>` (`Orchard #3`): Audiobookshelf reads it as the series and the place of
+  the book in it. This tag alone never makes a book again: a book already made, or made when
+  the work had one volume, gets it the next time it is made.
 - **Cover**: optional, one per volume: `covers/<vol>.jpg`, `.jpeg` or `.png` at the project
   root (the first found, in that order). A JPEG is put in as it is, any other picture made a
   JPEG. Without one the book is made without a cover and `produce` says where to put it.

@@ -19,9 +19,12 @@ before an ending that went on from the last chapter, docs/music.md).
 
 Tags: ``title`` (``book_title`` of ``text/<vol>/chapters.toml``, else "<work> - <vol>"),
 ``album`` (the work), ``artist`` and ``album_artist`` (its author), ``genre``, ``track`` (the
-volume number). Chapter titles come from the kept sections of ``chapters.toml`` (the section
-whose file is the chapter's text), else "Chapter <n>". Titles are story text: they travel
-only into the book and the worker's work folder under ``build/private/``.
+volume number) and, for a work of more than one volume, ``grouping`` ("<work> #<number>"):
+Audiobookshelf reads it as the series and the place in it when there is no ``series`` tag.
+``grouping`` stays out of the fingerprint of the m4b step (``series_tag``). Chapter titles come
+from the kept sections of ``chapters.toml`` (the section whose file is the chapter's text),
+else "Chapter <n>". Titles are story text: they travel only into the book and the worker's work
+folder under ``build/private/``.
 """
 
 from __future__ import annotations
@@ -156,6 +159,16 @@ def book_tags(project: Any, volume: str) -> tuple[MetaTag, ...]:
     return tuple(tags)
 
 
+def series_tag(project: Any, volume: str) -> MetaTag | None:
+    """``grouping``, "<work> #<number>"; None for a work of one volume or a volume without a
+    number. Apart from ``book_tags``, which the fingerprint of the m4b step reads: a book made
+    before this tag, or before the work had a second volume, is not made again for it."""
+    number = spoilers.volume_number(volume)
+    if number is None or len(project.volumes()) < 2:
+        return None
+    return MetaTag("grouping", f"{project.title} #{number}")
+
+
 def chapter_seconds(project: Any, volume: str, chapter: str) -> float:
     timeline = read_chapter(chapter_path(Path(project.root), volume, chapter), project)
     return timeline.samples / timeline.rate if timeline.rate else 0.0
@@ -264,13 +277,14 @@ def book_item(
         for plan, (start, end) in zip(plans, place_chapters(lengths, boundaries), strict=True)
     ]
     cover = find_cover(project, volume)
+    series = series_tag(project, volume)
     item = EncodeItem(
         id=volume,
         inputs=tuple(inputs),
         output=_relative(project, part_path(project, volume)),
         work=(Path("build") / "private" / "tmp" / f"m4b-{volume}").as_posix(),
         chapters=tuple(marks),
-        tags=book_tags(project, volume),
+        tags=book_tags(project, volume) + (() if series is None else (series,)),
         cover=None if cover is None else _relative(project, cover),
         language=ISO_639_2.get(project.language, ""),
         gap=GAP_SECONDS,

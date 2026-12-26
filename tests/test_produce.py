@@ -410,6 +410,19 @@ def test_a_main_voice_not_approved_stops_at_the_check(work, engine):
     assert engine.read("launches.jsonl") == []
 
 
+def test_a_second_volume_does_not_make_the_first_book_again(work, engine):
+    run(work, engine)
+    clean_chapter().write(work, "vol02", "01")
+    assert m4b.series_tag(work, "vol01").value == "Oeuvre #1"
+    steps = ran(run(work, engine))
+    assert "m4b" not in steps and "copy" not in steps
+    (work.root / "covers").mkdir()
+    (work.root / "covers" / "vol01.jpg").write_bytes(b"jpeg")
+    run(work, engine)
+    tags = {t["key"]: t["value"] for t in book(work)["tags"]}
+    assert tags["grouping"] == "Oeuvre #1"
+
+
 def test_an_existing_book_is_archived_when_made_again(work, engine):
     run(work, engine)
     first = m4b.book_path(work, "vol01").read_bytes()

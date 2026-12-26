@@ -42,6 +42,16 @@ def test_chapter_marks_follow_the_timelines_with_the_gap_between(work):
     assert item.cover is None
 
 
+def test_a_work_of_several_volumes_names_its_series_and_the_place_in_it(work):
+    project, plans = work
+    alone = m4b.book_item(project, "vol01", plans).tags
+    assert "grouping" not in [t.key for t in alone]
+    (project.text_dir / "vol02").mkdir(parents=True)
+    tags = m4b.book_item(project, "vol01", plans).tags
+    assert [(t.key, t.value) for t in tags if t not in alone] == [("grouping", "Orchard #1")]
+    assert m4b.series_tag(project, "vol02").value == "Orchard #2"
+
+
 def test_titles_and_book_title_come_from_chapters_toml(work):
     project, plans = work
     folder = project.text_dir / "vol01"
