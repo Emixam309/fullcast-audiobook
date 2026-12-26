@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.annotation.model import NARRATOR, Annotation, load_annotation
 from fullcast.casting.cast import Cast
 from fullcast.casting.needs import Need, missing_needs
@@ -99,7 +100,7 @@ class PlanContext:
 
     def transcript(self, path: Path) -> str:
         if path not in self._transcripts:
-            self._transcripts[path] = path.read_text(encoding="utf-8-sig").strip()
+            self._transcripts[path] = filememo.text(path).strip()
         return self._transcripts[path]
 
 

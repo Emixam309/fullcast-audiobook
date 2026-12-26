@@ -163,11 +163,12 @@ def _plan(work: _Work, busy: Callable[[], bool]) -> Keys | None:
         with filememo.keeping():
             planner = takes_api.Planner(work.project, work.volume)
             for name in work.chapters:
-                for step in warmup.lines(work.project, work.volume, name):
-                    while busy():
-                        time.sleep(GIVE_WAY)
-                    step()
                 chapter = takes_api.load_chapter(work.project, work.volume, name)
+                if planner.known(chapter) is None:
+                    for step in warmup.lines(work.project, work.volume, name):
+                        while busy():
+                            time.sleep(GIVE_WAY)
+                        step()
                 found[name] = frozenset(planner.readings(chapter))
                 if not found[name]:
                     return None

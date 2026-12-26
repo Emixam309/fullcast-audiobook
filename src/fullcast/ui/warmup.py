@@ -1,12 +1,15 @@
-"""What the page's server makes ready while nobody asks: the first Voices and Takes tabs of each
-volume read, which cost one to three seconds of reading and planning the first time (most of it
-the lines made ready for the voice model: ``engine.speech.speak``, remembered by the lexicon),
-then the Voices view of the work.
+"""What the page's server makes ready while nobody asks: the records of the takes that are new
+since the index of the work was filled (``take_records.look``), then the first Voices and Takes
+tabs of each volume read, which cost several seconds of reading and planning the first time
+(most of it the lines made ready for the voice model: ``engine.speech.speak``, remembered by the
+lexicon), then the Voices view of the work.
 
 Nothing is answered from here: it calls what the routes call, which keeps its results under the
-sizes and times of the files read. A volume opened before its turn waits for the chapter being
-made ready at most, never for the whole list. The work gives way to every request, one small
-step at a time, and writes nothing. Volumes past ``read_up_to`` are left out.
+sizes and times of the files read, in memory and in the index (``pageindex``). What the index
+holds already is not made again: a launch where nothing changed only looks at the files. A
+volume opened before its turn waits for the chapter being made ready at most, never for the
+whole list. The work gives way to every request, one small step at a time, and writes nothing
+but that index. Volumes past ``read_up_to`` are left out.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fullcast import events, filememo
 from fullcast.engine.plan import chapter_annotation
@@ -24,8 +27,9 @@ from fullcast.engine.speech import chunks, speak, spoken_words
 from fullcast.languages import project_language
 from fullcast.languages.base import Language
 from fullcast.project import Project
+from fullcast.quality import voice_history
 from fullcast.text.lexicon import Lexicon
-from fullcast.ui import all_voices_api, takes_api, voices_api
+from fullcast.ui import all_voices_api, take_records, takes_api, voices_api
 
 if TYPE_CHECKING:
     from fullcast.ui.server import App
@@ -78,25 +82,41 @@ def lines(project: Project, volume: str, chapter: str) -> Iterator[Callable[[], 
         yield lambda some=runs[start : start + LINES]: _say(some, lexicon, language)
 
 
+def _nothing() -> None:
+    pass
+
+
+def _checks(project: Project, volume: str, chapter: Any, audit: Any, judge: Any) -> None:
+    listen = takes_api.listen_of(project, volume, chapter, audit, judge)
+    takes_api.checks_of(project, volume, chapter, listen, judge)
+
+
 def steps(app: App, volume: str) -> Iterator[Callable[[], object]]:
     """The work of one volume, in steps small enough for a request to pass between them: each
     chapter with the work's settings and rules as they are when it starts."""
     judge = None
+    voiced = voices_api.is_known(app.project, volume)
     for name in takes_api.chapter_names(app.project, volume):
         project = app.project
         fresh = takes_api.Judge(project, volume)
         if judge is None or judge.planner.rules != fresh.planner.rules:
             judge = fresh
         _, audit = takes_api.audit_of(project, volume)
-        yield from lines(project, volume, name)
         chapter = takes_api.load_chapter(project, volume, name)
+        planned = not chapter.assembled or judge.planner.known(chapter) is not None
+        if not (voiced and planned):
+            yield from lines(project, volume, name)
         if not chapter.assembled:
+            continue
+        if planned and takes_api.listen_known(project, volume, chapter, audit, judge):
+            yield _nothing  # a request may pass here too
             continue
         keys = [take.key for take in chapter.takes]
         for start in range(0, len(keys), RECORDS):
             yield partial(takes_api.read_records, project, keys[start : start + RECORDS])
         yield partial(judge.planner.readings, chapter)
         yield partial(takes_api.listen_of, project, volume, chapter, audit, judge)
+        yield partial(_checks, project, volume, chapter, audit, judge)
     yield lambda: voices_api.analysis_of(app.project, volume)
 
 
@@ -104,6 +124,18 @@ def warm(app: App, stop: threading.Event) -> None:
     """Every step of every volume, until ``stop``: at each step, the volume the page looks at
     goes first."""
     root = str(app.project.root)
+
+    def give_way() -> bool:
+        while app.answering and not stop.is_set():
+            stop.wait(GIVE_WAY)
+        return not stop.is_set()
+
+    try:
+        take_records.look(app.project, give_way)
+    except Exception:  # noqa: BLE001 - each record is then read when it is asked for
+        pass
+    finally:
+        voice_history.release(app.project.root)
     waiting = _waiting[root] = {name: None for name in volumes_to_warm(app.project)}
     try:
         _warm(app, stop, waiting)
@@ -143,5 +175,6 @@ def _warm(app: App, stop: threading.Event, waiting: dict[str, None]) -> None:
 def start(app: App) -> threading.Event:
     """Warm in a thread of its own; set the event given back to end it."""
     stop = threading.Event()
+    voice_history.hold(app.project.root)
     threading.Thread(target=warm, args=(app, stop), daemon=True).start()
     return stop

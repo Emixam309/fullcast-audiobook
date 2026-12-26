@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.annotation.model import Annotation, Segment, strip_marks
 from fullcast.casting.cast import Cast
 from fullcast.casting.cast_file import Voice
@@ -145,7 +146,7 @@ def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] 
     path = resolution.transcript
     found = disk.find(path)
     try:
-        empty = found != "ok" or not path.read_text(encoding="utf-8").strip()
+        empty = found != "ok" or not filememo.text(path, "utf-8").strip()
     except (OSError, UnicodeDecodeError):
         empty = True
     return ("transcript", path, CASE_HINT if found == "case" else "") if empty else None

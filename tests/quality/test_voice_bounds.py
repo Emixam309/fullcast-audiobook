@@ -269,8 +269,8 @@ def test_the_index_follows_the_records_and_names_nobody(tmp_path, monkeypatch):
     centre = centre_of(project, "Brann")
     index = project.root / voice_history.INDEX_FILE
     read = []
-    kept = voice_history._distances
-    monkeypatch.setattr(voice_history, "_distances", lambda raw: read.append(1) or kept(raw))
+    kept = voice_history.distances
+    monkeypatch.setattr(voice_history, "distances", lambda raw: read.append(1) or kept(raw))
 
     def look():
         """As another process would: nothing in memory; (records read, takes counted)."""

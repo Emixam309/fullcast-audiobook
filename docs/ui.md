@@ -557,14 +557,19 @@ running for new answers. Closing it leaves detached jobs running, and restarting
 the new address. A change of `project.toml` needs no restart: the page reads it again at the
 next answer.
 
-The server keeps in memory what it read of the work's files and reads a file again when its
-size or its times change; it writes nothing in the work for that. For about a minute after it
-starts, it also reads the volumes you have read, one after the other and starting with the one
-you open, so that their tabs show at once, then the voices of the work; it stops for every
-request of the page. Until a volume's turn comes, its marks and counts say that they are being checked. A tab opened before
-its volume's turn can take one to three seconds, longer when the disk has not read these files
-since the computer started; the work's Voices view, opened that early on a work of two dozen
-volumes, five to ten seconds. The rest of the page shows meanwhile.
+The server keeps what it read of the work's files, and what it worked out from them, and reads a
+file again when its size or its times change. It keeps it in memory and, for the next launch, in
+`build/cache/page_index.sqlite`: a cache, which you can delete at any time. Nothing else of the
+work is written for that. Like the files it is made from, the index holds the text of every
+volume, those you have not read included; the page shows no more of it than of the files.
+
+The first time, it reads the volumes you have read, one after the other and starting with the
+one you open, then the voices of the work: a few minutes for a work of two dozen volumes, during
+which it stops for every request of the page. Until a volume's turn comes, its marks and counts
+say that they are being checked, and a tab opened that early can take a few seconds. The rest of
+the page shows meanwhile. The launches after that look for what changed, in a few seconds, and
+work out that part alone. All of it is read again after an update of `fullcast` or when the
+folder of the work moves, and the volumes are worked out again when `project.toml` changes.
 
 ## Security
 

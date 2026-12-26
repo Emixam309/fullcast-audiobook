@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -262,6 +263,12 @@ class Lexicon:
     # checks of a volume ask for the same lines several times over
     said: dict[tuple[Any, ...], str] = field(default_factory=dict, compare=False, repr=False)
     _chains: list[Lexicon] = field(default_factory=list, compare=False, repr=False)
+
+    @functools.cached_property
+    def fingerprint(self) -> str:
+        """The digest of what the rules do: two lexicons with the same one say the same."""
+        rules = [(rule.source, rule.replacement) for rule in self.rules]
+        return hashlib.sha256(repr(rules).encode("utf-8", "replace")).hexdigest()
 
     @classmethod
     def load(cls, project: Any) -> Lexicon:

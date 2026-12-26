@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.casting.prepare import (
     Finding,
     ends_sentence,
@@ -100,7 +101,7 @@ def reference_findings(
         checked = (record or {}).get("transcript")
         if not timbre_only and transcript.is_file() and isinstance(checked, dict):
             # a record written before transcripts were recorded has no digest: no warning
-            text = transcript.read_text(encoding="utf-8-sig")
+            text = filememo.text(transcript)
             if checked.get("sha256") not in (None, transcript_sha(text)):
                 command = verify_command(project, cast, voice, key, path)
                 add("warning", "transcript_changed_since_add",
@@ -110,7 +111,7 @@ def reference_findings(
                     "from the project folder (the reference is then a new one: listen to it "
                     "and approve its voice again)")  # fmt: skip
         if not timbre_only and transcript.is_file():
-            text = transcript.read_text(encoding="utf-8-sig").strip()
+            text = filememo.text(transcript).strip()
             if text and not ends_sentence(text, language):
                 add("error", "transcript_no_sentence_end",
                     "the transcript does not end on a sentence end: a word or a sentence cut "

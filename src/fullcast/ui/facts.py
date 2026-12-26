@@ -211,8 +211,12 @@ def _next_steps(project: Project, volume: str) -> tuple[Label, Label] | None:
         kept = _starts.get(key)
     if kept is not None and kept[0] == stamp:
         return kept[1]
-    found = (_first_step(project, volume, produce.Options()),
-             _first_step(project, volume, produce.Options(auto_retakes=False)))  # fmt: skip
+    under = (project, stamp)  # the settings as well: this file is not read again by a command
+    found = filememo.recall(root, "next step", volume, under)
+    if found is filememo.MISSING:
+        found = (_first_step(project, volume, produce.Options()),
+                 _first_step(project, volume, produce.Options(auto_retakes=False)))  # fmt: skip
+        filememo.remember(root, "next step", volume, under, found)
     with _lock:
         _starts[key] = (stamp, found)
     return found

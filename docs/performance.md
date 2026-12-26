@@ -280,3 +280,34 @@ expected and heard of each of its takes again at every request, and judged them 
 nothing had changed. What was found of a take is now kept while its record, what it is expected
 to say, the rules and the bound of its voice stay the same: 1.84 s before, 0.36 s after, for the
 same answer (806 takes, 2.1 MB, most of what is left being its writing as JSON).
+
+**A launch** read the whole work again: every take's record, then each volume planned and judged,
+for results the server before had already worked out. They are now found again in
+`build/cache/page_index.sqlite`, each for the sizes and times of the files it was made from. One
+listing of `build/takes/` (0.25 s; asking for each file by its path takes about 1 s) says which
+records are new.
+
+| Work of the server after a launch | Time | Take records opened |
+|---|---|---|
+| without an index | 49 s | 90,365 |
+| the first time, filling the index | 69 s | 75,136 |
+| the index filled, nothing changed | 1.7 s | 0 |
+| the index filled, 300 records replaced | 15 s | 484 |
+
+The first time is longer because the marks beside the takes to listen to are now made ready too.
+After new takes, only their records are read, and once more those of takes to be judged again;
+but every volume's list of takes to listen to is made again from the index, since the bounds of
+the voices depend on all the takes. The index takes 42 MB for this work.
+
+First answer of each view, asked for as soon as the server starts:
+
+| View | Without an index | Index filled |
+|---|---|---|
+| chapters of a volume | 3.3 s | 0.1 s |
+| to listen to | 4.1 s | 0.6 s |
+| music of a volume | 0.5 s | 0.1 s |
+| voices of the work | 1.7 s | 0.1 to 0.3 s |
+| music library | 2.8 s | 0.3 s |
+| volumes | 0.4 s | 0.4 to 0.7 s |
+| voices from the media | 0.5 s | 0.4 to 0.7 s |
+| voices of a volume | 0.3 s | 0.1 s |

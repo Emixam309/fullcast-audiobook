@@ -10,6 +10,10 @@ returns something nobody changes.
 whole answer speaks of one state of the file, and costs one ``stat`` per file. A request that
 writes, then reads back, does without it.
 
+The page's server also attaches the index of the work (``pageindex``): what the readers of
+``ON_DISK`` made of a file is then found again at the next launch, under the same size, times
+and id, and so is what other modules hand to ``remember``. Without an index both do nothing.
+
 Nothing here knows the reading boundary: what is kept is the content of a file, and what may be
 shown of it is judged by the caller at each answer.
 """
@@ -17,13 +21,26 @@ shown of it is judged by the caller at each answer.
 from __future__ import annotations
 
 import contextlib
+import os
 import threading
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from fullcast.pageindex import Index
+
+MISSING = object()  # what ``recall`` gives when nothing is kept
 
 LIMIT = 20_000  # values kept at most (all forgotten past it)
+# the readers whose values are small and long to make again: also kept in the index
+ON_DISK = frozenset({
+    "annotated names", "clip seconds", "cue names", "m4b.seconds", "music analysis",
+    "music library", "music plan", "music registry", "music sheet", "sha256", "wav_seconds",
+})  # fmt: skip
+
+_indexes: dict[str, Index] = {}  # by the folder of their work
 
 _kept: dict[tuple[str, str], tuple[tuple[int, ...], Any]] = {}
 _lock = threading.Lock()
@@ -46,6 +63,56 @@ def keeping(*, once: bool = False) -> Iterator[None]:
 def active() -> bool:
     """Whether this code runs in a ``keeping`` block."""
     return _scope.get() is not None
+
+
+def attach(root: Path, index: Index) -> None:
+    _indexes[str(root)] = index
+
+
+def detach(root: Path) -> None:
+    """Forget the index of the work in ``root`` and close it."""
+    index = _indexes.pop(str(root), None)
+    if index is not None:
+        index.close()
+
+
+def index_of(root: Path) -> Index | None:
+    return _indexes.get(str(root))
+
+
+def recall(root: Path, kind: str, name: str, stamp: Any) -> Any:
+    """What ``remember`` was given under this very stamp, by this server or an earlier one;
+    ``MISSING`` without one."""
+    index = index_of(root)
+    return MISSING if index is None else index.get(kind, name, stamp)
+
+
+def remember(root: Path, kind: str, name: str, stamp: Any, value: Any) -> None:
+    index = index_of(root)
+    if index is not None:
+        index.put(kind, name, stamp, value)
+
+
+def _place_of(path: Path) -> tuple[str, str] | None:
+    """The work with an index that holds ``path``, and the path in it."""
+    text = str(path)
+    for root in tuple(_indexes):
+        if text.startswith(root + os.sep):
+            return root, text[len(root) + 1 :]
+    return None
+
+
+def _read_or_recall(kind: str, path: Path, before: Any, reader: Callable[[], Any]) -> Any:
+    place = _place_of(path) if before is not None and kind in ON_DISK else None
+    if place is None:
+        return reader()
+    root, name = Path(place[0]), place[1]
+    value = recall(root, kind, name, before)
+    if value is MISSING:
+        value = reader()
+        if value is not None:  # None may only say that the file could not be read just now
+            remember(root, kind, name, before, value)
+    return value
 
 
 def stamp_of(path: Path) -> tuple[int, ...] | None:
@@ -80,7 +147,7 @@ def read(kind: str, path: Path, reader: Callable[[], Any]) -> Any:
     if before is not None and kept is not None and kept[0] == before:
         value = kept[1]
     else:
-        value = reader()
+        value = _read_or_recall(kind, path, before, reader)
         if before is not None:
             with _lock:
                 if len(_kept) >= LIMIT:
@@ -89,6 +156,11 @@ def read(kind: str, path: Path, reader: Callable[[], Any]) -> Any:
     if seen is not None:
         seen[key] = value
     return value
+
+
+def text(path: Path, encoding: str = "utf-8-sig") -> str:
+    """The text of a small file that several readers of one answer ask for (a transcript)."""
+    return read(f"text {encoding}", path, lambda: path.read_text(encoding=encoding))
 
 
 def once(key: tuple[str, ...], compute: Callable[[], Any]) -> Any:

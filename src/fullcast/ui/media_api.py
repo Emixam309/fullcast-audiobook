@@ -21,6 +21,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+from fullcast import filememo
 from fullcast.casting.cast import Cast
 from fullcast.casting.commands import shown_voices
 from fullcast.casting.errors import CastingError
@@ -31,7 +32,7 @@ from fullcast.media.state import FINISHED, read_state
 from fullcast.project import Project
 from fullcast.scout import groups as scout_groups
 from fullcast.scout import store
-from fullcast.scout.clips import clip_path, read_clips
+from fullcast.scout.clips import clip_path, clips_tsv, read_clips
 from fullcast.scout.errors import ScoutError
 from fullcast.scout.speakers import Row, Table, is_hidden, load_table, read_rows, save_table
 from fullcast.scout.speakers import table_path as speakers_path
@@ -114,7 +115,11 @@ class _Dub:
         ref, _ = parse_clip_id(clip)
         key = str(ref)
         if key not in self._clips:
-            self._clips[key] = {c.id: c.seconds for c in read_clips(self.project, ref)}
+            self._clips[key] = filememo.read(
+                "clip seconds",
+                clips_tsv(self.project, ref),
+                lambda: {c.id: c.seconds for c in read_clips(self.project, ref)},
+            )
         return self._clips[key].get(clip, 0.0)
 
     def _readable_clip(self, clip: str) -> bool:

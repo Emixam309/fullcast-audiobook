@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from fullcast import filememo
 from fullcast.casting.cast_file import Voice
 from fullcast.casting.errors import CastingError
 from fullcast.spoilers import atomic_write_text
@@ -67,7 +68,7 @@ def key_digest(project: Any, voice: Voice, key: str, hashes: Any) -> str:
     text = ""
     transcript = ref.with_suffix(".txt")
     if not voice.timbre_only and transcript.is_file():
-        text = transcript.read_text(encoding="utf-8-sig").strip()
+        text = filememo.text(transcript).strip()
     body = json.dumps([hashes.file(ref), text, voice.timbre_only])
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 

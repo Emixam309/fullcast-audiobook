@@ -485,7 +485,8 @@ afterwards have none. The field is absent for a
 take under 0.25 s, a voice without a reference, and older records until `--complete-records`;
 a record without it is valid, and one whose field cannot be read counts as without it. The
 distances of every take are gathered in `build/cache/voice_distances.json` (take keys, sizes,
-times, numbers and prints only), a cache made again when it is missing. A take stored before gains were kept is measured at
+times, numbers and prints only), a cache made again when it is missing. The page keeps what it reads and works out in
+`build/cache/page_index.sqlite` (docs/ui.md), a cache too, that no command reads. A take stored before gains were kept is measured at
 its first assembly and its gain cached in `build/cache/take_gains.json`. Chapters are assembled
 several at once; the bytes are the same as one after the other.
 

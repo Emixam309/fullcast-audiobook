@@ -184,6 +184,10 @@ def _folded(name: str) -> str:
 _SAID: dict[Path, tuple[tuple[int, ...], frozenset[str] | None]] = {}
 
 
+def _names_said(project: Project, ref: MediaItemRef) -> frozenset[str]:
+    return frozenset(_folded(name) for cue in read_cues(project, ref) for name in cue.speakers)
+
+
 def _said(project: Project, ref: MediaItemRef) -> frozenset[str] | None:
     """The speaker names the media item's subtitle lines say, folded; None when its cues cannot
     be read. Kept while the file does not change (``filememo.stamp_of``), in a command as in
@@ -197,8 +201,7 @@ def _said(project: Project, ref: MediaItemRef) -> frozenset[str] | None:
     kept = _SAID.get(path)
     if kept is None or kept[0] != stamp:
         try:
-            cues = read_cues(project, ref)
-            names = frozenset(_folded(name) for cue in cues for name in cue.speakers)
+            names = filememo.read("cue names", path, lambda: _names_said(project, ref))
         except ValueError:
             names = None
         kept = _SAID[path] = (stamp, names)

@@ -50,14 +50,12 @@ refused (403 ``restricted_volume``): the owner cannot name a take they cannot se
 
 from __future__ import annotations
 
-import json
+import hashlib
 import logging
-import math
 import re
 import threading
 import zlib
-from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -88,6 +86,15 @@ from fullcast.spoilers import FullcastError, Label
 from fullcast.text.lexicon import LEXICON_FILE
 from fullcast.ui import follow, views
 from fullcast.ui.routing import ApiError, Reply, Request, route
+from fullcast.ui.take_records import (
+    Record,
+    Unfit,
+    is_number,
+    is_whole,
+    read_records,
+    record_of,
+    strict_json,
+)
 
 # the refusals of these routes: each has a sentence in the page's string table
 ERROR_CODES = ("unknown_volume", "unknown_chapter", "not_assembled", "unknown_take", "bad_body",
@@ -154,35 +161,50 @@ class Group:
     reasons: list[str] = field(default_factory=list)
 
 
-class _Unfit(Exception):
-    pass
-
-
-def _whole(value: object) -> bool:
-    return type(value) is int
-
-
-def _number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)  # type: ignore[arg-type]
-
-
-def _strict_json(text: str) -> Any:
-    def refuse(word: str) -> Any:
-        raise _Unfit(word)
-
-    return json.loads(text, parse_constant=refuse)
-
-
 # -- the files of lot 1, read back ----------------------------------------------------------
 
 
 _memo_lock = threading.Lock()
 _log = logging.getLogger(__name__)
 _chapters: dict[tuple[str, str, str], tuple[tuple[int, ...], Chapter]] = {}
-_RECORDS = views._FileMemo(limit=100_000)
 _ANNOTATIONS = views._FileMemo()
 _INDEXES = views._FileMemo(limit=4096)
 _AUDITS = views._FileMemo()
+
+
+_NONE = filememo.MISSING
+
+
+def _find(memo: dict[Any, tuple[Any, Any]], limit: int, project: Project, kind: str,
+          key: tuple[str, ...], stamp: tuple[Any, ...],
+          more: Callable[[], Any] | None = None) -> Any:  # fmt: skip
+    """What ``memo`` holds for ``key`` under ``stamp``, else the index of the work (``kind``;
+    ``more``: what it asks besides), else ``_NONE``. The first of ``key`` is the work."""
+    with _memo_lock:
+        kept = memo.get(key)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    if filememo.index_of(project.root) is None:
+        return _NONE
+    found = filememo.recall(project.root, kind, "/".join(key[1:]), (stamp, more and more()))
+    if found is not _NONE:
+        _keep(memo, limit, key, stamp, found)
+    return found
+
+
+def _keep(memo: dict[Any, tuple[Any, Any]], limit: int, key: tuple[str, ...],
+          stamp: tuple[Any, ...], found: Any) -> None:  # fmt: skip
+    with _memo_lock:
+        if len(memo) > limit:
+            memo.clear()
+        memo[key] = (stamp, found)
+
+
+def _keep_too(project: Project, kind: str, key: tuple[str, ...], stamp: tuple[Any, ...],
+              found: Any, more: Callable[[], Any] | None = None) -> None:  # fmt: skip
+    """In the index as well, under what ``_find`` asks."""
+    if filememo.index_of(project.root) is not None:
+        filememo.remember(project.root, kind, "/".join(key[1:]), (stamp, more and more()), found)
 
 
 def _stat(path: Path) -> tuple[int, int] | None:
@@ -207,7 +229,7 @@ def load_chapter(project: Project, volume: str, name: str) -> Chapter:
         return kept[1]
     try:
         chapter = _parse(volume, name, audio, timeline, sound, line)
-    except _Unfit:
+    except Unfit:
         chapter = Chapter(name, "unreadable")
     chapter = Chapter(chapter.name, chapter.state, chapter.rate, chapter.takes, chapter.audio,
                       chapter.version, stamp)  # fmt: skip
@@ -221,47 +243,47 @@ def load_chapter(project: Project, volume: str, name: str) -> Chapter:
 def _parse(volume: str, name: str, audio: Path, timeline: Path, sound: tuple[int, int],
            line: tuple[int, int]) -> Chapter:  # fmt: skip
     if line[0] > MAX_TIMELINE_BYTES:
-        raise _Unfit("too large")
+        raise Unfit("too large")
     try:
-        data = _strict_json(timeline.read_text(encoding="utf-8"))
+        data = strict_json(timeline.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as error:
-        raise _Unfit("not JSON") from error
+        raise Unfit("not JSON") from error
     if not isinstance(data, dict) or data.get("format") != TIMELINE_FORMAT:
-        raise _Unfit("format")
+        raise Unfit("format")
     size, mtime = data.get("audio_size"), data.get("audio_mtime_ns")
-    if not (_whole(size) and _whole(mtime)):
-        raise _Unfit("audio")
+    if not (is_whole(size) and is_whole(mtime)):
+        raise Unfit("audio")
     if (size, mtime) != sound:  # an assembly interrupted between the two renames
         return Chapter(name, "unmatched")
     if (data.get("volume"), data.get("chapter"), data.get("audio")) != (volume, name, audio.name):
-        raise _Unfit("names")
+        raise Unfit("names")
     rate = data.get("rate")
-    if not _whole(rate) or rate <= 0:
-        raise _Unfit("rate")
+    if not is_whole(rate) or rate <= 0:
+        raise Unfit("rate")
     try:
         file_rate, count = wav.info(audio)
     except (OSError, ValueError) as error:
-        raise _Unfit("audio") from error
+        raise Unfit("audio") from error
     if file_rate != rate:
-        raise _Unfit("rate")
+        raise Unfit("rate")
     items = data.get("takes")
     if not isinstance(items, list) or not items:
-        raise _Unfit("takes")
+        raise Unfit("takes")
     takes = []
     previous = 0
     for index, item in enumerate(items):
         if not isinstance(item, dict):
-            raise _Unfit("take")
+            raise Unfit("take")
         key, ids = item.get("key"), item.get("segment_ids")
         start, end = item.get("start_sample"), item.get("end_sample")
         if not (isinstance(key, str) and _KEY.fullmatch(key)):
-            raise _Unfit("key")
+            raise Unfit("key")
         if not (isinstance(ids, list) and ids and len(ids) <= 4096):
-            raise _Unfit("segments")
+            raise Unfit("segments")
         if not all(isinstance(i, str) and _SEGMENT.fullmatch(i) for i in ids):
-            raise _Unfit("segments")
-        if not (_whole(start) and _whole(end) and previous <= start < end <= count):
-            raise _Unfit("place")  # backwards, overlapping, negative, or past the file's end
+            raise Unfit("segments")
+        if not (is_whole(start) and is_whole(end) and previous <= start < end <= count):
+            raise Unfit("place")  # backwards, overlapping, negative, or past the file's end
         mark = item.get("mark")
         mark = mark if isinstance(mark, str) and _MARK.fullmatch(mark) else ""
         takes.append(Take(index, key, tuple(ids), start, end, start - previous, mark))
@@ -280,57 +302,6 @@ def chapter_names(project: Project, volume: str) -> list[str]:
     except (FullcastError, OSError, ValueError):
         return []
     return [n for n in names if _CHAPTER.fullmatch(n)]
-
-
-@dataclass(frozen=True)
-class Record:
-    accepted: bool
-    score: float
-    codes: tuple[str, ...]
-    tries: int | None
-    measures: tuple[tuple[str, float], ...] = ()  # each reason lot 1 owns, with its value
-
-
-def _read_record(path: Path) -> Record | None:
-    try:
-        data = _strict_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError, _Unfit):
-        return None
-    verdict = data.get("verdict") if isinstance(data, dict) else None
-    if not isinstance(verdict, dict) or not _number(verdict.get("score")):
-        return None
-    reasons = verdict.get("reasons")
-    if not isinstance(reasons, list):
-        return None
-    codes = []
-    measures = []
-    for reason in reasons:
-        if isinstance(reason, list) and reason and isinstance(reason[0], str):
-            if reason[0] in REASONS and reason[0] not in codes:  # a code lot 1 owns, only
-                codes.append(reason[0])
-                value = reason[1] if len(reason) > 1 and _number(reason[1]) else None
-                if value is not None:
-                    measures.append((reason[0], float(value)))
-    tries = data.get("attempts")
-    score = float(verdict["score"])
-    return Record(score >= THRESHOLD, score, tuple(codes),
-                  tries if _whole(tries) and tries >= 0 else None, tuple(measures))  # fmt: skip
-
-
-READERS = 8  # records read at once the first time: thousands of small files, a disk's wait each
-
-
-def read_records(project: Project, keys: Iterable[str]) -> dict[str, Record | None]:
-    """The records of takes never looked at yet, by take key, read several at once."""
-    keys = list(dict.fromkeys(keys))
-    with ThreadPoolExecutor(READERS) as readers:
-        parts = readers.map(lambda n: [(k, record_of(project, k)) for k in keys[n::READERS]],
-                            range(READERS))  # fmt: skip
-        return dict(pair for part in parts for pair in part)
-
-
-def record_of(project: Project, key: str) -> Record | None:
-    return _RECORDS.get(transcript_path(cache.take_audio(project.root, key)), _read_record)
 
 
 @dataclass(frozen=True)
@@ -379,8 +350,8 @@ class Extract:
 
 def _read_index(path: Path) -> tuple[bool, tuple[Extract, ...]] | None:
     try:
-        data = _strict_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError, _Unfit):
+        data = strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, Unfit):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("whole_chapter"), bool):
         return None
@@ -403,7 +374,7 @@ def _read_index(path: Path) -> tuple[bool, tuple[Extract, ...]] | None:
         if not (isinstance(ids, list) and all(isinstance(i, str) and _SEGMENT.fullmatch(i)
                                               for i in ids)):  # fmt: skip
             return None
-        if not (_number(start) and _number(end) and 0 <= start < end):
+        if not (is_number(start) and is_number(end) and 0 <= start < end):
             return None
         found.append(Extract(name, tuple(kinds), tuple(ids), float(start), float(end)))
     return data["whole_chapter"], tuple(found)
@@ -418,8 +389,8 @@ def relisten_of(project: Project, volume: str, name: str) -> Index | None:
 
 def _read_audit(path: Path) -> tuple[str, tuple[tuple[str, str, str], ...]]:
     try:
-        data = _strict_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError, _Unfit):
+        data = strict_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, Unfit):
         return "unreadable", ()
     items = data.get("to_listen") if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -522,21 +493,49 @@ def listen_of(project: Project, volume: str, chapter: Chapter,
     judge = judge or Judge(project, volume)
     stamp = _listen_stamp(project, volume, chapter, audit, judge.planner.rules)
     key = (str(project.root), volume, chapter.name)
+
+    def played() -> str:
+        return judge.planner.played
+
     with _memo_lock:
         finding = _finding.setdefault(key, threading.Lock())
     with finding:
-        with _memo_lock:
-            kept = _listens.get(key)
-        if kept is not None and kept[0] == stamp:
-            return kept[1]
-        records = None
-        if kept is None:
-            records = read_records(project, (take.key for take in chapter.takes))
-        found = find_listen(project, volume, chapter, audit, judge, records)
-        with _memo_lock:
-            if len(_listens) > 2048:
-                _listens.clear()
-            _listens[key] = (stamp, found)
+        found = _find(_listens, 2048, project, "listen", key, stamp, played)
+        if found is _NONE:
+            records = None
+            if key not in _listens:
+                records = read_records(project, [take.key for take in chapter.takes])
+            found = find_listen(project, volume, chapter, audit, judge, records)
+            _keep(_listens, 2048, key, stamp, found)
+            if not judge.planner.failed:  # else made without the plan: not for the next launch
+                _keep_too(project, "listen", key, stamp, found, played)
+    return found
+
+
+def listen_known(project: Project, volume: str, chapter: Chapter,
+                 audit: tuple[tuple[str, str, str], ...], judge: Judge) -> bool:  # fmt: skip
+    """Whether ``listen_of`` has nothing to look for."""
+    stamp = _listen_stamp(project, volume, chapter, audit, judge.planner.rules)
+    key = (str(project.root), volume, chapter.name)
+    return _find(_listens, 2048, project, "listen", key, stamp,
+                 lambda: judge.planner.played) is not _NONE  # fmt: skip
+
+
+def checks_of(project: Project, volume: str, chapter: Chapter, listen: Listen,
+              judge: Judge) -> dict[int, dict[str, Any]]:  # fmt: skip
+    """What is shown beside each take of ``chapter`` to listen to, by its index."""
+    from fullcast.languages import project_language
+
+    segments = segments_of(project, volume, chapter.name)
+    readings = judge.planner.readings(chapter) if listen.groups else {}
+    language = project_language(project)
+    found = {}
+    for i in dict.fromkeys(i for group in listen.groups for i in group.takes):
+        take = chapter.takes[i]
+        text = _words(take, segments)["text"]
+        mine = readings.get(take.key) or ([text] if text else [])
+        found[i] = check_of(project, take, mine, language, judge, chapter,
+                            SUSPECT in listen.reasons.get(i, ()))  # fmt: skip
     return found
 
 
@@ -622,9 +621,10 @@ def find_listen(project: Project, volume: str, chapter: Chapter,
 # -- why a take is to listen to: its words, score, reasons and tries --------------------------
 
 
-_readings_memo: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, list[str]]]] = {}
-_tags_memo: dict[tuple[str, str, str], set[str]] = {}
-_voices_memo: dict[tuple[str, str, str], dict[str, str]] = {}
+# of the chapter as it is planned now: the readings of its takes by key, the keys of those that
+# are speech tags behind their carrier, the voice of each
+_Planned = tuple[dict[str, list[str]], set[str], dict[str, str]]
+_plans: dict[tuple[str, str, str], tuple[tuple[Any, ...], _Planned]] = {}
 
 
 class Planner:
@@ -633,59 +633,81 @@ class Planner:
     def __init__(self, project: Project, volume: str) -> None:
         self.project, self.volume = project, volume
         self._context: Any = None
+        self._played: Any = None
+        self.failed = False  # a chapter could not be planned: perhaps only just now
         self.rules = _rules_stamp(project, volume)
 
-    def readings(self, chapter: Chapter) -> dict[str, list[str]]:
-        """The expected readings of each take of ``chapter``, by key (``audit._readings``:
-        the text sent and the book's; for a speech tag behind its carrier, the tag), as the
-        chapter is planned now; kept while the chapter's files do not change. Empty when it
-        cannot be planned now."""
+    @property
+    def played(self) -> str:
+        """The files the voices of the volume play, by size and times: a plan reads them too.
+        In memory a plan is kept without looking at them; in the index, which outlives the
+        server, never."""
+        from fullcast.ui.voices_api import played_stamps
+
+        if self._played is None:
+            try:
+                stamps = played_stamps(self.project, self.volume)
+            except (FullcastError, OSError, ValueError):
+                stamps = {}
+                self.failed = True
+            told = repr(sorted((str(path), stamp) for path, stamp in stamps.items()))
+            self._played = hashlib.sha256(told.encode("utf-8", "replace")).hexdigest()
+        return self._played
+
+    def _stamp(self, chapter: Chapter) -> tuple[Any, ...]:
+        annotation = self.project.annotations_dir / self.volume / f"{chapter.name}.json"
+        return chapter.stamp, self.rules, _stat(annotation)
+
+    def known(self, chapter: Chapter) -> _Planned | None:
+        """``chapter`` as planned from the files as they are, when that was done already."""
+        key = (str(self.project.root), self.volume, chapter.name)
+        found = _find(_plans, 2048, self.project, "plan", key, self._stamp(chapter),
+                      lambda: self.played)  # fmt: skip
+        return None if found is _NONE else found
+
+    def _planned(self, chapter: Chapter) -> _Planned:
+        """The chapter as planned now; kept while its files do not change. Empty when it cannot
+        be planned now."""
         from fullcast.engine.plan import PlanContext, build_plan
         from fullcast.quality.audit import _readings
 
-        stamp = (chapter.stamp, self.rules, _stat(self.project.annotations_dir / self.volume
-                                      / f"{chapter.name}.json"))  # fmt: skip
-        key = (str(self.project.root), self.volume, chapter.name)
-        with _memo_lock:
-            kept = _readings_memo.get(key)
-        if kept is not None and kept[0] == stamp:
-            return kept[1]
-        found: dict[str, list[str]] = {}
+        known = self.known(chapter)
+        if known is not None:
+            return known
+        key, stamp = (str(self.project.root), self.volume, chapter.name), self._stamp(chapter)
+        found: _Planned = ({}, set(), {})
         try:
             if self._context is None:
                 self._context = PlanContext.load(self.project, self.volume)
             plan = build_plan(self.project, self.volume, chapter.name, context=self._context)
-            tags, voices = set(), {}
+            readings, tags, voices = found
             for take in plan:
-                found.setdefault(take.key, _readings(take, self._context.language))
+                readings.setdefault(take.key, _readings(take, self._context.language))
                 voices[take.key] = take.voice
                 if take.carrier:
                     tags.add(take.key)
+            if not self.failed:
+                _keep_too(self.project, "plan", key, stamp, found, lambda: self.played)
         except Exception:  # noqa: BLE001 - an annotation that cannot be planned: book text only
-            found, tags, voices = {}, set(), {}
-        with _memo_lock:
-            if len(_readings_memo) > 2048:
-                _readings_memo.clear()
-                _tags_memo.clear()
-                _voices_memo.clear()
-            _readings_memo[key] = (stamp, found)
-            _tags_memo[key] = tags
-            _voices_memo[key] = voices
+            found = ({}, set(), {})
+            self.failed = True
+        _keep(_plans, 2048, key, stamp, found)
         return found
+
+    def readings(self, chapter: Chapter) -> dict[str, list[str]]:
+        """The expected readings of each take of ``chapter``, by key (``audit._readings``:
+        the text sent and the book's; for a speech tag behind its carrier, the tag), as the
+        chapter is planned now. Empty when it cannot be planned now."""
+        return self._planned(chapter)[0]
 
     def voice_of(self, chapter: Chapter, key: str) -> str:
         """The voice of take ``key`` of ``chapter``, as planned now ("": not planned)."""
-        self.readings(chapter)
-        with _memo_lock:
-            found = _voices_memo.get((str(self.project.root), self.volume, chapter.name), {})
-            return found.get(key, "")
+        return self._planned(chapter)[2].get(key, "")
 
     def is_tag(self, chapter: Chapter, key: str) -> bool:
         """Whether take ``key`` of ``chapter`` is a speech tag behind its carrier, as planned
-        now (``readings``)."""
-        self.readings(chapter)
-        with _memo_lock:
-            return key in _tags_memo.get((str(self.project.root), self.volume, chapter.name), ())
+        now."""
+        return key in self._planned(chapter)[1]
 
 
 _accepted: dict[tuple[str, str, str, str], tuple[tuple[Any, ...], bool]] = {}
@@ -729,13 +751,19 @@ class Judge:
             _log.debug("rejudge: a record could not be judged again")
             return None
 
-    def bound_of(self, chapter: Chapter, take: Take) -> tuple[Any, ...] | None:
-        """What the voice of ``take`` is judged by now: the print of its references, its bound."""
+    def stamp_of(self, chapter: Chapter, take: Take, readings: list[str],
+                 by_its_bound: bool) -> tuple[Any, ...]:  # fmt: skip
+        """What a verdict on ``take`` is made from: its record, what it is expected to say, the
+        rules of the words, and (``by_its_bound``) the print of its voice's references and the
+        voice's bound."""
         rejudge = self.rejudge()
-        voice = self.planner.voice_of(chapter, take.key)
-        if not rejudge or not voice:
-            return None
-        return rejudge.bounds.centre(voice), rejudge.bounds.of(voice)
+        rules = rejudge and (rejudge.plausible, rejudge.lexicon.fingerprint)
+        voice = self.planner.voice_of(chapter, take.key) if by_its_bound else ""
+        bound = (rejudge.bounds.centre(voice), rejudge.bounds.of(voice)) if (
+            rejudge and voice) else None  # fmt: skip
+        return (_stat(transcript_path(cache.take_audio(self.project.root, take.key))), take.key,
+                readings, self.planner.is_tag(chapter, take.key), self.project.language,
+                self.project.spoken_numbers, rules, bound)  # fmt: skip
 
     def accepted(self, chapter: Chapter, take: Take, record: Record) -> bool:
         """Whether ``take``, refused in its ``record``, is accepted now; kept while neither
@@ -751,47 +779,36 @@ class Judge:
         rejudge = self.rejudge()
         if not rejudge or not readings:
             return False
-        bound = self.bound_of(chapter, take) if drifted else None
-        stamp = (_stat(transcript_path(cache.take_audio(self.project.root, take.key))), readings,
-                 self.planner.is_tag(chapter, take.key), rejudge.plausible,
-                 rejudge.lexicon, bound)  # fmt: skip
-        key = (str(self.project.root), self.volume, chapter.name, take.key)
-        with _memo_lock:
-            kept = _accepted.get(key)
-        if kept is not None and kept[0] == stamp:
-            return kept[1]
-        verdict = self.verdict(chapter, take, readings)
-        found = verdict is not None and verdict.accepted
-        with _memo_lock:
-            if len(_accepted) > 100_000:
-                _accepted.clear()
-            _accepted[key] = (stamp, found)
+        stamp = self.stamp_of(chapter, take, readings, drifted)
+        key = (str(self.project.root), self.volume, chapter.name, str(take.index))
+        found = _find(_accepted, 100_000, self.project, "accepted", key, stamp)
+        if found is _NONE:
+            verdict = self.verdict(chapter, take, readings)
+            found = verdict is not None and verdict.accepted
+            _keep(_accepted, 100_000, key, stamp, found)
+            _keep_too(self.project, "accepted", key, stamp, found)
         return found
 
 
-_checks: dict[tuple[str, str, str, int], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+_checks: dict[tuple[str, str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
 
 
 def check_of(project: Project, take: Take, readings: list[str], language: Any, judge: Judge,
              chapter: Chapter, suspect: bool) -> dict[str, Any]:  # fmt: skip
-    """``take_check``, kept while nothing it looks at changes: the take's record (and its
-    audio, whose length a suspicion counts), what it is expected to say, the rules it is
-    judged by (``rules_files``, the settings) and the bound of its voice. Nobody changes what
-    is given back."""
-    audio = cache.take_audio(project.root, take.key)
-    stamp = (_stat(transcript_path(audio)), suspect and _stat(audio), take, readings,
-             judge.planner.is_tag(chapter, take.key), judge.planner.rules,
-             judge.bound_of(chapter, take))  # fmt: skip
-    key = (str(project.root), judge.volume, chapter.name, take.index)
-    with _memo_lock:
-        kept = _checks.get(key)
-    if kept is not None and kept[0] == stamp:
-        return kept[1]
-    found = take_check(project, take, readings, language, judge, chapter, suspect)
-    with _memo_lock:
-        if len(_checks) > 100_000:
-            _checks.clear()
-        _checks[key] = (stamp, found)
+    """``take_check``, kept while nothing it looks at changes: what a verdict on the take is
+    made from (``Judge.stamp_of``; the bound of its voice for a take refused for its drift, or
+    a suspect one) and, for a suspicion, the take's audio, whose length counts. Nobody changes
+    what is given back."""
+    record = record_of(project, take.key)
+    by_its_bound = suspect or (record is not None and "voice_drift" in record.codes)
+    stamp = (*judge.stamp_of(chapter, take, readings, by_its_bound), suspect,
+             suspect and _stat(cache.take_audio(project.root, take.key)))  # fmt: skip
+    key = (str(project.root), judge.volume, chapter.name, str(take.index))
+    found = _find(_checks, 100_000, project, "check", key, stamp)
+    if found is _NONE:
+        found = take_check(project, take, readings, language, judge, chapter, suspect)
+        _keep(_checks, 100_000, key, stamp, found)
+        _keep_too(project, "check", key, stamp, found)
     return found
 
 
@@ -1120,27 +1137,15 @@ def get_to_listen(request: Request) -> dict[str, Any]:
         return {"count": count, "chapters": chapters}
 
     def readable() -> dict[str, Any]:
-        from fullcast.languages import project_language
-
         entries = []
         chapters = []
-        planner = judge.planner
-        language = project_language(project)
         for chapter, listen, whole in found:
             if whole:
                 chapters.append({"chapter": chapter.name, "whole": True})
             if only not in (None, chapter.name):
                 continue
             segments = segments_of(project, volume, chapter.name)
-            readings = planner.readings(chapter) if listen.groups else {}
-
-            def check(i: int) -> dict[str, Any]:
-                take = chapter.takes[i]  # noqa: B023 - used in this turn of the loop only
-                text = _words(take, segments)["text"]  # noqa: B023
-                mine = readings.get(take.key) or ([text] if text else [])  # noqa: B023
-                return check_of(project, take, mine, language, judge, chapter,  # noqa: B023
-                                SUSPECT in listen.reasons.get(i, ()))  # noqa: B023  # fmt: skip
-
+            checks = checks_of(project, volume, chapter, listen, judge)
             whole_sound = None
             for group in listen.groups:
                 sound = _sound(request, group.extract, volume)
@@ -1164,7 +1169,7 @@ def get_to_listen(request: Request) -> dict[str, Any]:
                     "extract": region is None and sound is not None,
                     "text": words["text"], "voice": words["voice"],
                     # each take of the place, in chapter order: why it is to listen to
-                    "checks": [check(i) for i in group.takes],
+                    "checks": [checks[i] for i in group.takes],
                 })  # fmt: skip
         return {"count": count, "entries": entries, "chapters": chapters, "audit": state}
 

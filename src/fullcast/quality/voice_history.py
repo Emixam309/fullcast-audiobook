@@ -16,6 +16,9 @@ it has many records to read (``ANNOUNCED_FROM``); the bounds then stay the same 
 the work that asked (``VolumeBounds``). **In the page** (a
 ``filememo.keeping`` block) nothing waits and nothing is written: a thread looks, at most every
 ``LOOK_EVERY`` seconds, and until it has, the answer is the one before, or no bound at all.
+The one before includes the one of the server before, when the work has an index
+(``filememo.recall``): the server then looks at the takes itself as it starts
+(``hold``, ``adopt``).
 
 Standard library only.
 """
@@ -52,6 +55,7 @@ READERS = 8  # records read at once: thousands of small files, a disk's wait eac
 ANNOUNCED_FROM = 2000  # records to read, about two seconds on a cold disk: fewer go unsaid
 LOOK_EVERY = 30.0  # seconds between two looks of the page's server
 
+_BOUNDS = "voice bounds"  # the kind of the bounds in the index
 _MARK = f'"{VOICE_FIELD}"'.encode("ascii")
 
 
@@ -85,6 +89,9 @@ def history(root: Path) -> History | None:
             if kept is None or kept.stamp != stamp:
                 kept = _look(Path(root), save=True)
             return kept
+    if key not in _kept and (before := _recall(root)) is not None:
+        with _lock:
+            _kept.setdefault(key, before)
     with _lock:
         kept = _kept.get(key)
         due = time.monotonic() - _looked.get(key, -LOOK_EVERY) >= LOOK_EVERY
@@ -111,6 +118,44 @@ def _look_aside(root: Path) -> None:
             _looking.discard(str(root))
 
 
+def hold(root: Path) -> None:
+    """The page's server lists the takes itself as it starts (``ui.take_records.look``): no other
+    look begins until ``release``, and the bounds are meanwhile those the index holds."""
+    with _lock:
+        _looking.add(str(root))
+
+
+def release(root: Path) -> None:
+    with _lock:
+        _looking.discard(str(root))
+
+
+def adopt(root: Path, stamp: Any, entries: dict[str, list], *, changed: bool) -> None:
+    """Take what the server's own look found: ``entries`` as of ``stamp``; ``changed``: they
+    are not those the index held."""
+    before = _recall(root)
+    if before is not None and before.stamp == stamp and not changed:
+        made = History(stamp, entries, before.bounds, before.token)
+    else:  # another stamp: a row may have been kept after the bounds were
+        made = _history(stamp, entries)
+        _remember(root, made)
+    with _lock:
+        _kept[str(root)] = made
+
+
+def _recall(root: Path) -> History | None:
+    """The bounds as the server before knew them, without the entries they come from."""
+    found = filememo.recall(root, _BOUNDS, "", 0)
+    if found is filememo.MISSING:
+        return None
+    stamp, bounds, own = found
+    return History(stamp, {}, bounds, own)
+
+
+def _remember(root: Path, made: History) -> None:
+    filememo.remember(root, _BOUNDS, "", 0, (made.stamp, made.bounds, made.token))
+
+
 def _takes_dir(root: Path) -> Path:
     from fullcast.engine.keys import TAKES_DIR
 
@@ -122,7 +167,7 @@ def _look(root: Path, *, save: bool) -> History:
     folder = _takes_dir(root)
     stamp = filememo.stamp_of(folder)  # before the listing: a take stored meanwhile is seen next
     kept = _kept.get(str(root))
-    known = kept.entries if kept is not None else _read_index(root)
+    known = (kept.entries if kept is not None else None) or _read_index(root)
     entries: dict[str, list] = {}
     fresh: list[tuple[str, int, int]] = []
     with contextlib.suppress(OSError), os.scandir(folder) as listed:
@@ -154,7 +199,7 @@ def _look(root: Path, *, save: bool) -> History:
                 raw = (folder / f"{key}{TRANSCRIPT_SUFFIX}").read_bytes()
             except OSError:
                 continue  # read again at the next look
-            out.append((key, [size, mtime, *_distances(raw)]))
+            out.append((key, [size, mtime, *distances(raw)]))
         return out
 
     if len(fresh) > READERS:
@@ -165,21 +210,26 @@ def _look(root: Path, *, save: bool) -> History:
         entries.update(read(fresh))
     if changed and save:
         _write_index(root, entries)
-    if kept is not None and not changed:
-        bounds = kept.bounds
+    if kept is not None and kept.entries and not changed:
+        made = History(stamp, entries, kept.bounds, kept.token)
     else:
-        found = voice_bounds(
-            ("", entry[4], entry[2], entry[3]) for entry in entries.values() if len(entry) == 5
-        )
-        bounds = {centre: bound for (_, centre), bound in found.items()}
-    own = sorted((c, b.usual, b.spread, b.bound) for c, b in bounds.items() if b.own)
-    made = History(stamp, entries, bounds, zlib.crc32(repr(own).encode("ascii")) if own else 0)
+        made = _history(stamp, entries)
+        _remember(root, made)
     with _lock:
         _kept[str(root)] = made
     return made
 
 
-def _distances(raw: bytes) -> tuple[float, float, str] | tuple[()]:
+def _history(stamp: Any, entries: dict[str, list]) -> History:
+    found = voice_bounds(
+        ("", entry[4], entry[2], entry[3]) for entry in entries.values() if len(entry) == 5
+    )
+    bounds = {centre: bound for (_, centre), bound in found.items()}
+    own = sorted((c, b.usual, b.spread, b.bound) for c, b in bounds.items() if b.own)
+    return History(stamp, entries, bounds, zlib.crc32(repr(own).encode("ascii")) if own else 0)
+
+
+def distances(raw: bytes) -> tuple[float, float, str] | tuple[()]:
     """What the index keeps of a record's bytes (nothing when it has no distances)."""
     if _MARK not in raw:
         return ()

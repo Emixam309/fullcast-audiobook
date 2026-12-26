@@ -176,7 +176,7 @@ def _code(code: object) -> str:
 
 def _transcript(path: Path) -> str | None:
     try:
-        text = path.read_text(encoding="utf-8-sig").strip()
+        text = filememo.text(path).strip()
     except (OSError, UnicodeDecodeError):
         return None
     return text[:MAX_TRANSCRIPT] or None
@@ -434,24 +434,50 @@ def analysis_of(project: Project, volume: str) -> Analysis:
                 lambda: analyse(project, volume))  # fmt: skip
 
 
+def is_known(project: Project, volume: str) -> bool:
+    """Whether ``analysis_of`` has nothing to analyse."""
+    return _known((str(project.root), volume), _first_stamp(project, volume)) is not None
+
+
+def _known(key: tuple[str, str], first: tuple[Any, ...]) -> Any:
+    """What ``kept`` holds for ``key``, in memory or in the index of the work, when neither
+    ``first`` nor the files it names changed; else None."""
+    with _memo_lock:
+        before = _memo.get(key)
+    found = before[1] if before is not None and before[0] == first else None
+    if found is None:
+        found = filememo.recall(Path(key[0]), "voices", key[1], first)
+        if found is filememo.MISSING:
+            return None
+    if any(_stat(path) != stamp for path, stamp in found.stamps.items()):
+        return None
+    _keep(key, first, found)
+    return found
+
+
+def _keep(key: tuple[str, str], first: tuple[Any, ...], found: Any) -> None:
+    with _memo_lock:
+        if len(_memo) > 256:
+            _memo.clear()
+        _memo[key] = (first, found)
+
+
 def kept(key: tuple[str, str], first_stamp: Callable[[], tuple[Any, ...]],
          make: Callable[[], Any]) -> Any:  # fmt: skip
     """``make()``, an answer that names the files it read (``stamps``), kept under ``key`` while
-    ``first_stamp()`` and those files stay the same; made by one thread at a time."""
+    ``first_stamp()`` and those files stay the same (in the index of the work too, unless it is
+    an ``error``); made by one thread at a time."""
     with _memo_lock:
         making = _making.setdefault(key, threading.Lock())
     with making:
         first = first_stamp()
-        with _memo_lock:
-            before = _memo.get(key)
-        if before is not None and before[0] == first:
-            if all(_stat(p) == stamp for p, stamp in before[1].stamps.items()):
-                return before[1]
+        known = _known(key, first)
+        if known is not None:
+            return known
         found = make()
-        with _memo_lock:
-            if len(_memo) > 256:
-                _memo.clear()
-            _memo[key] = (first, found)
+        _keep(key, first, found)
+        if found.error is None:  # what could not be read may be readable at the next launch
+            filememo.remember(Path(key[0]), "voices", key[1], first, found)
         return found
 
 

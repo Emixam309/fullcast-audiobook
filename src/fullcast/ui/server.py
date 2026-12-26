@@ -552,6 +552,7 @@ class Server:
         self.app = app
         self._thread: threading.Thread | None = None
         self._warming: threading.Event | None = None
+        self._indexed: Path | None = None  # the work whose index is open
 
     @property
     def port(self) -> int:
@@ -575,9 +576,13 @@ class Server:
         return f"{self.base_url}/#token={self.token}"
 
     def warm(self) -> None:
-        """Make the slow first answers ready while the page asks for nothing (``warmup``)."""
+        """Open the index of the work (``pageindex``: this server alone does, until ``stop``)
+        and make the slow first answers ready while the page asks for nothing (``warmup``)."""
+        from fullcast.pageindex import Index
         from fullcast.ui import warmup
 
+        self._indexed = self.app.project.root
+        filememo.attach(self._indexed, Index(self._indexed, lambda: self.app.answering))
         self._warming = warmup.start(self.app)
 
     def serve_forever(self) -> None:
@@ -596,6 +601,9 @@ class Server:
             self._thread.join(timeout=5)
             self._thread = None
         self._httpd.server_close()
+        if self._indexed is not None:
+            filememo.detach(self._indexed)
+            self._indexed = None
 
     def __enter__(self) -> Server:
         return self.start()
