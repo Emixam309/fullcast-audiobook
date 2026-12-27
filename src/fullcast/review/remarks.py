@@ -4,7 +4,8 @@ A remark on a take names its volume, chapter and segment, and the take it was le
 (``take``), the mark of its audio (``mark``) and, for a line cut into several takes, its part
 (``part``, from 1). Lines written before these fields keep working without them. A remark on a
 voice (the Voices tab, when the owner refuses a voice) names its volume and the voice, and no
-chapter or segment. A remark made of a bookmark of the owner's player (``fullcast remarks
+chapter or segment: while it is not marked done, that voice is refused in that volume
+(``RemarkLog.refusals``). A remark made of a bookmark of the owner's player (``fullcast remarks
 bookmarks``) also says where it comes from (``source``) and which bookmark it is (``bookmark``:
 ``item``, ``time``, ``createdAt``), so that it is never taken twice. A remark left at an instant
 of the finished book, by a bookmark or by ``fullcast remarks at --note``, says why its take may
@@ -13,8 +14,8 @@ not be the one heard (``doubts``, codes of ``DOUBTS``); without a doubt it has n
 ``review/remarks.jsonl`` is written by ``RemarkLog`` only, for the page's server and for the
 commands that leave a remark (``fullcast remarks at --note`` and ``bookmarks``): one JSON
 object per line, the whole file replaced atomically on each remark.
-``review/remarks_done.json`` is written by ``fullcast remarks done`` only: marking a remark done
-never rewrites the remarks.
+``review/remarks_done.json`` is written by ``fullcast remarks done``, and by the page when the
+owner approves a voice they had refused: marking a remark done never rewrites the remarks.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from fullcast import filememo
 from fullcast.project import Project
 from fullcast.review.requests import (
     ID_RE,
@@ -232,6 +234,30 @@ class RemarkLog:
             problems.append(f"voice: expected a voice name of 1 to {MAX_VOICE} characters")
         _check_text(text, problems)
         return self._append(problems, {"volume": volume, "voice": voice, "text": text})
+
+    def _open_on_voices(self, volume: str | None) -> list[dict[str, Any]]:
+        """The remarks on the voices of ``volume`` not marked done, oldest first."""
+        found = filememo.read("voice remarks", self.path, lambda: [
+            r for r in self._records()
+            if isinstance(r.get("voice"), str) and ID_RE.fullmatch(r["id"])
+        ])  # fmt: skip
+        found = [r for r in found if r.get("volume") == volume]
+        if not found:
+            return []
+        done = filememo.read("remarks done", self.done_path, self._done)
+        return [r for r in found if r["id"] not in done]
+
+    def refusals(self, volume: str | None) -> dict[str, dict[str, str]]:
+        """The voices the owner refused in ``volume``, by name, each with the latest of its open
+        remarks (``id``, ``at``, ``text``)."""
+        return {r["voice"]: {k: str(r.get(k, "")) for k in ("id", "at", "text")}
+                for r in self._open_on_voices(volume)}  # fmt: skip
+
+    def close_refusals(self, volume: str, voice: str) -> None:
+        """Mark done every open remark on ``voice`` of ``volume``: the owner approved it."""
+        for remark in self._open_on_voices(volume):
+            if remark["voice"] == voice:
+                self.mark_done(remark["id"])
 
     def _append(self, problems: list[str], fields: dict[str, Any]) -> str:
         return self._append_all(problems, [fields])[0]

@@ -12,6 +12,7 @@ from fullcast.casting import audition as module
 from fullcast.casting.approval import approve_voice
 from fullcast.casting.audition import plan_audition, report, run_audition
 from fullcast.engine.generate import generate
+from fullcast.review.remarks import RemarkLog
 from plan_builder import VOICES, english_work, narr, quote, write_chapter
 from test_generate import Engine
 
@@ -84,6 +85,11 @@ def test_the_example_is_a_middle_length_line_not_the_first(work, engine):
     # lines: "Wait." (first, skipped), the long one, "Then we go alone.", the longest
     assert calm.text == "We leave at dawn, all of us, and nobody stays behind."
     assert calm.lines == 4 and calm.line == "01/0004"
+
+
+def test_a_voice_the_owner_refused_can_still_be_auditioned(work):
+    RemarkLog(work).add_voice("vol01", "Ilse", "Too old.")
+    assert plan_audition(work, "vol01", ["Ilse"]).voices == ["Ilse"]
 
 
 def test_only_voices_not_approved_by_default(tmp_path):

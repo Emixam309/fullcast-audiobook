@@ -9,7 +9,9 @@
 It writes nothing and approves nothing: what a voice plays and where its approval stands are
 found by the Voices tab's own function (``voices_api.played_of``), for the last volume read
 where the voice speaks (``volume``), whose tab holds the approval. Where the block of another
-volume read changes its recordings or its approval, ``elsewhere`` names that volume.
+volume read changes its recordings or its approval, ``elsewhere`` names that volume. A voice
+the owner refused in a volume read is ``refused`` wherever it plays the same recordings, and
+``elsewhere`` names the volume of the refusal when it is another one.
 
 **The reading boundary.** With ``read_up_to`` set, a character is named only when the
 annotations of a volume read name them, a voice only when it reads one of those characters in
@@ -35,6 +37,7 @@ from fullcast.casting.cast import CAST_FILE, Cast, voice_names
 from fullcast.casting.characters import CHARACTERS_FILE, Character
 from fullcast.casting.nuances import NUANCES_FILE
 from fullcast.project import Project
+from fullcast.review.remarks import RemarkLog
 from fullcast.spoilers import FullcastError, volume_number
 from fullcast.ui import voices_api
 from fullcast.ui.routing import Request, route
@@ -61,6 +64,7 @@ class WorkVoice:
     fallbacks: list[dict[str, str]] = field(default_factory=list)
     refs: list[voices_api.RefInfo] = field(default_factory=list)
     elsewhere: list[dict[str, Any]] = field(default_factory=list)
+    refusal: dict[str, str] | None = None
 
 
 @dataclass
@@ -152,7 +156,9 @@ class _Finder:
         # a volume whose block changes nothing plays the shared part: read once for them all
         self.casts: dict[str | None, Cast] = {None: self.shared}
         for volume in named:
-            self.casts[volume] = dataclasses.replace(self.shared, volume=volume)
+            self.casts[volume] = dataclasses.replace(
+                self.shared, volume=volume, refused=RemarkLog(project).refusals(volume)
+            )
         for volume in _with_block(project, named, written):
             self.casts[volume] = Cast.load(project, volume)
         self.readers: dict[str, list[str]] = {}  # character -> the volumes read naming them
@@ -225,18 +231,22 @@ class _Finder:
             plays.approval, list(voice.approval_stale), plays.blocked, voice.same_as,
             played.timbre_only, played.lora is not None,
             [{"from": key, "to": to} for key, to in sorted(played.fallbacks.items())],
-            plays.refs,
+            plays.refs, refusal=plays.refusal,
         )  # fmt: skip
         # the parts of cast.json it plays from: the shared one, or a volume's own block
-        parts = {approval_scope(cast, name, home) if home is not None else None}
+        shown = approval_scope(cast, name, home) if home is not None else None
+        parts = {shown}
         for volume in reversed(speaking):
             other = self.casts[volume]
             scope = approval_scope(other, name, volume)
-            if scope in parts or name not in other.voices:
+            refused = name in other.refused and volume != home
+            if name not in other.voices or (scope in parts and not refused):
                 continue
             parts.add(scope)
             there = voices_api.played_of(other, name, hashes, heard, out.stamps)
             paths += there.paths
+            if scope == shown and found.refusal is None:  # the same recordings, refused there
+                found.state, found.refusal = there.state, there.refusal
             found.elsewhere.append({"volume": volume, "state": there.state})
         return found
 
@@ -291,7 +301,8 @@ def work_voices(project: Project) -> WorkVoices:
 
     def first() -> tuple[Any, ...]:
         files = (CAST_FILE, CHARACTERS_FILE, NUANCES_FILE, approval.AUDITIONS_FILE)
-        return (project, tuple(voices_api._stat(root / f) for f in files), named)
+        refused = {volume: RemarkLog(project).refusals(volume) for volume in named}
+        return (project, tuple(voices_api._stat(root / f) for f in files), named, refused)
 
     return voices_api.kept((str(root), "every voice"), first, lambda: gather(project, named))
 
@@ -305,6 +316,7 @@ def _voice_view(request: Request, voice: WorkVoice, lent: list[str]) -> dict[str
         "state": voice.state,
         "required": voice.required,
         "approval": voice.approval,
+        "refusal": voice.refusal,
         "changed": voice.changed,
         "blocked": voice.blocked,
         "same_as": voice.same_as,

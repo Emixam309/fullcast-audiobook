@@ -13,6 +13,7 @@ from voices_builder import work as volume_work
 
 from fullcast.casting.approval import approve_voice
 from fullcast.project import Project
+from fullcast.review.remarks import RemarkLog
 from fullcast.ui import voices_api
 from plan_builder import narr, quote, write_chapter
 
@@ -256,6 +257,29 @@ def test_a_volume_whose_block_changes_a_voice_is_named_beside_it(server, project
     assert brann["volume"] == "vol02" and brann["same_as"] == "Gate guard"
     assert brann["elsewhere"] == [{"volume": "vol01", "state": "to_approve"}]
     assert "Quill" in named(body)  # a volume read plays it now
+
+
+def test_a_voice_refused_in_a_volume_read_is_never_shown_as_approved(server, project):
+    approve_voice(project, "Ilse")
+    write_chapter(project, quote("0001", 0, '"Zq yes," ', voice="Brann"), volume="vol02",
+                  chapter="03")  # fmt: skip
+    assert named(get(server))["Ilse"]["state"] == "approved"
+    log = RemarkLog(project)
+    log.add_voice("vol02", "Ilse", "Zq too old.")
+    log.add_voice("vol01", "Brann", "Zq too loud.")  # shown for vol02, the same recordings
+    log.add_voice("vol03", "narrator", "Zq hidden words.")  # past the boundary: not said
+    answer = call(server, ROUTE)
+    shown = named(answer.json())
+    ilse, brann = shown["Ilse"], shown["Brann"]
+    assert ilse["state"] == "refused" and ilse["refusal"]["text"] == "Zq too old."
+    assert ilse["elsewhere"] == []
+    assert brann["state"] == "refused" and brann["refusal"]["text"] == "Zq too loud."
+    assert brann["volume"] == "vol02"
+    assert brann["elsewhere"] == [{"volume": "vol01", "state": "refused"}]
+    assert shown["narrator"]["state"] == "approved" and b"hidden words" not in answer.body
+    for remark in log.pending():
+        log.mark_done(remark["id"])
+    assert named(get(server))["Ilse"]["state"] == "approved"
 
 
 def test_a_character_whose_voice_has_no_recording_yet_says_so(server, project):

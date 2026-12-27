@@ -27,6 +27,7 @@ manquent.
 2. Pas encore d'exemple du livre ? **Auditionner cette voix** fait une réplique par émotion, sur la carte
    graphique.
 3. En bas, **Approuver**, ou **Refuser** avec un mot sur ce qui ne va pas.
+   Une voix refusée arrête la génération.
 
 Le narrateur et les personnages principaux ont besoin de votre accord avant toute génération.
 

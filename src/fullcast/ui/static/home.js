@@ -82,11 +82,15 @@ function updateWaits(state) {
 
   const approve = countedIn(state, "voices", (card) => card.voices.to_approve ?? 0);
   const first = approve.some[0]?.volume;
+  const refused = countedIn(state, "voices", (card) => card.voices.refused ?? 0).total;
+  const refusedText = refused ? tn("count.voices_refused", refused) : "";
   updateWaiting(voices, approve.total ? "warn" : approve.partly ? "none" : "ok",
     approve.total ? tn("home.voices.count", approve.total)
       : approve.partly ? t("home.voices.title") : t("home.voices.none"),
-    approve.total ? dotted([tn("count.in_volumes", approve.some.length), partlyText(approve)])
-      : approve.partly ? pendingText(state, approve.failed) : t("home.voices.done"),
+    approve.total ? dotted([tn("count.in_volumes", approve.some.length), refusedText,
+      partlyText(approve)])
+      : dotted([approve.partly ? pendingText(state, approve.failed) : t("home.voices.done"),
+        refusedText]),
     first ? t("home.voices.open", { volume: volumeName(first) }) : "",
     () => openView("voices", { volume: first, list: "to_approve" }));
 

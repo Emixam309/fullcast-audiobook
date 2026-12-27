@@ -127,8 +127,10 @@ approved again.
 
 For a readable volume, use a `voice` request per voice with its exact cast name, volume
 and empty items. The Voices tab records approval itself. Check the decision and the cast,
-never approve a second time. A refusal sends you back to the recordings. A previous approval
-can still exist, so resolve the remark before production. Use `listen` for comparisons and
+never approve a second time. A refusal sends you back to the recordings. A refused voice shows
+as refused, whatever its approval, and stops production (an `approval` need of `cast check`)
+until its remark is closed: run `fullcast remarks done <id>` once the voice was changed or the
+owner agreed to keep it. The owner approving it in the tab closes it too. Use `listen` for comparisons and
 `choice` for explicit fallback decisions. Never request a named voice past the boundary.
 Use the anonymous audition procedure below for those volumes.
 

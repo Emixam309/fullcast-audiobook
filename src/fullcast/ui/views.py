@@ -252,8 +252,8 @@ DETAIL_FIELDS = (
     "at_work", "generating", "retake", "elsewhere", "what", "stale", "standing", "complete",
     "exists", "plan", "chapters", "annotated", "assembled", "to_mix", "mixed", "library",
     "followed", "seconds", "size", "made_at", "library_at", "voices", "known", "count",
-    "missing", "incomplete", "to_approve", "listen", "music", "bookends", "coverage", "next_step",
-    "next_step_no_retakes",
+    "missing", "incomplete", "to_approve", "refused", "listen", "music", "bookends", "coverage",
+    "next_step", "next_step_no_retakes",
 )  # fmt: skip
 # the boundary of a work whose project.toml cannot be read now: it compares with no volume,
 # so every volume is restricted (``server.ProjectFile``)

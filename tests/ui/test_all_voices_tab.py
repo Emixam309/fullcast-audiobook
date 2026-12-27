@@ -126,6 +126,18 @@ answers["/api/voices"].voices["bbbbbbbbbbbbbbbb"].state = "approved";
 await turn();
 seen.kept = nodes(adult, "AUDIO")[0] === player;
 seen.after = head(ilse);
+// refused since: said in its head, its folder's and its own words
+const told = answers["/api/voices"].voices["bbbbbbbbbbbbbbbb"];
+Object.assign(told, { state: "refused", elsewhere: [{ volume: "vol02", state: "refused" }],
+  refusal: { at: "2030-01-05T12:00:00+00:00", text: "Too <b>old</b>." } });
+await turn();
+seen.refused = { heads: [head(ilse)[2], head(adult)[2]],
+  state: byClass(adult, "cast-voice-state")[0].textContent,
+  remark: byClass(adult, "voice-refusal")[0].textContent,
+  link: nodes(adult, "A").at(-1).textContent, bold: nodes(root, "B").length };
+Object.assign(told, { state: "approved", elsewhere: [], refusal: null });
+await turn();
+seen.refused.after = byClass(adult, "voice-refusal")[0].hidden;
 answers["/api/voices"].voices["bbbbbbbbbbbbbbbb"].refs[0].audio = "/media/new?k=1";
 await turn();
 seen.rebuilt = nodes(adult, "AUDIO")[0] !== player;
@@ -194,6 +206,12 @@ def test_the_view_groups_plays_and_searches(tmp_path):
     assert seen["guard"] == ["Gate guard", "lent to Brann", ["approval optional"], 0]
     assert seen["kept"] and seen["rebuilt"]
     assert seen["after"][2] == ["tells the book", "2 / 2 approved"]
+    refused = seen["refused"]
+    assert refused["heads"] == [["tells the book", "1 / 2 approved", "1 refused"], ["refused"]]
+    assert refused["state"].startswith("Refused on Saturday, January 5, 2030.")
+    assert "Too <b>old</b>." in refused["remark"] and refused["bold"] == 0
+    assert refused["link"] == "Refused in Volume 2: see your remark there"
+    assert refused["after"] is True
     assert seen["byCharacter"] == [["Ilse", ["Ilse (child)", "Ilse"]]]
     assert seen["byMember"] == [["Ilse", ["Ilse (child)"]]]
     assert seen["reads"] == [

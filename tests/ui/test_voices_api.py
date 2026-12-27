@@ -486,6 +486,7 @@ def test_a_voice_is_heard_approved_and_refused_through_the_api_as_the_command_li
     assert (project.root / "cast.json").read_bytes() == before
     (remark,) = RemarkLog(project).records()
     assert remark["voice"] == "Ilse" and remark["volume"] == "vol01"
+    assert voice(server, "Ilse")["state"] == "refused"
     assert "chapter" not in remark and "segment_id" not in remark
     # approved: cast.json is what `fullcast cast approve Ilse` writes on a copy
     answer = approve(server, "Ilse")
@@ -538,6 +539,63 @@ def test_a_refusal_needs_a_remark(server, project, body):
     assert answer.status == 400
     assert answer.json()["error"] in ("bad_body", "bad_remark")
     assert RemarkLog(project).records() == []
+
+
+def test_a_refused_voice_shows_as_refused_until_its_remarks_are_closed(server, project):
+    assert approve(server, "Ilse").status == 200
+    before = (project.root / "cast.json").read_bytes()
+    for text in ("Zq too old.", "Zq still too old."):
+        assert refuse(server, "Ilse", text).status == 201
+    last = RemarkLog(project).records()[-1]
+    for _ in range(2):  # and at the next view
+        ilse = voice(server, "Ilse")
+        assert ilse["state"] == "refused" and ilse["approval"]["date"]
+        assert ilse["refusal"] == {"at": last["at"], "text": "Zq still too old."}
+        assert "approval" not in {f["code"] for f in ilse["findings"]}
+    assert (project.root / "cast.json").read_bytes() == before
+    brann = voice(server, "Brann")
+    assert brann["state"] == "to_approve" and brann["refusal"] is None
+    # the AI closes the last remark: the one before is still open, then none is
+    for shown in ("Zq too old.", None):
+        remark = RemarkLog(project).pending()[-1]["id"]
+        assert cli.main(["remarks", "done", remark, "--project", str(project.root)]) == 0
+        assert (voice(server, "Ilse")["refusal"] or {}).get("text") == shown
+    assert voice(server, "Ilse")["state"] == "approved"
+
+
+def test_approving_a_refused_voice_closes_its_refusals_in_the_volume(server, project):
+    log = RemarkLog(project)
+    for text in ("Zq too old.", "Zq too loud."):
+        assert refuse(server, "Ilse", text).status == 201
+    log.add_voice("vol01", "Brann", "Zq another voice.")
+    log.add_voice("vol02", "Ilse", "Zq another volume.")
+    log.add("vol01", "01", "0002", "Zq a take.")
+    assert approve(server, "Ilse").status == 200
+    ilse = voice(server, "Ilse")
+    assert ilse["state"] == "approved" and ilse["refusal"] is None
+    others = ["Zq another voice.", "Zq another volume.", "Zq a take."]
+    assert [r["text"] for r in log.pending()] == others
+    assert refuse(server, "Ilse", "Zq no.").status == 201  # refused again
+    assert voice(server, "Ilse")["state"] == "refused"
+
+
+def test_a_refused_voice_that_cannot_be_heard_is_still_not_approved(server, project):
+    (project.root / "voices/ilse/anger.wav").unlink()
+    assert refuse(server, "Ilse", "Zq no.").status == 201
+    ilse = voice(server, "Ilse")
+    assert ilse["state"] == "refused" and ilse["blocked"]
+    assert approve(server, "Ilse", body={"revision": "x", "sounds": "y"}).json() == {
+        "error": "cannot_approve"
+    }
+    assert voice(server, "Ilse")["state"] == "refused"
+
+
+def test_a_refused_voice_past_the_boundary_is_a_count_alone(server, project):
+    RemarkLog(project).add_voice("vol03", "Ilse", "Zq hidden words.")
+    answer = call(server, "/api/volumes/vol03/voices")
+    no_secret(answer)
+    assert answer.json()["states"] == {"refused": 1, "approved": 1, "to_approve": 1}
+    assert voice(server, "Ilse")["state"] == "to_approve"  # vol01: not refused there
 
 
 def test_a_remark_about_a_voice_is_listed_for_the_ai(server, project, capsys):

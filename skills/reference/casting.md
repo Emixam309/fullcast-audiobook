@@ -191,7 +191,7 @@ number of lines and a few example segments (`07/0003`). Exit code 1 if anything 
 | `ref_file` | the reference recording does not exist |
 | `transcript` | the `.txt` next to a reference is missing or empty |
 | `lora` | the LoRA folder of the voice is missing, is a single file, or has no `lora_config.json` |
-| `approval` | a voice that must be approved is not |
+| `approval` | a voice that must be approved is not, or the owner refused the voice, main or minor, in the page (the hint gives the date and the id of the remark that `fullcast remarks done` closes) |
 | `decision` | a line with no voice or no family |
 
 Only references that the volume's lines actually use are checked for files and transcripts.
@@ -612,7 +612,8 @@ audition of volume `V`, so a voice past `read_up_to` can be approved without its
 shown, and approves what that audition let you hear: in the block of `V` when that block
 changes the recordings of the voice (or holds its approval), otherwise in the shared part,
 the same place as the command of the audition's listing. `--volume` still chooses the
-place when given.
+place when given. It does not close the remark of a voice the owner refused: `fullcast remarks
+done` does.
 
 ## 7. Training a LoRA
 

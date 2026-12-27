@@ -199,6 +199,15 @@
   padding-left: 16px;
 }
 
+/* the remark of a refusal, its lines as they were typed */
+.voice-refusal {
+  border-left: 3px solid var(--warn);
+  padding-left: 12px;
+  font-size: 12.5px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .voice-part > .remark-form,
 .remark-form > h3:first-child {
   margin-top: 0;

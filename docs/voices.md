@@ -26,6 +26,7 @@ misses.
 1. Click a voice: its recordings are on the right, each with a player.
 2. No example of the book yet? **Audition this voice** makes one line per emotion, on the card.
 3. At the bottom, **Approve**, or **Refuse** with a word on what is wrong.
+   A refused voice stops the generation.
 
 The narrator and the main characters need your approval before anything is generated.
 

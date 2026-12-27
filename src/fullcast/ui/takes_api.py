@@ -445,9 +445,10 @@ def rules_files(project: Project, volume: str) -> tuple[Path, ...]:
 
 def _rules_stamp(project: Project, volume: str) -> tuple[Any, ...]:
     """What the plan of a chapter reads besides its annotation (``Planner.readings``): the
-    settings themselves (``project`` may be older than its file), then ``rules_files`` by size
-    and time."""
-    return (project, *(_stat(p) for p in rules_files(project, volume)))
+    settings themselves (``project`` may be older than its file), the voices refused, then
+    ``rules_files`` by size and time."""
+    return (project, RemarkLog(project).refusals(volume),
+            *(_stat(p) for p in rules_files(project, volume)))  # fmt: skip
 
 
 def _listen_stamp(project: Project, volume: str, chapter: Chapter,

@@ -41,7 +41,15 @@ globalThis.fetch = async (url, options) => {
   if (!answers[path] && options.method === "GET") status = 404;
   if (path.endsWith("/approve")) data = { approved: true, date: "2026-12-18", part: "shared",
     unheard: ["anger"], blocks: [], answered: 1, volume: "vol01", restricted: false };
-  if (path.endsWith("/refuse")) { status = 201; data = { id: "r1", answered: 0 }; }
+  // the views that follow say what was decided, as the server's do
+  const decided = answers["/api/volumes/vol01/voices"].voices[1];
+  if (path.endsWith("/approve")) Object.assign(decided, { state: "to_approve", refusal: null });
+  if (path.endsWith("/refuse")) {
+    status = 201;
+    data = { id: "r1", answered: 0 };
+    Object.assign(decided, { state: "refused",
+      refusal: { at: "2030-01-05T12:00:00+00:00", text: body.text } });
+  }
   if (path.endsWith("/audition")) { status = 202; data = { started: true }; }
   return { ok: status < 400, status, json: async () => data };
 };
@@ -139,6 +147,11 @@ await settle();
 seen.refused = calls.slice(before).filter((c) => c.method === "POST")
   .map((c) => [c.path, c.body]);
 seen.refusedSaid = byClass("action-said").map((n) => n.textContent).filter(Boolean);
+seen.refusedShown = { card: items()[0].getAttribute("aria-label"), chips: chips(),
+  pills: [items()[0], byClass("voice-facts")[0]].map((n) => byClass2(n, "pill")
+    .map((p) => [p.dataset.state, p.textContent])),
+  state: byClass("voice-state")[0].textContent, remark: byClass("voice-refusal")[0].textContent,
+  approve: Boolean(named(strings["voices.approve"])) };
 
 // an approval, confirmed on the page
 const posts = calls.length;
@@ -149,6 +162,7 @@ await settle();
 seen.approved = calls.slice(posts).filter((c) => c.method === "POST")
   .map((c) => [c.path, c.body]);
 seen.approvedSaid = byClass("action-said").map((n) => n.textContent).filter(Boolean);
+seen.remarkGone = byClass("voice-refusal")[0].hidden;
 
 // an audition of this voice: confirmed, with what it costs
 const auditionBox = byClass("voices-audition").at(-1);
@@ -273,6 +287,14 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     refuse_path = f"/api/volumes/vol01/voices/{ilse['id']}/refuse"
     assert [refuse_path, {"text": "Zq too sleepy <b>here</b>."}] in seen["refused"]
     assert any("kept for the AI" in s for s in seen["refusedSaid"])
+    shown = seen["refusedShown"]
+    assert shown["card"].startswith("Ilse \u2014 refused \u2014 to complete")
+    assert shown["pills"] == [[["warn", "refused \u00b7 to complete"]]] * 2
+    assert shown["chips"] == ["All \u00b7 3", "Refused \u00b7 1", "To complete \u00b7 1",
+                              "Approved \u00b7 1", "Approval optional \u00b7 1"]  # fmt: skip
+    assert shown["state"].startswith("Refused on Saturday, January 5, 2030. The AI reads")
+    assert "Zq too sleepy <b>here</b>." in shown["remark"]
+    assert shown["approve"] is True and seen["remarkGone"] is True
     # D/M-5: the confirmation says where the approval holds and what was not heard here
     assert "Approve the voice Ilse for every volume whose block" in seen["approveConfirm"]
     assert "not heard here" not in seen["approveConfirm"]  # both heard in this audition

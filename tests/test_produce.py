@@ -14,6 +14,7 @@ from fullcast.engine.retakes import Retakes
 from fullcast.events import read_events, read_status, write_control
 from fullcast.produce_state import State
 from fullcast.project import Project
+from fullcast.review.remarks import RemarkLog
 from fullcast.session import StopRequested
 from test_generate import Engine
 from test_session import alive
@@ -408,6 +409,20 @@ def test_a_main_voice_not_approved_stops_at_the_check(work, engine):
                         progress=progress)  # fmt: skip
     assert progress.step == "check"
     assert engine.read("launches.jsonl") == []
+
+
+def test_a_voice_refused_by_the_owner_stops_at_the_check(work, engine):
+    """A minor voice too, and a volume already made: its check runs again, for the refusal."""
+    run(work, engine)
+    log = RemarkLog(work)
+    remark = log.add_voice("vol01", "Hugues", "Trop jeune.")
+    progress = produce.Progress()
+    with pytest.raises(produce.ProduceError, match="1 error"):
+        produce.produce(work, "vol01", session=engine.session, out=lambda s: None,
+                        progress=progress)  # fmt: skip
+    assert progress.step == "check"
+    log.mark_done(remark)
+    assert ran(run(work, engine)) == ["check"]  # nothing is made again
 
 
 def test_a_second_volume_does_not_make_the_first_book_again(work, engine):

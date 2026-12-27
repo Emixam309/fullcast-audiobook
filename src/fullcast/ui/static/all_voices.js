@@ -4,8 +4,8 @@
 // A folder per character (transition.js createFolder), the narrator first, then the main
 // characters, then the others by name; the variants of a name ("Ilse", "Ilse (child)") share one
 // (the server puts them together), where each voice says whom it reads and when. In its head,
-// how many voices and references they have, how many are approved and how many the owner has to
-// listen to. In it, a folder per voice, in the order of the volumes it reads, those volumes in
+// how many voices and references they have, how many are approved, how many are refused and how
+// many the owner has to listen to. In it, a folder per voice, in the order of the volumes it reads, those volumes in
 // its head with its state; a few open with their character. A folder of one voice alone has no
 // folder in it: its head gives that voice's volumes and state, and it opens on the voice itself.
 // Open, a voice says where its approval stands, whom it borrows from, its LoRA, its fallbacks,
@@ -24,7 +24,7 @@ import { hashOf } from "./routes.js";
 import { emotionName, format, t, tn, volumeInline } from "./strings.js";
 import { createFolder } from "./transition.js";
 import { awaiting, registerSource, registerView } from "./views.js";
-import { plain, stateText, titleOf, voiceName } from "./voices.js";
+import { plain, refusalQuote, stateText, titleOf, voiceName } from "./voices.js";
 
 const OPEN_WITH = 4; // the voices of a character opened with it, when it has no more than these
 const OTHERS = "others"; // the folder of the voices no character reads (no character's key)
@@ -126,10 +126,12 @@ function buildVoice(folder, id) {
   item.name = element("p", "cast-voice-name");
   item.reads = element("p", "cast-voice-reads");
   item.state = element("p", "cast-voice-state");
+  item.refusal = element("p", "voice-refusal");
   item.notes = element("ul", "hint cast-voice-notes");
   item.links = element("p", "cast-voice-links");
   item.refs = element("div", "cast-refs");
-  item.content.append(item.name, item.reads, item.state, item.links, item.notes, item.refs);
+  item.content.append(item.name, item.reads, item.state, item.refusal, item.links, item.notes,
+    item.refs);
   item.folder.body.append(item.content);
   item.folder.root.addEventListener("toggle", () => {
     if (item.folder.root.open) buildSounds(item);
@@ -160,6 +162,7 @@ function updateVoice(folder, entry, bounded, several) {
   item.folder.setCountText(whereText(entry, bounded));
   setPill(item.pill, ...pillOf(voice));
   setText(item.state, sentenceOf(voice));
+  setText(item.refusal, refusalQuote(voice));
   const notes = notesOf(voice);
   const notesKey = JSON.stringify(notes);
   if (item.notesKey !== notesKey) {
@@ -176,8 +179,8 @@ function updateVoice(folder, entry, bounded, several) {
       ...(voice.volume ? [volumeLink(voice.volume, voice.id,
         t("cast.open", { volume: volumeInline(voice.volume) }))] : []),
       ...voice.elsewhere.map((other) => volumeLink(other.volume, voice.id,
-        t("cast.open_other", { volume: volumeInline(other.volume),
-          state: t(`voices.state.${other.state}`) }))),
+        t(other.state === "refused" ? "cast.refused_in" : "cast.open_other",
+          { volume: volumeInline(other.volume), state: t(`voices.state.${other.state}`) }))),
     );
     item.links.hidden = item.links.children.length === 0;
   }
@@ -232,9 +235,10 @@ function updateSounds(item) {
 function buildFolder(key) {
   const folder = { key, folder: createFolder(null, " "), voices: new Map(), order: null,
     opened: false, tells: pill("none", t("cast.narrates")), approved: element("span"),
-    listen: element("span"), state: element("span"), single: false };
+    refused: element("span"), listen: element("span"), state: element("span"), single: false };
   folder.folder.root.classList.add("cast-character");
-  folder.folder.marks.append(folder.tells, folder.approved, folder.listen, folder.state);
+  folder.folder.marks.append(folder.tells, folder.approved, folder.refused, folder.listen,
+    folder.state);
   folder.folder.root.addEventListener("toggle", () => {
     if (!folder.folder.root.open) return;
     if (folder.single) {
@@ -266,15 +270,18 @@ function updateHead(folder, group, bounded) {
       : [whereText(first, bounded), refs].filter(Boolean).join(t("music.transition.sep")));
     setPill(folder.state, ...pillOf(first.voice));
     setPill(folder.approved, "none", "");
+    setPill(folder.refused, "warn", "");
     setPill(folder.listen, "warn", "");
     return;
   }
   folder.folder.setCountText(format.list([tn("count.voices", voices.length), refs]));
   const done = voices.filter(approved).length;
+  const refused = voices.filter((voice) => voice.state === "refused").length;
   const waiting = voices.filter(toListen).length;
   setPill(folder.state, "none", "");
   setPill(folder.approved, done === voices.length ? "ok" : "none",
     tn("cast.approved", voices.length, { approved: format.number(done) }));
+  setPill(folder.refused, "warn", refused ? tn("count.voices_refused", refused) : "");
   setPill(folder.listen, "warn", waiting ? tn("count.to_listen", waiting) : "");
 }
 

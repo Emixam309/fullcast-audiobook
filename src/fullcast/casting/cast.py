@@ -85,6 +85,9 @@ class Cast:
     voices: Mapping[str, Voice] = field(default_factory=dict)
     characters: Characters = field(default_factory=Characters)
     nuances: Mapping[str, str] = field(default_factory=dict)
+    # the voices the owner refused in this volume (``RemarkLog.refusals``): cast.json says
+    # nothing of them
+    refused: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     # each path made once: every line of a volume asks for its reference's
     _paths: dict[str, Path] = field(default_factory=dict, init=False, compare=False, repr=False)
     _loras: dict[str, Path] = field(default_factory=dict, init=False, compare=False, repr=False)
@@ -99,6 +102,7 @@ class Cast:
         is set); errors in a volume's own block are reported for that volume.
         """
         from fullcast.casting.approval import apply_records
+        from fullcast.review.remarks import RemarkLog
 
         # an approval whose content changed is gone
         voices = apply_records(project, written_voices(project, volume))
@@ -109,6 +113,7 @@ class Cast:
             # both files cover every volume: their errors are never told for one volume
             characters=Characters.load(project),
             nuances=load_nuances(project),
+            refused=RemarkLog(project).refusals(volume),
         )
 
     def voice_name(self, annotated: str) -> str | None:

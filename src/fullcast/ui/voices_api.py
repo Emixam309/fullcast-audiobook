@@ -2,8 +2,9 @@
 audition launched.
 
 - ``GET /api/volumes/<volume>/voices``: the voices that read a line of the volume, in the order
-  of ``cast.json``, each with its state (approved, and when; to approve; changed since its
-  approval; cannot be approved yet, and why), its references by key (a sound address and how
+  of ``cast.json``, each with its state (refused, with the date and the owner's remark, before
+  any other; approved, and when; to approve; changed since its approval; cannot be approved yet,
+  and why), its references by key (a sound address and how
   long it is, the transcript, how many lines of the volume read with it, whether an audition
   made it heard as it is now, what ``cast check`` says of it), what ``cast check`` says of the
   voice, its fallbacks written in the cast, its audition examples (``build/audition/<vol>/``),
@@ -13,10 +14,13 @@ audition launched.
   ``approval.approve_voice``, the function ``fullcast cast approve`` calls (the same record:
   the date and the digest of what the voice plays), in the part where the approval holds for
   this volume (its block when the block changes the voice's recordings: the rule of
-  ``fullcast audition``'s approve commands). Answers the open ``voice`` requests about it.
+  ``fullcast audition``'s approve commands). Closes the owner's open refusals of the voice in
+  this volume, and answers the open ``voice`` requests about it.
 - ``POST /api/volumes/<volume>/voices/<voice>/refuse`` ``{"text"}``: a remark on the voice in
   ``review/remarks.jsonl`` (``RemarkLog.add_voice``), which the AI reads with ``fullcast
-  remarks list``. It approves nothing and withdraws nothing. Answers the open requests too.
+  remarks list``. It writes nothing in ``cast.json``: the voice is ``refused`` in this volume
+  while such a remark is open (``fullcast remarks done`` closes it), and ``fullcast cast check``
+  and ``fullcast produce`` stop on it. Answers the open requests too.
 - ``POST /api/volumes/<volume>/audition`` ``{}`` or ``{"voices": [ids]}``: starts ``fullcast
   audition <volume> [--voices a,b]`` detached (``jobs``): every voice still to approve, or the
   ones named. Its GPU lock and queue are lot 1's own; the page refuses a second audition of the
@@ -71,7 +75,7 @@ ERROR_CODES = ("unknown_volume", "unknown_voice", "bad_body", "bad_remark", "res
                "cannot_approve", "voice_changed", "cast_unreadable", "already_running",
                "audition_running", "another_running", "unusable_voice_name",
                "start_failed")  # fmt: skip
-STATES = ("approved", "to_approve", "changed", "blocked")
+STATES = ("refused", "approved", "to_approve", "changed", "blocked")
 # why a voice cannot be approved yet: one of its references cannot be heard as it would be
 BLOCK_CODES = ("no_reference", "ref_missing", "ref_not_playable", "transcript_missing", "lora")
 # what ``cast check`` says, by its codes: the needs (``needs.KINDS``), then what it reads of the
@@ -149,6 +153,7 @@ class VoiceInfo:
     findings: list[dict[str, Any]]
     blocked: list[dict[str, Any]]
     fallbacks: list[dict[str, Any]]
+    refusal: dict[str, str] | None = None  # the owner's open refusal: ``at``, ``text``
 
     @property
     def id(self) -> str:
@@ -197,6 +202,7 @@ class Played:
     state: str
     approval: dict[str, Any] | None
     paths: list[Path]  # the files it plays, looked at
+    refusal: dict[str, str] | None  # the owner's open refusal in the volume: ``at``, ``text``
 
 
 def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
@@ -260,7 +266,10 @@ def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
         shown = {"date": voice.approval.get("date"), "recorded": True, "part": part}
     elif voice.approved:
         shown = {"date": None, "recorded": False, "part": part}
-    if blocked:
+    refused = cast.refused.get(name)
+    if refused is not None:
+        state = "refused"
+    elif blocked:
         state = "blocked"
     elif voice.approved:
         state = "approved"
@@ -268,7 +277,8 @@ def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
         state = "changed"
     else:
         state = "to_approve"
-    return Played(content, refs, blocked, state, shown, paths)
+    refusal = {"at": refused["at"], "text": refused["text"]} if refused is not None else None
+    return Played(content, refs, blocked, state, shown, paths, refusal)
 
 
 def analyse(project: Project, volume: str) -> Analysis:
@@ -334,6 +344,8 @@ def analyse(project: Project, volume: str) -> Analysis:
         for need in check.needs:
             own = need.voice == name and need.kind in ("ref", "family", "approval")
             lent = need.voice == played_name and need.kind in ("ref_file", "transcript", "lora")
+            if need.kind == "approval" and plays.refusal is not None:
+                continue  # its state says it, with the remark
             if own or lent:
                 item = {"code": need.kind, "level": "error", "count": need.count}
                 if need.key is not None:
@@ -353,6 +365,7 @@ def analyse(project: Project, volume: str) -> Analysis:
             approval=plays.approval, changed=list(voice.approval_stale), block=block, scope=scope,
             same_as=voice.same_as, timbre_only=played.timbre_only, refs=plays.refs,
             findings=findings, blocked=plays.blocked, fallbacks=fallbacks,
+            refusal=plays.refusal,
         ))  # fmt: skip
     hashes.save()
     # one row per character (and kind), its lines in all: the needs come by emotion too (P-1)
@@ -410,14 +423,15 @@ def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
     """What ``analyse`` reads before it knows the references: the project's settings (as
     given: ``project`` may be older than its file), the casting files, the lexicon (a line it
     leaves nothing to say needs no voice), the media items' boundary, the record of auditions, the
-    volume's chapters and annotations."""
+    voices refused, the volume's chapters and annotations."""
     root = Path(project.root)
     files = [root / CAST_FILE, root / CHARACTERS_FILE, root / NUANCES_FILE,
              root / approval.AUDITIONS_FILE, root / LEXICON_FILE, media_config_path(project),
              project.text_dir / volume / CHAPTERS_FILE]  # fmt: skip
     folder = project.annotations_dir / volume
     annotations = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    return (project, tuple(_stat(p) for p in files), _stat(folder),
+    return (project, RemarkLog(project).refusals(volume), tuple(_stat(p) for p in files),
+            _stat(folder),
             tuple((p.name, _stat(p)) for p in annotations))  # fmt: skip
 
 
@@ -753,6 +767,7 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
         "required": voice.required,
         "state": voice.state,
         "approval": voice.approval,
+        "refusal": voice.refusal,
         "changed": voice.changed,
         "block": voice.block,
         "same_as": voice.same_as,
@@ -848,7 +863,7 @@ def post_approve(request: Request) -> dict[str, Any]:
         raise ApiError(400, "bad_body")
     with _write_lock:
         voice = _voice(project, volume, request.params["voice"])
-        if voice.state == "blocked":
+        if voice.blocked:
             raise ApiError(409, "cannot_approve")
         examples = examples_of(project, volume, analysis_of(project, volume))
         heard = (body["revision"], body["sounds"])
@@ -868,6 +883,7 @@ def post_approve(request: Request) -> dict[str, Any]:
             raise ApiError(409, "voice_changed") from None
         except CastingError:
             raise ApiError(409, "cast_unreadable") from None
+        RemarkLog(project).close_refusals(volume, voice.name)
         forget()
         answered = answer_requests(project, volume, voice.name, "approved")
 
@@ -902,6 +918,7 @@ def post_refuse(request: Request) -> Reply:
             remark = RemarkLog(project).add_voice(volume, voice.name, text)
         except ReviewError:
             raise ApiError(400, "bad_remark") from None
+        forget()
         answered = answer_requests(project, volume, voice.name, "refused", text)
 
     def answer() -> dict[str, Any]:

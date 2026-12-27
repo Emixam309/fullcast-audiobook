@@ -393,6 +393,8 @@ def _sources(ctx: _Run) -> str:
             lora = cast.lora_path(voice)
             if lora is not None:
                 p.tree(lora, p.stat)
+        if cast.refused:  # nothing added without one: the prints made before stay good
+            p.add(sorted((name, refusal["id"]) for name, refusal in cast.refused.items()))
         return p.digest()
 
     return ctx.memo("sources", compute)

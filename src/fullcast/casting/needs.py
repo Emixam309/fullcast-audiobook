@@ -7,7 +7,7 @@ Each ``Need`` carries story information (voice names, example lines): show it on
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,8 @@ class Need:
     """``kind``: ``voice`` (no voice for the line), ``ref`` (forced ref missing), ``family``
     (no reference for the emotion and no written fallback), ``ref_file`` (reference audio
     missing), ``transcript`` (``.txt`` missing or empty), ``approval`` (voice of the narrator,
-    a main or the narrating character not approved), ``decision`` (no voice or family).
+    a main or the narrating character not approved, or any voice the owner refused),
+    ``decision`` (no voice or family).
     ``voice`` is the cast.json voice, except for ``decision`` and for a ``voice`` need whose
     line names no character with a voice (then the annotated name); ``key`` the reference key
     concerned (for a ``voice`` need, the key its lines will need once the voice is in
@@ -132,6 +133,14 @@ def _approval_hint(voice: Voice) -> str:
     if voice.block_changed:
         return APPROVAL_HINT
     return "listen (fullcast audition), then run fullcast cast approve"
+
+
+def _refusal_hint(refusal: Mapping[str, str]) -> str:
+    return (
+        f"refused by the owner on {refusal['at'][:10]}: read why (fullcast remarks list), then "
+        f"run fullcast remarks done {refusal['id']} once the voice is changed or the owner "
+        "agreed to keep it"
+    )
 
 
 CASE_HINT = "the letter case differs from the file on disk"
@@ -239,7 +248,10 @@ def missing_needs(
             ident = f"{annotation.chapter}/{segment.id}"
             # approval first: listed even when the line also fails for another reason
             requested = cast.voice_name(segment.voice) if segment.voice else None
-            if (
+            if requested in cast.voices and requested in cast.refused:
+                note("approval", requested, None, ident, segment.text,
+                     _refusal_hint(cast.refused[requested]))  # fmt: skip
+            elif (
                 requested in cast.voices
                 and cast.requires_approval(requested)
                 and not cast.voices[requested].approved

@@ -384,7 +384,7 @@ function countOf(key, card) {
     case "voices": {
       if (card.voices?.known !== "known" || !exists.annotated) return "";
       const lacking = (card.voices.missing ?? 0) + (card.voices.incomplete ?? 0)
-        + (card.voices.to_approve ?? 0);
+        + (card.voices.to_approve ?? 0) + (card.voices.refused ?? 0);
       return lacking ? tn("count.to_see", lacking) : format.number(card.voices.count);
     }
     case "takes": return of(exists.made, exists.planned);

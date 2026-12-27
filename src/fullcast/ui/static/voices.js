@@ -7,8 +7,9 @@
 // cards are one stop of the Tab key: the arrows move from voice to voice, Enter or a click opens
 // one, in a panel at their right (under them in a narrow window: voices.css).
 //
-// The panel: the voice's state in a sentence (approved on a date, to approve, changed since its
-// approval, cannot be approved yet and why), its references by key, each with a player, its
+// The panel: the voice's state in a sentence (refused on a date, with the owner's remark, as long
+// as that remark is open; approved on a date, to approve, changed since its approval, cannot be
+// approved yet and why), its references by key, each with a player, its
 // transcript and what `fullcast cast check` says of it; its audition examples with their
 // players and an audition of this voice; one remark; Approve and Refuse, each confirmed on the
 // page (a refusal needs the remark). Above the cards, an audition of every voice still to
@@ -22,7 +23,7 @@
 // shown.
 
 import { api, ApiError } from "./api.js";
-import { setPill } from "./components.js";
+import { pill, setPill } from "./components.js";
 import { icon } from "./icons.js";
 import { createPlayer, installShortcuts, markGroup, shortcutHelp } from "./player.js";
 import { emotionName, format, refusalText, t, tn, volumeInline, volumeName } from "./strings.js";
@@ -33,14 +34,17 @@ const MAX_TEXT = 10000; // the remark log's limit
 
 const NARROW = "(max-width: 1199px)"; // the open voice is under the cards (voices.css)
 
+const DECIDED = ["approved", "refused"]; // the states that wait for no approval
+
 // Which voices each filter shows. To approve, and to complete: as the volume's card counts them
 // (facts.py), so that the tab, Home and this view never disagree.
 const FILTERS = {
   all: () => true,
-  to_approve: (voice) => voice.required && voice.state !== "approved",
+  to_approve: (voice) => voice.required && !DECIDED.includes(voice.state),
+  refused: (voice) => voice.state === "refused",
   incomplete: (voice) => voice.findings.some((f) => f.level === "error" && f.code !== "approval"),
   approved: (voice) => voice.state === "approved",
-  optional: (voice) => !voice.required && voice.state !== "approved",
+  optional: (voice) => !voice.required && !DECIDED.includes(voice.state),
 };
 
 const chosen = { volume: null, voice: null }; // what is shown (voice: its id)
@@ -207,6 +211,9 @@ function blockedText(voice) {
 
 // The state of a voice in a sentence; `part`: how an approval of the volume's block is said.
 export function stateText(voice, part = t("voices.part.volume")) {
+  if (voice.state === "refused") {
+    return t("voices.state_long.refused", { date: format.day(voice.refusal?.at) });
+  }
   if (voice.state === "approved") {
     if (!voice.approval?.recorded) return t("voices.state_long.approved_by_hand");
     return format.sentences([t("voices.state_long.approved_on", { date: voice.approval.date }),
@@ -218,6 +225,12 @@ export function stateText(voice, part = t("voices.part.volume")) {
       keys: keyNames(voice.changed ?? []) });
   }
   return t(voice.required ? "voices.state_long.to_approve" : "voices.state_long.optional");
+}
+
+// What the owner wrote when they refused it; nothing for another voice.
+export function refusalQuote(voice) {
+  return voice.state === "refused" ? t("voices.refusal",
+    { text: format.quoted(voice.refusal?.text ?? "") }) : "";
 }
 
 // -- the page -----------------------------------------------------------------------------
@@ -411,7 +424,7 @@ function updateAuditionState(data) {
     if (box) box.ask.disabled = busy || data.restricted === true;
   }
   page.audition.root.hidden = data.restricted === true || !(data.voices ?? []).some(
-    (v) => v.state !== "approved");
+    (v) => !DECIDED.includes(v.state));
 }
 
 function updateUnvoiced(data) {
@@ -464,7 +477,7 @@ function itemState(voice) {
   const parts = [asked ? format.list([said, t("voices.required")]) : said];
   if (FILTERS.incomplete(voice)) parts.push(t("voices.item.incomplete"));
   const warn = parts.length > 1 || FILTERS.to_approve(voice)
-    || ["changed", "blocked"].includes(voice.state);
+    || ["changed", "blocked", "refused"].includes(voice.state);
   return { parts, warn };
 }
 
@@ -485,7 +498,8 @@ function voiceItem(voice) {
   const { parts, warn } = itemState(voice);
   const facts = element("span", "voice-item-facts");
   facts.append(tn("count.lines", voice.lines), t("music.transition.sep"),
-    element("span", warn ? "voice-item-state warn" : "voice-item-state", dotted(parts)));
+    voice.state === "refused" ? pill("warn", dotted(parts))
+      : element("span", warn ? "voice-item-state warn" : "voice-item-state", dotted(parts)));
   const missing = missingOf(voice);
   const lacking = new Set(missing.values());
   const keys = element("span", "voice-item-keys");
@@ -611,6 +625,7 @@ function buildDetail(voice, volume) {
   named.append(detail.title, facts);
   head.append(initial(voice), named);
   detail.state = element("p", "voice-state");
+  detail.refusal = element("p", "voice-refusal");
   detail.notes = element("ul", "hint voice-notes");
   detail.requests = element("p", "action-said");
   detail.requests.hidden = true;
@@ -681,7 +696,7 @@ function buildDetail(voice, volume) {
   detail.yes.addEventListener("click", () => decide(detail));
   detail.audition = buildAudition(voice.id);
 
-  const said = part(detail.state, detail.notes, detail.requests, detail.changed);
+  const said = part(detail.state, detail.refusal, detail.notes, detail.requests, detail.changed);
   detail.findingsPart = part(detail.findingsTitle, detail.findings);
   detail.fallbacksPart = part(detail.fallbacksTitle, detail.fallbacks);
   box.replaceChildren(head, said, detail.refsTitle, detail.refs, detail.findingsPart,
@@ -807,6 +822,7 @@ function updateDetail(data) {
   setPill(detail.pill, voice.state === "approved" && !warn ? "ok" : warn ? "warn" : "none",
     dotted(parts));
   setText(detail.state, stateText(voice));
+  setText(detail.refusal, refusalQuote(voice));
   const notes = [];
   if (voice.block && voice.state !== "approved") notes.push(t("voices.note.block"));
   if (voice.same_as) notes.push(t("voices.note.borrowed", { lender: voice.same_as }));
@@ -828,7 +844,7 @@ function updateDetail(data) {
     { from: emotionName(f.from), to: emotionName(f.to) }), tn("count.lines", f.lines))));
   detail.fallbacksPart.hidden = detail.fallbacks.hidden;
   // approval is never offered for a voice whose references cannot be heard
-  const blocked = voice.state === "blocked";
+  const blocked = (voice.blocked ?? []).length > 0;
   detail.approve.hidden = blocked;
   detail.approve.classList.toggle("action-submit", voice.state !== "approved");
   setText(detail.notOffered, blocked ? t("voices.not_offered", { reasons: blockedText(voice) })

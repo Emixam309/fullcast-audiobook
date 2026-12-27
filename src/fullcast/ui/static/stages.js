@@ -36,10 +36,11 @@ function share(key, done, total) {
   return [done >= total ? "ok" : done ? "warn" : "none", outOf(key, done, total)];
 }
 
-// Who speaks without a voice, the voices without a reference, those to approve.
+// Who speaks without a voice, the voices without a reference, those to approve, those refused.
 export function voicesText(voices) {
   return format.list([["missing", "count.voices_missing"],
-    ["incomplete", "count.voices_incomplete"], ["to_approve", "count.voices_to_approve"]]
+    ["incomplete", "count.voices_incomplete"], ["to_approve", "count.voices_to_approve"],
+    ["refused", "count.voices_refused"]]
     .filter(([field]) => voices?.[field]).map(([field, key]) => tn(key, voices[field])));
 }
 

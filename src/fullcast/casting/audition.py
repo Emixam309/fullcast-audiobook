@@ -115,10 +115,10 @@ class AuditionResult:
 
 
 def _listening(cast: Cast) -> Cast:
-    """The cast with every voice approved: an audition is how a voice gets approved, so
-    approval does not stop its lines here (nor does it enter a take's key)."""
+    """The cast with every voice approved and none refused: an audition is how a voice gets
+    approved, so approval does not stop its lines here (nor does it enter a take's key)."""
     voices = {n: dataclasses.replace(v, approved=True) for n, v in cast.voices.items()}
-    return dataclasses.replace(cast, voices=voices)
+    return dataclasses.replace(cast, voices=voices, refused={})
 
 
 def _castable(segment: Segment, cast: Cast, disk: _Disk) -> bool:

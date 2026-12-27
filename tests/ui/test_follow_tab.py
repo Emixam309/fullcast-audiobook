@@ -325,7 +325,8 @@ console.log(JSON.stringify(seen));
 def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     listen = {"known": "known", "count": 4, "chapter": "02"}
     most = {**listen, "count": 9, "chapter": "05"}
-    approve = {"known": "known", "count": 5, "missing": 0, "incomplete": 0, "to_approve": 3}
+    approve = {"known": "known", "count": 5, "missing": 0, "incomplete": 0, "to_approve": 3,
+               "refused": 2}  # fmt: skip
     volumes = [block("vol01", listen=listen), block("vol02", listen=most, voices=approve),
                bare("vol03")]  # fmt: skip
     answers = given(volumes, requests={"answerable": 2, "transitions": 8})
@@ -342,6 +343,7 @@ def test_home_says_what_waits_and_leads_to_the_volume_and_chapter(tmp_path):
     assert asked["state"] == voices["state"] == points["state"] == "warn"
     assert "2 requests wait for you" in asked["text"] and "8 transitions" in asked["text"]
     assert "3 voices to approve" in voices["text"] and "Volume 2" in voices["text"]
+    assert "2 refused" in voices["text"] and "2 refused" in seen["none"][1]["text"]
     assert seen["opened"] == "#/volume/vol02/voices"
     # the takes: one line for the whole work, the sum of the tabs' badges, to the first volume
     assert "13 takes to listen to" in seen["takes"] and "in 2 volumes" in seen["takes"]

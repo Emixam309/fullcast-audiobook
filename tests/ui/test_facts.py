@@ -19,6 +19,7 @@ from fullcast import produce, produce_state
 from fullcast.assembly import m4b
 from fullcast.music import paths
 from fullcast.produce_state import STATE_FORMAT
+from fullcast.review.remarks import RemarkLog
 from fullcast.ui import facts, standing, views, voices_api, warmup
 from music_builder import cue, kept, mixable, plan_data, write_registry
 from music_builder import write_plan as write_music_plan
@@ -82,9 +83,16 @@ def test_the_voices_of_a_volume_missing_to_complete_and_to_approve(tmp_path):
     # Ilse reads in fear, which no reference of hers says
     assert seen["vol01"]["voices"] == {"known": "known", "count": len(told.voices),
                                        "missing": 0, "incomplete": 1,
-                                       "to_approve": len(waiting)}  # fmt: skip
+                                       "to_approve": len(waiting), "refused": 0}  # fmt: skip
     assert waiting
     assert seen["vol03"]["voices"]["count"] == len(told.voices)  # past the boundary: counts
+    # refused, one that was approved and one to approve: counted as neither
+    for volume, name in (("vol01", "narrator"), ("vol01", "Ilse"), ("vol03", "Ilse")):
+        RemarkLog(project).add_voice(volume, name, "Zq no.")
+    seen = settled(project)
+    told = {volume: [seen[volume]["voices"][k] for k in ("refused", "to_approve")]
+            for volume in ("vol01", "vol03")}  # fmt: skip
+    assert told == {"vol01": [2, 0], "vol03": [1, 0]}
     data = voices_builder.cast_data(project)
     del data["voices"]["Brann"]
     voices_builder.write_cast(project, data)
@@ -218,12 +226,17 @@ def a_retake(project):
     path.write_text('{"0001": 1}', encoding="utf-8")
 
 
+def a_refusal(project):
+    RemarkLog(project).add_voice("vol01", "Ilse", "Zq no.")
+
+
 def a_reference(project):
     voices_builder.write_wav(next((project.root / "voices").rglob("*.wav")), seconds=0.4)
 
 
 @pytest.mark.parametrize(("change", "step"), [(a_transition, "music"), (a_retake, "plan"),
-                                              (a_reference, "check")])  # fmt: skip
+                                              (a_reference, "check"),
+                                              (a_refusal, "check")])  # fmt: skip
 def test_the_copy_is_no_longer_said_alone_once_a_file_of_a_step_changed(
     only_the_copy, change, step
 ):
@@ -316,7 +329,7 @@ def test_the_counts_of_each_step_as_it_goes_on(tmp_path, monkeypatch):
         (text / f"{chapter}.txt").write_text("Words.\n", encoding="utf-8")
     assert said("chapters", "annotated") == (2, 0)
     assert seen()["voices"] == {"known": "known", "count": 0, "missing": 0, "incomplete": 0,
-                                "to_approve": 0}  # fmt: skip
+                                "to_approve": 0, "refused": 0}  # fmt: skip
     takes_builder.annotated(project, chapter="01")
     assert said("chapters", "annotated", "made") == (2, 1, 0)
     takes_builder.assembled(project, chapter="01")

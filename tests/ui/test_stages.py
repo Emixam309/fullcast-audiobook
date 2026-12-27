@@ -26,7 +26,8 @@ def book(library=None, **more):
 
 
 def voices(**more):
-    return {"known": "known", "count": 4, "missing": 0, "incomplete": 0, "to_approve": 0, **more}
+    return {"known": "known", "count": 4, "missing": 0, "incomplete": 0, "to_approve": 0,
+            "refused": 0, **more}  # fmt: skip
 
 
 def done(**more):
@@ -55,6 +56,7 @@ TABLE = [
     ("voices", "warn", "2 voices to create", {"voices": voices(missing=2)}),
     ("voices", "warn", "1 to complete", {"voices": voices(incomplete=1)}),
     ("voices", "warn", "3 to approve", {"voices": voices(to_approve=3)}),
+    ("voices", "warn", "2 refused", {"voices": voices(refused=2)}),
     ("voices", "checking", "", {"voices": {"known": "checking"}}),
     ("voices", "unknown", "", {"voices": {"known": "unknown"}}),
     (

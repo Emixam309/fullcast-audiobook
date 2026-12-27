@@ -139,12 +139,14 @@ def _find(project: Project, volume: str, name: str, find: Callable[[Project, str
 
 def _voices(project: Project, volume: str) -> dict[str, Any]:
     """``missing``: who speaks and has no voice; ``incomplete``: voices whose references are
-    not all there; ``to_approve``: those the volume waits for the owner's approval of."""
+    not all there; ``to_approve``: those the volume waits for the owner's approval of;
+    ``refused``: those the owner refused, whose approval is not waited for."""
     from fullcast.ui import voices_api
 
     folder = project.annotations_dir / volume
     if not folder.is_dir() or not any(folder.glob("*.json")):
-        return {"known": KNOWN, "count": 0, "missing": 0, "incomplete": 0, "to_approve": 0}
+        return {"known": KNOWN, "count": 0, "missing": 0, "incomplete": 0, "to_approve": 0,
+                "refused": 0}  # fmt: skip
     found = voices_api.analysis_of(project, volume)
     if found.error is not None:
         return {"known": UNKNOWN}
@@ -155,7 +157,10 @@ def _voices(project: Project, volume: str) -> dict[str, Any]:
         "count": len(found.voices),
         "missing": len(found.unvoiced),
         "incomplete": len(incomplete),
-        "to_approve": sum(v.required and v.state != "approved" for v in found.voices),
+        "to_approve": sum(
+            v.required and v.state not in ("approved", "refused") for v in found.voices
+        ),
+        "refused": sum(v.state == "refused" for v in found.voices),
     }
 
 
@@ -269,6 +274,8 @@ def _files_of(project: Project, volume: str) -> tuple[Any, ...]:
         if lora is not None:
             trees.append(lora)
     found = [(str(path), filememo.stamp(path)) for path in dict.fromkeys(files)]
+    if cast is not None:
+        found += [(f"refused {name}", told["id"]) for name, told in cast.refused.items()]
     found += [entry for folder in (root, music) for entry in _listed(folder, deep=False)]
     found += [entry for folder in dict.fromkeys(trees) for entry in _listed(folder)]
     return tuple(found)

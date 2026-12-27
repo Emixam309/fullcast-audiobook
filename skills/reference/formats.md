@@ -904,8 +904,10 @@ voice as `cast.json` names it, and no chapter or segment:
 {"id": "20261219-151104-118020-77ab", "at": "2026-12-19T15:11:04+00:00", "volume": "vol03", "voice": "Gate guard", "text": "Too young for a veteran; try a lower recording."}
 ```
 
-`voice` is 1 to 200 characters without control characters. Such a remark approves nothing
-and withdraws no approval: the AI reads it and changes the voice's references. The agent deals with a remark (the `listening-feedback`
+`voice` is 1 to 200 characters without control characters. Such a remark changes nothing in
+`cast.json`; while it is open, the voice is refused in that volume and `fullcast cast check`
+reports it (kind `approval`). The AI reads it and changes the voice's references; the owner
+approving the voice in the page marks it done. The agent deals with a remark (the `listening-feedback`
 skill sorts it: an isolated defect, a rule of the work, of the language or of the engine),
 then marks it done; done ids go to `review/remarks_done.json` (`{"done": [ids]}`), so
 marking a remark done never rewrites the remarks.

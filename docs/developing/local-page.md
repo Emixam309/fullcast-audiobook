@@ -238,9 +238,10 @@ The chapter you open shows, on the right:
 ### Voices
 
 The voices that read a line of the volume, a card each, those with the most lines first: its
-state in words and its lines. A search field and filters (all, to approve, to complete, approved,
-approval optional; those with nothing are hidden) narrow them. A voice is approved (on which
-date, and whether in the shared part of `cast.json` or in the volume's block), to approve (and
+state in words and its lines. A search field and filters (all, to approve, refused, to complete,
+approved, approval optional; those with nothing are hidden) narrow them. A voice is refused (on
+which date, with your remark: this wins over any other state), approved (on which date,
+and whether in the shared part of `cast.json` or in the volume's block), to approve (and
 whether the volume needs its approval: the narrator, main and narrating characters), changed
 since its approval (which references), or cannot be approved yet and why. The list is one stop
 of the Tab key; the arrow keys move from voice to voice, Enter or a click opens one beside it
@@ -294,7 +295,11 @@ lines in all.
   all.
 - **Refuse** needs a remark and is confirmed on the page: the remark is appended to
   `review/remarks.jsonl` with the volume and the voice ([formats](../../skills/reference/formats.md), section 14), for
-  the AI to read with `fullcast remarks list`. It approves nothing and withdraws nothing.
+  the AI to read with `fullcast remarks list`. Nothing is written in `cast.json`: the voice is
+  refused in this volume as long as such a remark is open, a minor voice too, and `fullcast cast
+  check` reports it as an `approval` need, which stops `fullcast produce`. `fullcast remarks done
+  <id>` closes the remark; so does approving the voice here, for all its open remarks in the
+  volume.
 - **A voice request** (see [Requests](#requests)) opens its voice here and says which open
   requests the decision answers. Approving or refusing a voice answers every open `voice`
   request about that voice and volume, with `"decision": "approved"` or `"refused"` (any sounds
@@ -496,8 +501,8 @@ name with a qualifier that is alone of its kind, such as "Guard (north gate)", s
 shared folder each voice comes once and says whom it reads and when ("Reads Ilse in volumes 1 to
 3, and Ilse (child)."), and the folder counts as a main character's, or as that of the one who
 tells the book, when one of them is. Its head stays in sight while you scroll and says how many
-voices and references the character has, how many voices are approved, and how many you have to
-listen to (those whose approval a volume waits for). A field looks for a folder, a character or a
+voices and references the character has, how many voices are approved, how many are refused, and
+how many you have to listen to (those whose approval a volume waits for). A field looks for a folder, a character or a
 voice by name.
 
 In it, a folder per voice, in the order of the volumes it reads, with those volumes and its state
@@ -505,7 +510,7 @@ in its head (they open with their character when there are four or fewer). A fol
 one voice only has no folder in it: its head gives the volumes, the number of references and the
 state of that voice, and it opens on the voice itself, with the voice's name when it is not the
 folder's. An open voice says where its approval stands, in the words of a volume's [Voices
-tab](#voices) (approved on which date, changed since, approved by hand without a record, cannot
+tab](#voices) (refused, with your remark, approved on which date, changed since, approved by hand without a record, cannot
 be approved yet and why), whose recordings it borrows or whom it lends its own to, whether it has
 a LoRA or is timbre only, and its fallbacks. Each reference has a player of its own and its
 transcript. A voice of `characters.json` that `cast.json` does not hold yet says so. A last
@@ -515,7 +520,8 @@ Nothing is approved here: the link of a voice opens it in the Voices tab of the 
 where it speaks, where approving, refusing and auditions are, with what `fullcast cast check`
 says of it. What the view shows is the voice as that volume plays it; when the block of another
 volume in `cast.json` gives it other recordings or an approval of its own, a second link leads
-to that volume.
+to that volume. A voice refused in one volume you have read shows as refused wherever it plays the
+same recordings, with a link to the volume of the refusal.
 
 The view comes from `GET /api/voices`, which writes nothing. With `read_up_to` set, it names a
 character only when the annotations of a volume you have read name them, and a voice only when it
