@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast.annotation.model import NARRATOR
+from fullcast.casting.bank_refs import ref_file
 from fullcast.casting.cast_file import Voice, build_voices, merge, parse_block, parse_cast
 from fullcast.casting.characters import Characters
 from fullcast.casting.errors import Reader
@@ -130,8 +131,9 @@ class Cast:
         return name, voice
 
     def ref_path(self, relative: str) -> Path:
+        """The file of a reference, in the work or in the voice bank (``bank_refs``)."""
         if relative not in self._paths:
-            self._paths[relative] = Path(self.project.root).joinpath(*relative.split("/"))
+            self._paths[relative] = ref_file(self.project.root, relative)
         return self._paths[relative]
 
     def lora_path(self, voice: Voice) -> Path | None:

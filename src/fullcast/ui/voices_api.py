@@ -50,7 +50,7 @@ from typing import Any
 
 from fullcast import filememo
 from fullcast.annotation.model import NARRATOR
-from fullcast.casting import approval
+from fullcast.casting import approval, bank_refs
 from fullcast.casting.cast import CAST_FILE, Cast, written_voices
 from fullcast.casting.characters import CHARACTERS_FILE
 from fullcast.casting.errors import CastingError
@@ -77,7 +77,8 @@ ERROR_CODES = ("unknown_volume", "unknown_voice", "bad_body", "bad_remark", "res
                "start_failed")  # fmt: skip
 STATES = ("refused", "approved", "to_approve", "changed", "blocked")
 # why a voice cannot be approved yet: one of its references cannot be heard as it would be
-BLOCK_CODES = ("no_reference", "ref_missing", "ref_not_playable", "transcript_missing", "lora")
+BLOCK_CODES = ("no_reference", "ref_missing", "bank_missing", "ref_not_playable",
+               "transcript_missing", "lora")  # fmt: skip
 # what ``cast check`` says, by its codes: the needs (``needs.KINDS``), then what it reads of the
 # references (``ref_check``: its own codes and those ``cast add`` recorded); any other code is
 # ``unknown``, so that no word of lot 1's reaches the page unsaid
@@ -134,6 +135,7 @@ class RefInfo:
     # the newest modification time (ns) of what it plays besides its audio: its transcript
     # and its LoRA's files; an example older than that cannot have been made from them
     inputs_mtime: int | None = None
+    bank: bool = False  # read from the voice bank, not from the work
 
 
 @dataclass
@@ -226,11 +228,13 @@ def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
         path = cast.ref_path(played.refs[key])
         paths += [path, path.with_suffix(".txt"), record_path(path)]
         exists = path.is_file()
+        in_bank = bank_refs.reads_bank(cast.project.root, path)
+        place = path.parent.resolve() if in_bank else root
         text = None if played.timbre_only else _transcript(path.with_suffix(".txt"))
         if not exists:
-            blocked.append({"code": "ref_missing", "key": key})
-        elif path.suffix.lower() not in AUDIO_TYPES or not path.resolve().is_relative_to(root):
-            # the page plays files of the work only: one outside it cannot be heard here
+            blocked.append({"code": "bank_missing" if in_bank else "ref_missing", "key": key})
+        elif path.suffix.lower() not in AUDIO_TYPES or not path.resolve().is_relative_to(place):
+            # the page plays files of the work and of the voice bank only
             blocked.append({"code": "ref_not_playable", "key": key})
         source = None
         if exists:
@@ -254,7 +258,7 @@ def played_of(cast: Cast, name: str, hashes: Any, heard: dict[str, Any],
         inputs += _lora_files(lora)
         times = [s.st_mtime_ns for s in map(_stat_of, inputs) if s is not None]
         refs.append(RefInfo(key, path, exists, text, 0, state, digest, [], source, heard_in,
-                            max(times) if times else None))  # fmt: skip
+                            max(times) if times else None, in_bank))  # fmt: skip
     if lora is not None:
         # its weights too, as ``FileHashes.lora`` reads them (D/M-1)
         paths += [lora, *_lora_files(lora)]
@@ -430,7 +434,8 @@ def _first_stamp(project: Project, volume: str) -> tuple[Any, ...]:
              project.text_dir / volume / CHAPTERS_FILE]  # fmt: skip
     folder = project.annotations_dir / volume
     annotations = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    return (project, RemarkLog(project).refusals(volume), tuple(_stat(p) for p in files),
+    return (project, str(bank_refs.folder()), RemarkLog(project).refusals(volume),
+            tuple(_stat(p) for p in files),
             _stat(folder),
             tuple((p.name, _stat(p)) for p in annotations))  # fmt: skip
 
@@ -722,11 +727,14 @@ def _audition_job(project: Project, volume: str) -> dict[str, Any] | None:
     return {"running": job.running(), "code": job.code(), "voices": named}
 
 
-def _sound(request: Request, path: Path | None, volume: str | None) -> str | None:
+def _sound(request: Request, path: Path | None, volume: str | None, *,
+           bank: bool = False) -> str | None:  # fmt: skip
+    """The address of a sound of the work, or, ``bank``, of one it reads in the voice bank."""
     if path is None:
         return None
     try:
-        return request.app.listed_media_url(path, volume=volume)
+        return request.app.listed_media_url(path, volume=volume,
+                                            bank=path.parent if bank else None)  # fmt: skip
     except ValueError:  # gone, or not a sound
         return None
 
@@ -745,7 +753,7 @@ def ref_view(request: Request, ref: RefInfo, volume: str | None) -> dict[str, An
     """A reference as the page plays and tells it; ``volume``: the one it is heard for."""
     return {
         "key": ref.key,
-        "audio": _sound(request, ref.path, volume) if ref.exists else None,
+        "audio": _sound(request, ref.path, volume, bank=ref.bank) if ref.exists else None,
         "seconds": wav_seconds(ref.path) if ref.exists else None,
         "transcript": ref.transcript,
         "heard": ref.heard,
@@ -772,6 +780,7 @@ def _voice_view(request: Request, volume: str, voice: VoiceInfo,
         "block": voice.block,
         "same_as": voice.same_as,
         "timbre_only": voice.timbre_only,
+        "bank": any(ref.bank for ref in voice.refs),
         "refs": [
             {
                 **ref_view(request, ref, volume),

@@ -1020,43 +1020,65 @@ paths, its details in `build/private/`.
 ## 17. The voice bank
 
 Voices kept outside every work ([guide](../../docs/voice-bank.md)), in one folder per machine, named in
-`machine.json`. Each entry is a folder, whose name is its id: the label made plain and the start of
-the digest of its content.
+`machine.json`. Each recording is there once, whatever the number of voices and works that play it.
 
 ```
+sounds/
+  3f2a9c1e5b7d8a90.wav
+  3f2a9c1e5b7d8a90.txt
+  3f2a9c1e5b7d8a90.check.json
 gate-guard-1a2b3c4d/
   entry.json
-  ref-01.wav
-  ref-02.wav
+works.json
 ```
+
+`sounds/` holds the recordings. A name is the first 16 characters of the sha256 of the file, and its
+suffix. Beside a sound, as beside a reference of a work: its transcript (`.txt`, none when it came from
+a `timbre_only` voice without one), the only place its words are kept, and the measures and warnings of
+`fullcast cast add` (`.check.json`), without the recording, the window, the parts, the media item or the
+volume it was made from.
+
+**In a work**, a value of `refs` in `cast.json` may be `bank:<sound>`
+(`"calm": "bank:3f2a9c1e5b7d8a90.wav"`): this file of `sounds/`, read there by every command and by the
+engine. Take keys and approvals follow the content, not the place: they hold when a recording enters the
+bank or comes back. A bank or a sound that is not there is a missing reference (`ref_file`) of `cast
+check`. No command on a work writes over a sound or removes one: `fullcast cast add` writes its file in
+the work, and the key then names it.
+
+An entry is a folder with one file, the voice. The folder's name is its id: the label made plain and the
+start of the digest of its content.
 
 ```json
 {"label": "Gate guard", "description": "old man, gravelly, slow", "language": "en",
  "timbre_only": false, "lora": false, "rights": "recorded by me", "digest": "1a2b3c4d...",
  "source": {"work": "The Salt Road", "voice": "Gate guard", "date": "2030-01-02"},
- "refs": {"calm": {"file": "ref-01.wav", "seconds": 8.4, "text": "Who goes there?",
-                   "check": {"sha256": "...", "warnings": []}}}}
+ "refs": {"calm": {"sound": "3f2a9c1e5b7d8a90.wav", "seconds": 8.4}}}
 ```
 
-- `refs`: by key, the sound as the voice played it (its lender's, when it borrowed them), its length
-  when the file says it, its transcript (`text`; none for a `timbre_only` voice), and `check`: the
-  measures and warnings of `fullcast cast add`, without the recording or the media item it was cut
-  from. `fullcast bank use` writes them back as `<name>.txt` and `<name>.check.json`.
-- `lora`: `true` when the voice played with a LoRA, which is not copied.
+- `refs`: by key, the sound the voice played (its lender's, when it borrowed them), and its length when
+  the file says it. Two keys, or two entries, may name the same sound.
+- `lora`: `true` when the voice played with a LoRA, which stays in its work.
 - `source.voice` is `null` for a voice past `read_up_to`. Such an entry needs a `--label`; a label, a
   description or rights holding the voice's name, or that of a character it reads, are refused. The
   commands and the page then say only the work and that the voice is not read yet, and show neither
-  its transcripts nor the keys of the work's own (`ref-02` in their place). `entry.json` itself holds
-  both, for the voice to be used: do not show it to the owner.
+  its transcripts nor the keys of the work's own (`ref-02` in their place). `entry.json` and `sounds/`
+  hold them, for the voice to be used: do not show them to the owner.
 
-An entry is never changed by the tool: adding the same content again writes nothing, and a voice that
-changed makes another entry. `label`, `description` and `rights` can be corrected by hand.
+What an entry plays is never changed by the tool: adding the same content again makes no other entry, and
+a voice that changed makes one. `fullcast bank edit` corrects its words; the id stays. For a voice past
+`read_up_to`, it cannot check them against a name the bank does not hold: never write one.
+
+`works.json` lists the title and the folder of each work that `add` or `use` linked (`{"works": [{"title":
+..., "folder": ...}]}`). `remove` reads the `cast.json` of each one; a work that moved is not found, and
+is said so.
 
 | Command | What it does |
 |---|---|
 | `fullcast bank folder [<path>]` | show the folder, or set it (made if needed; refused inside a work) |
-| `fullcast bank add <voice> [--volume V] [--label T] [--describe T] [--rights T]` | keep a voice of the work, as it plays now (in volume `V`) |
+| `fullcast bank add <voice> [--volume V] [--label T] [--describe T] [--rights T]` | move a voice of the work, as it plays now (in volume `V`), into the bank. Every reference of `cast.json` that played those files then reads the bank, and the files leave the work. Refused, with nothing moved, when the bank has another transcript for a recording, or while a volume of the work is produced |
 | `fullcast bank list [--language L] [--search WORDS] [--json]` | the entries: id, label, language, keys, length, description |
 | `fullcast bank show <entry>` | everything, with the paths of its sounds |
-| `fullcast bank use <entry> <voice> [--volume V]` | give it to a voice of the work ([casting](casting.md), section 6) |
-| `fullcast bank remove <entry> [--yes]` | say what would go, or remove it |
+| `fullcast bank use <entry> <voice> [--volume V]` | make a voice of the work read it, without a copy ([casting](casting.md), section 6) |
+| `fullcast bank detach <voice> [--volume V]`, `fullcast bank detach --all` | copy the recordings a voice reads (in the block of `V` alone), or every voice, back under `voices/`. Only the voice asked for is rewritten |
+| `fullcast bank edit <entry> [--label T] [--describe T] [--rights T]` | correct the words of an entry |
+| `fullcast bank remove <entry> [--yes]` | say what would go, or remove it: the entry, and its sounds that no other entry names and no work of `works.json` reads |

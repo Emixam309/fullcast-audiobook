@@ -12,6 +12,7 @@ from typing import Any
 
 from fullcast import machine
 from fullcast.casting import bank
+from fullcast.casting.bank_refs import SOUNDS_DIR
 from fullcast.ui.routing import Request, route
 
 
@@ -19,7 +20,9 @@ def _entry_view(request: Request, folder: Path, entry: bank.Entry) -> dict[str, 
     refs = []
     for ref in entry.refs:
         try:
-            audio = request.app.listed_media_url(ref.path, volume=None, bank=folder)
+            audio = request.app.listed_media_url(
+                ref.path, volume=None, bank=folder / SOUNDS_DIR, of_work=False
+            )
         except ValueError:  # missing, or not a sound the page plays
             audio = None
         refs.append({"key": entry.shown_key(ref), "audio": audio, "seconds": ref.seconds,

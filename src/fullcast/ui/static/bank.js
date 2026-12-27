@@ -1,6 +1,6 @@
 // The Voice bank view (#/voice-bank): the voices kept outside every work, to be used again in
-// this one (ui/bank_api.py). To look at and to listen to only: a command puts a voice in the
-// bank, another gives it to a voice of the work.
+// this one (ui/bank_api.py). To look at and to listen to only: a command moves a voice into the
+// bank, another makes a voice of the work read it there.
 //
 // A folder per entry (transition.js createFolder), its label in the head with its language, its
 // number of references and their length. Open, it has the description, the emotions it holds,

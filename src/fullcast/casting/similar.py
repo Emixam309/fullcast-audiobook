@@ -19,6 +19,8 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
+from fullcast.casting import bank_refs
+
 # Default of ``[engine] similar_voices``. Provisional: set from one real cast, where the pairs
 # of different recordings were 644 over 0.4, 33 over 0.7 and 10 over 0.8. The list is one of
 # candidates to listen to, closest first.
@@ -111,8 +113,7 @@ def similar_voices(
     every = sorted({f for paths in files.values() for f in paths if f.is_file()})
     vectors: dict[Path, Vector] = {}
     if every:
-        root = Path(project.root).resolve()
-        outside = [p for f in every if not (p := f.resolve()).is_relative_to(root)]
+        outside = bank_refs.outside(project.root, every)
         with session(project, volume, outside=outside) as worker:
             for result in worker.embed(every):
                 if result.ok:

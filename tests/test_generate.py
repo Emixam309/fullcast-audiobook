@@ -468,3 +468,22 @@ def test_the_pace_leaves_out_a_pause_in_the_middle_of_the_run(tmp_path):
 def test_the_pace_leaves_out_a_wait_before_the_first_take(tmp_path):
     _, end = paced(tmp_path, idle_before=600.0)
     assert end["start_seconds"] == 41.0 and end["idle_seconds"] == 600.0
+
+
+def test_a_voice_that_reads_the_voice_bank_is_heard_and_made_from_there(work, engine, tmp_path):
+    from fullcast import machine
+    from fullcast.casting import bank
+    from fullcast.casting.audition import run_audition
+
+    (tmp_path / "bank").mkdir()
+    machine.set_bank_folder(tmp_path / "bank")
+    (work.root / "voices/narrator/tense.wav").write_bytes(b"another sound")
+    before = keys(work)
+    moved = bank.add_voice(work, "narrator")
+    assert moved.linked and keys(work) == before
+    run_audition(work, "vol01", every=True, session=engine.session)
+    heard = work.root / "build" / "audition" / "vol01" / "narrator" / "calm.reference.wav"
+    assert heard.is_file()
+    engine.run()
+    assert all(cache.is_made(work.root, key) for key in before)
+    assert len(engine.read("launches.jsonl")) == 2  # no mount asked for on the way

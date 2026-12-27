@@ -92,6 +92,8 @@ A voice has:
 - `refs`: key -> reference recording, a path relative to the project: parts separated by
   `/`, none empty, `.` or `..`, none starting with `~` or holding `:`. Write the letter case of
   the file on disk exactly: `cast check` reports a difference even where the disk ignores case.
+  Or `bank:<sound>`, a recording of the voice bank, read there ([formats](formats.md), section 17):
+  written by `fullcast bank use`, not by hand.
   A key is a family (`calm`, `anger`...), a nuance (`dry reproach`), a free name that a line
   can force with `ref=` (`grave`), or `register:<register>` (`register:shout`,
   `register:whisper`...).
@@ -617,13 +619,19 @@ done` does.
 
 ### The voice bank
 
-A voice made in one work can serve another: `fullcast bank add <voice>` copies its references out of
-the work, `fullcast bank use <entry> <voice>` copies them into another one and writes its entry of
-`cast.json`, not approved. The use is refused for a voice that has references already, its own or
-borrowed, here or, without `--volume`, in a volume's block (`voice_has_references`); no file is ever
-written over. An entry in another language than the work makes the voice `timbre_only`. Fallbacks are
-not carried over: they were chosen for another character. The commands and the files:
-[formats](formats.md), section 17.
+A voice made in one work can serve another. No recording is held twice: `fullcast bank add <voice>`
+moves its references into the bank, and the work reads them there; `fullcast bank use <entry> <voice>`
+writes the same references (`bank:<sound>`) in another work's `cast.json`, not approved, and copies
+nothing. Moving changes neither the approvals nor the takes, but the bank does not keep the media item a
+recording was cut from: `cast check` can then no longer judge it against the reading boundary.
+
+The use is refused for a voice that has references already, its own or borrowed, here or, without
+`--volume`, in a volume's block (`voice_has_references`). An entry in another language than the work
+makes the voice `timbre_only`. Fallbacks are not carried over: they were chosen for another character.
+
+A work whose voices read the bank needs it. `cast check` says when it is not there. `fullcast bank detach
+<voice>` (or `--all`) copies the recordings back into the work: run it before moving the work to another
+machine. The commands and the files: [formats](formats.md), section 17.
 
 ## 7. Training a LoRA
 

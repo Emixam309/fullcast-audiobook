@@ -1030,6 +1030,7 @@ def write_reference(
     withdrawn. ``voice_change``: applied to the voice's entry of cast.json in the same
     change. Returns whether a file was replaced, and the copies kept aside that could not be
     removed (relative paths)."""
+    from fullcast.casting import bank_refs
     from fullcast.casting.cast import CAST_FILE
     from fullcast.casting.cast_edit import edit_cast, same_file, voice_entry, withdraw_approvals_of
 
@@ -1039,7 +1040,7 @@ def write_reference(
     replaced = final.exists() or (
         previous is not None
         and not same_file(root, previous, relative)
-        and (root / previous).exists()
+        and bank_refs.ref_file(root, previous).exists()
     )
 
     def write(data: dict[str, Any]) -> None:

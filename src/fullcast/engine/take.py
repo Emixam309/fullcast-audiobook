@@ -27,7 +27,8 @@ class Take:
       and cut off afterwards ("" for any other take); ``tag_text``: the tag alone, as sent.
     - ``voice``: the cast.json voice; ``ref_key``: its reference key used; ``ref``: the
       reference file; ``ref_text``: its transcript (None for a timbre-only voice); ``lora``:
-      the LoRA folder or None. Paths are project-relative (POSIX) when inside the project.
+      the LoRA folder or None. Paths are project-relative (POSIX) when inside the project,
+      absolute otherwise (a reference read from the voice bank).
       ``ref_sha`` and ``lora_sha``: the hashes the key was made from, for the engine to
       compare with the files it loads.
     - ``pause_before``: seconds of silence before this take in the chapter.

@@ -545,7 +545,8 @@ for the whole work or for one volume. Without a folder set, the view gives the c
 The view comes from `GET /api/bank`. An entry belongs to no volume, so `read_up_to` hides none: what
 may be shown of a voice past it was settled when it was kept ([formats](../../skills/reference/formats.md),
 section 17). The sounds are served as the others are, by an address with the session's key, from the
-bank's folder alone.
+bank's `sounds/` alone. A voice of the work that reads the bank plays the same way in the Voices views,
+under the boundary of its volume, and a note says where its recordings are.
 
 ## Media voices
 

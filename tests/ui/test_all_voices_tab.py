@@ -57,7 +57,7 @@ VIEW = {
                  refs=[ref("calm"), ref("anger", transcript="<b>Out!</b>")],
                  fallbacks=[{"from": "fear", "to": "anger"}]),
         Q: voice(Q, "Quill", volume=None),
-        C: voice(C, "Brann (rough)", same_as="Gate guard"),
+        C: voice(C, "Brann (rough)", same_as="Gate guard", bank=True),
         D: voice(D, "Gate guard", volume=None, lent=["Brann"]),
     },
 }  # fmt: skip
@@ -225,7 +225,8 @@ def test_the_view_groups_plays_and_searches(tmp_path):
     assert seen["single"] == {
         "folders": 0, "audios": 1, "first": ["Voice: Brann (rough)", OPTIONAL],
         "links": [f"#/volume/vol07/voices/{C}"],
-        "notes": ["It borrows the voice Gate guard: its references are those of Gate guard."],
+        "notes": ["It borrows the voice Gate guard: its references are those of Gate guard.",
+                  "Its recordings are in the voice bank, and read there."],
     }  # fmt: skip
     assert seen["sameName"] is True
     assert seen["closed"] is False

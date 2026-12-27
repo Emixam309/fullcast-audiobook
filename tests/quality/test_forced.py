@@ -111,7 +111,7 @@ def test_completing_records_adds_the_field_only_and_rewrites_the_extracts(tmp_pa
     session = FakeSession(0.3)
 
     @contextlib.contextmanager
-    def open_session(project, volume):
+    def open_session(project, volume, outside=()):
         yield session
 
     done = complete_records(project, plan.volume, open_session, [plan], out=lambda line: None)

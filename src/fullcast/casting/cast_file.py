@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from fullcast.annotation.model import REGISTERS
+from fullcast.casting import bank_refs
 from fullcast.casting.errors import Reader
 from fullcast.spoilers import volume_number
 
@@ -22,8 +23,9 @@ class Voice:
     """One voice of cast.json, after the exceptions of a volume are merged in.
 
     ``refs`` maps a key (a family, a nuance, a free name for ``ref=``, or
-    ``register:<name>``) to a path relative to the project. A borrowed voice has only
-    ``same_as`` (and ``approved``).
+    ``register:<name>``) to a path relative to the project, or to a recording of the voice
+    bank (``bank:<sound>``, ``casting.bank_refs``). A borrowed voice has only ``same_as``
+    (and ``approved``).
     """
 
     name: str
@@ -63,6 +65,20 @@ def _relative_path(reader: Reader, value: Any, where: str) -> str:
             text,
         )
     return text
+
+
+def _ref_value(reader: Reader, value: Any, where: str) -> str:
+    """A reference: a path relative to the project, or a recording of the voice bank."""
+    if not isinstance(value, str) or not bank_refs.in_bank(value):
+        return _relative_path(reader, value, where)
+    if not bank_refs.is_sound_name(value.removeprefix(bank_refs.PREFIX)):
+        raise reader.fail(
+            "expected bank:<sound>, the name of a recording of the voice bank, as "
+            "fullcast bank use writes it",
+            where,
+            value,
+        )
+    return value
 
 
 def _lora_path(reader: Reader, value: Any, where: str) -> str:
@@ -122,7 +138,7 @@ def parse_block(reader: Reader, value: Any, where: str) -> dict[str, dict[str, A
         if "refs" in entry:
             refs = reader.object(entry["refs"], f"{spot} > refs")
             fields["refs"] = {
-                _key(reader, k, spot): _relative_path(reader, v, f"{spot} > refs > {k}")
+                _key(reader, k, spot): _ref_value(reader, v, f"{spot} > refs > {k}")
                 for k, v in refs.items()
             }
         if "fallbacks" in entry:

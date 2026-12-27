@@ -106,7 +106,7 @@ def test_completing_records_adds_the_distances_they_lack_and_nothing_else(tmp_pa
     state = tmp_path / "state"
     opened, lines = [], []
 
-    def open_session(project, volume):
+    def open_session(project, volume, outside=()):
         opened.append(volume)
         command = [sys.executable, str(FAKE_WORKER), "--state", str(state)]
         return WorkerSession(project, volume, launcher=ProcessLauncher(command, project.root),
@@ -132,6 +132,28 @@ def test_completing_records_adds_the_distances_they_lack_and_nothing_else(tmp_pa
     assert opened == ["vol01"] and again.voices_asked == 0
 
 
+def test_references_read_from_the_voice_bank_are_mounted_from_the_start(tmp_path):
+    from fullcast import machine
+    from fullcast.casting import bank
+
+    project = english_work(tmp_path)
+    (project.root / "voices/narrator/tense.wav").write_bytes(b"another sound")
+    (tmp_path / "bank").mkdir()
+    machine.set_bank_folder(tmp_path / "bank")
+    bank.add_voice(project, "narrator")
+    plan = plan_of(project, narr("0001", 0, "The orchard was white."))
+    store(project.root, plan.takes[0].key, tone(1.0), text=plan.takes[0].original)
+    given = []
+
+    def open_session(project, volume, outside=()):
+        given.extend(outside)
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        complete_records(project, "vol01", open_session, [plan], out=lambda line: None)
+    assert given == [tmp_path / "bank" / "sounds"]
+
+
 def test_a_record_that_lacks_both_gets_both(tmp_path):
     project = english_work(tmp_path)
     line = narr("0001", 0, "The orchard was white.")
@@ -139,7 +161,7 @@ def test_a_record_that_lacks_both_gets_both(tmp_path):
     audio = store(project.root, plan.takes[0].key, tone(1.0), text="The orchard was whyte.")
     command = [sys.executable, str(FAKE_WORKER), "--state", str(tmp_path / "state")]
 
-    def open_session(project, volume):
+    def open_session(project, volume, outside=()):
         return WorkerSession(project, volume, launcher=ProcessLauncher(command, project.root),
                              lock=gpu_lock(tmp_path / "lock"), timings=FAST)  # fmt: skip
 

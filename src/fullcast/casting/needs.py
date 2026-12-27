@@ -14,6 +14,7 @@ from typing import Any
 
 from fullcast import filememo
 from fullcast.annotation.model import Annotation, Segment, strip_marks
+from fullcast.casting import bank_refs
 from fullcast.casting.cast import Cast
 from fullcast.casting.cast_file import Voice
 from fullcast.casting.errors import CastingError
@@ -37,7 +38,8 @@ class Need:
     line names no character with a voice (then the annotated name); ``key`` the reference key
     concerned (for a ``voice`` need, the key its lines will need once the voice is in
     cast.json: a forced ``ref=``, else the family); ``path`` the file missing (``ref_file``,
-    ``transcript``, ``lora``), relative to the project; ``lora`` (LoRA folder missing).
+    ``transcript``, ``lora``), relative to the project (``bank:...`` for one of the
+    voice bank); ``lora`` (LoRA folder missing).
     ``hint`` joins every distinct hint of the lines grouped."""
 
     kind: str
@@ -147,6 +149,8 @@ CASE_HINT = "the letter case differs from the file on disk"
 
 
 def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] | None:
+    if bank_refs.reads_bank(disk.root, resolution.ref):
+        return _bank_problem(resolution)
     found = disk.find(resolution.ref)
     if found != "ok" or not resolution.ref.is_file():
         return "ref_file", resolution.ref, CASE_HINT if found == "case" else ""
@@ -159,6 +163,22 @@ def _file_problem(disk: _Disk, resolution: Resolution) -> tuple[str, Path, str] 
     except (OSError, UnicodeDecodeError):
         empty = True
     return ("transcript", path, CASE_HINT if found == "case" else "") if empty else None
+
+
+def _bank_problem(resolution: Resolution) -> tuple[str, Path, str] | None:
+    """As ``_file_problem``, for a reference read from the voice bank."""
+    if not resolution.ref.is_file():
+        return "ref_file", resolution.ref, bank_refs.problem()
+    if resolution.timbre_only:
+        return None
+    path = resolution.transcript
+    if not path.is_file():
+        return "transcript", path, bank_refs.problem()
+    try:
+        empty = not filememo.text(path, "utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        empty = True
+    return ("transcript", path, "") if empty else None
 
 
 def readable(cast: Cast, annotations: Iterable[Annotation]) -> Callable[[Segment], bool]:
@@ -215,10 +235,7 @@ def readable(cast: Cast, annotations: Iterable[Annotation]) -> Callable[[Segment
 
 
 def _shown(cast: Cast, path: Path) -> str:
-    try:
-        return path.relative_to(cast.project.root).as_posix()
-    except ValueError:
-        return path.as_posix()
+    return bank_refs.shown(cast.project.root, path)
 
 
 def missing_needs(

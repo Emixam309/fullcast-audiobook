@@ -46,8 +46,8 @@ the GPU and the engine.
    `fullcast bank list --language <the work's>` (no bank folder set: go on without it, and say once
    that it exists). Propose the entries that fit, by label and description, and let the owner
    hear them (the page's Voice bank view, or the paths of `fullcast bank show <entry>`); once they
-   chose, `fullcast bank use <entry> <voice>`. Never choose for a main voice or the narrator
-   without the owner. Past the boundary, propose by label and numbers only, with `--volume <vol>`.
+   chose, `fullcast bank use <entry> <voice>`: the work then reads them in the bank. Never choose
+   for a main voice or the narrator without the owner. Past the boundary, propose by label and numbers only, with `--volume <vol>`.
 4. `fullcast cast add <voice> <key> <audio>` for each reference, one per emotion key the lines
    use (`calm`, `anger`, a nuance, `register:shout`); `--from`/`--to` (seconds) to pick a
    passage. Read its output: a refusal says why and what to try; pass its warnings on to the
@@ -100,6 +100,8 @@ the GPU and the engine.
    goes back to step 3 or 4. When the owner is pleased with a voice they approved, offer to keep
    it for their next works: `fullcast bank add <voice> --describe "<how it sounds>" --rights
    "<where it comes from>"` (past the boundary, `--label` too: how it sounds, never who it is).
+   Say first that its recordings move to the bank, which this work then needs
+   (`fullcast bank detach --all` brings them back, before moving the work to another machine).
 9. Done when `fullcast cast check <vol>` reports nothing.
 
 ## No silent fallback

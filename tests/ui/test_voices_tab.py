@@ -188,14 +188,17 @@ seen.other = { title: byClass("voice-title")[0].textContent,
 const path = "/api/volumes/vol01/voices";
 const ilse = answers[path].voices[1];
 ilse.state = "blocked";
-ilse.blocked = [{ code: "ref_missing", key: "anger" }];
+ilse.blocked = [{ code: "bank_missing", key: "anger" }];
+ilse.bank = true;
 byClass("voice-items")[0].fire("click", items()[0]);
 seen.draft = all().find((n) => n.tagName === "TEXTAREA").value;
 await turn();
 seen.blocked = { card: byClass2(items()[0], "voice-key").map((n) => n.textContent),
   approveShown: Boolean(named(strings["voices.approve"])),
   why: byClass("voice-detail")[0].all().map((n) => n.textContent)
-    .filter((x) => x.startsWith("Approval is not offered")) };
+    .filter((x) => x.startsWith("Approval is not offered")),
+  bank: byClass("voice-detail")[0].all()
+    .filter((n) => n.textContent === strings["voices.note.bank"]).length };
 
 // arriving from a request: its voice opened, the request named
 state.focus = { voices: { voice: "Brann", volume: "vol01", request: answers.request } };
@@ -311,6 +314,7 @@ def test_the_voices_tab_lists_opens_and_decides_a_voice(tmp_path, voices_server)
     assert seen["draft"] == "Zq begun"
     assert "recording of anger missing" in seen["blocked"]["card"]
     assert seen["blocked"]["approveShown"] is False and seen["blocked"]["why"]
+    assert seen["blocked"]["bank"] >= 1
     assert seen["arrived"]["title"] == "Brann"
     assert seen["arrived"]["note"] and "Zq approve Brann?" in seen["arrived"]["note"][0]
     left = seen["elsewhere"]

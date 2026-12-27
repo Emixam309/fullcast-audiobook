@@ -543,7 +543,7 @@ def run_audition(
         target.mkdir(parents=True, exist_ok=True)
         stem = stems[(example.voice, example.key)]
         prepared = cache.prepared_reference(root, example.take.ref_sha)
-        source = prepared if prepared.is_file() else root.joinpath(*example.take.ref.split("/"))
+        source = prepared if prepared.is_file() else root / example.take.ref
         reference = target / f"{stem}.reference.wav"
         _copy(source, reference)
         take = cache.take_audio(root, example.take.key)

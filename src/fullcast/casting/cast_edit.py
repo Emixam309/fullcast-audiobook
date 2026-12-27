@@ -9,17 +9,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from fullcast.casting.bank_refs import ref_file
 from fullcast.casting.cast import CAST_FILE, check_cast_file
 from fullcast.spoilers import atomic_write_text, volume_number
 
 
 def same_file(root: Path, a: str, b: str) -> bool:
-    """Whether two reference paths of cast.json (relative to ``root``) name one file, as the
+    """Whether two references of cast.json (of the work in ``root``) name one file, as the
     platform sees it: asked to the disk when both exist (it knows whether it folds case),
     else compared after the platform's own folding (``os.path.normcase``)."""
     if a == b:
         return True
-    first, second = root / a, root / b
+    first, second = ref_file(root, a), ref_file(root, b)
     if first.exists() and second.exists():
         try:
             return os.path.samefile(first, second)
@@ -80,7 +81,7 @@ def ref_users(data: dict[str, Any], relative: str, root: Path) -> list[tuple[str
 def file_identity(root: Path, path: str) -> Any:
     """What tells one file from another, as ``same_file`` does: the disk's own identity
     when the file exists, else the path after the platform's folding."""
-    full = root / path
+    full = ref_file(root, path)
     try:
         stat = full.stat()
         return (stat.st_dev, stat.st_ino)
@@ -135,6 +136,25 @@ def withdraw_approvals_of(data: dict[str, Any], relative: str, root: Path) -> No
         plays = _plays(data, block)
         for name, entry in part.items():
             if any(same_file(root, path, relative) for path in plays.get(name, set())):
+                if entry.get("approved"):
+                    entry["approved"] = False
+                entry.pop("approval", None)
+
+
+def withdraw_approvals_of_voice(data: dict[str, Any], voice: str, volume: str | None) -> None:
+    """Unapprove ``voice``, given new recordings in the shared part (``volume`` None: in every
+    block too) or in ``volume``'s block, and the voices that borrow it there. Another voice that
+    plays the same files keeps its approval: they did not change."""
+    shared = data.get("voices", {})
+    parts = [shared, *data.get("volumes", {}).values()]
+    if volume is not None:
+        parts = [data["volumes"][_block_name(data, volume)]]
+    for part in parts:
+        for name, entry in part.items():
+            lender = entry.get("same_as")
+            if lender is None and not entry.get("refs"):
+                lender = shared.get(name, {}).get("same_as")
+            if voice in (name, lender):
                 if entry.get("approved"):
                     entry["approved"] = False
                 entry.pop("approval", None)

@@ -27,6 +27,7 @@ from typing import Any
 
 from fullcast import spoilers
 from fullcast.annotation.model import NARRATOR
+from fullcast.casting import bank_refs
 from fullcast.casting.cast import Cast
 from fullcast.engine import cache
 from fullcast.engine.commands import plan_volume, volume_chapters
@@ -157,9 +158,10 @@ def _volume_files(project: Project, volume: str, takes: list[Take]) -> VolumeFil
     its plan): each voice's references (the drift check reads them all), every LoRA folder,
     the references the planned takes use with their planned hash (encoded at the first
     request, so that the engine never stops between groups to encode one), and the paths
-    outside the project. A reference no planned take uses is not encoded: a later request
-    that needs it encodes it then. (Every reference of the cast was sent before: 309 encoded
-    in 83 s on a real volume whose takes used a quarter of them.)"""
+    outside the project (the voice bank's sounds by their folder). A reference no planned take
+    uses is not encoded: a later request that needs it encodes it then. (Every reference of the
+    cast was sent before: 309 encoded in 83 s on a real volume whose takes used a quarter of
+    them.)"""
     cast = Cast.load(project, volume)
     root = Path(project.root)
     voices: dict[str, list[Path]] = {}
@@ -169,9 +171,7 @@ def _volume_files(project: Project, volume: str, takes: list[Take]) -> VolumeFil
     loras = sorted({t.lora for t in takes if t.lora})
     drift = [f for files in voices.values() for f in files]
     paths = [root / p for p in loras] + list(references) + drift
-    resolved = {p.resolve() for p in paths}
-    outside = sorted(p for p in resolved if not p.is_relative_to(root.resolve()))
-    return VolumeFiles(voices, loras, sorted(references.items()), outside)
+    return VolumeFiles(voices, loras, sorted(references.items()), bank_refs.outside(root, paths))
 
 
 def generate(

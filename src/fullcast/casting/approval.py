@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast import filememo
+from fullcast.casting.bank_refs import ref_file
 from fullcast.casting.cast_file import Voice
 from fullcast.casting.errors import CastingError
 from fullcast.spoilers import atomic_write_text
@@ -57,7 +58,7 @@ def _hashes(project: Any) -> Any:
 
 def _path(project: Any, relative: str) -> Path:
     given = Path(relative)
-    return given if given.is_absolute() else Path(project.root).joinpath(*relative.split("/"))
+    return given if given.is_absolute() else ref_file(project.root, relative)
 
 
 def key_digest(project: Any, voice: Voice, key: str, hashes: Any) -> str:

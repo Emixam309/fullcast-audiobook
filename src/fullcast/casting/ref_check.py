@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast import filememo
+from fullcast.casting import bank_refs
 from fullcast.casting.prepare import (
     Finding,
     ends_sentence,
@@ -103,13 +104,23 @@ def reference_findings(
             # a record written before transcripts were recorded has no digest: no warning
             text = filememo.text(transcript)
             if checked.get("sha256") not in (None, transcript_sha(text)):
-                command = verify_command(project, cast, voice, key, path)
+                if bank_refs.reads_bank(project.root, path):
+                    # cast add writes in the work alone: its recordings come back there first
+                    todo = (
+                        "it is read from the voice bank: put its words back there, or bring the "
+                        "recordings back into this work with fullcast bank detach, then run "
+                        "fullcast cast check again, which says how to verify it"
+                    )
+                else:
+                    command = verify_command(project, cast, voice, key, path)
+                    todo = (
+                        "verify it again, which compares it with the words heard and writes it "
+                        f"as it is if they match: `{command}`, run from the project folder (the "
+                        "reference is then a new one: listen to it and approve its voice again)"
+                    )
                 add("warning", "transcript_changed_since_add",
                     "the transcript changed since fullcast cast add checked it against the "
-                    "audio (edited by hand?): verify it again, which compares it with the "
-                    f"words heard and writes it as it is if they match: `{command}`, run "
-                    "from the project folder (the reference is then a new one: listen to it "
-                    "and approve its voice again)")  # fmt: skip
+                    f"audio (edited by hand?): {todo}")  # fmt: skip
         if not timbre_only and transcript.is_file():
             text = filememo.text(transcript).strip()
             if text and not ends_sentence(text, language):
@@ -144,7 +155,7 @@ def spelling_findings(project: Any, cast: Any, names: set[str]) -> list[RefFindi
     }
     out = []
     for first, second in spellings(data, Path(project.root)):
-        shown = spoilers_path(project, Path(project.root) / second)
+        shown = spoilers_path(project, bank_refs.ref_file(project.root, second))
         message = f"names the same file as {first}: write it one way"
         out.append(RefFinding("error", "", "", shown, Finding("two_spellings", message)))
     return out
@@ -214,7 +225,4 @@ def verify_command(project: Any, cast: Any, voice: str, key: str, path: Path) ->
 
 
 def spoilers_path(project: Any, path: Path) -> str:
-    try:
-        return path.relative_to(project.root).as_posix()
-    except ValueError:
-        return path.as_posix()
+    return bank_refs.shown(project.root, path)

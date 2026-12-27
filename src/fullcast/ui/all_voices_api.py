@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from fullcast.annotation.model import NARRATOR
-from fullcast.casting import approval
+from fullcast.casting import approval, bank_refs
 from fullcast.casting.cast import CAST_FILE, Cast, voice_names
 from fullcast.casting.characters import CHARACTERS_FILE, Character
 from fullcast.casting.nuances import NUANCES_FILE
@@ -302,7 +302,13 @@ def work_voices(project: Project) -> WorkVoices:
     def first() -> tuple[Any, ...]:
         files = (CAST_FILE, CHARACTERS_FILE, NUANCES_FILE, approval.AUDITIONS_FILE)
         refused = {volume: RemarkLog(project).refusals(volume) for volume in named}
-        return (project, tuple(voices_api._stat(root / f) for f in files), named, refused)
+        return (
+            project,
+            str(bank_refs.folder()),
+            tuple(voices_api._stat(root / f) for f in files),
+            named,
+            refused,
+        )
 
     return voices_api.kept((str(root), "every voice"), first, lambda: gather(project, named))
 
@@ -322,6 +328,7 @@ def _voice_view(request: Request, voice: WorkVoice, lent: list[str]) -> dict[str
         "same_as": voice.same_as,
         "lent": lent,
         "timbre_only": voice.timbre_only,
+        "bank": any(ref.bank for ref in voice.refs),
         "lora": voice.lora,
         "fallbacks": voice.fallbacks,
         "refs": [voices_api.ref_view(request, ref, voice.volume) for ref in voice.refs],

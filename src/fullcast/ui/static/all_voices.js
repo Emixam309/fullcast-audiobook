@@ -108,6 +108,7 @@ function notesOf(voice) {
   return [
     voice.same_as ? t("voices.note.borrowed", { lender: voice.same_as }) : "",
     voice.lent.length ? t("cast.note.lent", { names: format.list(voice.lent) }) : "",
+    voice.bank ? t("voices.note.bank") : "",
     voice.lora ? t("cast.note.lora") : "",
     voice.timbre_only ? t("voices.timbre_only") : "",
     ...voice.fallbacks.map((f) => t("cast.note.fallback",

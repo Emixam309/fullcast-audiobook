@@ -455,8 +455,8 @@ function fillList(node, rows) {
 
 // What a voice lacks, in short: an emotion with no reference, a file of one that is missing.
 const MISSING = { family: "key", ref: "key", ref_file: "sound", ref_missing: "sound",
-  transcript: "words", transcript_missing: "words", ref_not_playable: "unplayable", lora: "lora",
-  no_reference: "any" };
+  bank_missing: "sound", transcript: "words", transcript_missing: "words",
+  ref_not_playable: "unplayable", lora: "lora", no_reference: "any" };
 
 function missingOf(voice) {
   const found = new Map(); // the sentence -> the key it speaks of
@@ -826,6 +826,7 @@ function updateDetail(data) {
   const notes = [];
   if (voice.block && voice.state !== "approved") notes.push(t("voices.note.block"));
   if (voice.same_as) notes.push(t("voices.note.borrowed", { lender: voice.same_as }));
+  if (voice.bank) notes.push(t("voices.note.bank"));
   if (!voice.required) notes.push(t("voices.note.optional"));
   fillList(detail.notes, notes);
   // the requests this decision answers; the one the owner came from, if it is no longer open

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fullcast.casting import bank_refs
 from fullcast.casting.cast import Cast
 from fullcast.engine import cache, wav
 from fullcast.quality.forced import at_stake, differs, token_probabilities
@@ -111,7 +112,9 @@ def complete_records(
                 items.append(ForceItem(take.key, str(audio), tuple(readings)))
     done.asked, done.voices_asked = len(items), len(unmeasured)
     if items or unmeasured:
-        with open_session(project, volume) as session:
+        # references read from the voice bank: a file outside the project, mounted from the start
+        outside = bank_refs.outside(root, [f for files in voices.values() for f in files])
+        with open_session(project, volume, outside=outside) as session:
             for result in session.force_words(items, language.code) if items else ():
                 record = records[result.item]
                 if result.data is None or record is None:

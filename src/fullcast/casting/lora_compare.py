@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from fullcast.casting import bank_refs
 from fullcast.casting.errors import CastingError
 from fullcast.casting.lora_train import Run, latest_run, read_run
 from fullcast.spoilers import atomic_write_text, is_label
@@ -315,8 +316,7 @@ def compare(
     references = [p for p in references if p.is_file()]
     used = sorted({(root / t.ref, t.ref_sha) for t in picked})
     loras = [root / v.folder for v in variants if v.folder]
-    paths = [p.resolve() for p in [*references, *(f for f, _ in used), *loras]]
-    outside = sorted({p for p in paths if not p.is_relative_to(root.resolve())})
+    outside = bank_refs.outside(root, [*references, *(f for f, _ in used), *loras])
     language = project_language(project)
     factory = session or prepare.default_session()
     results: dict[str, Any] = {}
