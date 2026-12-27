@@ -37,7 +37,7 @@ The narrator and the main characters need your approval before anything is gener
 
 ![The voices of the series: one character open, with its recordings](images/characters.webp)
 
-## I have a few recordings
+## With a few recordings
 
 ```
 fullcast cast check vol01
@@ -55,7 +55,7 @@ fullcast cast approve Ilse
 With many files, put them in a table and run `fullcast cast add-many` once:
 [its columns](../skills/reference/casting.md).
 
-## I have videos
+## With your videos
 
 A dubbed series or a film already holds a voice for most characters. Ask Claude Code:
 

@@ -44,20 +44,20 @@ Il vous demande ce que vous seul pouvez décider, et vous dit quand écouter.
 
 ![La page locale : ce qui vous attend, et l'état de chaque tome](images/home.webp)
 
-## Je veux…
+## Les skills
 
 Claude Code trouve la bonne skill d'après votre demande. Taper son nom est plus sûr.
 
-| Je veux… | Skill | Guide |
+| Ce que vous voulez faire | Skill | Guide |
 |---|---|---|
-| commencer un livre, ou ajouter un tome | `/fullcast:new-audiobook` | [Votre premier livre](first-book.md) |
-| fabriquer le tome, ou le reprendre | `/fullcast:produce-volume` | [Votre premier livre](first-book.md) |
-| donner des voix, avec des enregistrements | `/fullcast:cast-voices` | [Les voix](voices.md), [banque de voix](voice-bank.md) |
-| prendre les voix dans des vidéos | `/fullcast:find-voices` | [Les voix](voices.md#avec-vos-films) |
-| préparer ma musique, avec ou sans livre | `/fullcast:prepare-music` | [La musique](music.md) |
-| mettre de la musique sous un tome | `/fullcast:score-volume` | [La musique](music.md) |
-| corriger ce que j'ai entendu | `/fullcast:listening-feedback` | [Écouter et corriger](listening.md) |
-| retenir qui est qui d'un tome à l'autre | `/fullcast:keep-vault` | [Le coffre](../../skills/reference/vault.md) (en anglais) |
+| Commencer un livre, ou ajouter un tome | `/fullcast:new-audiobook` | [Votre premier livre](first-book.md) |
+| Fabriquer le tome, ou le reprendre | `/fullcast:produce-volume` | [Votre premier livre](first-book.md) |
+| Donner des voix, avec des enregistrements | `/fullcast:cast-voices` | [Les voix](voices.md), [banque de voix](voice-bank.md) |
+| Prendre les voix dans des vidéos | `/fullcast:find-voices` | [Les voix](voices.md#avec-vos-films) |
+| Préparer votre musique, avec ou sans livre | `/fullcast:prepare-music` | [La musique](music.md) |
+| Mettre de la musique sous un tome | `/fullcast:score-volume` | [La musique](music.md) |
+| Corriger ce que vous avez entendu | `/fullcast:listening-feedback` | [Écouter et corriger](listening.md) |
+| Retenir qui est qui d'un tome à l'autre | `/fullcast:keep-vault` | [Le coffre](../../skills/reference/vault.md) (en anglais) |
 
 Et aussi : [tous les réglages](settings.md), et [comment l'outil est fait](../developing/index.md) (en
 anglais).

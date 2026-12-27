@@ -44,20 +44,20 @@ It asks what only you can decide, and tells you when to listen.
 
 ![The local page: what waits for you, and the state of each volume](docs/images/home.webp)
 
-## I want to…
+## The skills
 
 Claude Code finds the right skill from what you ask. Typing its name is surer.
 
-| I want to… | Skill | Guide |
+| What you want to do | Skill | Guide |
 |---|---|---|
-| start a book, or add a volume | `/fullcast:new-audiobook` | [Your first book](docs/first-book.md) |
-| make the volume, or resume it | `/fullcast:produce-volume` | [Your first book](docs/first-book.md) |
-| give the characters voices, from recordings | `/fullcast:cast-voices` | [Voices](docs/voices.md), [voice bank](docs/voice-bank.md) |
-| take the voices out of videos | `/fullcast:find-voices` | [Voices](docs/voices.md#i-have-videos) |
-| prepare my music, with or without a book | `/fullcast:prepare-music` | [Music](docs/music.md) |
-| put music under a volume | `/fullcast:score-volume` | [Music](docs/music.md) |
-| fix something I heard | `/fullcast:listening-feedback` | [Listening and fixing](docs/listening.md) |
-| remember who is who from volume to volume | `/fullcast:keep-vault` | [The vault](skills/reference/vault.md) |
+| Start a book, or add a volume | `/fullcast:new-audiobook` | [Your first book](docs/first-book.md) |
+| Make the volume, or resume it | `/fullcast:produce-volume` | [Your first book](docs/first-book.md) |
+| Give the characters voices, from recordings | `/fullcast:cast-voices` | [Voices](docs/voices.md), [voice bank](docs/voice-bank.md) |
+| Take the voices out of videos | `/fullcast:find-voices` | [Voices](docs/voices.md#with-your-videos) |
+| Prepare your music, with or without a book | `/fullcast:prepare-music` | [Music](docs/music.md) |
+| Put music under a volume | `/fullcast:score-volume` | [Music](docs/music.md) |
+| Fix something you heard | `/fullcast:listening-feedback` | [Listening and fixing](docs/listening.md) |
+| Remember who is who from volume to volume | `/fullcast:keep-vault` | [The vault](skills/reference/vault.md) |
 
 Also: [every setting](docs/settings.md), and [how the tool is made](docs/developing/index.md).
 
