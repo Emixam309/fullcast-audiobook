@@ -88,7 +88,7 @@ console.log(JSON.stringify(seen));
     )
     seen = run_page(tmp_path / "page", steps, answers())
     entries, text = seen["shell"]
-    assert entries == 6  # no volume known yet, nor whether the work has media item voices
+    assert entries == 7  # no volume known yet, nor whether the work has media item voices
     assert "Loading" in text and "No volume yet" not in text
     *drawn, text = seen["overview"]
     assert drawn == ["The Work", "2", "connecting", 2, 0]  # their names, no step said yet

@@ -43,6 +43,7 @@ A column on the left lists the views; the one you look at fills the rest.
 | Journal | what happened | `#/journal` |
 | Tracks | the work's music, the transitions to hear | `#/music` |
 | Voices | every voice of the work, by character | `#/voices` |
+| Voice bank | the voices kept from one work to the next | `#/voice-bank` |
 | Media voices | the voices found in media items; only for a work with a `media/` folder | `#/media-voices` |
 | a volume | its Summary, Takes, Voices and Music tabs | `#/volume/<vol>`, then `/takes`, `/voices` or `/music` |
 
@@ -531,6 +532,20 @@ so are the characters of `characters.json` that no volume you have read names. F
 among the characters shown only: a variant you have not met changes no folder and no name. A
 voice whose volumes reach `read_up_to` or go past it is said to read "from volume 7", never up to
 where it stops: that it changes later would tell something.
+
+## Voice bank
+
+The machine's [voice bank](../voice-bank.md), the same in every work: a folder per entry, with its
+label, its language, its number of references and their length. Open, it gives the description, the
+emotions, where it comes from, the note on the rights, a warning when its language is not the
+work's, and a player per reference with its transcript. A field looks for words in all of that but
+the transcripts. Nothing is written here: an entry shows the `fullcast bank use` command to copy,
+for the whole work or for one volume. Without a folder set, the view gives the command that sets it.
+
+The view comes from `GET /api/bank`. An entry belongs to no volume, so `read_up_to` hides none: what
+may be shown of a voice past it was settled when it was kept ([formats](../../skills/reference/formats.md),
+section 17). The sounds are served as the others are, by an address with the session's key, from the
+bank's folder alone.
 
 ## Media voices
 

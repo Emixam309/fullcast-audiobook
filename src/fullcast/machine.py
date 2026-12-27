@@ -1,11 +1,12 @@
 """The machine's own settings: one file per user, beside the per-user GPU lock.
 
 What belongs to the machine rather than to a project lives here: the GPU guard (its switch,
-its thresholds, two lists of process names) and, on Windows, the folder of the engine that runs
-without Docker (``fullcast.native``). Every project of the user shares it.
+its thresholds, two lists of process names), the folder of the voice bank
+(``fullcast.casting.bank``) and, on Windows, the folder of the engine that runs without Docker
+(``fullcast.native``). Every project of the user shares it.
 
 The file is read at every check by running productions and written by ``fullcast guard
-on|off``, ``fullcast engine install`` and the review page, so:
+on|off``, ``fullcast engine install``, ``fullcast bank folder`` and the review page, so:
 
 - **writes are atomic** (a temp file in the same folder, then a replace), and keep the keys
   the writer does not know; a file that exists but cannot be read (it does not parse, it is
@@ -25,7 +26,8 @@ Format (JSON, every key optional)::
     {"guard": {"enabled": true, "interval_seconds": 3, "busy_percent": 25,
                "busy_memory_gb": 1.5, "busy_memory_percent": 5, "busy_readings": 3,
                "clear_seconds": 120, "ignore": [], "always_busy": []},
-     "engine": {"folder": "D:/fullcast-engine"}}
+     "engine": {"folder": "D:/fullcast-engine"},
+     "voice_bank": {"folder": "D:/voice-bank"}}
 """
 
 from __future__ import annotations
@@ -213,33 +215,52 @@ def set_guard(enabled: bool, path: Path | None = None) -> Path:
     return target
 
 
-def engine_folder(path: Path | None = None) -> Path | None:
-    """The folder of the engine that runs on Windows without Docker, None if none is named."""
-    table = _read_raw(path or settings_path())[0].get("engine")
+def _folder(section: str, path: Path | None) -> Path | None:
+    table = _read_raw(path or settings_path())[0].get(section)
     folder = table.get("folder") if isinstance(table, dict) else None
     return Path(folder) if isinstance(folder, str) and folder.strip() else None
 
 
-def set_engine_folder(folder: Path, path: Path | None = None) -> Path:
-    """Name the engine's folder; every other key of the file is kept. Returns the file."""
+def _set_folder(section: str, folder: Path, path: Path | None, command: str) -> Path:
+    """Name the folder of ``section``; every other key of the file is kept. Returns the file."""
     target = path or settings_path()
     raw, problem = _read_raw(target)
     if problem is not None:
         raise MachineSettingsError(
             "{path}: the machine's settings file cannot be read (" + problem + "); nothing "
             "was written. Correct the file (or delete it to start from the defaults), then "
-            "run fullcast engine install again.",
+            f"run {command} again.",
             path=target,
         )
-    table = raw.get("engine")
-    raw["engine"] = {**(table if isinstance(table, dict) else {}), "folder": folder.as_posix()}
+    table = raw.get(section)
+    raw[section] = {**(table if isinstance(table, dict) else {}), "folder": folder.as_posix()}
     try:
         atomic_write_text(target, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
     except OSError as error:
         raise MachineSettingsUnwritable(
             "{path}: the machine's settings file cannot be written ("
             + type(error).__name__
-            + "). Make the file writable, then run fullcast engine install again.",
+            + f"). Make the file writable, then run {command} again.",
             path=target,
         ) from None
     return target
+
+
+def engine_folder(path: Path | None = None) -> Path | None:
+    """The folder of the engine that runs on Windows without Docker, None if none is named."""
+    return _folder("engine", path)
+
+
+def set_engine_folder(folder: Path, path: Path | None = None) -> Path:
+    """Name the engine's folder. Returns the settings file."""
+    return _set_folder("engine", folder, path, "fullcast engine install")
+
+
+def bank_folder(path: Path | None = None) -> Path | None:
+    """The folder of the voice bank (``fullcast.casting.bank``), None if none is named."""
+    return _folder("voice_bank", path)
+
+
+def set_bank_folder(folder: Path, path: Path | None = None) -> Path:
+    """Name the voice bank's folder. Returns the settings file."""
+    return _set_folder("voice_bank", folder, path, "fullcast bank folder")

@@ -6,7 +6,7 @@ ids of this registry, which lives as long as the server. Ids are random
 (``secrets.token_urlsafe``), never derived from the path, the name or the file's times.
 
 Only sound files are listed (``AUDIO_TYPES``), and only inside the registry's roots (the
-work's folder), after symbolic links are resolved.
+work's folder; the voice bank's for its entries), after symbolic links are resolved.
 
 **An id names a file as it was listed**: its size and modification time are kept with it. A
 file rewritten since (a chapter assembled again, an extract rewritten) gets a new id when it is
@@ -126,8 +126,11 @@ class FileRegistry:
         self._by_path: dict[Path, str] = {}
         self._lock = threading.Lock()
 
-    def register(self, path: str | os.PathLike[str], *, blind: bool = False) -> str:
+    def register(
+        self, path: str | os.PathLike[str], *, blind: bool = False, root: Path | None = None
+    ) -> str:
         """The id of ``path``: the same id each time for the same file, unless ``blind``.
+        ``root``: the one folder it may be in, instead of the registry's (the voice bank).
 
         ``blind=True`` gives a new id never given for that file elsewhere, so that a blind
         listening cannot be matched with the same take shown under its name in another tab.
@@ -137,7 +140,8 @@ class FileRegistry:
         content_type = AUDIO_TYPES.get(resolved.suffix.lower())
         if content_type is None:
             raise ValueError("only sound files can be served")
-        if not any(resolved.is_relative_to(root) for root in self._roots):
+        roots = self._roots if root is None else [root.resolve()]
+        if not any(resolved.is_relative_to(one) for one in roots):
             raise ValueError("the file is outside the work's folder")
         stat = _stat(resolved) if resolved.is_file() else None
         if stat is None:

@@ -314,3 +314,26 @@
 .cast-voice-notes {
   padding-left: 16px;
 }
+
+/* -- the voice bank: a folder per entry, with the commands that use it ---------------------- */
+
+.bank-description {
+  margin: 0 0 8px;
+}
+
+.bank-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 8px 0;
+}
+
+.bank-command > code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.bank-entry .cast-refs {
+  margin-top: 14px;
+}

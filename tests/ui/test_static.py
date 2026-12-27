@@ -20,14 +20,14 @@ EXPECTED = {"index.html", "app.js", "api.js", "poller.js", "strings.js", "views.
             "volume_card.js", "home.js", "journal_view.js", "summary.js", "library.js",
             "guard.js", "requests.js", "player.js", "playback.js", "answers.js", "takes.js",
             "voices.js", "transition.js", "music.js", "media_voices.js", "components.js",
-            "all_voices.js",
+            "all_voices.js", "bank.js",
             "stages.js", "volume_head.js", "icon.svg", "components.css", "home.css",
             "requests.css", "takes.css", "voices.css",
             "music.css", "guard.css", "journal.css"}  # fmt: skip
 # view -> the module that registers it
 VIEWS = {"home": "home.js", "requests": "requests.js", "guard": "guard.js",
          "journal": "journal_view.js", "library": "library.js", "media": "media_voices.js",
-         "cast": "all_voices.js",
+         "cast": "all_voices.js", "bank": "bank.js",
          "summary": "summary.js", "takes": "takes.js", "voices": "voices.js",
          "music": "music.js"}  # fmt: skip
 
@@ -494,7 +494,7 @@ def test_a_voice_request_opens_the_voices_tab_through_the_pages_state(static):
 
 
 def test_what_the_ai_wrote_is_never_a_link_nor_html(static):
-    for name in ("requests.js", "player.js", "takes.js", "voices.js", "media_voices.js"):
+    for name in ("requests.js", "player.js", "takes.js", "voices.js", "media_voices.js", "bank.js"):
         # but the links of the Takes view to its chapters, addresses the page makes itself
         code = code_of(static[name]).replace('setAttribute("href", hashOf(', "")
         assert "href" not in code and "innerHTML" not in code, name
@@ -574,7 +574,7 @@ def test_a_tabs_source_names_its_tab_and_the_shell_keeps_its_failure_to_it(stati
     views = {"guard.js": "guard", "requests.js": "requests", "takes.js": "takes",
              "voices.js": "voices", "summary.js": "summary", "music.js": "music",
              "library.js": "library", "media_voices.js": "media",
-             "all_voices.js": "cast"}  # fmt: skip
+             "all_voices.js": "cast", "bank.js": "bank"}  # fmt: skip
     for name, view in views.items():
         assert f'{{ view: "{view}"' in static[name], name
     assert "{ view:" not in static["sources.js"]  # the overview, the volumes, the events: shared

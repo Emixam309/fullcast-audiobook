@@ -42,6 +42,12 @@ the GPU and the engine.
    character with few lines, a voice of its own or a borrowed one (`same_as` in `cast.json`):
    choose yourself only if the owner left it to you, and tell them which. Past the boundary,
    never choose: the owner decides from numbers (see "New voices past the boundary" below).
+   **The voice bank first, for a minor voice.** Before asking for recordings, run
+   `fullcast bank list --language <the work's>` (no bank folder set: go on without it, and say once
+   that it exists). Propose the entries that fit, by label and description, and let the owner
+   hear them (the page's Voice bank view, or the paths of `fullcast bank show <entry>`); once they
+   chose, `fullcast bank use <entry> <voice>`. Never choose for a main voice or the narrator
+   without the owner. Past the boundary, propose by label and numbers only, with `--volume <vol>`.
 4. `fullcast cast add <voice> <key> <audio>` for each reference, one per emotion key the lines
    use (`calm`, `anger`, a nuance, `register:shout`); `--from`/`--to` (seconds) to pick a
    passage. Read its output: a refusal says why and what to try; pass its warnings on to the
@@ -91,7 +97,9 @@ the GPU and the engine.
    listened and approved a voice, use its command from the audition listing. Use
    `fullcast cast approve <voice>` for shared recordings and add `--volume <vol>` when
    the block changes what the voice plays, including through a lender. A rejected voice
-   goes back to step 3 or 4.
+   goes back to step 3 or 4. When the owner is pleased with a voice they approved, offer to keep
+   it for their next works: `fullcast bank add <voice> --describe "<how it sounds>" --rights
+   "<where it comes from>"` (past the boundary, `--label` too: how it sounds, never who it is).
 9. Done when `fullcast cast check <vol>` reports nothing.
 
 ## No silent fallback

@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runs 
 PARSE = r"""
 const { hashOf, parseRoute } = await import("./routes.mjs");
 const known = ["#/", "#/requests", "#/guard", "#/journal", "#/music", "#/media-voices",
-  "#/voices",
+  "#/voices", "#/voice-bank",
   "#/volume/vol07", "#/volume/vol07/takes", "#/volume/vol07/takes/02", "#/volume/vol07/voices",
   "#/volume/vol07/voices/0123456789abcdef",
   "#/volume/vol07/music", "#/volume/vol07/music/02"];
@@ -227,7 +227,7 @@ answers["/api/overview"].requests = { answerable: 0, transitions: 0 };
 answers["/api/overview"].guard = "on";
 answers["/api/overview"].media_voices = false;
 await turn();
-seen.guard = rows().slice(0, 7);
+seen.guard = rows().slice(0, 8);
 console.log(JSON.stringify(seen));
 """
 )
@@ -237,7 +237,7 @@ def test_the_column_says_what_waits_and_the_state_of_each_volume_on_every_view(t
     seen = run_page(tmp_path / "page", COLUMN, work_answers())
     rows = {row["to"]: row for row in seen["home"]}
     assert [row["label"] for row in seen["home"]] == [
-        "Home", "Requests", "Guard", "Journal", "Tracks", "Voices", "Media voices",
+        "Home", "Requests", "Guard", "Journal", "Tracks", "Voices", "Voice bank", "Media voices",
         "Volume 1", "Volume 2", "Volume 5"]  # fmt: skip
     assert rows["#/requests"]["badge"] == "2" and rows["#/music"]["badge"] == "9"
     assert rows["#/guard"]["status"] == "pausing"
@@ -248,7 +248,8 @@ def test_the_column_says_what_waits_and_the_state_of_each_volume_on_every_view(t
     assert past["far"] is True and past["dot"] == "warn" and past["status"] == ""
     assert "waiting" in seen["spoken"] and "at work" in seen["dotSaid"]  # read, not only seen
     # another view shown, the answers changed: the column follows
-    assert [row["label"] for row in seen["guard"]][4:] == ["Tracks", "Voices", "Volume 1"]
+    assert [row["label"] for row in seen["guard"]][4:] == [
+        "Tracks", "Voices", "Voice bank", "Volume 1"]  # fmt: skip
     assert all(row["badge"] == "" for row in seen["guard"])
     assert seen["guard"][2]["status"] == "on"
 

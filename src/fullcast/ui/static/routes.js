@@ -5,6 +5,7 @@
 //   #/music                             library: the work's tracks, the transitions to hear
 //   #/voices                            cast: every voice of the work, by character
 //   #/media-voices                      media: the voices found in media items
+//   #/voice-bank                        bank: the voices kept from one work to the next
 //   #/volume/<vol>                      summary of a volume, then its other views:
 //   #/volume/<vol>/takes[/<chapter>]  /voices[/<voice>]  /music[/<chapter>]
 //                                       (a voice by its id: 16 hex digits, never its name)
@@ -12,7 +13,7 @@
 // Pure: app.js reads and writes the address, and says what an unknown one becomes.
 
 const WORK_VIEWS = { home: "", requests: "requests", guard: "guard", journal: "journal",
-  library: "music", cast: "voices", media: "media-voices" };
+  library: "music", cast: "voices", bank: "voice-bank", media: "media-voices" };
 export const VOLUME_VIEWS = ["summary", "takes", "voices", "music"];
 // the views of a folder that holds music only (project.music_only): the first one opens
 export const MUSIC_VIEWS = ["library", "requests", "guard", "journal"];

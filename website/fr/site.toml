@@ -10,6 +10,7 @@ nav = [
     { "Installer" = "install.md" },
     { "Votre premier livre" = "first-book.md" },
     { "Les voix" = "voices.md" },
+    { "La banque de voix" = "voice-bank.md" },
     { "La musique" = "music.md" },
     { "Écouter et corriger" = "listening.md" },
   ] },

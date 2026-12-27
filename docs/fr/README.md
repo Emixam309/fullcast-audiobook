@@ -52,7 +52,7 @@ Claude Code trouve la bonne skill d'après votre demande. Taper son nom est plus
 |---|---|---|
 | commencer un livre, ou ajouter un tome | `/fullcast:new-audiobook` | [Votre premier livre](first-book.md) |
 | fabriquer le tome, ou le reprendre | `/fullcast:produce-volume` | [Votre premier livre](first-book.md) |
-| donner des voix, avec des enregistrements | `/fullcast:cast-voices` | [Les voix](voices.md) |
+| donner des voix, avec des enregistrements | `/fullcast:cast-voices` | [Les voix](voices.md), [banque de voix](voice-bank.md) |
 | prendre les voix dans des vidéos | `/fullcast:find-voices` | [Les voix](voices.md#avec-vos-films) |
 | préparer ma musique, avec ou sans livre | `/fullcast:prepare-music` | [La musique](music.md) |
 | mettre de la musique sous un tome | `/fullcast:score-volume` | [La musique](music.md) |

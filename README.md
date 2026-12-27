@@ -51,8 +51,8 @@ Claude Code finds the right skill from what you ask. Typing its name is surer.
 | I want to… | Skill | Guide |
 |---|---|---|
 | start a book, or add a volume | `/fullcast:new-audiobook` | [Your first book](docs/first-book.md) |
-| make the volume, or go on with it | `/fullcast:produce-volume` | [Your first book](docs/first-book.md) |
-| give the characters voices, from recordings | `/fullcast:cast-voices` | [Voices](docs/voices.md) |
+| make the volume, or resume it | `/fullcast:produce-volume` | [Your first book](docs/first-book.md) |
+| give the characters voices, from recordings | `/fullcast:cast-voices` | [Voices](docs/voices.md), [voice bank](docs/voice-bank.md) |
 | take the voices out of videos | `/fullcast:find-voices` | [Voices](docs/voices.md#i-have-videos) |
 | prepare my music, with or without a book | `/fullcast:prepare-music` | [Music](docs/music.md) |
 | put music under a volume | `/fullcast:score-volume` | [Music](docs/music.md) |

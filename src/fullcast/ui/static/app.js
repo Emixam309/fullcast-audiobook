@@ -27,6 +27,7 @@ import "./journal_view.js";
 import "./library.js";
 import "./media_voices.js";
 import "./all_voices.js";
+import "./bank.js";
 import "./summary.js";
 import "./takes.js";
 import "./voices.js";

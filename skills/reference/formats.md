@@ -960,8 +960,8 @@ marking a remark done never rewrites the remarks.
 ## 15. The machine's settings (`machine.json`)
 
 Settings of the machine rather than of a project, shared by every project of the user: the
-GPU guard of [produce](produce.md), and the folder of the Windows engine
-([install](../../docs/developing/engine.md), section 4). The file lives beside the per-user GPU lock:
+GPU guard of [produce](produce.md), the folder of the Windows engine
+([install](../../docs/developing/engine.md), section 4), and that of the voice bank (section 17). The file lives beside the per-user GPU lock:
 `%LOCALAPPDATA%\fullcast\machine.json` on Windows, `$XDG_STATE_HOME/fullcast/machine.json`
 (or `~/.local/state/fullcast/`) elsewhere; `fullcast guard status` prints its path. Every key
 is optional:
@@ -970,7 +970,8 @@ is optional:
 {"guard": {"enabled": true, "interval_seconds": 3, "busy_percent": 25, "busy_memory_gb": 1.5,
            "busy_memory_percent": 5, "busy_readings": 3, "clear_seconds": 120,
            "ignore": ["obs64.exe"], "always_busy": ["somegame.exe"]},
- "engine": {"folder": "D:/fullcast-engine"}}
+ "engine": {"folder": "D:/fullcast-engine"},
+ "voice_bank": {"folder": "D:/voice-bank"}}
 ```
 
 - `enabled`: the switch, set by `fullcast guard on` and `fullcast guard off`. Absent: never
@@ -1015,3 +1016,47 @@ The job id is the start's date and time in UTC and six random hexadecimal digits
 has ended, for as long as its server runs; the file stays after that, and nothing removes it.
 Past `read_up_to`, the command prints what it prints on a console: numbers, step names and
 paths, its details in `build/private/`.
+
+## 17. The voice bank
+
+Voices kept outside every work ([guide](../../docs/voice-bank.md)), in one folder per machine, named in
+`machine.json`. Each entry is a folder, whose name is its id: the label made plain and the start of
+the digest of its content.
+
+```
+gate-guard-1a2b3c4d/
+  entry.json
+  ref-01.wav
+  ref-02.wav
+```
+
+```json
+{"label": "Gate guard", "description": "old man, gravelly, slow", "language": "en",
+ "timbre_only": false, "lora": false, "rights": "recorded by me", "digest": "1a2b3c4d...",
+ "source": {"work": "The Salt Road", "voice": "Gate guard", "date": "2030-01-02"},
+ "refs": {"calm": {"file": "ref-01.wav", "seconds": 8.4, "text": "Who goes there?",
+                   "check": {"sha256": "...", "warnings": []}}}}
+```
+
+- `refs`: by key, the sound as the voice played it (its lender's, when it borrowed them), its length
+  when the file says it, its transcript (`text`; none for a `timbre_only` voice), and `check`: the
+  measures and warnings of `fullcast cast add`, without the recording or the media item it was cut
+  from. `fullcast bank use` writes them back as `<name>.txt` and `<name>.check.json`.
+- `lora`: `true` when the voice played with a LoRA, which is not copied.
+- `source.voice` is `null` for a voice past `read_up_to`. Such an entry needs a `--label`; a label, a
+  description or rights holding the voice's name, or that of a character it reads, are refused. The
+  commands and the page then say only the work and that the voice is not read yet, and show neither
+  its transcripts nor the keys of the work's own (`ref-02` in their place). `entry.json` itself holds
+  both, for the voice to be used: do not show it to the owner.
+
+An entry is never changed by the tool: adding the same content again writes nothing, and a voice that
+changed makes another entry. `label`, `description` and `rights` can be corrected by hand.
+
+| Command | What it does |
+|---|---|
+| `fullcast bank folder [<path>]` | show the folder, or set it (made if needed; refused inside a work) |
+| `fullcast bank add <voice> [--volume V] [--label T] [--describe T] [--rights T]` | keep a voice of the work, as it plays now (in volume `V`) |
+| `fullcast bank list [--language L] [--search WORDS] [--json]` | the entries: id, label, language, keys, length, description |
+| `fullcast bank show <entry>` | everything, with the paths of its sounds |
+| `fullcast bank use <entry> <voice> [--volume V]` | give it to a voice of the work ([casting](casting.md), section 6) |
+| `fullcast bank remove <entry> [--yes]` | say what would go, or remove it |

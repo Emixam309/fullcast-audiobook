@@ -615,6 +615,16 @@ the same place as the command of the audition's listing. `--volume` still choose
 place when given. It does not close the remark of a voice the owner refused: `fullcast remarks
 done` does.
 
+### The voice bank
+
+A voice made in one work can serve another: `fullcast bank add <voice>` copies its references out of
+the work, `fullcast bank use <entry> <voice>` copies them into another one and writes its entry of
+`cast.json`, not approved. The use is refused for a voice that has references already, its own or
+borrowed, here or, without `--volume`, in a volume's block (`voice_has_references`); no file is ever
+written over. An entry in another language than the work makes the voice `timbre_only`. Fallbacks are
+not carried over: they were chosen for another character. The commands and the files:
+[formats](formats.md), section 17.
+
 ## 7. Training a LoRA
 
 ### `fullcast cast train <voice> [--dataset D]`

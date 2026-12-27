@@ -24,6 +24,8 @@ const SHAPES = {
     ["path", { d: "M6 11a6 6 0 0 0 12 0M12 17v4" }]],
   people: [["circle", { cx: "9", cy: "8", r: "3.5" }],
     ["path", { d: "M3 19.5a6 6 0 0 1 12 0M15.5 4.8a3.5 3.5 0 0 1 0 6.4M17.5 14a6 6 0 0 1 3.5 5.5" }]],
+  archive: [["rect", { x: "3", y: "4", width: "18", height: "5", rx: "1" }],
+    ["path", { d: "M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" }]],
   search: [["circle", { cx: "11", cy: "11", r: "6" }],
     ["path", { d: "M20 20l-4.5-4.5" }]],
   book: [["path", { d: "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" }],

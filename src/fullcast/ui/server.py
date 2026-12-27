@@ -89,6 +89,7 @@ ROUTE_MODULES = (
     "fullcast.ui.all_voices_api",
     "fullcast.ui.music_api",
     "fullcast.ui.media_api",
+    "fullcast.ui.bank_api",
 )
 _ADDRESS_IN_USE = {98, 48, 10048}  # EADDRINUSE on Linux, macOS, Windows
 _ACCESS_DENIED = {13, 10013}  # EACCES; a port Windows keeps for itself
@@ -229,10 +230,13 @@ class App:
         self._grant(file_id, volume, anonymous)
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"
 
-    def listed_media_url(self, path: Path, *, volume: str | None) -> str | None:
+    def listed_media_url(
+        self, path: Path, *, volume: str | None, bank: Path | None = None
+    ) -> str | None:
         """As ``media_url``, for an answer that lists hundreds of sounds at each poll: a file
-        whose stamp has not changed keeps its address without being looked up again."""
-        if spoilers.is_hidden(self.project, volume):
+        whose stamp has not changed keeps its address without being looked up again. ``bank``:
+        the folder of the voice bank, for a sound of it, which no boundary of the work hides."""
+        if bank is None and spoilers.is_hidden(self.project, volume):
             return None
         stamp = filememo.stamp(path)
         key = (str(path), volume)
@@ -240,8 +244,8 @@ class App:
             listed = self._listed.get(key)
         if listed is not None and listed[0] == stamp and self.files.still_listed(listed[1]):
             return f"/media/{listed[1]}?{MEDIA_KEY_PARAM}={self.media_key}"
-        file_id = self.files.register(path)
-        self._grant(file_id, volume, False)
+        file_id = self.files.register(path, root=bank)
+        self._grant(file_id, volume, bank is not None)
         with self._kept_lock:
             self._listed[key] = (stamp, file_id)
         return f"/media/{file_id}?{MEDIA_KEY_PARAM}={self.media_key}"

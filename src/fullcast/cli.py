@@ -85,6 +85,11 @@ from fullcast.text import lexicon_try  # noqa: E402
 
 COMMAND_MODULES += (lexicon_try,)
 
+# the voices kept from one work to the next
+from fullcast.casting import bank_commands  # noqa: E402
+
+COMMAND_MODULES += (bank_commands,)
+
 # dubbed media items as a source of voices (lot V)
 from fullcast.media import commands as media_commands  # noqa: E402
 from fullcast.scout import commands as scout_commands  # noqa: E402
