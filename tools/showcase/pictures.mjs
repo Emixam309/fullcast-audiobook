@@ -1,49 +1,55 @@
-// The pictures of the local page in the documentation, taken on the showcase work.
+// The pictures of the local page in the documentation, taken on the showcase works.
 //
-//   node pictures.mjs <address of the page> <language> <folder>      (make.py --pictures runs it)
+//   node pictures.mjs <address of the page> <language> <folder> <work>  (make.py --pictures runs it)
 //
 // Needs node 22 and Edge or Chrome (BROWSER: its path), which runs hidden, with a profile of its
-// own. Each picture is a view of the page, after a few clicks, cut to what the guide speaks of.
+// own, and asks for the dark theme. Each picture is a view of the page, after a few clicks, cut to
+// what the guide speaks of.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
   writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [address, language, out] = process.argv.slice(2);
+const [address, language, out, work] = process.argv.slice(2);
 const BROWSERS = [process.env.BROWSER, "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/google-chrome",
   "/usr/bin/chromium"];
 const REMARK = { en: "The last word is cut.", fr: "Le dernier mot est coupé." }[language];
+const WOLF = { en: "The Wolf", fr: "Le Loup" }[language];
 
-// name, address, size of the window, what is done in the page first ("cut": the element the
-// picture is cut to; none: the whole window)
-const TAKE = `
-    [...$("#panel-takes").querySelectorAll("button")].find((b) => /^9/.test(b.textContent.trim()))
-      .click();
+// for each work: name, address, size of the window, what is done in the page first ("cut": the
+// element the picture is cut to; none: the whole window)
+const TAKE = ` // the first take to listen to: the one whose last word is cut
+    [...$("#panel-takes").querySelectorAll("button")]
+      .find((b) => /^(Show in|Montrer dans) /.test(b.textContent.trim())).click();
     await wait(600);
     const text = $("#panel-takes textarea");
     text.value = REMARK;`;
-const MAREN = `
+const CARD = `
     [...$("#panel-voices").querySelectorAll("*")].find((e) => e.childElementCount === 0
-      && e.textContent.trim() === "Maren").click();
+      && e.textContent.trim() === WOLF).click();
     await wait(600);`;
-const PICTURES = [
-  ["home", "#/", [1180, 640], ""],
-  ["voices", "#/volume/vol02/voices", [1280, 600], MAREN],
-  ["characters", "#/voices", [1180, 700], `
-    [...document.querySelectorAll("[aria-expanded=false], summary")]
-      .find((one) => /^Ilse/.test(one.textContent.trim())).click();`],
-  ["request", "#/requests", [1180, 900], `
-    cut = $("#panel-requests .folder, #panel-requests article, #panel-requests details");`],
-  ["takes", "#/volume/vol01/takes/01", [1180, 760], ""],
-  ["remark", "#/volume/vol01/takes/01", [1180, 1700], `${TAKE}
-    cut = text;
-    while (!/^(Take|Prise) 9/.test(cut.textContent.trim())) cut = cut.parentElement;`],
-  ["music", "#/volume/vol01/music/01", [1180, 570], ""],
-  ["loop", "#/music", [1180, 500], `
-    $("#panel-library [aria-expanded=false], #panel-library summary").click();`],
-];
+const PICTURES = {
+  novel: [ // what needs several volumes, or music
+    ["home", "#/", [1180, 640], ""],
+    ["characters", "#/voices", [1180, 700], `
+      [...document.querySelectorAll("[aria-expanded=false], summary")]
+        .find((one) => /^Ilse/.test(one.textContent.trim())).click();`],
+    ["music", "#/volume/vol01/music/01", [1180, 570], ""],
+    ["loop", "#/music", [1180, 500], `
+      $("#panel-library [aria-expanded=false], #panel-library summary").click();`],
+  ],
+  casting: [["voices", "#/volume/vol01/voices", [1280, 648], CARD]],
+  tale: [
+    ["request", "#/requests", [1180, 900], `
+      cut = $("#panel-requests .folder, #panel-requests article, #panel-requests details");`],
+    ["takes", "#/volume/vol01/takes/01", [1180, 788], ""],
+    ["remark", "#/volume/vol01/takes/01", [1180, 1700], `${TAKE}
+      cut = text;
+      while (!/^(Take|Prise) \\d/.test(cut.textContent.trim())) cut = cut.parentElement;`],
+  ],
+}[work];
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let browser = null;
@@ -88,7 +94,7 @@ async function main() {
   await send("Emulation.setLocaleOverride", { locale: language });
   await send("Emulation.setUserAgentOverride", { userAgent: "pictures", acceptLanguage: language });
   await send("Emulation.setEmulatedMedia",
-    { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   mkdirSync(out, { recursive: true });
   await send("Page.navigate", { url: address });
   await sleep(2500);
@@ -98,7 +104,8 @@ async function main() {
       const $ = (selector) => document.querySelector(selector);
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       let cut = null;
-      const REMARK = ${JSON.stringify(REMARK)};
+      const [REMARK, WOLF] = ${JSON.stringify([REMARK, WOLF])};
+      if (document.documentElement.dataset.theme !== "dark") throw new Error("not dark");
       location.hash = ${JSON.stringify(view)};
       await wait(1300);
       ${steps}

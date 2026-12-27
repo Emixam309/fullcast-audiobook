@@ -29,7 +29,9 @@ uv run --group docs python tools/build_site.py --url https://docs.example.org
 `--url` is the address the site will be served at. On GitHub, `.github/workflows/site.yml` builds and
 publishes it, only when one of its files changes on `main`.
 
-The pictures of the local page come from an invented work, for each language (`en`, `fr`):
+The pictures of the local page are taken in its dark theme, for each language (`en`, `fr`), on two
+works with hums for voices: Little Red Riding-Hood, in the public domain, and an invented novel where
+several volumes or music are needed (`home`, `characters`, `music`, `loop`):
 
 ```
 uv run --with soundfile python tools/showcase/make.py en build/showcase/en --pictures docs/images

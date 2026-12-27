@@ -62,6 +62,12 @@ body {
   color: var(--fc-ink);
 }
 
+/* the pictures of the local page are dark: an edge marks them on the dark scheme too */
+.md-typeset p > img {
+  border: 1px solid var(--fc-edge);
+  border-radius: 10px;
+}
+
 .md-typeset table:not([class]) {
   font-size: inherit;
 }

@@ -14,7 +14,7 @@ it short and true: correct it in the task that changes a rule or meets a trap.
 | `docker/` | the engine: the image, the pinned models, the patches, and what `fullcast engine install` reads |
 | `docs/` | the guides, in English and in French (`docs/fr/`); `docs/developing/` for whoever changes the tool |
 | `website/`, `tools/build_site.py` | the documentation site |
-| `tools/showcase/` | the invented works the pictures of the guides are taken from |
+| `tools/showcase/` | the works the pictures of the guides are taken from: an invented novel, and a tale |
 | `tests/` | one folder per package; `tests/fake_worker.py` stands for the engine |
 
 The host has no runtime dependency (`dependencies = []`) and never imports torch, the speech
@@ -25,7 +25,8 @@ process on Windows, or a container.
 
 1. **Nothing private, and no sound.** The repository is public. No text of a book, no voice,
    recording, music or model; no path or host name of someone's machine, no e-mail. Examples
-   and tests use invented works and names. Git ignores sound files on purpose.
+   and tests use invented works and names, but for the public-domain tale of `tools/showcase/`.
+   Git ignores sound files on purpose.
    `tools/check_private_terms.py <list>` reads the tree and the whole history for the terms of
    a list kept outside the repository.
 2. **The reading boundary.** A project says how far its reader has read (`read_up_to`). Past

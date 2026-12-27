@@ -1,0 +1,48 @@
+title: Little Red Riding-Hood
+author: Charles Perrault
+source: as printed in The Blue Fairy Book, edited by Andrew Lang, 1889 (English Wikisource); public domain
+
+== vol01 01 Little Red Riding-Hood
+N calm | Little Red Riding-Hood
+N calm | ONCE upon a time there lived in a certain village a little country girl, the prettiest creature was ever seen. Her mother was excessively fond of her; and her grandmother doted on her still more. This good woman got made for her a little red riding-hood; which became the girl so extremely well that everybody called her Little Red Riding-Hood.
+N calm | One day her mother, having made some custards, said to her:
+Mother worry | ‘Go, my dear, and see how thy grandmamma does, for I hear she has been very ill; carry her a custard, and this little pot of butter.’
+N calm | Little Red Riding-Hood set out immediately to go to her grandmother, who lived in another village.
+N calm | As she was going through the wood, she met with Gaffer Wolf, who had a very great mind to eat her up, but he durst not, because of some faggot-makers hard by in the forest. He asked her whither she was going. The poor child, who did not know that it was dangerous to stay and hear a wolf talk, said to him:
+Little Red Riding-Hood calm | ‘I am going to see my grandmamma and carry her a custard and a little pot of butter from my mamma.’
+The Wolf calm | ‘Does she live far off?’
++ calm | said the Wolf.
+Little Red Riding-Hood joy | ‘Oh! ay,’
++ calm | answered Little Red Riding-Hood;
++Little Red Riding-Hood calm | ‘it is beyond that mill you see there, at the first house in the village.’
+The Wolf joy | ‘Well,’
++ calm | said the Wolf,
++The Wolf calm | ‘and I’ll go and see her too. I’ll go this way and go you that, and we shall see who will be there soonest.’
+N calm | The Wolf began to run as fast as he could, taking the nearest way, and the little girl went by that farthest about, diverting herself in gathering nuts, running after butterflies, and making nosegays of such little flowers as she met with. The Wolf was not long before he got to the old woman’s house. He knocked at the door—tap, tap.
+Grandmother worry | ‘Who’s there?’
+The Wolf calm | ‘Your grandchild, Little Red Riding-Hood,’
++ calm | replied the Wolf, counterfeiting her voice;
++The Wolf calm | ‘who has brought you a custard and a little pot of butter sent you by mamma.’
+N calm | The good grandmother, who was in bed, because she was somewhat ill, cried out:
+Grandmother calm | ‘Pull the bobbin, and the latch will go up.’
+N tension | The Wolf pulled the bobbin, and the door opened, and then presently he fell upon the good woman and ate her up in a moment, for it was above three days that he had not touched a bit. He then shut the door and went into the grandmother’s bed, expecting Little Red Riding-Hood, who came some time afterwards and knocked at the door—tap, tap.
+The Wolf calm | ‘Who’s there?’
+N calm | Little Red Riding-Hood, hearing the big voice of the Wolf, was at first afraid; but believing her grandmother had got a cold and was hoarse, answered:
+Little Red Riding-Hood fear | ‘’Tis your grandchild, Little Red Riding-Hood, who has brought you a custard and a little pot of butter mamma sends you.’
+N calm | The Wolf cried out to her, softening his voice as much as he could:
+The Wolf calm | ‘Pull the bobbin, and the latch will go up.’
+N tension | Little Red Riding-Hood pulled the bobbin, and the door opened.
+N tension | The Wolf, seeing her come in, said to her, hiding himself under the bed-clothes:
+The Wolf calm | ‘Put the custard and the little pot of butter upon the stool, and come and lie down with me.’
+N calm | Little Red Riding-Hood undressed herself and went into bed, where, being greatly amazed to see how her grandmother looked in her night-clothes, she said to her:
+Little Red Riding-Hood surprise | ‘Grandmamma, what great arms you have got!’
+The Wolf joy | ‘That is the better to hug thee, my dear.’
+Little Red Riding-Hood surprise | ‘Grandmamma, what great legs you have got!’
+The Wolf joy | ‘That is to run the better, my child.’
+Little Red Riding-Hood surprise | ‘Grandmamma, what great ears you have got!’
+The Wolf joy | ‘That is to hear the better, my child.’
+Little Red Riding-Hood surprise | ‘Grandmamma, what great eyes you have got!’
+The Wolf joy | ‘It is to see the better, my child.’
+Little Red Riding-Hood fear | ‘Grandmamma, what great teeth you have got!’
+The Wolf anger | ‘That is to eat thee up.’
+N sadness | And, saying these words, this wicked wolf fell upon Little Red Riding-Hood, and ate her all up.

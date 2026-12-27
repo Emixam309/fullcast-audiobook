@@ -164,7 +164,7 @@ PICTURE = re.compile(r"!\[([^\]]+)\]\(([^)\s]+)\)")
 
 
 def test_the_pictures_are_there_in_both_languages_and_all_used():
-    """Taken by tools/showcase/make.py --pictures, on an invented work in each language."""
+    """Taken by tools/showcase/make.py --pictures, on its works in each language."""
     for folder, readme in ((DOCS, README), (FRENCH, FRENCH / "README.md")):
         pages = {readme, *folder.glob("*.md")}
         shown = {

@@ -1,15 +1,18 @@
-"""Make the showcase work: a small invented novel, for the pictures of the documentation.
+"""Make the showcase works: a small invented novel and a tale, for the pictures of the guides.
 
     uv run --with soundfile python tools/showcase/make.py en build/showcase/en
     uv run fullcast ui --project build/showcase/en
 
-``en.txt`` and ``fr.txt`` hold the same story in two languages. The first volume is a finished
-book with a few takes to look at, the second waits for a voice, the third is only text. The
+``en.txt`` and ``fr.txt`` hold the same novel in two languages. The first volume is a finished
+book with a few takes to look at, the second waits for a voice, the third is only text.
+``tale-en.txt`` and ``tale-fr.txt`` hold Little Red Riding-Hood, in the public domain, cut into
+segments without changing a word: one volume, one chapter, made twice beside the novel.
+``<folder>-tale`` is a finished book, ``<folder>-casting`` waits for the voice of the wolf. The
 sounds are hums shaped like speech: no model, no engine, no graphics card, no one's voice.
-ffmpeg makes the book.
+ffmpeg makes the books.
 
-The pictures of the guides are taken on it (with node, and Edge or Chrome), again when the page
-changes:
+The pictures of the guides are taken on them (with node, and Edge or Chrome), again when the page
+changes; ``pictures.mjs`` says which on which work:
 
     ... tools/showcase/make.py en build/showcase/en --pictures docs/images
     ... tools/showcase/make.py fr build/showcase/fr --pictures docs/fr/images
@@ -53,7 +56,11 @@ from fullcast.ui.server import make_server
 
 HERE = Path(__file__).resolve().parent
 RATE = 48000  # the rate of the mixes: nothing to resample
-PITCH = {"narrator": 118, "Ilse": 205, "Brann": 104, "Maren": 232}  # Hz; the guard: 88
+PITCH = {  # Hz; the others, a guard and a wolf: 88
+    "narrator": 118, "Ilse": 205, "Brann": 104, "Maren": 232,
+    "Little Red Riding-Hood": 240, "Mother": 205, "Grandmother": 175,
+    "Le Petit Chaperon rouge": 240, "La Mère": 205, "La Mère-grand": 175,
+}  # fmt: skip
 FAMILIES = {  # the references of each voice; what the story asks beyond them falls back
     "narrator": ("calm", "tension", "sadness"),
     "Ilse": ("calm", "anger", "joy", "worry", "fear"),
@@ -65,9 +72,17 @@ FALLBACKS = {
     "Ilse": {"tension": "worry"},
     "guard": {"worry": "calm"},
 }
+TALE_FAMILIES = {
+    "narrator": ("calm", "tension", "sadness"),
+    "girl": ("calm", "joy", "fear", "surprise"),
+    "wolf": ("calm", "joy", "anger"),
+    "mother": ("calm", "worry"),
+    "grandmother": ("calm", "worry"),
+}
+MINOR = ("guard", "mother")  # every other character is a main one
 WORDS = {
     "en": {
-        "guard": "Guard",
+        "names": {"guard": "Guard"},
         "references": {
             "calm": "The road goes on past the bridge. I have walked it many times.",
             "tension": "Keep your voice down. Something moved behind the hedge, I am sure of it.",
@@ -79,6 +94,7 @@ WORDS = {
             "surprise": "You came all this way on foot? In this weather?",
         },
         "misheard": ("mill", "meal"),
+        "cut": "very cold ones",
         "tracks": ("Orchard at dawn", "The old mill"),
         "why": ("the travellers wait in the cold", "the light in the mill"),
         "request": "Two readings of one line",
@@ -88,7 +104,7 @@ WORDS = {
         "defects": ["noise", "wrong word", "wrong tone"],
     },
     "fr": {
-        "guard": "Garde",
+        "names": {"guard": "Garde"},
         "references": {
             "calm": "La route continue après le pont. Je l'ai prise plus souvent qu'à mon tour.",
             "tension": "Parle moins fort. Quelque chose a bougé derrière la haie, crois-moi.",
@@ -100,6 +116,7 @@ WORDS = {
             "surprise": "Vous avez fait tout ce chemin à pied ? Par ce temps ?",
         },
         "misheard": ("moulin", "matin"),
+        "cut": "ils ont très froid",
         "tracks": ("Le verger à l'aube", "Le vieux moulin"),
         "why": ("les voyageurs attendent dans le froid", "la lumière dans le moulin"),
         "request": "Deux lectures d'une réplique",
@@ -109,6 +126,20 @@ WORDS = {
         "defects": ["bruit", "mot faux", "mauvais ton"],
     },
 }
+TALE_WORDS = {  # what the tale says otherwise
+    "en": {
+        "names": {"girl": "Little Red Riding-Hood", "wolf": "The Wolf", "mother": "Mother",
+                  "grandmother": "Grandmother"},
+        "misheard": ("latch", "lash"),
+        "cut": "butter from my mamma",
+    },
+    "fr": {
+        "names": {"girl": "Le Petit Chaperon rouge", "wolf": "Le Loup", "mother": "La Mère",
+                  "grandmother": "La Mère-grand"},
+        "misheard": ("cherra", "sera"),
+        "cut": "que ma mère lui envoie",
+    },
+}  # fmt: skip
 
 
 # -- the story -----------------------------------------------------------------------------
@@ -122,31 +153,32 @@ class Chapter:
     segments: list[Segment] = field(default_factory=list)
 
 
-def read_story(language: str) -> tuple[dict[str, str], list[Chapter]]:
-    """The title and author, and the chapters, of ``en.txt`` or ``fr.txt``: a line per segment,
-    ``voice emotion | text``; ``+``: the speech tag of the line before."""
+def read_story(name: str) -> tuple[dict[str, str], list[Chapter]]:
+    """The title and author, and the chapters, of ``<name>.txt``: a line per segment, ``voice
+    emotion | text``, in a paragraph of its own; ``+voice``: in the paragraph of the line before;
+    ``+`` alone: the speech tag of that line."""
     head: dict[str, str] = {}
     chapters: list[Chapter] = []
     para = 0
-    for line in (HERE / f"{language}.txt").read_text(encoding="utf-8").splitlines():
+    for line in (HERE / f"{name}.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("== "):
             _, volume, number, title = line.split(" ", 3)
             chapters.append(Chapter(volume, number, title))
             para = -1
         elif " | " in line:
             who, text = line.split(" | ", 1)
-            voice, family = who.split()
+            voice, family = who.rsplit(" ", 1)
             segments = chapters[-1].segments
             ident = f"{len(segments) + 1:04d}"
-            if voice == "+":
+            if voice.startswith("+"):
                 segments[-1] = replace_text(segments[-1], segments[-1].text + " ")
-                segments.append(Segment(ident, para, "narr", text, dialogue_tag=True,
-                                        voice="narrator", family=family))  # fmt: skip
-                continue
-            para += 1
-            kind = "narr" if voice == "N" else "quote"
-            segments.append(Segment(ident, para, kind, text, family=family,
-                                    voice="narrator" if voice == "N" else voice))  # fmt: skip
+            else:
+                para += 1
+            tag, voice = voice == "+", voice.removeprefix("+")
+            told = voice in ("", "N")
+            segments.append(Segment(ident, para, "narr" if told else "quote", text,
+                                    dialogue_tag=tag, voice="narrator" if told else voice,
+                                    family=family))  # fmt: skip
         elif ": " in line:
             key, value = line.split(": ", 1)
             head[key] = value
@@ -214,13 +246,15 @@ def write_story(project: Project, chapters: list[Chapter]) -> None:
         (folder / "chapters.toml").write_text("\n".join(listed) + "\n", encoding="utf-8")
 
 
-def write_voices(project: Project, words: dict) -> None:
-    voices = {}
-    for key in FAMILIES:
-        name = words["guard"] if key == "guard" else key
-        folder = name.lower()
-        refs = {f: f"voices/{folder}/{f}.wav" for f in FAMILIES[key]}
+def write_voices(project: Project, words: dict, families: dict[str, tuple[str, ...]]) -> None:
+    voices, people = {}, []
+    for key in families:
+        name = words["names"].get(key, key)
+        folder = name.lower().replace(" ", "-")
+        refs = {f: f"voices/{folder}/{f}.wav" for f in families[key]}
         voices[name] = {"refs": refs}
+        if key != "narrator":
+            people.append({"name": name, "voices": name, "main": key not in MINOR})
         if key in FALLBACKS:
             voices[name]["fallbacks"] = FALLBACKS[key]
         for number, (family, relative) in enumerate(refs.items()):
@@ -233,9 +267,6 @@ def write_voices(project: Project, words: dict) -> None:
     (project.root / "cast.json").write_text(
         json.dumps({"voices": voices}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    people = [{"name": n, "voices": n} for n in voices if n != "narrator"]
-    for person in people:
-        person["main"] = person["name"] in ("Ilse", "Brann", "Maren")
     (project.root / "characters.json").write_text(
         json.dumps({"characters": people}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -306,10 +337,10 @@ def store_takes(project: Project, volume: str, chapters: list[str], words: dict)
             write_sound(path, samples)
             heard = (take.tag_text or take.text).split()  # a tag's carrier is cut off
             verdict, tries = Verdict(0.97), 1
-            if chapter == "03" and any(w.strip(".,").lower() == said for w in heard):
+            if any(w.strip(".,").lower() == said for w in heard):
                 heard = [w.replace(said, heard_as) for w in heard]
                 verdict, tries = Verdict(0.84, (Reason("text_mismatch", 0.84),)), 4
-            elif chapter == "01" and take.voice == "Ilse" and take.ref_key == "calm":
+            elif words["cut"] in take.text:
                 heard = heard[:-1]
                 verdict, tries = Verdict(0.62, (Reason("cut_end", 0.62),)), 4
             step = len(samples) / RATE / max(1, len(heard))
@@ -389,11 +420,12 @@ def run(*command: str) -> None:
 
 def ask(project: Project, words: dict, chapters: list[Chapter]) -> None:
     """A request to answer: two readings of one line."""
-    line = next(s for c in chapters if c.number == "03" for s in c.segments if s.family == "fear")
+    line = next(s for c in chapters for s in c.segments if s.family == "fear")
     variants = []
     for number, label in enumerate(words["labels"]):
         path = project.root / "build" / "extracts" / f"reading-{number + 1}.wav"
-        write_sound(path, hum(line.text, PITCH[line.voice] * (1 + 0.1 * number), 300 + number))
+        pitch = PITCH.get(line.voice, 88) * (1 + 0.1 * number)
+        write_sound(path, hum(line.text, pitch, 300 + number))
         variants.append({"label": label, "audio": path.as_posix()})
     RequestStore(project).create({
         "kind": "listen",
@@ -412,14 +444,20 @@ def ask(project: Project, words: dict, chapters: list[Chapter]) -> None:
     })  # fmt: skip
 
 
-def make(language: str, root: Path) -> Project:
-    words = WORDS[language]
-    head, chapters = read_story(language)
+def start(root: Path, language: str, story: str, words: dict, families: dict):
+    """The work with its text and its voices, nothing approved or made yet."""
+    head, chapters = read_story(story)
     write_new_project(root, title=head["title"], language=language, author=head["author"])
     project = Project.load(root)
     write_story(project, chapters)
-    write_voices(project, words)
-    first = ["narrator", "Ilse", "Brann", words["guard"]]
+    write_voices(project, words, families)
+    return project, chapters
+
+
+def make_novel(language: str, root: Path) -> Project:
+    words = WORDS[language]
+    project, chapters = start(root, language, language, words, FAMILIES)
+    first = ["narrator", "Ilse", "Brann", words["names"]["guard"]]
     write_audition(project, "vol01", first)
     for voice in first:
         approve_voice(project, voice)
@@ -437,27 +475,67 @@ def make(language: str, root: Path) -> Project:
     return project
 
 
+def make_casting(language: str, root: Path) -> Project:
+    """The tale before it is made: the wolf is to approve, and has no recording for anger."""
+    words = WORDS[language] | TALE_WORDS[language]
+    families = TALE_FAMILIES | {"wolf": ("calm", "joy")}
+    project, _ = start(root, language, f"tale-{language}", words, families)
+    voices = ["narrator", *words["names"].values()]
+    write_audition(project, "vol01", voices)
+    for voice in voices:
+        if voice != words["names"]["wolf"]:
+            approve_voice(project, voice)
+    return project
+
+
+def make_tale(language: str, root: Path) -> Project:
+    words = WORDS[language] | TALE_WORDS[language]
+    project, chapters = start(root, language, f"tale-{language}", words, TALE_FAMILIES)
+    voices = ["narrator", *words["names"].values()]
+    write_audition(project, "vol01", voices)
+    for voice in voices:
+        approve_voice(project, voice)
+    store_takes(project, "vol01", ["01"], words)
+    ask(project, words, chapters)
+    with tempfile.TemporaryDirectory() as folder:
+        opened = sessions(Path(folder))
+        produce.produce(project, "vol01", produce.Options(auto_retakes=False), session=opened)
+    return project
+
+
+# the works, by the name pictures.mjs gives them: how each is made, the end of its folder's name
+WORKS = {"novel": (make_novel, ""), "casting": (make_casting, "-casting"),
+         "tale": (make_tale, "-tale")}  # fmt: skip
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Make the showcase work of the documentation.")
+    parser = argparse.ArgumentParser(description="Make the showcase works of the documentation.")
     parser.add_argument("language", choices=sorted(WORDS))
-    parser.add_argument("folder", type=Path, help="where to make it (replaced if it is there)")
+    parser.add_argument("folder", type=Path, help="the novel; the tale goes beside it (replaced)")
     parser.add_argument("--pictures", type=Path, help="then take the guides' pictures there")
-    parser.add_argument("--keep", action="store_true", help="use the work already made there")
+    parser.add_argument("--keep", action="store_true", help="use the works already made there")
     args = parser.parse_args()
-    made = (args.folder / "project.toml").is_file()
-    if made and args.keep:
-        project = Project.load(args.folder.resolve())
-    else:
-        if made:
-            shutil.rmtree(args.folder)
-        project = make(args.language, args.folder.resolve())
-        print(f"made: {project.root}")
-    if args.pictures is None:
-        return 0
+    for work, (make, suffix) in WORKS.items():
+        root = args.folder.resolve()
+        root = root.with_name(root.name + suffix)
+        made = (root / "project.toml").is_file()
+        if made and args.keep:
+            project = Project.load(root)
+        else:
+            if made:
+                shutil.rmtree(root)
+            project = make(args.language, root)
+            print(f"made: {project.root}")
+        if args.pictures and take_pictures(project, work, args.language, args.pictures):
+            return 1
+    return 0
+
+
+def take_pictures(project: Project, work: str, language: str, folder: Path) -> int:
     page = make_server(project)
     page.start()
     try:
-        command = ["node", str(HERE / "pictures.mjs"), page.url, args.language, str(args.pictures)]
+        command = ["node", str(HERE / "pictures.mjs"), page.url, language, str(folder), work]
         return subprocess.run(command).returncode
     finally:
         page.stop()
