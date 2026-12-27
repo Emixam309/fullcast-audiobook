@@ -192,8 +192,10 @@ without the network: most from Hugging Face, at the exact revision pinned in
 | `TRvlvr/model_repo: model_bs_roformer_ep_317_sdr_12.9755.ckpt` | optional second separator | 639 MB | none found |
 | `taejunkim/allinone: harmonix-fold0 to harmonix-fold7` | optional structure model | 11 MB | not settled: see below |
 
-**What is known of these licences.** No licence is stated for the HTDemucs weights; the Demucs
-project that publishes them is under the MIT licence. The emotion model is under Apache-2.0;
+**What is known of these licences.** No licence is stated for the HTDemucs weights, and the
+maintainer of Demucs writes that it is not clear: part of the data they were trained on (MusDB)
+was usable for research only. The Demucs code is under the MIT licence. The emotion model is
+under Apache-2.0;
 the terms of IEMOCAP, the corpus it was trained on, were not examined. The beat_this code and
 weights are under the MIT licence; its authors note that some of the training data is
 copyrighted or under limited Creative Commons licences. No licence could be found for the

@@ -165,7 +165,8 @@ def test_the_new_entries_have_exactly_their_pins(pins):
     assert pins.MODELS["separator"] == pins.PinnedModel(
         "adefossez/HTDemucs",
         "cbc8a9b1a87023b7fd74e7b3412e6321c0eab003",
-        "MIT (Demucs project); none stated for the weights",
+        "none stated for the weights, not clear according to the Demucs maintainer "
+        "(MusDB data for research only); Demucs code: MIT",
         allow_patterns=("htdemucs.yaml", "955717e8.safetensors"),
         digests=(
             (

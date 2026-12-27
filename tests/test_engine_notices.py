@@ -33,8 +33,9 @@ INSTALL_PHRASES = [
         "fullcast never calls it)."
     ),
     (
-        "No licence is stated for the HTDemucs weights; the Demucs project that publishes them "
-        "is under the MIT licence."
+        "No licence is stated for the HTDemucs weights, and the maintainer of Demucs writes "
+        "that it is not clear: part of the data they were trained on (MusDB) was usable for "
+        "research only. The Demucs code is under the MIT licence."
     ),
     (
         "The emotion model is under Apache-2.0; the terms of IEMOCAP, the corpus it was "
@@ -102,7 +103,11 @@ NOTICE_PHRASES = [
         "Hugging Face at pinned revisions or, for the beat model, from a fixed address "
         "(docker/pinned_models.py):"
     ),
-    ("weights of the Demucs project (MIT License); no separate licence is stated for the weights"),
+    (
+        "weights of the htdemucs model of Demucs. The Demucs code is under the MIT License; no "
+        "licence is stated for the weights, and the Demucs maintainer writes that it is not "
+        "clear, part of the training data (MusDB) being usable for research only"
+    ),
     (
         "The emotion model runs Python code that comes with its weights (custom_interface.py, "
         "and the constructors named in hyperparams.yaml); both files are pinned by the "

@@ -21,8 +21,9 @@ beat model, from a fixed address (docker/pinned_models.py):
 - openbmb/VoxCPM2: Apache License 2.0
 - dropbox-dash/faster-whisper-large-v3-turbo: MIT License
 - speechbrain/spkrec-ecapa-voxceleb: Apache License 2.0
-- adefossez/HTDemucs: weights of the Demucs project (MIT License); no separate licence is
-  stated for the weights
+- adefossez/HTDemucs: weights of the htdemucs model of Demucs. The Demucs code is under the
+  MIT License; no licence is stated for the weights, and the Demucs maintainer writes that it
+  is not clear, part of the training data (MusDB) being usable for research only
 - speechbrain/emotion-recognition-wav2vec2-IEMOCAP: Apache License 2.0
 - facebook/wav2vec2-base: Apache License 2.0
 - facebook/wav2vec2-xlsr-53-espeak-cv-ft: Apache License 2.0
