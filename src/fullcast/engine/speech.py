@@ -38,12 +38,15 @@ from fullcast.text.lexicon import Lexicon
 
 _DIALOGUE_DASH = re.compile(r"^\s*(?:[—―]+|-{2,}|[–-](?=\s))\s*")
 _TRAILING_PUNCTUATION = ".,;:!?…。！？、，"
+# English single marks: the closing one is also the apostrophe, so no language lists them
+_SINGLE_OPEN, _SINGLE_CLOSE = "‘", "’"
 
 
 def spoken_words(segment: Segment, language: Language) -> str:
     """The words of a segment as the voice reads them: a quote loses its leading dialogue
     dash and its outer quotation marks (the old annotations held quotes without them, and
-    a whole line sent between quotes lost its final stop); narration is kept as written.
+    a whole line sent between quotes lost its final stop), English single marks included;
+    narration is kept as written.
 
     The closing mark is removed only when it closes the outer quote (unbalanced once the
     opening mark is gone), with any punctuation the draft kept after it: a quote that runs
@@ -54,12 +57,21 @@ def spoken_words(segment: Segment, language: Language) -> str:
     if segment.kind != "quote":
         return text
     text = _DIALOGUE_DASH.sub("", text)
-    if text[:1] and (text[0] in language.quote_open + language.quote_toggle + '"'):
+    single = text[:1] == _SINGLE_OPEN
+    if text[:1] and (single or text[0] in language.quote_open + language.quote_toggle + '"'):
         text = text[1:]
     body = text.rstrip(_TRAILING_PUNCTUATION + " ")
-    if body and _closes_outer(body, language):
+    if body and (_closes_outer(body, language) or _closes_single(body, opened=single)):
         text = body[:-1].rstrip() + text[len(body) :]
     return text.strip()
+
+
+def _closes_single(text: str, *, opened: bool) -> bool:
+    """A final ``’`` is a closing mark, not an apostrophe, when the quote opened with ``‘``
+    or when it follows punctuation (``‘Well,’``)."""
+    if text[-1] != _SINGLE_CLOSE:
+        return False
+    return opened or text[-2:-1] in tuple(_TRAILING_PUNCTUATION)
 
 
 def _closes_outer(text: str, language: Language) -> bool:

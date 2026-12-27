@@ -102,6 +102,17 @@ def test_a_dialogue_dash_is_not_sent():
     assert words_of("— Bonjour.") == "Bonjour."
 
 
+def test_english_single_quotation_marks_are_not_sent():
+    assert words_of("‘Oh! ay,’ ", ENGLISH) == "Oh! ay,"
+    assert words_of("‘That is to eat thee up.’", ENGLISH) == "That is to eat thee up."
+    assert words_of("and I’ll go and see her too.’", ENGLISH) == "and I’ll go and see her too."
+
+
+def test_an_apostrophe_is_not_taken_for_a_single_closing_mark():
+    assert words_of("‘’Tis your grandchild.’", ENGLISH) == "’Tis your grandchild."
+    assert words_of("“Those bones are the dogs’", ENGLISH) == "Those bones are the dogs’"
+
+
 # -- a timbre-only voice takes a parenthesis at the start as a style instruction --------------
 
 
