@@ -314,6 +314,11 @@ h1 {
   padding: 12px 10px 6px;
 }
 
+/* the one entry of a work made of one book has no heading: it still stands apart */
+.nav-title[hidden] + .nav-list {
+  margin-top: 12px;
+}
+
 .nav-note {
   display: flex;
   gap: 6px;

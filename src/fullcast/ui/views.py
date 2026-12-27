@@ -226,6 +226,7 @@ def overview(project: Project) -> dict[str, Any]:
             "language": project.language,
             "read_up_to": project.read_up_to,
             "music_only": project.music_only,  # no book: the page shows no view of one
+            "one_book": project.one_book,  # the page names no volume
             # project.toml cannot be read now: every volume is restricted (``ProjectFile``)
             "unreadable": project.read_up_to == UNREADABLE_BOUNDARY,
         },

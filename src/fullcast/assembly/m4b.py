@@ -6,7 +6,8 @@
     build/m4b/<vol>.m4b                 the book
     build/m4b/archive/                  every earlier book of the volume, never overwritten
     <output_dir>/<title> - <vol>.m4b    the copy in the library ([project] output_dir;
-                                        [project] output_name gives another path under it)
+                                        [project] output_name gives another path under it;
+                                        "<title>.m4b" for a work shown as one book)
     <output_dir>/archive/               earlier copies, never overwritten
 
 The encoding itself runs in the worker (``worker.m4b_encode``: ffmpeg exists only in the
@@ -23,8 +24,9 @@ volume number) and, for a work of more than one volume, ``grouping`` ("<work> #<
 Audiobookshelf reads it as the series and the place in it when there is no ``series`` tag.
 ``grouping`` stays out of the fingerprint of the m4b step (``series_tag``). Chapter titles come
 from the kept sections of ``chapters.toml`` (the section whose file is the chapter's text),
-else "Chapter <n>". Titles are story text: they travel only into the book and the worker's work
-folder under ``build/private/``.
+else "Chapter <n>". A work shown as one book (``Project.one_book``) has no volume in its title
+("<work>" alone) and no ``track``. Titles are story text: they travel only into the book and the
+worker's work folder under ``build/private/``.
 """
 
 from __future__ import annotations
@@ -147,15 +149,16 @@ def chapter_titles(project: Any, volume: str, chapters: Sequence[str]) -> dict[s
 
 def book_tags(project: Any, volume: str) -> tuple[MetaTag, ...]:
     book_title = str(_chapters_file(project, volume).get("book_title", "")).strip()
+    alone = project.title if project.one_book else f"{project.title} - {volume}"
     tags = [
-        MetaTag("title", book_title or f"{project.title} - {volume}"),
+        MetaTag("title", book_title or alone),
         MetaTag("album", project.title),
         MetaTag("genre", GENRE),
     ]
     if project.author:
         tags += [MetaTag("artist", project.author), MetaTag("album_artist", project.author)]
     number = spoilers.volume_number(volume)
-    if number is not None:
+    if number is not None and not project.one_book:
         tags.append(MetaTag("track", str(number)))
     return tuple(tags)
 
@@ -372,7 +375,8 @@ def library_path(project: Any, volume: str) -> Path | None:
         return None
     title = safe_name(project.title)
     if project.output_name is None:
-        return Path(project.output_dir) / f"{title} - {volume}.m4b"
+        name = title if project.one_book else f"{title} - {volume}"
+        return Path(project.output_dir) / f"{name}.m4b"
     number = spoilers.volume_number(volume)
     if number is None and "{number" in project.output_name:
         raise AssemblyError(

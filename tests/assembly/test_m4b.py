@@ -52,6 +52,19 @@ def test_a_work_of_several_volumes_names_its_series_and_the_place_in_it(work):
     assert m4b.series_tag(project, "vol02").value == "Orchard #2"
 
 
+def test_a_work_of_one_book_names_no_volume(work, tmp_path):
+    project, plans = work
+    project = dataclasses.replace(project, single_volume=True, output_dir=tmp_path / "library")
+    tags = dict((t.key, t.value) for t in m4b.book_item(project, "vol01", plans).tags)
+    assert tags["title"] == tags["album"] == "Orchard"
+    assert "track" not in tags and "grouping" not in tags
+    assert m4b.library_path(project, "vol01").name == "Orchard.m4b"
+    (project.text_dir / "vol02").mkdir(parents=True)  # a series from now on
+    tags = dict((t.key, t.value) for t in m4b.book_tags(project, "vol01"))
+    assert tags["title"] == "Orchard - vol01" and tags["track"] == "1"
+    assert m4b.library_path(project, "vol01").name == "Orchard - vol01.m4b"
+
+
 def test_titles_and_book_title_come_from_chapters_toml(work):
     project, plans = work
     folder = project.text_dir / "vol01"

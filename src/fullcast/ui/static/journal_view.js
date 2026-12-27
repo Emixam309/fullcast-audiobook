@@ -87,14 +87,22 @@ function troubleWord(state) {
   return state === "bad" || state === "warn" ? t(`journal.state.${state}`) : "";
 }
 
-// An event of no volume (answers filed) is of the whole work.
+// The pill of a line: its volume, or the whole work (an event of no volume: answers filed), and
+// beside it, read only, an error or a warning. In a work made of one book there is no volume to
+// say: the pill then says the error or the warning itself, and another line has none.
+function placeOf(volume, state) {
+  const trouble = troubleWord(state);
+  const where = volume ? whereName(volume) : t("common.where");
+  return where || !trouble ? [where, trouble] : [t(`journal.pill.${state}`), ""];
+}
+
 function lineOf(when, volume, state, text, tag = "li") {
   const item = element(tag, "log");
   const stamp = element("time", "when");
   setStamp(stamp, when);
-  item.append(stamp, " ",
-    pill(state, volume ? whereName(volume) : t("common.where"), "where"), " ",
-    element("span", "visually-hidden trouble", troubleWord(state)), " ", text);
+  const [where, trouble] = placeOf(volume, state);
+  item.append(stamp, " ", pill(state, where, "where"), " ",
+    element("span", "visually-hidden trouble", trouble), " ", text);
   return item;
 }
 
@@ -139,8 +147,9 @@ function updateLine(item, entry) {
   if (text.textContent !== sentence) text.textContent = sentence;
   const where = item.querySelector(".where");
   const state = entryState(entry);
-  setPill(where, state, where.textContent);
-  item.querySelector(".trouble").textContent = troubleWord(state);
+  const [place, trouble] = placeOf(entry.volume, state);
+  setPill(where, state, place);
+  item.querySelector(".trouble").textContent = trouble;
   const last = entry.events?.[entry.events.length - 1];
   setStamp(item.querySelector(".when"), last ? last.ts : entry.ts);
   if (!last) return;

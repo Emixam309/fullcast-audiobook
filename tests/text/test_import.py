@@ -178,3 +178,19 @@ def test_a_block_of_project_toml_may_name_the_volume_being_imported(project, tmp
     epub = book(tmp_path)
     assert cli.main(["import", str(epub), "vol04", "--project", str(project.root)]) == 0
     assert Project.load(project.root).volume_settings("vol04").steps == 14
+
+
+def test_a_second_volume_makes_a_single_book_a_series_and_the_import_says_so(
+    project, tmp_path, capsys
+):
+    config = project.config_path
+    text = config.read_text(encoding="utf-8")
+    config.write_text(
+        text.replace("[project]\n", "[project]\nsingle_volume = true\n", 1), encoding="utf-8"
+    )
+    epub = book(tmp_path)
+    said = [
+        "shown as a series again" in run_import(project, epub, volume, capsys)
+        for volume in ("vol01", "vol01", "vol02", "vol03")
+    ]
+    assert said == [False, False, True, False]

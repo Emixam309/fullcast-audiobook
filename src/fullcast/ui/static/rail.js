@@ -11,7 +11,7 @@
 import { icon } from "./icons.js";
 import { hashOf, MUSIC_VIEWS } from "./routes.js";
 import { volumeState } from "./stages.js";
-import { t, tn, volumeName } from "./strings.js";
+import { oneBook, t, tn, volumeName } from "./strings.js";
 import { volumesOf } from "./views.js";
 
 const WORK = [["home", "home"], ["requests", "inbox"], ["guard", "shield"], ["journal", "list"],
@@ -102,7 +102,7 @@ export function buildRail(nav) {
     const items = (kept) => names.filter(kept).map(({ name }) => volumes.get(name).item);
     read.replaceChildren(...items((one) => !one.restricted));
     past.replaceChildren(...items((one) => one.restricted));
-    volumesTitle.hidden = names.length === 0;
+    volumesTitle.hidden = names.length === 0 || oneBook(); // one entry, which says it all
     read.hidden = read.children.length === 0;
     far.hidden = past.children.length === 0;
   }

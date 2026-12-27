@@ -58,7 +58,9 @@ function spanText({ from, to }, bounded) {
 
 function whereText({ voice, reads }, bounded) {
   if (reads?.length > 1) return format.list(reads.map((one) => one.character));
-  if (reads) return format.list(reads[0].spans.map((span) => spanText(span, bounded)));
+  if (reads) {
+    return format.list(reads[0].spans.map((span) => spanText(span, bounded)).filter(Boolean));
+  }
   return voice.lent.length ? t("cast.lent", { names: format.list(voice.lent) })
     : t("cast.read_by_none");
 }
@@ -261,7 +263,7 @@ function updateHead(folder, group, bounded) {
   const [first] = group.entries;
   if (folder.single) {
     folder.folder.setCountText(group.several ? refs
-      : [whereText(first, bounded), refs].join(t("music.transition.sep")));
+      : [whereText(first, bounded), refs].filter(Boolean).join(t("music.transition.sep")));
     setPill(folder.state, ...pillOf(first.voice));
     setPill(folder.approved, "none", "");
     setPill(folder.listen, "warn", "");
@@ -383,6 +385,7 @@ function filter() {
 function render(panel, state) {
   const root = mount();
   if (!panel.contains(root)) panel.replaceChildren(root);
+  view.hint.textContent = t("cast.hint"); // the view may be older than the first overview
   const data = state?.all_voices ?? null;
   view.loading.hidden = !awaiting(state, "all_voices");
   const unreadable = data?.cast === "unreadable";

@@ -5,6 +5,7 @@ server run opened in a tab that shows the page loads the page again."""
 
 from __future__ import annotations
 
+import re
 import shutil
 from datetime import UTC, datetime
 from typing import Any
@@ -262,6 +263,73 @@ console.log(JSON.stringify(seen));
     assert seen["opened"] == [True, "true"]
     assert seen["escape"] == [False, "false", True]
     assert seen["page"] == [False, "false"]
+
+
+@pytest.mark.parametrize(
+    ("language", "name", "about", "head", "meta", "tab", "hint"),
+    [("en", "The book", "Listening \u00b7 2 sounds", "Where the book stands", "book not made yet",
+      "Views of the book", "Every voice of the book"),
+     ("fr", "Le livre", "\u00c9coute \u00b7 2 sons", "O\u00f9 en est le livre",
+      "livre pas encore fait", "Vues du livre", "Toutes les voix du livre")],
+)  # fmt: skip
+def test_a_work_of_one_book_names_no_volume(tmp_path, language, name, about, head, meta, tab, hint):
+    steps = (
+        HOLD
+        + f'navigator.languages = ["{language}"];\n'
+        + 'fragment = "#/voices&token=abc";\n'
+        + OPEN
+        + r"""
+const rail = () => [byClass(parts.get("rail"), "nav-title").filter((n) => !n.hidden).length,
+  byClass(parts.get("rail"), "nav-label").at(-1).textContent];
+const go = async (hash) => { location.hash = hash; await settle(); };
+const text = [];
+seen.hint = shown(panel("cast"));
+seen.rail = rail();
+await go("#/");
+seen.head = [byClass(panel("home"), "title-row")[0].children[0].textContent,
+  byClass(panel("home"), "volume-link").map((n) => n.textContent),
+  parts.get("page-meta").textContent];
+text.push(shown(parts.get("rail")), shown(panel("home")), parts.get("page-meta").textContent);
+await go("#/requests");
+seen.about = byClass(panel("requests"), "request-about")[0].textContent;
+text.push(shown(panel("requests")));
+await go("#/journal");
+text.push(shown(panel("journal")));
+await go("#/volume/vol01");
+seen.title = [parts.get("page-title").textContent,
+  parts.get("volume-tabs").getAttribute("aria-label")];
+text.push(shown(panel("summary")));
+seen.text = text.join(" ");
+// a second volume comes: a series again
+answers["/api/overview"].project.one_book = false;
+answers["/api/overview"].volumes.push({ ...answers["/api/overview"].volumes[0], volume: "vol02" });
+await turn();
+seen.series = [rail(), parts.get("page-title").textContent];
+console.log(JSON.stringify(seen));
+"""
+    )
+    given = answers()
+    given["/api/overview"]["project"]["one_book"] = True
+    given["/api/overview"]["volumes"] = given["/api/overview"]["volumes"][:1]
+    given["/api/volumes"] = {"volumes": [block("vol01")]}
+    sound = {"media": "/media/a", "label": "A", "source": "a"}
+    given["/api/requests"] = {
+        "open": [{"id": "r1", "kind": "listen", "title": "Quoll", "volume": "vol01",
+                  "created_at": "2026-01-01T10:00:00+00:00", "displayable": True,
+                  "answerable": True, "blind": False, "draft": None, "state": "open",
+                  "items": [{"id": "i1", "question": "?", "select": "one", "facts": [],
+                             "variants": [sound, sound | {"media": "/media/b"}]}]}],
+        "done": [], "hidden": {"count": 0, "open": 0}, "seqs": {}}  # fmt: skip
+    given["/api/voices"] = {"voices": {}, "characters": [], "others": [], "bounded": False}
+    seen = run_page(tmp_path / "page", steps, given)
+    assert hint in seen["hint"]
+    assert seen["rail"] == [1, name]  # no heading above the one entry
+    assert seen["head"] == [head, [name], meta]
+    assert seen["about"] == about
+    assert seen["title"] == [name, tab]
+    assert not re.search(r"\b(volume|tome|vol01)s?\b", seen["text"], re.I), seen["text"]
+    volume = {"en": "Volume", "fr": "Tome"}[language]
+    assert seen["series"] == [[2, f"{volume} 2"], f"{volume} 1"]
 
 
 def test_a_folder_of_music_only_opens_on_tracks_and_has_no_view_of_a_book(tmp_path):

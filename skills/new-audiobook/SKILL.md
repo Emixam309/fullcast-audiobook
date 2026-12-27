@@ -17,11 +17,14 @@ needed yet).
 ## Steps
 
 1. **Ask** (one message): the work folder, the title, the author, the language of the book
-   (`fullcast new --help` lists the codes), and how far the owner has read this work: the
-   last volume read, or none (the spoiler boundary). Ask even when the conversation seems to
-   say it; never assume.
-2. `fullcast new <folder> --title "<title>" --language <code> --author "<author>"`.
-   An existing work: skip this step and check it with `fullcast status --project <folder>`.
+   (`fullcast new --help` lists the codes), whether it is a single book or a series, and how
+   far the owner has read this work: the last volume read, or none (the spoiler boundary). Ask
+   even when the conversation seems to say it; never assume.
+2. `fullcast new <folder> --title "<title>" --language <code> --author "<author>"`,
+   with `--single-volume` for a single book (a tale, a standalone novel): the page and the
+   finished book then name no volume; commands and folders still say `vol01`.
+   An existing work: skip this step and check it with `fullcast status --project <folder>`;
+   a single book without the setting: add `single_volume = true` under `[project]`.
 3. Write the boundary under `[project]` in `project.toml` (the line is there, commented):
    `read_up_to = "vol03"` for the last volume read; `read_up_to = "vol00"` if the owner has
    read none of it (every volume is then hidden). Leave it out only if the owner has read

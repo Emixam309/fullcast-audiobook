@@ -11,6 +11,7 @@ inconnue est refusée. La musique a son propre fichier, `music/music.toml` ; les
 | `language` | obligatoire | sa langue ; `fullcast new --help` donne les codes |
 | `author` | vide | l'auteur, pour les étiquettes |
 | `read_up_to` | aucun | le dernier tome que vous avez lu ; les suivants ne montrent que des chiffres |
+| `single_volume` | `false` | `true` pour un livre seul : la page et le livre fini (`{title}.m4b`) ne parlent plus de tome, tant qu'il n'y en a pas un deuxième |
 | `output_dir` | aucun | un dossier où chaque livre fini est copié |
 | `output_name` | `{title} - {vol}.m4b` | le chemin de cette copie ; `{number}` est le numéro du tome |
 | `music_only` | `false` | `true` pour un dossier de [musique sans livre](music.md#de-la-musique-sans-livre) ; la langue n'est alors plus demandée |

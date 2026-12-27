@@ -102,7 +102,8 @@ class Project:
     author: str = ""
     read_up_to: str | None = None
     output_dir: Path | None = None
-    # the library copy's path under output_dir, with placeholders; None: "<title> - <vol>.m4b"
+    # the library copy's path under output_dir, with placeholders; None: "<title> - <vol>.m4b",
+    # or "<title>.m4b" for a work shown as one book (``one_book``)
     output_name: str | None = None
     engine: EngineSettings = field(default_factory=EngineSettings)
     gpu: GpuSettings = field(default_factory=GpuSettings)
@@ -114,6 +115,8 @@ class Project:
     # a folder of music without a book (``fullcast music init --alone``): no volume, no
     # reading boundary, and a language only if one was written (else "")
     music_only: bool = False
+    # a work made of one book: see ``one_book``, which everything reads instead
+    single_volume: bool = False
 
     # -- loading ---------------------------------------------------------------------------
 
@@ -194,6 +197,12 @@ class Project:
                     if p.is_dir() and _VOLUME_NAME_RE.fullmatch(p.name)
                 )
         return sorted(names, key=lambda n: spoilers.volume_number(n) or 0)
+
+    @property
+    def one_book(self) -> bool:
+        """Whether a person is shown one book, never "volume 1": ``single_volume`` is set, and
+        the work has no second volume (it is a series from then on, whatever the setting)."""
+        return self.single_volume and len(self.volumes()) < 2
 
 
 # -- validation ----------------------------------------------------------------------------
@@ -368,13 +377,18 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
 
     meta = reader.table(raw["project"], "[project]")
     keys = ("title", "author", "language", "read_up_to", "output_dir", "output_name",
-            "music_only")  # fmt: skip
+            "music_only", "single_volume")  # fmt: skip
     reader.check_keys(meta, keys, "[project]")
     title = reader.string(meta, "title", "[project]", required=True)
     music_only = meta.get("music_only", False)
     if not isinstance(music_only, bool):
         raise reader.fail(
             "[project] music_only", f"expected true or false, got {_short(music_only)}"
+        )
+    single_volume = meta.get("single_volume", False)
+    if not isinstance(single_volume, bool):
+        raise reader.fail(
+            "[project] single_volume", f"expected true or false, got {_short(single_volume)}"
         )
     language = reader.string(meta, "language", "[project]", required=not music_only) or ""
     if language not in LANGUAGES and not (music_only and "language" not in meta):
@@ -468,6 +482,7 @@ def _parse(root: Path, config: Path, adding: str | None = None) -> Project:
         volume_overrides=overrides,
         audiobookshelf_url=reader.web_address(shelf, "url", "[audiobookshelf]"),
         music_only=music_only,
+        single_volume=single_volume,
     )
     if overrides:
         known = {spoilers.volume_number(v) for v in [*project.volumes(), adding or ""]}
@@ -496,6 +511,9 @@ language = {language}
 # Last volume you have read. Everything after it shows only numbers and file paths on
 # screen and in logs; details go to build/private/. Without it, nothing is restricted.
 # read_up_to = "vol03"
+# A single book, not a series: the local page and the finished book then name no volume. Commands
+# and folders still say vol01. A second volume makes the work a series again.
+{single_volume}
 # Copy each finished volume here (an existing file is archived, never overwritten).
 # output_dir = "../library"
 # The copy's path under output_dir, with {{title}}, {{vol}} and {{number}} (the volume's number).
@@ -610,7 +628,12 @@ def _toml_string(value: str) -> str:
 
 
 def write_new_project(
-    root: str | os.PathLike[str], *, title: str, language: str, author: str = ""
+    root: str | os.PathLike[str],
+    *,
+    title: str,
+    language: str,
+    author: str = "",
+    single_volume: bool = False,
 ) -> Path:
     """Create the folder layout of a new work. Refuses a non-empty existing folder."""
     folder = Path(root)
@@ -628,6 +651,7 @@ def write_new_project(
             title=_toml_string(title.strip()),
             author=_toml_string(author.strip()),
             language=_toml_string(language),
+            single_volume=("" if single_volume else "# ") + "single_volume = true",
             numbers=("" if says_numbers(language) else "# ") + 'numbers = "spoken"',
         ),
         encoding="utf-8",
@@ -681,7 +705,11 @@ def write_music_project(root: str | os.PathLike[str]) -> Path:
 
 def _run_new(args: argparse.Namespace) -> int:
     folder = write_new_project(
-        args.folder, title=args.title, language=args.language, author=args.author
+        args.folder,
+        title=args.title,
+        language=args.language,
+        author=args.author,
+        single_volume=args.single_volume,
     )
     print(f"Created {folder / CONFIG_NAME}")
     print("Next: put the source book in source/, then edit project.toml if needed.")
@@ -699,4 +727,9 @@ def register(subparsers: Any) -> None:
         help="language code, one of: " + ", ".join(sorted(LANGUAGES)),
     )
     parser.add_argument("--author", default="")
+    parser.add_argument(
+        "--single-volume",
+        action="store_true",
+        help="the work is one book, not a series: the page and the finished book name no volume",
+    )
     parser.set_defaults(handler=_run_new)

@@ -279,7 +279,7 @@ def test_the_settings_page_names_every_key_of_a_project_and_its_default():
     page = (DOCS / "settings.md").read_text(encoding="utf-8")
     assert all(f"`{key}`" in page for key in older)
     keys = {"title", "author", "language", "read_up_to", "output_dir", "output_name"}
-    assert set(rows["project"]) == keys | {"music_only"}
+    assert set(rows["project"]) == keys | {"music_only", "single_volume"}
     assert set(rows["text"]) == {"numbers"} and set(rows["audiobookshelf"]) == {"url"}
 
 

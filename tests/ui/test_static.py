@@ -125,12 +125,51 @@ def test_both_languages_have_the_same_strings(static):
     assert set(table["en"]) == set(table["fr"])
     for language, strings in table.items():
         for key, text in strings.items():
-            # a separator may be a space alone (between sentences); any other string says something
-            assert text.strip() or (key.startswith("separator.") and text), (language, key)
+            # a separator may be a space alone (between sentences), and what a work of one book
+            # says of its volume nothing at all; any other string says something
+            left_out = key.endswith("@single") or (key.startswith("separator.") and text)
+            assert text.strip() or left_out, (language, key)
             # the same {names} in both languages
             assert set(re.findall(r"\{\w+\}", text)) == set(
                 re.findall(r"\{\w+\}", table["en"][key])
             ), (language, key)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the strings")
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_work_of_one_book_says_volume_in_no_string(static, tmp_path, language):
+    (tmp_path / "strings.mjs").write_text(
+        static["strings.js"] + "\nexport { STRINGS };\n", encoding="utf-8"
+    )
+    (tmp_path / "all.mjs").write_text(
+        f"""
+Object.defineProperty(globalThis, "navigator", {{ value: {{ languages: ["{language}"] }} }});
+const {{ STRINGS, setOneBook, t }} = await import("./strings.mjs");
+const all = () => Object.fromEntries(Object.keys(STRINGS.en).map((key) => [key, t(key)]));
+const series = all();
+setOneBook(true);
+const single = all();
+setOneBook(false);
+console.log(JSON.stringify([series, single, all()]));
+""",
+        encoding="utf-8",
+    )
+    ran = subprocess.run(["node", "all.mjs"], cwd=tmp_path, capture_output=True, text=True,
+                         encoding="utf-8", timeout=60)  # fmt: skip
+    assert ran.returncode == 0, ran.stderr
+    series, single, again = json.loads(ran.stdout)
+    table = string_table(static)[language]
+    assert series == again == table
+    variants = {key for key in table if key.endswith("@single")}
+    assert {key.removesuffix("@single") for key in variants} <= set(table)
+    loudness = {"player.volume", "player.volume.value", "music.defect.too_abrupt"}
+    for key in set(table) - variants - loudness:
+        bare = re.sub(r"\{\w+\}", "", single[key])
+        assert not re.search(r"\b(volume|tome)s?\b", bare, re.I), (key, single[key])
+        # a placeholder keeps its name; a variant may leave one out
+        if f"{key}@single" not in table:
+            assert re.findall(r"\{\w+\}", single[key]) == re.findall(r"\{\w+\}", table[key]), key
+    assert all(single[key] == table[key] for key in loudness)
 
 
 def test_the_french_is_written_with_its_accents_and_spaces(static):
@@ -380,6 +419,8 @@ def test_every_count_goes_through_plural_forms(static):
         bases = set()
         for key, text in strings.items():
             base, _, form = key.rpartition(".")
+            if form.endswith("@single") and form.removesuffix("@single") in PLURAL_FORMS:
+                continue  # what a work of one book says instead, perhaps nothing
             if form in PLURAL_FORMS:
                 bases.add(base)
                 assert "{count}" in text, (language, key)

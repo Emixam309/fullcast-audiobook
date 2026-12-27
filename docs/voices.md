@@ -21,7 +21,7 @@ Use only voices you have the rights to, or the permission of the speaker.
 Open the volume, then its **Voices** tab. A card shows the emotions each voice has, and those it
 misses.
 
-![The voices of a volume: one of them is to approve, and has no recording for anger](images/voices.webp)
+![The voices of a book: one of them is to approve, and has no recording for anger](images/voices.webp)
 
 1. Click a voice: its recordings are on the right, each with a player.
 2. No example of the book yet? **Audition this voice** makes one line per emotion, on the card.

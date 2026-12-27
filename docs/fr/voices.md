@@ -21,7 +21,7 @@ N'utilisez que des voix dont vous avez les droits, ou l'accord de la personne.
 Ouvrez le tome, puis son onglet **Voix**. Une carte montre les émotions qu'a chaque voix, et celles qui lui
 manquent.
 
-![Les voix d'un tome : l'une est à approuver, et n'a pas d'enregistrement en colère](images/voices.webp)
+![Les voix d'un livre : l'une est à approuver, et n'a pas d'enregistrement en colère](images/voices.webp)
 
 1. Cliquez sur une voix : ses enregistrements sont à droite, chacun avec un lecteur.
 2. Pas encore d'exemple du livre ? **Auditionner cette voix** fait une réplique par émotion, sur la carte

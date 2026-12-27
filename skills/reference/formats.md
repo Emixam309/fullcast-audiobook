@@ -621,7 +621,8 @@ takes of the current plan, in order; a volume with a chapter missing is never en
 - **Tags**: `title` (`book_title` of `chapters.toml`, or `<title> - vol03` from
   `project.toml`), `album` (the work's title), `artist` and `album_artist` (its author),
   `genre` (`Audiobook`), `track` (the volume number), and the audio track's language (ISO
-  639-2, `fra` for `fr`). A work of more than one volume also has `grouping`,
+  639-2, `fra` for `fr`). A work of one book (`single_volume`) has its title alone, and no
+  `track`. A work of more than one volume also has `grouping`,
   `<title> #<number>` (`Orchard #3`): Audiobookshelf reads it as the series and the place of
   the book in it. This tag alone never makes a book again: a book already made, or made when
   the work had one volume, gets it the next time it is made.
@@ -633,8 +634,8 @@ takes of the current plan, in order; a volume with a chapter missing is never en
 
 An earlier `build/m4b/<vol>.m4b` is moved to `build/m4b/archive/<vol>.<date-time>.m4b`
 (the date and time it was last written) before the new one takes its place; with
-`[project] output_dir`, the copy there, `<output_dir>/<title> - <vol>.m4b`, is archived the
-same way in `<output_dir>/archive/`. The optional `[project] output_name` gives the copy
+`[project] output_dir`, the copy there, `<output_dir>/<title> - <vol>.m4b` (`<title>.m4b` for a work
+of one book, `single_volume`), is archived the same way in `<output_dir>/archive/`. The optional `[project] output_name` gives the copy
 another path relative to `output_dir`, for instance
 `output_name = "Volume {number:02d}/{title} - Volume {number:02d}.m4b"`: it ends in `.m4b`,
 stays under `output_dir` and takes `{title}`, `{vol}` (`vol07`) and `{number}` (7); its

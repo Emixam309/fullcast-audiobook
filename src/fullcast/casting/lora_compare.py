@@ -477,7 +477,7 @@ def _listen_request(project: Project, voice: str, volume: str, picked: list[Take
     ]
     spec = {
         "kind": "listen",
-        "title": f"LoRA comparison: {voice}, {volume}",
+        "title": f"LoRA comparison: {voice}" + ("" if project.one_book else f", {volume}"),
         "volume": volume,
         "anonymous": False,
         "blind": True,

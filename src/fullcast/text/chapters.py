@@ -271,6 +271,7 @@ def _run_import(args: argparse.Namespace) -> int:
         project = Project.load(args.project, adding=args.volume)
     else:
         project = Project.find(adding=args.volume)
+    alone = project.one_book
     result = import_epub(project, args.epub, args.volume, force=args.force)
     print(
         spoilers.format_message(
@@ -295,6 +296,11 @@ def _run_import(args: argparse.Namespace) -> int:
         )
     for line in sections_table(project, args.volume):
         print(line)
+    if alone and not project.one_book:
+        print(
+            "The work has a second volume: it is shown as a series again, whatever single_volume "
+            "says in project.toml."
+        )
     print("Check the kept sections in that file before annotating.")
     return 0
 

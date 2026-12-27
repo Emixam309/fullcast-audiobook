@@ -7,7 +7,7 @@ import { setPill, stepMark } from "./components.js";
 import { icon } from "./icons.js";
 import { hashOf } from "./routes.js";
 import { endedEarly, stagesOf, volumeState } from "./stages.js";
-import { format, isCommonWork, refusalText, t, tn, volumeName } from "./strings.js";
+import { format, isCommonWork, oneBook, refusalText, t, tn, volumeName, whereName } from "./strings.js";
 import { leaveEmptyState, openView, registerView, volumesOf } from "./views.js";
 import { awaitingCards, buildCommon, buildWork, element, setText, updateCommon,
   updateWork } from "./volume_card.js";
@@ -102,7 +102,7 @@ function updateWaits(state) {
   ended.root.hidden = over.length === 0;
   if (over.length) {
     updateWaiting(ended, "warn", tn("home.ended.count", over.length),
-      format.list(over.map((name) => volumeName(name))), t("home.ended.open", { volume: volumeName(over[0]) }),
+      format.list(over.map(whereName).filter(Boolean)), t("home.ended.open", { volume: volumeName(over[0]) }),
       () => openView("summary", { volume: over[0] }));
   }
 
@@ -116,7 +116,7 @@ function updateListen(state) {
   const first = listen.some[0];
   setText(page.listen.text, listen.total
     ? dotted([format.list([tn("count.takes_flagged", listen.total),
-      tn("count.in_volumes", listen.some.length)]), t("home.listen.optional"), partlyText(listen)])
+      tn("count.in_volumes", listen.some.length)].filter(Boolean)), t("home.listen.optional"), partlyText(listen)])
     : listen.partly ? dotted([t("home.listen.title"), pendingText(state, listen.failed)])
       : t("home.listen.none"));
   setText(page.listen.link, first
@@ -291,7 +291,10 @@ function meta(state) {
   const facts = state.overview?.volumes;
   if (!facts) return "";
   const books = facts.filter((fact) => state.volumes?.[fact.volume]?.book?.made ?? fact.book_made);
-  return dotted([tn("count.volumes", facts.length), tn("count.books", books.length),
+  const made = oneBook()
+    ? facts.length ? [t(books.length ? "home.meta.book_made" : "home.meta.book_to_make")] : []
+    : [tn("count.volumes", facts.length), tn("count.books", books.length)];
+  return dotted([...made,
     state.overview.at_work || state.overview.common_work ? t("home.meta.work") : ""]);
 }
 

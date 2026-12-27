@@ -424,3 +424,31 @@ def test_a_folder_of_music_only_needs_no_language_and_has_no_boundary(tmp_path):
         with pytest.raises(ConfigError) as refused:
             Project.load(tmp_path)
         assert needle in str(refused.value)
+
+
+def test_a_single_volume_work_is_one_book_until_it_has_a_second_volume(tmp_path):
+    root = tmp_path / "work"
+    write_new_project(root, title="T", language="en", single_volume=True)
+    project = Project.load(root)
+    assert project.single_volume and project.one_book  # nothing imported yet
+    (project.text_dir / "vol01").mkdir()
+    assert project.one_book
+    (project.text_dir / "vol02").mkdir()
+    assert project.single_volume and not project.one_book
+
+
+def test_a_work_is_a_series_unless_it_says_otherwise(tmp_path):
+    write_new_project(tmp_path / "work", title="T", language="en")
+    assert "\n# single_volume = true\n" in (tmp_path / "work" / "project.toml").read_text("utf-8")
+    assert not Project.load(tmp_path / "work").one_book
+    (tmp_path / "other").mkdir()
+    with pytest.raises(ConfigError, match=r"\[project\] single_volume: expected true or false"):
+        Project.load(make(tmp_path / "other", 'single_volume = "yes"\n'))
+
+
+def test_the_new_command_takes_the_single_volume_flag(tmp_path, capsys):
+    from fullcast import cli
+
+    said = ["new", str(tmp_path / "tale"), "--title", "T", "--language", "en"]
+    assert cli.main([*said, "--single-volume"]) == 0
+    assert Project.load(tmp_path / "tale").one_book

@@ -12,6 +12,7 @@ language, and an unknown key is refused. Music has its own file, `music/music.to
 | `language` | required | its language; `fullcast new --help` lists the codes |
 | `author` | empty | the author, for the tags |
 | `read_up_to` | none | the last volume you have read; later ones show numbers only |
+| `single_volume` | `false` | `true` for a single book: the page and the finished book (`{title}.m4b`) name no volume, until there is a second one |
 | `output_dir` | none | a folder where each finished book is copied |
 | `output_name` | `{title} - {vol}.m4b` | the path of that copy; `{number}` is the volume's number |
 | `music_only` | `false` | `true` for a folder of [music without a book](music.md#music-without-a-book); no language is needed then |

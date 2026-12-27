@@ -723,7 +723,7 @@ titles = { opening = "Opening", quote = "Epigraph", ending = "Credits" }
 - `opening_vocal_free`, `ending_vocal_free`: the passages of the track without singing,
   `[start, end]` in seconds, each start before its end.
 - `announce`: the lines of the opening (default: the title of the work, then `Volume` and the
-  volume's number).
+  volume's number; the title alone for a work of one book, `single_volume`).
 - `quote`: one line, or a list of lines (the quote, the work, the author: one take each), said
   as a chapter of its own; it goes with `quote_chapter`.
 - `credits_lines`, `credits_voices_heading`, `credits_closing_lines`: lists of lines that

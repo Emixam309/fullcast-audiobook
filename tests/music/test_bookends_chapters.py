@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 
@@ -62,6 +63,16 @@ def bookends(project, name="vol01"):
 def files(project, name="vol01"):
     found = [*(project.text_dir / name).iterdir(), *(project.annotations_dir / name).iterdir()]
     return {p: p.read_bytes() for p in found}
+
+
+def test_the_default_announcement_of_a_work_of_one_book_is_its_title_alone(project):
+    project = volume(project)
+    path = project.root / "music" / "bookends.toml"
+    kept = [line for line in path.read_text("utf-8").splitlines() if "announce" not in line]
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    said = [spoken_lines(p, "vol01")["opening"]
+            for p in (project, dataclasses.replace(project, single_volume=True))]  # fmt: skip
+    assert said == [[project.title, "Volume 1"], [project.title]]
 
 
 def test_the_three_chapters_are_written(project, capsys):

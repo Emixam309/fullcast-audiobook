@@ -849,3 +849,8 @@ kbd {
 .line-text {
   overflow-wrap: anywhere;
 }
+
+/* its column, also when the line says no place (a work made of one book) */
+.log > .line-text {
+  grid-column: 3;
+}

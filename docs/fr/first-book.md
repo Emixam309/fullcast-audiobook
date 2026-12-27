@@ -63,7 +63,7 @@ sous-dossier `source/` :
 fullcast new mon-livre --title "Mon livre" --language fr --author "Ilse Brann"
 ```
 
-Puis, depuis ce dossier :
+Un livre qui n'appartient à aucune série : ajoutez `--single-volume`. Puis, depuis ce dossier :
 
 ```
 fullcast import source/mon-livre.epub vol01

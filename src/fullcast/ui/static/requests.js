@@ -85,7 +85,7 @@ function kindWord(kind) {
 function metaLine(request) {
   const values = { kind: kindWord(request.kind), volume: whereName(request.volume),
     time: format.time(request.created_at) };
-  return t(request.volume ? "requests.meta" : "requests.meta_novolume", values);
+  return t(values.volume ? "requests.meta" : "requests.meta_novolume", values);
 }
 
 // What a request is about, in its folder's head: its kind, its volume, how many sounds.

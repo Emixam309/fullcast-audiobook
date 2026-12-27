@@ -445,9 +445,10 @@ def ask(project: Project, words: dict, chapters: list[Chapter]) -> None:
 
 
 def start(root: Path, language: str, story: str, words: dict, families: dict):
-    """The work with its text and its voices, nothing approved or made yet."""
+    """The work with its text and its voices, nothing approved or made yet. A tale is one book."""
     head, chapters = read_story(story)
-    write_new_project(root, title=head["title"], language=language, author=head["author"])
+    write_new_project(root, title=head["title"], language=language, author=head["author"],
+                      single_volume=story.startswith("tale-"))  # fmt: skip
     project = Project.load(root)
     write_story(project, chapters)
     write_voices(project, words, families)

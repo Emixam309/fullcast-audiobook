@@ -15,7 +15,7 @@ import { createPoller, fetchSources } from "./poller.js";
 import { buildRail } from "./rail.js";
 import { hashOf, HOME, MUSIC_VIEWS, parseRoute, VOLUME_VIEWS } from "./routes.js";
 import { tabCount } from "./stages.js";
-import { pageTitle, projectNotice, t, translatePage, volumeName } from "./strings.js";
+import { pageTitle, projectNotice, setOneBook, t, translatePage, volumeName } from "./strings.js";
 import { listSources, listViews, setShownView, setViewOpener, shownView, sourceView,
   volumesOf } from "./views.js";
 import { updateVolumeHead } from "./volume_head.js";
@@ -343,6 +343,20 @@ function buildHeader() {
   part("menu").addEventListener("keydown", closeByEscape);
 }
 
+// The work turned out to be one book, or a series again (its second volume came): what was
+// written in the other words is built again. Known at the first answer, before anything was
+// typed or played.
+function followWording() {
+  if (!setOneBook(state.overview?.project?.one_book === true)) return;
+  part("volume-tabs").setAttribute("aria-label", t("volume.tabs"));
+  rail = buildRail(part("rail"));
+  for (const panel of panels.values()) {
+    panel.replaceChildren();
+    delete panel.dataset.empty;
+  }
+  renderActive();
+}
+
 // -- the polling loop ---------------------------------------------------------------------
 
 // The shared sources (overview, volumes, events) and the server itself must answer; a view's
@@ -357,6 +371,7 @@ async function turn() {
     if (state.connection === "connecting" && [...shared].every((one) => answered.has(one))) {
       showConnection("connected"); // without waiting for a slow source of the view
     }
+    if (key === "overview") followWording();
     if (key === "overview") onAddress(); // a volume gone, or now past the reading: not asked
     if (shared.has(key)) {
       showWork();

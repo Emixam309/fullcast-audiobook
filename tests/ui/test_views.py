@@ -154,6 +154,7 @@ def test_overview_of_a_fresh_work(project):
     data = views.overview(project)
     assert data["project"] == {"title": "Test Work", "author": "Someone", "language": "en",
                                "read_up_to": "vol02", "music_only": False,
+                               "one_book": False,
                                "unreadable": False}  # fmt: skip
     assert data["control"] == "run"
     assert data["status"] is None
@@ -206,8 +207,9 @@ def test_overview_and_status_read_the_same_facts(project):
     EventLog(project).emit("take_kept", volume="vol01", attempts=2, accepted=True)
     data = views.overview(project)
     status = collect_status(project)
-    # the page adds whether project.toml can be read now (C N-2), and whether there is a book
-    own = ("unreadable", "music_only")
+    # the page adds whether project.toml can be read now (C N-2), whether there is a book
+    # and whether there is only one
+    own = ("unreadable", "music_only", "one_book")
     assert {k: v for k, v in data["project"].items() if k not in own} == status["project"]
     assert data["events"] == status["events"]
 

@@ -62,7 +62,7 @@ The commands are ordinary commands. Make the folder of the book, and copy your E
 fullcast new my-novel --title "My Novel" --language en --author "Ilse Brann"
 ```
 
-Then, from that folder:
+A book that belongs to no series: add `--single-volume`. Then, from that folder:
 
 ```
 fullcast import source/my-novel.epub vol01

@@ -345,7 +345,8 @@ def spoken_lines(project: Project, volume: str) -> dict[str, list[str]]:
     whole, part = found
     lines: dict[str, list[str]] = {}
     if part.opening_chapter is not None:
-        default = (project.title, f"Volume {volume_number(volume)}")
+        named = () if project.one_book else (f"Volume {volume_number(volume)}",)
+        default = (project.title, *named)
         lines["opening"] = list(part.announce or default)
     if part.quote_chapter is not None and part.quote is not None:
         lines["quote"] = list(part.quote)

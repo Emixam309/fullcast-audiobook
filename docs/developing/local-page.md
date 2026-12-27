@@ -58,7 +58,8 @@ Beside Requests and Tracks, the column counts what waits for your answer; beside
 says where it stands (on, off, pausing, blind). Each volume has a dot (green: its book is made;
 blue: at work; orange: to be completed; grey: nothing made here, or not known yet, as its name
 under the pointer says) and its number of chapters. The volumes past `read_up_to` come under
-*Past your reading*. In a window under 1000 pixels wide, the column is behind a button of the
+*Past your reading*. A work of one book (`single_volume`, until it has a second volume) names no
+volume anywhere: the entry is *The book*, without a heading. In a window under 1000 pixels wide, the column is behind a button of the
 header; Escape, a click on the page or the choice of a view closes it.
 
 The header holds the work's title, the volume of every player of the page (kept for the next
